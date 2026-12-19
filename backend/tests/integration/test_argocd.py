@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The ArgoCD webhook and the governed sync. Phase 2 §2.7.
 
 THE ASSERTION THIS FILE EXISTS FOR: the webhook does not sync.

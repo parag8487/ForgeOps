@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`governance` — the §1.10 chokepoint and the change-set lifecycle it guards.
 
 This package exists although PRD §8 has no module for §1.10, the same situation

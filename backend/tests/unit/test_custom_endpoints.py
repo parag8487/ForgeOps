@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Operator-defined endpoints joining the shipped cascade.
 
 WHY A MERGE. The router, the breakers, the semantic cache and the availability surface all read `TierConfig`.

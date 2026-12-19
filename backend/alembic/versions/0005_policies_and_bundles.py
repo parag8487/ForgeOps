@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Policies, evaluations and published bundles.
 
 Revision ID: 0005

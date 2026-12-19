@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Property test P-05: Gateway routing is body-independent; rejected requests do zero upstream work."""
 
 from __future__ import annotations

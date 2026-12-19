@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Three content faults that a path check awards full marks for.
 
 Each one lives inside a file whose EXISTENCE already scores. That is what makes reading the body worth

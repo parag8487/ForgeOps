@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Settling a deployment when its change set settles, and telling somebody. §2.2, §2.6.
 
 WHY THIS FILE EXISTS. `DeploymentService.complete` had no production caller: only tests invoked it, so a real

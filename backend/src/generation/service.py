@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Generation streaming (design.md ?1.5, ?7.4, ?11.5; Leaf 13.8).
 
 **What changed and why.** This service emitted three event names ? `run_start`, `token_chunk`,

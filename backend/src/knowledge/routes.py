@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Knowledge Base routes. Phase 2 2.14.
 
 ONE ROUTE, AND THE SCOPING IS ITS FIRST ACTION. `authorise_project` runs before any retrieval and reads the

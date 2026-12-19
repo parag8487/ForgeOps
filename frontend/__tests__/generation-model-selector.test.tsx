@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 /**
  * Manual Generation's model selector: Ollama stays the default, Gemini is sent only when chosen, an
  * unconfigured provider cannot be chosen, and the live phase is shown while the run streams.

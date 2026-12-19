@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 #
 # The policy gate: `opa check --strict` and `opa test` over every Rego bundle in the
 # repository. design.md §8.3 (the `policy` CI job), §11.7, §13.4 (`make policy-test`);

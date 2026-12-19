@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Every CI job Appendix E cites must actually exist (design.md §8.3, §15.10).
 
 Why

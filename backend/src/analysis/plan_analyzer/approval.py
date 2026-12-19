@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Approval gate seam connecting the validation pipeline to the approval workflow.
 
 Phase 0 implementation: a pure verdict -> decision mapping.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """OTel instrumentation with `gen_ai.*` semantic conventions. Phase 2 §2.10.
 
 WHY THE SEMANTIC CONVENTIONS MATTER MORE THAN THE INSTRUMENTATION. Any code can emit a counter called

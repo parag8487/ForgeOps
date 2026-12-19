@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 #
 # Start a real, digest-pinned Cerbos sidecar for the `backend` and `auth` CI jobs.
 # design.md §2.3, §11.2, §13.3, D-55; task 6.4.

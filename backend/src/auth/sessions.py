@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """User upsert and the session lifecycle (design.md §3.5, §6.2, §11.2).
 
 Where the refresh token lives, and why

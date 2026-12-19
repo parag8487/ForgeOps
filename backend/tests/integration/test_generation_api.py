@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The generation surface exists, is authenticated, and speaks §7.4's vocabulary.
 
 `generation/` had twelve modules and no `routes.py`. The tests below pin three things: that the

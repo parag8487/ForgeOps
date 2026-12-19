@@ -457,19 +457,15 @@ RBAC in Phase 0 — that is Phase 1 §1.11.
 
 ## Licence rules for contributions
 
-The licence a change lands under depends on the directory it touches:
+ForgeOps is open source under the Apache License 2.0 (`Apache-2.0`) everywhere, so every
+contribution lands under Apache-2.0 whichever directory it touches:
 
 | Path                                                                                      | SPDX identifier | Requirement for contributors                                                                                                         |
 | :---------------------------------------------------------------------------------------- | :-------------- | :----------------------------------------------------------------------------------------------------------------------------------- |
 | `agent/**`                                                                                | `Apache-2.0`    | Every Go file starts with `// SPDX-License-Identifier: Apache-2.0`; `agent/LICENSE` and a complete `agent/NOTICE` govern the subtree |
-| everything else (`backend/`, `frontend/`, `policies/`, `scripts/`, `docs/`, root tooling) | `FSL-1.1-ALv2`  | Covered by the root `LICENSE`; declared in `backend/pyproject.toml` and `frontend/package.json`                                      |
+| everything else (`backend/`, `frontend/`, `policies/`, `scripts/`, `docs/`, root tooling) | `Apache-2.0`    | Covered by the root `LICENSE` and `NOTICE`; declared in `backend/pyproject.toml` and `frontend/package.json`                         |
 
-`FSL-1.1-ALv2` is the registered SPDX short identifier and the only form allowed in package
-metadata, SPDX headers, and SBOM-visible fields. In prose, call it the Functional Source
-License 1.1 with an Apache 2.0 future licence, and describe the non-agent code as
-source-available, converting to Apache 2.0 after two years — not as open source. The
-descriptive alias that spells out the future licence in the identifier position is not a
-registered SPDX identifier and must never appear in metadata.
+`Apache-2.0` is the only form allowed in package metadata, SPDX headers, and SBOM-visible fields.
 
 `agent/NOTICE` is a release artifact: it carries the base project notice plus only upstream
 notice texts whose licences require reproduction. No TODO, stub, or prospective attribution

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The agent hub against a real Redis (design.md §3.1, §7.3, §7.4, §11.10; Q-16; leaf 8.4).
 
 Real Redis, fake socket, fake device directory. That split is deliberate: the properties this file

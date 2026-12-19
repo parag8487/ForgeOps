@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Deterministic Verification & Regression Suite for Gate Sequence, R0-R1 Checkpoints, and G8 Recovery.
 
 Verifies:

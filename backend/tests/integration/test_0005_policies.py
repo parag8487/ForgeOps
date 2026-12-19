@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Revision `0005_policies_and_bundles` against a REAL PostgreSQL.
 
 design.md §6.1, §6.3, §6.5, §11.7; tasks.md leaf 5.4.

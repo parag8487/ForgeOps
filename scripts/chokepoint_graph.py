@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Chokepoint reachability, both halves (design.md §2.2.1, §11.6, Appendix B Q-03).
 
 What this module answers

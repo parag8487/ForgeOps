@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Provision the running Authentik for the end-to-end journey.
 
 WHY THIS SCRIPT EXISTS

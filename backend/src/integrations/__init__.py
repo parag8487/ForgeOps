@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Per-user integrations with outside services.
 
 Currently one: the GitHub account link. It is a module of its own rather than a corner of `projects/`

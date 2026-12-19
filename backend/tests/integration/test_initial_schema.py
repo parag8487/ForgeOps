@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Task 5.4 — the initial schema against a REAL PostgreSQL (design.md §6.2–§6.4).
 
 Asserts, against a live server rather than a model introspection:

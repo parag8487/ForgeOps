@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The model is shown the CONTENTS of the files that decide how a project builds (2026-11-02).
 
 It used to be told only that `package.json` and `vite.config.ts` existed, so the build script, the output

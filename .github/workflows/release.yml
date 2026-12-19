@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # ForgeOps release — design.md §8.1 supply-chain chain of custody.
 #
 #   tagged commit → GoReleaser (6 targets, CGO_ENABLED=0, -trimpath,

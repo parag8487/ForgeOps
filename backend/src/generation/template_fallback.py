@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Terminal cascade slot static template fallback (Leaf 13.9)."""
 
 from __future__ import annotations

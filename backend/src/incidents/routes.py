@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Incident and RCA routes. Phase 2 §2.11.
 
 FOUR ROUTES, AND THREE OF THEM ARE READS. Listing incidents, reading one with its evidence and analyses, and

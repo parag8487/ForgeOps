@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Python MCP server template with schema-validated dispatch (Design §12.6).
 
 Provides a ToolSpec dataclass and a dispatcher that validates input against the

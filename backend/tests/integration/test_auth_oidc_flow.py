@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The OIDC code+PKCE flow end to end (design.md §3.5, §11.2; task 6.2).
 
 What is real here, and what is substituted

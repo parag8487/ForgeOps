@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """FileTreeEntry and Embedding SQLModel tables (design.md §6.2).
 
 SETTLED by decision D-2 (§17.1): the Phase 0 vector column is fixed at 1536

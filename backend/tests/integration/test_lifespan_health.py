@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Task 5.6 — lifespan and health during dependency loss and recovery.
 
 design.md §4.4 and §11.1 make three promises that only an integration test can

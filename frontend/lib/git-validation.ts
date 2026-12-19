@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 /**
  * Strict Git branch ref validation mirroring backend/src/deployments/autonomous_schemas.py.
  */

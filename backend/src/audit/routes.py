@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The audit read surface (design.md §11.9, §4.4, criterion 9).
 
 Two endpoints, and the second is the point of the first existing at all:

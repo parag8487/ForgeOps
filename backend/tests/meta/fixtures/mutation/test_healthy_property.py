@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """HEALTHY fixture property for the mutation harness's meta tests.
 
 It asserts something its negative control genuinely destroys, so the harness must

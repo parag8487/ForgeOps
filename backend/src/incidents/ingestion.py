@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Incident ingestion. Phase 2 §2.11.
 
 EVERY SOURCE HERE ALREADY EXISTS AND ALREADY FAILS. Nothing in this module invents a feed: a deployment

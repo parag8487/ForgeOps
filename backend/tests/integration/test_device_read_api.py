@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The device read surface (design.md §3.1, §3.7; criterion 10 step 4).
 
 Pairing was write-only: a POST to mint a code, a public POST to exchange one, a DELETE to revoke, and

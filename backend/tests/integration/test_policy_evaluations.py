@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`policy_evaluations` — the row that makes double evaluation auditable (§11.7, FR-37).
 
 Design: §6.2, §11.7; task 9.2; deliverable 1.7; criterion 7.

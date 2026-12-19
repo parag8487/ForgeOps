@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Autonomous Deployment Orchestrator schema models (Phase 1).
 
 Four tables declared here matching Alembic migration `0038_autonomous_deployments.py`:

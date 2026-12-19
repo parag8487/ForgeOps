@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """FR-45's two negatives: a secret value must not reach an artifact or a prompt.
 
 The positive — "secrets are injected as environment variables at deploy time" — is the agent's

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The six-stage chokepoint against a REAL PostgreSQL and Redis (§2.2, §11.6, A.3; leaf 7.5).
 
 Why these need real services

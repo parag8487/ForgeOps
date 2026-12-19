@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Post-incident summaries and long-term recommendations. Phase 2 §2.12.
 
 TWO OUTPUTS WITH DIFFERENT AUDIENCES, which is why they are separate fields rather than one block of prose.

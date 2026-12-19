@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # scripts/go-tool.sh — build a pinned Go tool from agent/tools and run it in the
 # caller's working directory (design.md §0.5 debt D4, §16.1).
 #

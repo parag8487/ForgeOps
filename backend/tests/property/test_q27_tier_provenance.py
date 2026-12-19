@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Q-27 — tier configuration provenance (design.md §11.1, §11.5.4, Appendix B).
 
 Property, universally quantified:

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Policies, evaluations and published bundles (design.md §6.2, §6.5 `0005`, §11.7).
 
 `policy_evaluations.side` is the column that makes double evaluation auditable. The

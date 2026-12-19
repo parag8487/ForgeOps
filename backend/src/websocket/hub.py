@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The agent WebSocket hub — the backend half of the JSON-RPC session (design.md §7.3, §11.10).
 
 Deliberately thin. It is a transport-and-correlation layer, not a decision-maker.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Fixture: the shapes `check-test-credentials.py` must NOT flag.
 
 Three categories, and each one matters for a different reason:

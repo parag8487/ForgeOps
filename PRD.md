@@ -407,7 +407,7 @@ The **AI-Powered DevOps Automation Platform** is a web-based system that acts as
 | ID | Component | License |
 |:---|:---|---:|
 | NFR-31 | Local Agent + CLI | Apache 2.0 |
-| NFR-32 | Backend Platform | FSL (Fair Source) or BSL 1.1 |
+| NFR-32 | Backend Platform | Apache 2.0 |
 | NFR-33 | Open-Core Premium Features | Proprietary |
 
 ---

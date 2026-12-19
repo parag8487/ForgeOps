@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Command Center history. Phase 2 2.5, revision 0036.
 
 EVERY MIGRATION NEEDS ITS MODEL, so `alembic check` sees the same schema the migrations built. The route

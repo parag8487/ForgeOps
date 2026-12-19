@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Behavioural test for scripts/dev-up.sh readiness polling (task 7.1).
 
 design.md §13.3 requires `make up` to start the unprofiled default profile and

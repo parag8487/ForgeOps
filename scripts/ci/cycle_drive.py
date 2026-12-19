@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Drive one readiness cycle through the REAL routes: score, generate, approve.
 
 WHY THIS EXISTS. The baseline measurement the product's own value rests on is "what did the score read

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Cross-cutting bearer-verification contract (Design §5.2, §5.7).
 
 Bearer verification is needed by more than one domain: the MCP Gateway uses it on

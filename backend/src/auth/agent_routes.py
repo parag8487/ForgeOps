@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The three agent-device routes (design.md §3.1, §4.4, §11.2, §14.6, Appendix A.1, Q-17, Q-19).
 
 * `POST /api/v1/agents/pairing-codes` — issue a code. Admin or developer (§3.1).

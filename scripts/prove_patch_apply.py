@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Prove an EDIT to an existing file lands on disk and reverts byte-exact.
 
 Not a test: a live proof against the running stack, because the thing being demonstrated is that the

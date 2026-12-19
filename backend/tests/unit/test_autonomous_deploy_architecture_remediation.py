@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Unit tests verifying architecture-aware artifact generation and G2 prerequisite enforcement.
 
 Test scenarios:

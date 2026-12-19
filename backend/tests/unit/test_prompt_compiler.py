@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The compiled generation prompt must be derived, verifiable, deterministic and bounded.
 
 Generation used to receive whatever the operator typed. That is the condition under which a model

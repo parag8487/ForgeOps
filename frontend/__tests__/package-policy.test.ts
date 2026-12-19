@@ -10,8 +10,8 @@ describe("package-policy", () => {
     expect(pkg.private).toBe(true);
   });
 
-  it("has license FSL-1.1-ALv2", () => {
-    expect(pkg.license).toBe("FSL-1.1-ALv2");
+  it("has license Apache-2.0", () => {
+    expect(pkg.license).toBe("Apache-2.0");
   });
 
   it("all dependencies use exact version pins (no ^ or ~)", () => {

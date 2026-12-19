@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Promotion, rollback and the timeline, against the real chokepoint and database. §2.1, §2.3.
 
 The properties that matter: a promotion carries the SOURCE's stable manifests to the TARGET and the

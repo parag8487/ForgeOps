@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Project CRUD, activity and readiness (design.md Â§6.5 revision `0009`, Â§11.3, Â§11.4).
 
 **No migration accompanies this.** The `projects` table and the `Project` SQLModel have existed

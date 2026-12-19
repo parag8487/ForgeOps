@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Semantic Plan Analyzer: destructive-action detection and blast-radius computation.
 
 Deterministic and monotone: adding a destructive action can never lower the

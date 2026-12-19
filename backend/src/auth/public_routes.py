@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The exhaustive public-route set (design.md §4.4, Q-19).
 
 Everything not listed here requires a verified principal. The list is committed here

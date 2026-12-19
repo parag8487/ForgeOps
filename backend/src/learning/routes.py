@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Learning history routes. Phase 2 §2.13.
 
 THE EDITING ROUTES ARE THE POINT OF THIS FILE, not an afterthought.

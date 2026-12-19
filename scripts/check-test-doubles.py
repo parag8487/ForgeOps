@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Signature-enforcing test doubles, enforced by tooling (design.md §0.4.3).
 
 Why a bespoke AST lint rather than a Ruff rule

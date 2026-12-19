@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Git fetch and GitHub push report success only when the REMOTE agrees.
 
 The fetch half runs real `git` against a disposable bare repository in a temp directory -- no network, no

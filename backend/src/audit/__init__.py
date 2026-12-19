@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`audit` — the append-only, hash-chained event log (design.md §1.9, §11.9).
 
 This package exists although PRD §8 has no module for §1.9. Folding it into

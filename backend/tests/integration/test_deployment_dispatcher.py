@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """A deployment's row traverses `pending_approval` -> `applying` -> settled. Phase 2 2.2.
 
 THE DEFECT THIS CLOSES

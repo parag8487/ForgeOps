@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Every route either depends on `require_principal` or is in `PUBLIC_ROUTES`.
 
 design.md §4.4, §11.2, §14.1; Q-19; tasks.md leaf 6.1.

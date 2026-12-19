@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 /**
  * Criterion: deploy → inject failure → AI detects → AI suggests fix → human approves.
  *

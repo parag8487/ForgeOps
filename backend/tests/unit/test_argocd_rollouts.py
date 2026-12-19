@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """ArgoCD and Argo Rollouts manifest generation. Phase 2 §2.7 and §2.7a.
 
 EVERY ASSERTION HERE PARSES THE YAML. Matching substrings would pass on a manifest that is well-formed

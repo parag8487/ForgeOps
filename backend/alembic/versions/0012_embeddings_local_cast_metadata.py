@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Give `embeddings_local` the cAST metadata `embeddings` has carried since revision 0003.
 
 Revision ID: 0012

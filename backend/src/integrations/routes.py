@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The GitHub account-link HTTP surface.
 
 ADDITIVE, AND THAT IS ASSERTABLE. Every route here carries `require_principal` through the router's

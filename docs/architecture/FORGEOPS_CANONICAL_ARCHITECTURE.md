@@ -3,7 +3,7 @@
 **Authoritative Visual Specification and Comprehensive Architecture Manual**
 **Repository:** [github.com/parag8487/ForgeOps](https://github.com/parag8487/ForgeOps)
 **Branch:** `phase-2-implementation`
-**License:** FSL-1.1-ALv2 (Platform / Control Plane) / Apache-2.0 (Agent)
+**License:** Apache-2.0 (whole repository)
 **Document Status:** Canonical Reference Document (Release 2.4.0)
 
 ---

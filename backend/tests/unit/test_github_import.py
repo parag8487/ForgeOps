@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """GitHub App authentication and repository import (FR-01).
 
 WHAT THIS FILE USED TO ASSERT: that constructing a default `GitHubAppTokenSource` and asking it for an

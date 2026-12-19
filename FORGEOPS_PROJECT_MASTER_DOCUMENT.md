@@ -3,7 +3,7 @@
 **Authoritative Technical Reference and System Specification**
 **Repository:** [github.com/parag8487/ForgeOps](https://github.com/parag8487/ForgeOps)
 **Branch:** `phase-2-implementation`
-**License:** FSL-1.1-ALv2 (Platform / Backend / Frontend) / Apache-2.0 (Agent)
+**License:** Apache-2.0 (whole repository)
 **Document Version:** 2.4.0 (Final Autonomous Release)
 
 ---

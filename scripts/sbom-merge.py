@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Merge tree-sitter Wasm grammar components into CycloneDX SBOM (Leaf 11.1)."""
 
 import json

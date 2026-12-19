@@ -58,24 +58,17 @@ forbid_text() {
 	fi
 }
 
-echo 'Checking root LICENSE = FSL-1.1-ALv2 (design §2.4, §17.1 D-19)...'
-if require_file LICENSE 'root LICENSE (repository default licence)'; then
-	require_text LICENSE 'Functional Source License, Version 1.1, ALv2 Future License' \
-		'the licence must identify itself by its registered name'
-	require_text LICENSE 'FSL-1.1-ALv2' 'registered SPDX short identifier'
+echo 'Checking root LICENSE = Apache-2.0 (whole repository)...'
+if require_file LICENSE 'root LICENSE (repository licence)'; then
+	require_text LICENSE 'Apache License' 'the repository is Apache-2.0'
+	require_text LICENSE 'Version 2.0, January 2004' 'the full Apache-2.0 text is required'
+	require_text LICENSE 'TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION' \
+		'the full Apache-2.0 terms must be present, not a reference'
+	require_text LICENSE 'END OF TERMS AND CONDITIONS' 'the Apache-2.0 text must be complete'
 	require_text LICENSE 'Copyright 2026 parag8487' 'copyright owner per design §0.3'
-	require_text LICENSE 'Competing Use' 'FSL Permitted Purpose terms must be present'
-	require_text LICENSE 'Grant of Future License' 'the Apache 2.0 future-licence grant must be present'
-	require_text LICENSE 'second anniversary' 'the two-year Apache 2.0 conversion must be stated'
-	require_text LICENSE 'Apache License, Version 2.0' 'the future licence is Apache-2.0'
-	forbid_text LICENSE 'FSL-1.1-Apache-2.0' \
-		'unregistered alias; design §2.4 forbids it — use FSL-1.1-ALv2'
-	forbid_text LICENSE 'Business Source License' 'D-19 selected FSL, not BSL 1.1'
-	# The root licence must not be an Apache-2.0 copy by mistake.
-	if normalise LICENSE | grep -qF 'TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION'; then
-		fail 'root LICENSE looks like the Apache-2.0 text; it must be FSL-1.1-ALv2 (design §2.4)'
-	fi
+	forbid_text LICENSE 'Functional Source License' 'the repository was relicensed to Apache-2.0'
 fi
+require_file NOTICE 'root NOTICE (Apache-2.0 project notice)' >/dev/null || true
 
 echo 'Checking agent/LICENSE = Apache-2.0 (design §2.4, NFR-31)...'
 if require_file agent/LICENSE 'agent/LICENSE (Apache-2.0 for the agent and CLI subtree)'; then
@@ -137,27 +130,9 @@ if require_file README.md 'root README.md (project identity and licence split)';
 	if ! normalise README.md | grep -qiE '^#+[[:space:]]+licen[cs]e'; then
 		fail 'README.md must carry a Licence section (design §2.4)'
 	fi
-	require_text README.md 'FSL-1.1-ALv2' 'repository-default SPDX identifier (design §2.4)'
-	require_text README.md 'Apache-2.0' 'agent subtree SPDX identifier (design §2.4)'
-	require_text README.md 'Functional Source License 1.1, Apache 2.0 future licence' \
-		'prose licence name (design §2.4)'
-	require_text README.md 'agent/' 'the path the Apache-2.0 licence covers (design §2.4)'
-	require_text README.md 'source-available' \
-		'the platform must be described as source-available, not open source (D-19 residual note)'
-	if ! normalise README.md | grep -qiE 'second anniversary|after two years|two-year'; then
-		fail 'README.md must state the two-year Apache 2.0 conversion (design §2.4, D-19)'
-	fi
-	if ! normalise README.md | grep -qiE 'not[^.]{0,40}OSI-approved'; then
-		fail 'README.md must state that the FSL is not an OSI-approved open-source licence (D-19)'
-	fi
-
-	forbid_text README.md 'FSL-1.1-Apache-2.0' \
-		'unregistered alias; design §2.4 forbids it — use FSL-1.1-ALv2'
-	# The backend/platform must never be advertised as open source (D-19).
-	if normalise README.md |
-		grep -qiE '(fully|entirely|completely)[[:space:]]+open[ -]source|open[ -]source[[:space:]]+(platform|backend)|backend[^.]{0,60}open[ -]source[^.]{0,20}(platform|project|$)'; then
-		fail 'README.md must not describe the platform or backend as open source (design §2.4, D-19)'
-	fi
+	require_text README.md 'Apache-2.0' 'repository SPDX identifier'
+	require_text README.md 'Apache License 2.0' 'prose licence name'
+	forbid_text README.md 'FSL-1.1-ALv2' 'the repository was relicensed to Apache-2.0'
 fi
 
 VIOLATIONS=$(wc -l <"$FAILFILE" | tr -d ' \t')

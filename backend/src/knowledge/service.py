@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Knowledge Base mode: question answering over this project. Phase 2 §2.14.
 
 WHAT MAKES THIS SAFE, and it is the same shape as the PromQL catalogue's answer for the same reason.

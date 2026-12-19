@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Send one real completion to an endpoint and report exactly what came back.
 
 WHY THIS IS A REQUEST AND NOT AN INSPECTION. The defect this answers is a screen that reported model tiers as

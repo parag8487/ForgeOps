@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Autonomous deployment worker tasks (Stage 6 / Stage 11)."""
 
 from __future__ import annotations

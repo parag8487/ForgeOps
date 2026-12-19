@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """AgentDevice SQLModel table (design.md §6.2, §6.3, §6.5 revision `0002`).
 
 PRD §7 lists `agent_devices (id, project_id, pairing_token, device_token,

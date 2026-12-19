@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The phase-reference check's own tests.
 
 The former Phase 3 was merged into Phase 2, the former Phase 4 became Phase 3 and the former Phase 5

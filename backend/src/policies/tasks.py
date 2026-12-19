@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Policy bundle distribution task handler (design.md §7.9, §11.7)."""
 
 from __future__ import annotations

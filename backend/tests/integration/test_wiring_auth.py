@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The two verifiers, driven through the REAL object graph (§0.4.1, §11.2, §4.4).
 
 `test_wiring_coverage.py` requires every attribute `create_app()` composes to be named

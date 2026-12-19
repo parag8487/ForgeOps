@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Fixture: every shape `check-test-credentials.py` must flag.
 
 Never collected as a test — `backend/pyproject.toml` excludes `tests/meta/fixtures` from

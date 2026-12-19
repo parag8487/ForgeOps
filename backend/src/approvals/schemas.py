@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The approvals read surface's wire shapes (design.md §3.6, §6.5 revisions `0004`/`0010`).
 
 These are a rewrite, and what they replace matters more than what they are.

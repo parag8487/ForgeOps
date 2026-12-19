@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Generate a development internal CA into `.env`, never overwriting one (design §13.4, §14.2).
 
 What this does, and the three guarantees it owes

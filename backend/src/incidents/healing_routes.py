@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Self-healing routes. Phase 2 §2.12.
 
 THREE ROUTES, AND WHAT SEPARATES THEM IS WHO WAITS.

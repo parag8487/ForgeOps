@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The test-double lint's own tests (design.md §0.4.3).
 
 A lint whose own tests are missing is a lint nobody trusts, and a lint whose

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Readiness is scored from the codebase index (phases.md §1.4, design §11.4).
 
 The defect these cases close: `get_project_readiness` built its input from

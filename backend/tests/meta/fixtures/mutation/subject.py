@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Subject under mutation for the harness's meta tests.
 
 Deliberately trivial: the meta tests are about the harness, not about this code.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Task 7.3 — default-profile liveness/readiness outage semantics.
 
 Appendix E criterion 5 has to hold for the service as it actually runs, not just

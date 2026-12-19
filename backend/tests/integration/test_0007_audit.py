@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Revision `0007_audit_append_only` against a REAL PostgreSQL.
 
 design.md §6.3, §6.4, §6.5, §11.9; Appendix E criterion 9; Q-05; tasks.md leaf 5.6.

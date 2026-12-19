@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Header-based MCP routing. The body is NEVER parsed here (P-05)."""
 
 from __future__ import annotations

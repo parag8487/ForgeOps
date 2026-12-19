@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Headless authentication against a real Authentik (design.md §8.3, D-54; task 6.3).
 
 Why this file exists, and why it is only this file

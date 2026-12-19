@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # check-tofu-lock.sh — verify the committed six-platform null-provider lock.
 #
 # Two checks, per design.md §10.6 and task 15.6:

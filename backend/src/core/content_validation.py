@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Content faults that a path check cannot see, and that a linter is not looking for.
 
 Every check here judges what a file SAYS. The three faults share a property that makes them worth their

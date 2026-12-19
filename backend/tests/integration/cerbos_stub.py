@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """A real loopback HTTP server answering Cerbos's health path (task 6.4, §0.4.1).
 
 Why this exists

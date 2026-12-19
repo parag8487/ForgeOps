@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The Phase 1 configuration surface (design.md §7.1, §13.1, §17.1 D-39).
 
 Phase 1 adds fields; it changes no mechanism. So these tests assert both halves:

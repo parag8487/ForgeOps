@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The port a domain uses to reach a model, so no domain has to import `src.ai` (design §2.2.1).
 
 WHY THIS MODULE EXISTS

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """POSITIVE fixture for `scripts/check-test-doubles.py`. Every double here is correct.
 
 Paired with `bad_double.py`: the meta test asserts this file yields **zero**

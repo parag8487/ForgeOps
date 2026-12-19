@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 /**
  * The secret vault's write path — phases.md §1.8 "Frontend: Secret vault UI (add, edit, delete)".
  *

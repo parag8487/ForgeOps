@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`ArqDispatcher` behind the unchanged seam (design.md §4.6, §7.10, §11.1, D-32).
 
 The seam exists because OQ-16 — Temporal versus Inngest for Phase 2 — is still open.

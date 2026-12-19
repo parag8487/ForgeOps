@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The agent operation proxy for Docker AND Kubernetes named operations. §2.4, §2.9.
 
 ONE MODULE FOR TWO RESOURCE FAMILIES, which is what `phases.md` §2.4's combined box asks for and also the

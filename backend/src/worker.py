@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """ARQ worker entry point (design.md §4.6, §7.10, D-32).
 
 Run with `make worker`, which is `arq src.worker.WorkerSettings`.

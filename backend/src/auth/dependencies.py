@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The per-route auth dependencies (design.md §4.3 row 7, §11.2, §14.1, Q-19).
 
 **Per route, never global.** A global dependency or a middleware that authenticated

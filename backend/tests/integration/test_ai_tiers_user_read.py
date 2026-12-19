@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`GET /api/v1/ai/tiers` is a read a HUMAN performs, and must authenticate as one.
 
 It used to sit on the completion router and inherit `require_mcp_principal`, which demands the GATEWAY

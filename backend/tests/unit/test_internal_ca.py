@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The internal CA: issuance, chain validation, expiry and the `init-ca` contract (§3.1, §14.2).
 
 Why these are unit tests and not integration tests

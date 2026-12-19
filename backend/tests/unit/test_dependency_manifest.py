@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The manifest and the code must be reconciled, and every finding must name packages.
 
 `file_dependencies` has recorded the import graph since revision `0003` and the readiness score never

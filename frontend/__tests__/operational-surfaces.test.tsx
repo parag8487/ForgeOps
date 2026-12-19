@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 /**
  * The five capabilities that had tested endpoints and no UI at all, plus the path that orders them.
  *

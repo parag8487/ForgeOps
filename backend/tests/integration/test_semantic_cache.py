@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Criterion 14: Redis semantic caching, both tiers, against a real Redis Stack.
 
 Appendix E's bar for criterion 14 is: "the same generation prompt twice and the second is served

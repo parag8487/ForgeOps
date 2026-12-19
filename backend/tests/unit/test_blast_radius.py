@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Tests for the Semantic Plan Analyzer (task 14.2)."""
 
 from src.analysis.plan_analyzer import PlanDocument

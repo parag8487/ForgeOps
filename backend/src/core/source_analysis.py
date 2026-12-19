@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Two checks that were satisfiable without doing the work, made to measure the work.
 
 WHAT WAS WRONG

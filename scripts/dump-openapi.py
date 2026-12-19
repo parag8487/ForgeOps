@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Dump the real OpenAPI schema and render the endpoint reference from it.
 
 WHY THIS EXISTS

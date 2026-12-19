@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Tenant context — middleware row 6 (design.md §4.3, §6.7, §7.12, §17.1 D-35).
 
 What this is, and deliberately is not

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # scripts/check-lock-freshness.sh — regenerate both backend lockfiles in an
 # isolated copy and fail if either committed lock differs (design.md §7.7, §8.3).
 #

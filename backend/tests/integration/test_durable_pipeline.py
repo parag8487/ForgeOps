@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The durable deployment pipeline. Phase 2 §2.2 and §2.4a.
 
 TWO KINDS OF EVIDENCE HERE, because the claims are of two kinds.

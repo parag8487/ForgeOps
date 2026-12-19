@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Persistence for the agent's scan report — the half of §1.3 that was missing.
 
 `file_tree`, `file_contents`, `file_dependencies`, `embeddings`, `embeddings_local` and

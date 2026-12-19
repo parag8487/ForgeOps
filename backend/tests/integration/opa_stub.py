@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """A real loopback HTTP server answering OPA's health path (task 9.2, §0.4.1).
 
 The same shape, and the same argument, as `cerbos_stub.py`. Leaf 9.2 adds OPA to

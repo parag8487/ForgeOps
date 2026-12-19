@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """§2.7b's service-mesh decision, asserted rather than written down and forgotten.
 
 A decision recorded only in prose drifts: somebody adds a Linkerd chart, or the "fallback" values rot until

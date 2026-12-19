@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Unit tests for Canonical Gate Evaluators G1-G7 & Strategy Execution Graph (Stage 5).
 
 Tests:

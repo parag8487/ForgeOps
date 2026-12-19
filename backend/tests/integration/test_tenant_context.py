@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Transaction-scoped tenancy against a real database (§4.3, §6.7, §7.12, D-35).
 
 The assertion that matters is not "the variable is set". It is that the variable is

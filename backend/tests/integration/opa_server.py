@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """One definition of "a real OPA server loading a real bundle", for every test that needs one.
 
 Extracted when leaf 9.2 became the second caller. `test_opa_policy_integration.py` already

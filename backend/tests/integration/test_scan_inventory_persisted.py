@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The inventory the agent computes must survive the scan, not only feed a hash.
 
 `_record_analysis_report` has accepted an `inventory` argument since revision 0015, and its docstring

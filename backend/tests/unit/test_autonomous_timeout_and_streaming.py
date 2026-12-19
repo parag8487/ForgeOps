@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Unit regression tests for configurable ARQ timeout, worker cancellation, fencing, and incremental G4 streaming."""
 
 from __future__ import annotations

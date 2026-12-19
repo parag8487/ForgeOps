@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 #
 # Negative controls for scripts/check-structure.sh (design §0.4.5's rule applied to a
 # repository check rather than to a property: a check whose own failure modes are

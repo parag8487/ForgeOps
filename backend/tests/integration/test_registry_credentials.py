@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """A registry push through the chokepoint. Phase 2 §2.2.
 
 WHAT THESE TESTS ARE FOR. The design claim is that a registry credential reaches the signed envelope and

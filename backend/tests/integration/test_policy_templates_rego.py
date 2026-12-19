@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The shipped policy templates must be Rego that compiles and rules that fire.
 
 A template is text a user adopts, so a defect in one becomes a defect in their policy. Both shipped

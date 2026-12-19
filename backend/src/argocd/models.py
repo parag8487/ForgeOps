@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """ArgoCD repository events. Phase 2 2.7, revision 0032.
 
 EVERY MIGRATION NEEDS ITS MODEL. Three tables once had migrations and no models, and `alembic check`

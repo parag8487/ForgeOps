@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`scripts/init_ca.py` — the never-overwrite contract, tested (§13.4, §14.2).
 
 Why this file exists at all

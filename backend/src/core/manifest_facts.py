@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Facts read out of Kubernetes manifests, workflows and Dockerfiles (FR-20).
 
 WHY THIS IS A SEPARATE MODULE AND WHY IT PARSES

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """An IdP outage degrades login, not readiness (design.md §6.3, §4.4; task 6.3).
 
 §6.3 is explicit: "Keep Authentik out of `/health/ready`: an IdP outage must degrade

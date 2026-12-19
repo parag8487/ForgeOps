@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """D-70 — a device-lifecycle record cannot be shaped like a chokepoint transit.
 
 Why this is a meta test rather than a unit test

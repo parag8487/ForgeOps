@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """VACUOUS fixture property for the mutation harness's meta tests.
 
 This is P-09's situation in miniature: the assertions are real, they pass, and they

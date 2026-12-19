@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """FR-42: the secret scan's result reaches an operator.
 
 WHY THIS FILE EXISTS. The agent's scanner has run on every file of every index since Phase 0 — that is

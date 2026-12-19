@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Pairing-code issue and single-use exchange, against real Postgres and Redis (§3.1, §14.6, A.1).
 
 Why every one of these needs real services

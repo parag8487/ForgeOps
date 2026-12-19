@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Tests preserving project tenant isolation and verifying default tenantless service accounts."""
 
 from __future__ import annotations

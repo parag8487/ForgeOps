@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The Phase 1 RFC 9457 registry (design.md §4.2, §11.2, Appendix C.1).
 
 Three things are asserted, and the first is why this file exists at all:

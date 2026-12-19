@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """MCP Apps sandbox hosting (Design §12.5).
 
 App descriptors, CSP headers, and sandbox token definitions for hosted MCP apps.

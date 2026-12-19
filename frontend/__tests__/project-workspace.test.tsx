@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 /**
  * The multi-project workspace — PRD FR-01 through FR-05, phases.md §1.2.
  *

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Wiring for the collaborators Phase 2 composed. Phase 2 2.10, 2.11, 2.13.
 
 `test_wiring_coverage` refuses a collaborator that `create_app()` composes and no test drives through real

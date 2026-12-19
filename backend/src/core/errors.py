@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """RFC 9457 Problem Details error rendering (design.md §4.2, §11.2).
 
 Every non-2xx response carries application/problem+json with status matching HTTP

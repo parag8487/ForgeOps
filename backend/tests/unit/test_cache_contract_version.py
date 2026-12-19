@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The cache must not survive a correctness fix.
 
 An entry stored before the gate learned a new rule was returned forever afterwards for an unchanged

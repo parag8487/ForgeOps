@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Product-API bearer verification (design.md §11.2, §14.1).
 
 `AppTokenVerifier` extends the Phase 0 verifier rather than duplicating it: same JWKS

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Regressions found on 2026-11-01/02: hidden projects, and generation runs stuck in `running` forever.
 
 AGAINST REAL POSTGRES, because both defects were facts about rows: a `tenant_id` an autonomous deployment

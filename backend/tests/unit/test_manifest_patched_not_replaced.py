@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """An existing file is edited, not replaced — and that includes a dependency manifest.
 
 Every generated artifact used to be a `create`, and `mutate/apply.go` refuses a create whose target

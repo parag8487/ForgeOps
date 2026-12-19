@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # Keep the frontend build context small: node_modules is reinstalled inside the
 # image from the committed pnpm-lock.yaml, so shipping it wastes ~230MB and can
 # smuggle host-platform binaries into a Linux image.

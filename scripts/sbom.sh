@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # sbom.sh — generate a CycloneDX JSON SBOM for the agent (criterion 15).
 #
 # Syft reads agent/go.mod, so the SBOM reports the agent's Apache-2.0 licence

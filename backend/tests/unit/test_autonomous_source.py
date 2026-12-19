@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Unit and regression tests for Autonomous Deploy Source Preparation Preflight (Stage Pre-G1)."""
 
 from __future__ import annotations

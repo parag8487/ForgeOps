@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The notification HTTP surface. §2.6.
 
 Reads and preference writes only — a notification is RAISED by whatever happened (a deployment settling, a

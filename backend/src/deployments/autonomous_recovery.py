@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Autonomous Deployment Orchestrator Recovery, Rollback & Cancellation Settlement (Stage 6).
 
 Implements:

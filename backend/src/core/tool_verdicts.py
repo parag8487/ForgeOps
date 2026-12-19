@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """What the real external tools said about the artifacts this repository already has.
 
 Six genuine validators run on the agent — `docker compose config`, `kubeconform`, `helm lint`, `yamllint`

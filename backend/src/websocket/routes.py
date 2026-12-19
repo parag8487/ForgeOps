@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`/api/v1/ws/agent` — the one WebSocket route (design.md §3.1, §4.4, §11.10).
 
 Why the authentication is here and not in the hub

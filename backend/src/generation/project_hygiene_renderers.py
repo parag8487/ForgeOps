@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The generatable artifact kinds the template path claimed and never rendered.
 
 WHY THIS MODULE EXISTS

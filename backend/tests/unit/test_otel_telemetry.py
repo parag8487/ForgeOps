@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """OTel instrumentation and the two-tier collector configuration. Phase 2 §2.10.
 
 TWO KINDS OF ASSERTION HERE.

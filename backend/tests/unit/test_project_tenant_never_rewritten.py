@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """No runtime code may change a project's tenant after it is created.
 
 THE DEFECT THIS GUARDS. Autonomous deployment once ran

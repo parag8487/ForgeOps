@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Assert the local embedding model returns the width `embeddings_local` is declared at.
 
 WHY THIS RUNS BEFORE THE TESTS RATHER THAN BEING LEFT TO THEM

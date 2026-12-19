@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Property test Q-09: Rubric non-interference (Leaf 13.11)."""
 
 import pytest

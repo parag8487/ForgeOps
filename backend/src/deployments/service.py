@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Deployment records, and the stable-state snapshot a rollback targets. §2.2, read by §2.3.
 
 WHAT THIS MODULE DOES NOT DO: send anything to an agent. The mutation goes through

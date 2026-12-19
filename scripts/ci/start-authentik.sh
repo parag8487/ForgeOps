@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 #
 # Start a real, digest-pinned Authentik for the `auth` CI job. design.md §8.3, §13.3;
 # task 6.3.

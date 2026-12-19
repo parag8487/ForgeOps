@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Tests for health endpoints and lifespan behavior (tasks 5.5, 5.6).
 
 Tests health, readiness, and lifespan non-destructive startup behavior.

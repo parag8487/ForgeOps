@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """ArgoCD integration: manifest generation and the sync webhook. Phase 2 §2.7.
 
 TWO THINGS LIVE HERE AND THEY POINT IN OPPOSITE DIRECTIONS.

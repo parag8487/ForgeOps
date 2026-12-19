@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Ordered stage-agnostic pipeline runner (Design §11.9)."""
 
 from __future__ import annotations

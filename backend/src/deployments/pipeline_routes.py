@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Starting a durable deployment pipeline and releasing its gate. Phase 2 §2.2 and §2.4a.
 
 TWO ROUTES, AND THE SECOND IS THE INTERESTING ONE.

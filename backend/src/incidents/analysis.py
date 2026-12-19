@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Root-cause analysis and fix suggestion. Phase 2 §2.11.
 
 WHAT THIS MODULE REFUSES TO DO IS ITS DESIGN.

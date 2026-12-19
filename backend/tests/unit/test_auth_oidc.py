@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Unit proofs for the OIDC flow's pure parts (design.md §3.5, §11.2; task 6.2).
 
 Everything here is deterministic and needs no IdP: PKCE arithmetic, the group→role

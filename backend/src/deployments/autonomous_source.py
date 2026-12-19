@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Autonomous Deployment Source Preparation Preflight (Stage Pre-G1).
 
 Executes reliable workspace source preparation before G1 Blueprint Validation:

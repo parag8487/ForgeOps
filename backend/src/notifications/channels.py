@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Slack, Discord and SMTP adapters. §2.6's integration box.
 
 Three real channels, each needing nothing but a URL or an SMTP host. Each raises on failure rather than

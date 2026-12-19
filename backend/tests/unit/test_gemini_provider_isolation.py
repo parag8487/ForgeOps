@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Gemini (`google_native`) adapter and provider isolation for pinned generation runs.
 
 WHAT THESE PROVE

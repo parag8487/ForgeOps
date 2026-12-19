@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Write the demo project fixture onto disk, so a real cycle can be run against it.
 
 The fixture is `demo_project_before()` in `backend/tests/unit/test_reachable_score_contract.py`, which

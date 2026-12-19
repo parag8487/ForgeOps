@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Structured logging with contextvar correlation IDs and secret redaction.
 
 Design: §7.2, §14.4 — stdlib logging + dictConfig + JSON formatter.

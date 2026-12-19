@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Metrics evidence for an incident analysis. Phase 2 §2.11.
 
 THIS LIVES IN `monitoring` BECAUSE MONITORING OWNS THE CATALOGUE. `incidents` needs metrics evidence and

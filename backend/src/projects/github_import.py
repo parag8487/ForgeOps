@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """GitHub App installation tokens and repository import (Leaf 12.2, FR-01).
 
 WHAT THIS FILE USED TO DO. `GitHubAppTokenSource.get_installation_token` opened with a branch that, when

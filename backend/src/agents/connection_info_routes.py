@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """What an agent needs to connect, computed by the backend and rendered by the UI.
 
 WHY THIS EXISTS

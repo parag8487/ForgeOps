@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Secrets, with §6.6's Phase 1 environment resolution.
 
 Revision ID: 0006

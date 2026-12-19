@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Invariant 2: a change set that would lower the readiness score is refused.
 
 WHY THIS IS SEPARATE FROM THE PER-FILE GUARD

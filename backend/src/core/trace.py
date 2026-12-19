@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """W3C Trace Context primitives and middleware (design.md §4.3, §7.8).
 
 Parse/validate traceparent, preserve tracestate verbatim, mint child span ids,

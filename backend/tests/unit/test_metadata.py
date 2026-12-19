@@ -1,11 +1,11 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Task 2.1 — backend/pyproject.toml metadata checks.
 
 These tests FAIL on:
 - a non-exact (non ==) direct pin
 - wrong Python constraint (must be >=3.13,<3.14)
 - disallowed dependency (sse-starlette, celery, opentelemetry-*, structlog, langchain)
-- wrong licence expression (must be FSL-1.1-ALv2)
+- wrong licence expression (must be Apache-2.0)
 """
 
 from __future__ import annotations
@@ -33,10 +33,10 @@ class TestPyprojectMetadata:
         )
 
     def test_license_expression(self):
-        """License must be the exact registered SPDX identifier FSL-1.1-ALv2."""
+        """License must be the exact registered SPDX identifier Apache-2.0."""
         data = _load_pyproject()
         license_val = data["project"]["license"]
-        assert license_val == "FSL-1.1-ALv2", f"Wrong licence expression: got {license_val!r}, expected 'FSL-1.1-ALv2'"
+        assert license_val == "Apache-2.0", f"Wrong licence expression: got {license_val!r}, expected 'Apache-2.0'"
 
     def test_all_direct_pins_are_exact(self):
         """Every direct dependency in [project.dependencies] must use == pins."""

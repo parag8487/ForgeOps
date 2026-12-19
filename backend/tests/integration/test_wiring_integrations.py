@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The GitHub link service over the REAL composition (design.md §0.4.1).
 
 §0.4.1's clause 1: every `app.state` name the production lifespan composes needs a test that drives it

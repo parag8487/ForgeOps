@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Generate the Q-06 cross-runtime governance fixture corpus.
 
 Design Appendix B states Q-06 as:

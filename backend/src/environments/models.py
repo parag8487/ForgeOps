@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Environment rows and the sealing their secrets use.
 
 WHY THE SEALING LIVES HERE AND NOT IN `integrations/github_link.py`.

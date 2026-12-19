@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """No readiness failure may be unexplained, and no check may exist without an explanation.
 
 This is what the user saw:

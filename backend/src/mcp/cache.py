@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Redis-authoritative tool-list cache for the MCP gateway (Design §11.4, P-06).
 
 Redis is the *sole* runtime expiry authority across gateway replicas. Runtime

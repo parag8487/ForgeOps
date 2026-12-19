@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """JCS canonicalisation — one implementation, two subsystems (§7.6, §11.9, §16.2).
 
 Why this module exists at all

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The agent WebSocket hub (design.md §7.3, §11.10).
 
 `hub.py` is the session; `routes.py` is the one route that reaches it. The handshake's

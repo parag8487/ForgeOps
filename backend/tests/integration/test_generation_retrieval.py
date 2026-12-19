@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Generation must use the user's own codebase as context (FR-13).
 
 Every piece of the retrieval side existed and none of it reached a model call. `analysis/bm25.py` builds a

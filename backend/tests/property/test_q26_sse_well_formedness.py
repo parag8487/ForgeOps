@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Property test Q-26: SSE stream well-formedness (Leaf 13.12, design.md §7.4).
 
 WHY THIS FILE GREW

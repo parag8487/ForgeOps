@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Per-project learning: feedback, memory and skill files. Phase 2 §2.13, revision 0035.
 
 FOUR TABLES, AND THE TWO-TIER SPLIT IS THE DESIGN.

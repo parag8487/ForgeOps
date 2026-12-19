@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Stored policies must actually constrain something (FR-32, FR-33).
 
 `chokepoint.py` sent `"policy_parameters": {}` on every stage-1 evaluation, with a comment stating the

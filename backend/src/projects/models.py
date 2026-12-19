@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Project SQLModel table (design.md §6.2).
 
 Exactly one table in this domain for Phase 0. The rest of D1 (users, teams,

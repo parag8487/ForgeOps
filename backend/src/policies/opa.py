@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The backend half of double evaluation: `OpaGovernancePolicy` (design.md §5.5, §11.7).
 
 What this module is, and what it deliberately is not

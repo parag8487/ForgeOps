@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The append-only, hash-chained audit writer (design.md §6.3, §6.4, §11.9, Appendix A.8).
 
 What this module guarantees, and by which mechanism

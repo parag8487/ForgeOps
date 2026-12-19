@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The approval-time half of a deployment's lifecycle.
 
 TWO TRANSITIONS, AND ONLY THE SECOND EXISTED

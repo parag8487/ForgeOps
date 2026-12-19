@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The chokepoint's contracts, without a database (design.md §2.2, §11.6, Appendix A.3; leaf 7.5).
 
 What belongs here and what does not

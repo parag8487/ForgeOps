@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Identity and devices: citext, the two enums, users, sessions, agent_devices,
 plus the two database roles the audit boundary depends on.
 

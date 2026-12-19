@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 
 /**
  * The access token, held in memory only, plus the non-secret profile fields drawn from it.

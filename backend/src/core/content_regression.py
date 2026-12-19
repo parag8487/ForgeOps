@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """A modification may not remove a property the file it replaces already satisfied.
 
 THE FAILURE THIS EXISTS FOR. A user scored a project at 90, followed the recommendation the product

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # ForgeOps backend multi-stage Dockerfile (design.md §7.7, §13.3).
 # Installs ONLY requirements.lock with pip install --require-hashes.
 # Runs as non-root. Exposes a `runtime` target.

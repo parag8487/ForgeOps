@@ -158,15 +158,12 @@ require_text docs/development.md 'build-rules home' 'OQ-18 designates docs/devel
 
 echo 'Checking the licence split and SPDX identifiers (design §2.4, §16.6, §17.1 D-19)...'
 for doc in docs/architecture.md docs/development.md; do
-	require_text "$doc" 'FSL-1.1-ALv2' 'registered SPDX identifier for the repository default licence'
-	require_text "$doc" 'Apache-2.0' 'SPDX identifier for the agent and CLI'
-	require_text "$doc" 'source-available' 'the non-agent code is source-available, not open source'
+	require_text "$doc" 'Apache-2.0' 'SPDX identifier for the repository, agent and CLI'
 done
 require_text docs/architecture.md 'agent/LICENSE' 'the agent subtree carries its own licence'
 require_text docs/development.md 'SPDX-License-Identifier: Apache-2.0' 'per-file Go header rule'
 for doc in docs/architecture.md docs/api.md docs/development.md docs/deployment.md; do
 	forbid_text "$doc" 'FSL-1.1-Apache-2.0' 'not a registered SPDX identifier; SPDX tooling reports UNKNOWN'
-	forbid_text "$doc" 'fully open-source' 'FSL is not an OSI-approved open-source licence'
 done
 
 echo 'Checking the authoritative root documents are still present and unreferenced as writable (design §0.3)...'

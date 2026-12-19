@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Print a fresh development internal CA as two `.env` lines (design.md §13.1, §13.4, §14.2).
 
 WHY THIS EXISTS ALONGSIDE `scripts/init_ca.py`

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Revision `0009_project_tags_and_settings`.
 
 design.md §6.5, §11.3; tasks.md leaf 5.8.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Q-03 — the chokepoint is unbypassable (design.md §2.2.1, §11.6, Appendix B Q-03).
 
 Property, universally quantified:

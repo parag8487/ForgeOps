@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`alembic check` reports no difference between the models and the migrated schema.
 
 design.md §6.4, §6.5; tasks.md leaf 5.9; Appendix E criterion 12.

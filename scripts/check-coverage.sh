@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # scripts/check-coverage.sh — the agent's third of criterion 11: statement coverage over
 # `./internal/...` must reach a threshold, or the build fails (design.md §7.13, D-31).
 #

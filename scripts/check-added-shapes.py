@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """FO-SEC001 at commit time: no credential SHAPE may enter a commit (secret-safety.md).
 
 `scripts/secret-gate.ps1` already answers this question, but it answers it at push time. Three

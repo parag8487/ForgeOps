@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Q-19 — deny-by-default route coverage (design.md §4.4, §11.2, Appendix B).
 
 Property, universally quantified:

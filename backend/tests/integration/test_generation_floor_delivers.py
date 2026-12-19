@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The journey's step 8, reproduced through the real cascade and then fixed.
 
 WHAT STEP 8 ASSERTS, AND WHY IT BELONGS HERE TOO. `expect(paths).toContain("Dockerfile")` — the change

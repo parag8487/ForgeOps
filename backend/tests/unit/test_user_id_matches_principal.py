@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The upserted user's id must equal the id the principal carries (design.md §3.5, §6.2).
 
 WHY THIS FILE EXISTS

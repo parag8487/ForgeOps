@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Argo Rollouts manifests. Phase 2 §2.7a.
 
 PROGRESSIVE DELIVERY IS NOT NATIVE TO ARGOCD, which is why this is a separate subsection and a separate

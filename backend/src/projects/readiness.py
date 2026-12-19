@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Deployment-readiness scoring, re-exported from `core.readiness`.
 
 WHY THE ENGINE MOVED AND THIS FILE REMAINS

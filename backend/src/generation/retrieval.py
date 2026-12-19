@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Hybrid retrieval from the codebase index, for the prompt the router sends (FR-13).
 
 WHAT WAS MISSING

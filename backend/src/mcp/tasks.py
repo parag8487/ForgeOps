@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Redis Tasks Extension state machine (Design §12.4).
 
 Implements the MCP Tasks Extension lifecycle with Redis-backed persistence.

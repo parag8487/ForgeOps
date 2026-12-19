@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The `deployments` row. §2.2.
 
 WHY THIS FILE EXISTS AT ALL, since `service.py` writes the table with raw SQL and never instantiates the

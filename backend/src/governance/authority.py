@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The mint-only mutation capability (design.md §2.2.1 mechanism 1, §5.4, §11.6, Q-03).
 
 Design intent is not enforcement

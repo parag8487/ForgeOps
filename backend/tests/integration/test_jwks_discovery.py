@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """JWKS location is DISCOVERED, not guessed (design.md §11.2, D-58).
 
 The bug this file exists to prevent

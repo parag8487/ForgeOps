@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Unit tests for agent discovery and uninstall endpoints (§1.2, §1.3, Phase 1/3)."""
 
 from __future__ import annotations

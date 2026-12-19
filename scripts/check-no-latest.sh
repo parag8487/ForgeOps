@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # scripts/check-no-latest.sh — no floating tool version anywhere (design.md §0.5
 # debt D4, §8.4, §16.1).
 #

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The score must report what the external tools said, and must never guess when they said nothing.
 
 Six real validators run on the agent and every one of them only ever judged GENERATED files: the

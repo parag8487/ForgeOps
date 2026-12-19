@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Revision `0010_change_set_status_vocabulary` against a REAL PostgreSQL (§3.6, §6.5, D-63).
 
 §6.5 proves every revision with a gated integration test in the D-26 pattern. This one has a

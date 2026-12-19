@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Concrete fallback model router (Design §13.7).
 
 Cascades through a deduplicated endpoint chain per tier, skipping open breakers

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """BYO-key resolvers — resolve API keys from environment (Design §13.5).
 
 Secret values are wrapped to prevent accidental logging.

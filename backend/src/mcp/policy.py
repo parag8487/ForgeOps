@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """OPA gateway policy client — blast-radius tool filtering and call authorisation.
 
 Design §11.4 and §5.4. Two behaviours are deliberately different, and the

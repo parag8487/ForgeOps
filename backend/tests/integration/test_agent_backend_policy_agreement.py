@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The agent's embedded OPA and the backend's OPA must reach the same verdict (FR-38).
 
 §1.10's whole claim is that the two sides agree, and `policy_evaluations.side` exists so a disagreement

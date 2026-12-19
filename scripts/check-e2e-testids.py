@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Every `data-testid` an end-to-end spec selects must exist in the application.
 
 WHY THIS GATE EXISTS

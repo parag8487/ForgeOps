@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`make verify-chain` — recompute the audit hash chain from the command line (§11.9, §13.4).
 
 Why a CLI as well as `GET /api/v1/audit/verify`

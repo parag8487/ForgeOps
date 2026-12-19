@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The monitoring read surface -- Phase 2 §2.10.
 
 WHY THE BROWSER MUST NOT TALK TO PROMETHEUS DIRECTLY, which is the whole reason this file exists.

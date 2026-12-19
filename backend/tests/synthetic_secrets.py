@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Synthetic secret-shaped strings for redaction tests, assembled at runtime.
 
 Why these are not written as literals

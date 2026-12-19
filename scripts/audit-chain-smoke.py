@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Seed the audit chain and prove `verify-chain` both passes and FAILS (design §11.9, §13.4).
 
 Why this exists

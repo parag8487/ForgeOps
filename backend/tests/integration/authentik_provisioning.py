@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Provisioning an Authentik instance into the shape design.md assumes. design.md 13.1, 13.3, 11.2.
 
 WHY THIS MODULE EXISTS SEPARATELY FROM THE TEST THAT USES IT

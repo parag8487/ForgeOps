@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The mutation-primitive marker (design.md §2.2.1, §11.6, Q-03).
 
 What a primitive is

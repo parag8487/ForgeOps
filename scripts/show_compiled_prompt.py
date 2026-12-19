@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Print the compiled generation prompt for a project, from its real index.
 
 A reader has to be able to see exactly what the model was told. This is the command-line half of that;

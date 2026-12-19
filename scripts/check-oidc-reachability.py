@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Assert the OIDC topology is reachable from BOTH sides before a journey depends on it.
 
 WHY THIS EXISTS

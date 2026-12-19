@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Property test P-01: Stateful circuit breaker verification.
 
 Uses hypothesis RuleBasedStateMachine to generate sequences of success/failure/tick

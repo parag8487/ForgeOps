@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Assert the running application's database role cannot rewrite the audit log.
 
 design.md §6.4, §6.7, §11.9; Appendix E criterion 9; tasks.md leaf 5.6.

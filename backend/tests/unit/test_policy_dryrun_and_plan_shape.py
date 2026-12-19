@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Policy dry-run queries the policy's own package; malformed plans are a 422, not a 500 (2026-11-02)."""
 
 from __future__ import annotations

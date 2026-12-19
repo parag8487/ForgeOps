@@ -1250,7 +1250,13 @@ Write-Ok 'the authorization flow exists'
 Write-Step 'Provisioning the application, groups and user accounts'
 
 $devUser = 'parag'
-$devPass = 'parag1111'
+# The dev accounts get a random password per install, kept in .env so re-runs sign in the same way.
+# Nothing here is a shared default: a published password would be the same on every lab machine.
+$devPass = (Read-EnvFile -Path $EnvPath)['FORGEOPS_DEV_LOGIN_SECRET']
+if (-not $devPass) {
+    $devPass = New-RandomSecret -Bytes 12
+    Set-EnvValues -Path $EnvPath -Values @{ FORGEOPS_DEV_LOGIN_SECRET = $devPass }
+}
 $provEnv = @{
     FORGEOPS_TEST_OIDC_BASE_URL = "http://localhost:$authentikPort"
     E2E_OIDC_REDIRECT_URL       = "http://localhost:$backendPort/api/v1/auth/callback"

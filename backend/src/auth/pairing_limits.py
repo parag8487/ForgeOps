@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The two exchange rate limits §14.6's arithmetic depends on (§10.3, §14.6, Appendix A.1).
 
 Why two buckets and not one

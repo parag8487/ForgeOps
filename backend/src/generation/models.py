@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """GenerationRun (design.md §6.2, §6.5 `0008`, §11.5, Appendix E criterion 3).
 
 `iterations_used BETWEEN 0 AND 3` is the §3.8 bound expressed a third time. It is

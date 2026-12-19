@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Live deployment logs over SSE. §2.2's `log` event type.
 
 The agent already publishes `command.progress` on a per-command Redis channel; what was missing was a way

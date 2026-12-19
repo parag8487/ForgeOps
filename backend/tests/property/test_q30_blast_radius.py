@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Q-30 — identity-derived blast radius (design.md §11.2, §13.1, D-39, Appendix B).
 
 Property, universally quantified over principals and environments:

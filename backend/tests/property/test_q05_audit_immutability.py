@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Q-05 — audit immutability and tamper evidence (§6.4, §11.9, A.8, Appendix B Q-05).
 
 Property, universally quantified over audit sequences and tamper attempts:

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Integration tests for dispatch reliability, concurrent sweeps, and duplicate delivery prevention.
 
 Tests against real PostgreSQL database:

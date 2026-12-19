@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Q-14 — canonicalisation and signature verification, the Python half (Appendix B Q-14).
 
 Property, universally quantified over envelopes:

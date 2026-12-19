@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Unit and regression tests for G2 Ollama model readiness, architecture analysis,
 cross-artifact validation, and Compose/.env.example variable reconciliation.
 """

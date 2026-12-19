@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Drive a full apply, backup, revert and rollback from a HOST agent binary.
 
 WHAT THIS EXISTS TO CATCH. Every other proof of `changeset.apply` runs the agent INSIDE the Compose

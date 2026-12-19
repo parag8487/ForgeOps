@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The model prompt and the artifact parse (design §11.5, §12.6 step 6).
 
 The parse is the boundary between free-form model output and `change_items` rows, so its FAILURE

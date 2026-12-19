@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`EmbeddingOrchestrator`: table selection, and the refusal that replaced a fabricated vector.
 
 WHAT THIS FILE USED TO ASSERT. `test_embedding_generation_local_fallback` called

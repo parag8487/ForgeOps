@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The recorders other domains file incidents through. Phase 2 §2.11.
 
 WHY THIS FILE EXISTS RATHER THAN CALLERS IMPORTING `ingestion` DIRECTLY. `deployments` may not import

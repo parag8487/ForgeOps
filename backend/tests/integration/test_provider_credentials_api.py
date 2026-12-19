@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Provider credentials and custom endpoints, against a real database and the real app.
 
 WHY THESE ARE INTEGRATION TESTS. The property worth holding is that a credential is SEALED at rest and

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The deployment HTTP surface. §2.2.
 
 THE ONE ROUTE THAT MUTATES GOES THROUGH THE CHOKEPOINT, and this module's shape is chosen to make that

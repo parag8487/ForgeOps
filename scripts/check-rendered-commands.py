@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Every command string the UI or the docs render must be composed of flags the CLI accepts.
 
 WHY THIS GATE EXISTS

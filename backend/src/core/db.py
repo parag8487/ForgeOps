@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Async database/session primitives (design.md §6.3–§6.5, §11.3).
 
 - create_db_engine: asyncpg URL, pool_size from settings, max_overflow=5,

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """§2.2's deployment transit and its stable-state snapshot, against the real chokepoint and database.
 
 THE THREE PROPERTIES THAT MATTER, and why each is here rather than assumed:

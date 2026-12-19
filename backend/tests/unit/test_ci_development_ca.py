@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The development CA the CI workflow generates must survive the `.env` round trip.
 
 WHY THIS IS A TEST AND NOT A MANUAL CHECK

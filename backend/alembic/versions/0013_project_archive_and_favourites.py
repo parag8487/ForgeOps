@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`projects.archived_at`, and favourites that belong to a PERSON rather than to a project.
 
 Revision ID: 0013

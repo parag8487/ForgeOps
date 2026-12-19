@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Revision `0003_codebase_index_extensions` against a REAL PostgreSQL.
 
 design.md §6.3, §6.4, §6.5, §17.1 D-48; Appendix E criterion 12; tasks.md leaf 5.2.

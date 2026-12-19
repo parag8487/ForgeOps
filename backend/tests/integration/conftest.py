@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Shared fixtures for the backend integration tests.
 
 These tests deliberately require REAL services. design.md §7.6 is explicit that

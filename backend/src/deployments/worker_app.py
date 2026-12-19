@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Worker ASGI Application and Internal Client Provider.
 
 Provides a thread-safe, concurrency-safe singleton FastAPI app instance for the ARQ

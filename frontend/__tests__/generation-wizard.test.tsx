@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 /**
  * The generator wizard against a real SSE byte stream (design.md §7.4, §12.6 step 6).
  *

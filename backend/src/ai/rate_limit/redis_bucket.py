@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Redis/Lua atomic token bucket rate limiter (Design §13.6).
 
 - Lua script ensures atomic refill + consume in a single Redis round-trip.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Alembic connects as the migrator role, not as the application role.
 
 design.md §6.4, §13.1; Appendix E criterion 9; tasks.md leaf 5.9.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The audit writer's pure surface (design.md §6.3, §11.9, Appendix A.8; tasks.md leaf 7.6).
 
 Everything here runs without a database, because everything here is a decision the writer makes

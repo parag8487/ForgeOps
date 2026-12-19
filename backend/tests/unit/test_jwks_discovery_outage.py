@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """A failed re-discovery keeps the JWKS client that worked instead of caching a guessed URL.
 
 One slow discovery request replaced a working client with `/.well-known/jwks.json`, which Authentik

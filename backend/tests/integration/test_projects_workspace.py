@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Search, tags, favourites, archive and delete — PRD FR-02, FR-03 and FR-05.
 
 All three were P0 and none had a route on either side, so this module is new rather than a rewrite.

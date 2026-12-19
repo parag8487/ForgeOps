@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Q-04 — exactly one audit record per transit (design.md §11.6, §11.9, A.3, Appendix B Q-04).
 
 Property, universally quantified over chokepoint transits:

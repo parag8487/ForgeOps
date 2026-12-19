@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """§2.6's notifications against the real database.
 
 Four properties. A template rendered without its fields FAILS rather than emitting `{deployment_id}` to

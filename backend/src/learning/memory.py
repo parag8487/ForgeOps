@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The `MemoryPort` implementation. Phase 2 2.13.
 
 Thin on purpose: the selection, the budget and the ordering all live in `reflector.py`, which owns them. This

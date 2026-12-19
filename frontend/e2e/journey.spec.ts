@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 /**
  * The criterion-10 journey (design.md §12.6). Thirteen steps, in order, against the real stack.
  *

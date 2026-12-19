@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Fixtures for the property suite (design.md §0.4.5, Appendix B).
 
 Most `Q-` properties are pure and need nothing here. Two do not: Q-04 quantifies "exactly one

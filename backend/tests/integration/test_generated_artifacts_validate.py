@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The artifacts FR-24 requires must pass the real tools, not just the backend's gate.
 
 FR-24 is P0 and names four things: containerisation, Kubernetes manifests, CI/CD pipelines and

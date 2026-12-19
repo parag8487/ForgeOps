@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Tests for src/core/config.py — strict project config vs ambient env tolerance.
 
 Property P-15 focused examples: unknown project keys fail together while arbitrary

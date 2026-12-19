@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Unit tests for Wave 16: gateway tools/call, endpoints, breaker, cache, keys, rate limiter."""
 
 from __future__ import annotations

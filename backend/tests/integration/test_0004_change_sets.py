@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Revision `0004_change_sets_and_approvals` against a REAL PostgreSQL.
 
 design.md §6.2, §6.3, §6.5, §3.6; tasks.md leaf 5.3.

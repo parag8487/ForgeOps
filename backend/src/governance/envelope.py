@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Command-envelope canonicalisation and signing (design.md §7.6, §11.6, Appendix A.2).
 
 This is the backend half of a contract with two implementations. The other half is

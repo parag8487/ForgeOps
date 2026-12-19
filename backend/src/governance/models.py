@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Change sets, items, validations, approvals and rollback handles.
 
 design.md §6.2, §6.3, §6.5 revision `0004`, §3.6 (the lifecycle state machine).

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The per-user GitHub account link, as a model.
 
 DECLARED HERE AND NOT ONLY IN THE MIGRATION. `alembic check` compares `SQLModel.metadata` against the

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`GENERATION_TIER` and the self-hosted model settings (design §11.5.4, §13.1).
 
 WHY THIS FILE EXISTS

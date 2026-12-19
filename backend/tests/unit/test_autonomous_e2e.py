@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """End-to-End Integration Test Suite & Verification Matrix (Stage 11).
 
 Reference Specification: docs/superpowers/specs/2026-10-10-autonomous-deployment-orchestrator-design.md (§8)

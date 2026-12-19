@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The clone transit through the REAL chokepoint (design §2.2, §11.6).
 
 WHAT THESE PIN, and why each is here rather than assumed:

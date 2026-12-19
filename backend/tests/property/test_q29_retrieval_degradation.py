@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Property test Q-29: Retrieval degradation safety (Leaf 13.13)."""
 
 import pytest

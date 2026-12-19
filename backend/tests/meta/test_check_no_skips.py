@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The no-skips gate's own tests (design.md §0.4.4).
 
 Two failure paths must be demonstrated, not merely written:

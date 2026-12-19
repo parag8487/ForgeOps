@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The governance chokepoint (design.md §2.2, §5.4, §11.6, Appendix A.3; Q-03, Q-04, Q-22).
 
 The single enforced path from an intent to a change on a user's disk. Six ordered stages, then

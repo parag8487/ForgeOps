@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Redis-backed BM25 sparse index for hybrid code search (Leaf 11.10)."""
 
 from __future__ import annotations

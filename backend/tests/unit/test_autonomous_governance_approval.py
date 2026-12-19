@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Unit tests for scoped automated governance approval and artifact materialization."""
 
 from __future__ import annotations

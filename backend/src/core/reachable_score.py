@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Invariant 3: the score generation can reach, stated before it runs and checked after.
 
 WHY A CONTRACT AND NOT A MESSAGE

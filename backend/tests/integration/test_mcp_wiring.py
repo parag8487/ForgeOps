@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """End-to-end wiring of the MCP gateway with its REAL collaborators.
 
 Why this file exists

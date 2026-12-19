@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The CI-job existence check's own tests (design.md §8.3, §15.10).
 
 Phase 0's Appendix E cited `build`, `test` and `lint` jobs that never existed. The

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The Command Center's intent resolution. Phase 2 §2.5.
 
 THIS IS WHERE AN ARBITRARY-SHELL ESCAPE WOULD TRY TO APPEAR, and it is the last section with that exposure.

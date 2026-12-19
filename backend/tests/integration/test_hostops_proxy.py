@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """§2.4 and §2.9's host operations, against the real chokepoint and the real database.
 
 WHAT IS ASSERTED HERE, and why each is a property somebody would otherwise get wrong:

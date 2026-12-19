@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Evidence collection for root-cause analysis. Phase 2 §2.11.
 
 THE SOURCES ARE NOT MERGED, and that is the design rather than an omission. Metrics, logs, Kubernetes state

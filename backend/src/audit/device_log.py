@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The device-lifecycle audit record, and the only shape it may take (D-70, §11.9, Q-04, Q-17).
 
 The problem this module exists to solve

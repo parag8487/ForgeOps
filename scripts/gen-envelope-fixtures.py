@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Generate `agent/testdata/envelopes/**` — the cross-runtime envelope fixture corpus.
 
 design.md §7.6, §10.4, Appendix A.2; Q-14; tasks.md leaf 7.4.

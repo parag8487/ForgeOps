@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """CONTROL-OF-THE-CONTROL for the cross-domain module bans (design.md §2.2.1).
 
 Everything here must be reported as CLEAN. A check that flags this file is unusable, and an

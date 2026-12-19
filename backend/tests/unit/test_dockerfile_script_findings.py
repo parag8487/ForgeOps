@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """A generated Dockerfile may only run scripts the project declares, with the dependencies they need.
 
 Both rules come from one generated Dockerfile that built and then crash-looped on a Vite project

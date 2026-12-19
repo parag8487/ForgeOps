@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`/api/v1/auth/*` — login, callback, refresh, logout (design.md §3.5, §11.2, §13.1).
 
 All four routes are in `PUBLIC_ROUTES` and none carries `require_principal`: the flow

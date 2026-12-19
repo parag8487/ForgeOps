@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The readiness engine over INDEX evidence (phases.md §1.4, Leaf 12.3).
 
 These are pure: `ReadinessEngine.evaluate` takes an `IndexEvidence` and returns a score, so

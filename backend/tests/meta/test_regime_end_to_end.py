@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The §0.4 regime, exercised end to end (design.md §0.4, §8.3, §8.4).
 
 Tasks 1.1-1.7 each ship their own tests. This file is the seam between them, and it

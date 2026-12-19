@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """A returning operator whose IdP subject changed must be able to sign in (design.md 3.5, 6.2, 1.11).
 
 WHAT THIS REPRODUCES

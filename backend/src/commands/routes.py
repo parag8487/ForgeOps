@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Command Center routes. Phase 2 §2.5.
 
 TWO ROUTES AND THE SPLIT IS LAYER 4 OF THE DEFENCE.

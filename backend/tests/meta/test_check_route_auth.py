@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`scripts/check-route-auth.py` detects what it claims to detect.
 
 design.md §4.4, §11.2; Q-19; tasks.md leaf 6.1.

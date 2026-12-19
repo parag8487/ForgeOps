@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The audit surface over the REAL object graph (design.md §0.4.1, §11.9, criterion 9).
 
 §0.4.1's clause 1: every component composed in production has at least one test that instantiates

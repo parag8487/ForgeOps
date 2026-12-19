@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Envelope-key custody (design.md §11.2, §2.2.2, §17.1 D-62; leaf 7.5).
 
 What these tests are for

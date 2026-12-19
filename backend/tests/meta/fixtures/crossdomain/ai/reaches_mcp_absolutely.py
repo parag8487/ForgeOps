@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """NEGATIVE CONTROL: the same crossing written as an ABSOLUTE import (design.md §2.2.1).
 
 The tree uses relative imports on purpose — `TID252` is disabled so `core.errors.ProblemException`

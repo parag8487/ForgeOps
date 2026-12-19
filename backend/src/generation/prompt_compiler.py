@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Compile the scan facts and the failing readiness checks into one explicit instruction.
 
 WHY A COMPILER RATHER THAN A PROMPT

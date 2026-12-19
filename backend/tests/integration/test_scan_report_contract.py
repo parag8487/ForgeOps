@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The agent's real scan report must satisfy the backend's real validators.
 
 WHY THIS EXISTS, AND WHAT IT WOULD HAVE CAUGHT

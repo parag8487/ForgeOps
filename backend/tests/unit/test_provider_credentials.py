@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Operator-set provider credentials: sealing, the placeholder rule, and layered resolution.
 
 THE DEFECT THESE COVER. `GET /api/v1/ai/tiers` reported hosted model tiers as available on a fresh install

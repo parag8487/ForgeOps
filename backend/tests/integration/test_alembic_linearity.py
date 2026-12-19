@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The migration chain is linear and reaches `0001_initial`.
 
 design.md §6.4, §6.5; tasks.md leaf 5.9.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Every cross-component call site binds against the real class (§0.4.2, §7.8).
 
 Phase 0's D-23 defect in one assertion: the *caller's* argument shape must bind

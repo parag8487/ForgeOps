@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Deterministic deployment-readiness scoring engine (phases.md §1.4, Leaf 12.3).
 
 **What changed and why.** The engine used to score a `project_data` dict that its only

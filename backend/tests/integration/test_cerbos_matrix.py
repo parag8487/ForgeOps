@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The §11.2 RBAC matrix against a REAL Cerbos (design.md §11.2, §13.3; task 6.4).
 
 What this proves that `matrix_test.yaml` cannot

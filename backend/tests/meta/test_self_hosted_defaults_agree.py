@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The self-hosted model settings must mean the same thing everywhere they are written down.
 
 A value that differs between the committed default, `.env.example` and the CI workflow is a trap,

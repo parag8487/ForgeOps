@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Q-20 — RBAC and secret-value confinement (design.md §4.2, §11.2, §11.8, Appendix B).
 
 Property, universally quantified over `(role, resource, action)` triples:

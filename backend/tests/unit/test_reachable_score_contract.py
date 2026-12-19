@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Invariant 3 and the acceptance case: predicted equals achieved, and 90 becomes 100.
 
 WHAT THESE PIN

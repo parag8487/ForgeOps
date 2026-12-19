@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Every property ships with an executable negative control (design.md §0.4.5).
 
 Why
@@ -201,7 +201,7 @@ def make_outside_tempdir() -> Path:
 # ── running one row ──────────────────────────────────────────────────────────
 
 _PLUGIN_TEMPLATE = '''\
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Generated negative control for {ident}. Written outside the repository.
 
 {description}

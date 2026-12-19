@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Shared plumbing for driving chokepoint transits against real services (§2.2, §11.6).
 
 Two suites need the same fixtures: `test_governance_chokepoint.py` asserts the seven transits

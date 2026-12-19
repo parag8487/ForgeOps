@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # verify-release.sh — third-party verification of a published release artifact.
 #
 # Criterion 16: `cosign verify-blob` exits 0 against the expected certificate

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Client for in-process streaming invocation of canonical Readiness and Generation endpoints."""
 
 from __future__ import annotations

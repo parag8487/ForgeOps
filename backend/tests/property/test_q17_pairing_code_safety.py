@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Q-17 — pairing-code safety (design §11.2, §14.6, Appendix A.1, Appendix B Q-17; leaf 8.11).
 
 Property, universally quantified over concurrent exchange attempts on one pairing code:

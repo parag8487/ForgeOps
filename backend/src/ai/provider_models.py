@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Operator-supplied provider credentials and endpoints.
 
 WHY THESE EXIST. The tier configuration names a `key_ref` per endpoint and `EnvKeyResolver` maps it to

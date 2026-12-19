@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """ForgeOps backend application factory (design.md §4.3–§4.4, §11.1).
 
 create_app: non-destructive lifespan, unversioned /health and /health/ready,

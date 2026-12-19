@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """A container check is not a check about every manifest.
 
 THE DEFECT THIS PINS. `unsatisfied_targets` maps a produced artifact to the checks its KIND targets, and

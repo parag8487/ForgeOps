@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Direct Vercel deployment and framework configuration service for ForgeOps projects.
 
 Enables deploying an indexed project codebase directly to Vercel:

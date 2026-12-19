@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Initial schema: projects, file_tree, embeddings with pgvector HNSW index.
 
 Revision ID: 0001

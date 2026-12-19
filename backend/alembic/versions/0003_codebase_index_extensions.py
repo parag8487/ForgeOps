@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Codebase index extensions: file_contents, file_dependencies, analysis_reports,
 embeddings_local with its HNSW index, the cAST columns on embeddings, and pg_trgm.
 

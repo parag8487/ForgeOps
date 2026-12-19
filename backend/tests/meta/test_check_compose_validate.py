@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The compose validator's image-pinning rules (design.md §0.5 debt D5, §8.4, §13.3).
 
 Four failure modes, each with its own fixture:

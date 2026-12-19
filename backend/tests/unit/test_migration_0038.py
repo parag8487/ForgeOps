@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Unit test for Alembic migration 0038: Autonomous Deployments schema."""
 
 from __future__ import annotations

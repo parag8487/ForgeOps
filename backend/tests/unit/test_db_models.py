@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Unit tests for db primitives (task 5.1), models (task 5.2), migration shape (task 5.3).
 
 These tests do NOT require a live database.

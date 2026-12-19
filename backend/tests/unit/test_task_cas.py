@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """P-10's concurrency clause: two concurrent updates cannot both succeed.
 
 `RedisTaskStore.update` was a read-modify-write: GET, validate the transition,

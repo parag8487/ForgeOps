@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # scripts/lib/pip-compile.sh — resolve the pinned pip-compile entry point.
 #
 # Sourced by scripts/lock-backend.sh and scripts/check-lock-freshness.sh.

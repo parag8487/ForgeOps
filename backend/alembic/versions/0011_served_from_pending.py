@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Admit `pending` to `generation_runs.served_from`, for a run that is still in flight.
 
 Revision ID: 0011

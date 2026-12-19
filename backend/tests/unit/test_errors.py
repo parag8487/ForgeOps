@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Tests for src/core/logging.py and src/core/errors.py.
 
 P-09 focused examples: redaction, field presence, status/content-type equality,

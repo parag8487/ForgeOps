@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The change-approval HTTP surface (design.md §3.6, §4.4, §11.6, criterion 10 steps 8-9).
 
 This router existed and was deliberately absent from `create_app` for two reasons, both now fixed

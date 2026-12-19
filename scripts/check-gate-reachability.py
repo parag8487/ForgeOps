@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Every gate script must be reachable from CI, pre-commit or the Makefile.
 
 What this gates, and the incident that produced it

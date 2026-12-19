@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # scripts/check-chokepoint.sh - the chokepoint reachability check (design.md 2.2.1, 11.6, Q-03).
 #
 # WHAT IT ASSERTS

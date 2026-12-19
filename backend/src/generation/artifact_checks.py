@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """§11.5.5's deterministic gate, over documents that are actually parsed.
 
 WHAT THIS REPLACES

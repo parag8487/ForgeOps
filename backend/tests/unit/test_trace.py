@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Tests for src/core/trace.py — W3C Trace Context.
 
 P-13 focused examples: valid preservation, child-span replacement, malformed reset,

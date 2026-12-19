@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """AuditEvent (design.md §6.2, §6.3, §6.5 revision `0007`, §11.9).
 
 Append-only and tamper-evident, enforced by the DATABASE rather than the app.

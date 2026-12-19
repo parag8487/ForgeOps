@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The internal CA that issues short-lived device certificates (§3.1, §11.2, §13.1, §14.2, §14.3).
 
 What this module is, and what it is deliberately not

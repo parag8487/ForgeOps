@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Negative fixture for the Python half of check-chokepoint (design.md §2.2.1, Q-03).
 
 Every function below is an OFFENDER, and each one is a different way to reach a mutation

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """FR-20's manifest facts, tested against what a substring search would have accepted.
 
 Each case is one way `"limits:" in body` gives the wrong answer. That is the whole reason this module

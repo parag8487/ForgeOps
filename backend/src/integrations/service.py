@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Reading, writing and using one user's GitHub link.
 
 WHY A SERVICE AND NOT SQL IN THE ROUTES. Three callers need the same three guarantees: every read is

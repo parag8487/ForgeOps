@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Real Docker daemon integration test for Autonomous Deployment Orchestrator.
 
 Exercises the real local Docker daemon (v29+) for:

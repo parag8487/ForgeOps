@@ -572,9 +572,9 @@ VERSION_FILE="$REPO_ROOT/.forgeops_version"
 if [ -f "$VERSION_FILE" ]; then
   INSTALLED_VERSION="$(cat "$VERSION_FILE" 2>/dev/null | tr -d '[:space:]')"
 elif grep -q '^FORGEOPS_VERSION=' "$ENV_PATH" 2>/dev/null; then
-  INSTALLED_VERSION="$(grep -E '^FORGEOPS_VERSION=' "$ENV_PATH" | head -n1 | cut -d= -f2- | tr -d '"''' ')"
+  INSTALLED_VERSION="$(grep -E '^FORGEOPS_VERSION=' "$ENV_PATH" | head -n1 | cut -d= -f2- | tr -d "\"' ")"
 elif grep -q '^AGENT_RELEASE_TAG=' "$ENV_PATH" 2>/dev/null; then
-  INSTALLED_VERSION="$(grep -E '^AGENT_RELEASE_TAG=' "$ENV_PATH" | head -n1 | cut -d= -f2- | tr -d '"''' ')"
+  INSTALLED_VERSION="$(grep -E '^AGENT_RELEASE_TAG=' "$ENV_PATH" | head -n1 | cut -d= -f2- | tr -d "\"' ")"
 else
   INSTALLED_VERSION="v0.1.3"
 fi
@@ -668,7 +668,6 @@ if [ "$INSTALL_MODE" = "Fresh" ]; then
     else ok_ 'containers and networks removed; data volumes kept'; fi
     if [ "$PURGE_IMAGES" -eq 1 ]; then ok_ 'locally built images removed, so they will be rebuilt'; fi
   fi
-fi
 fi
 
 # ─── Ports ───────────────────────────────────────────────────────────────────────────────────────
@@ -1194,7 +1193,13 @@ ok_ 'the authorization flow exists'
 
 step_ 'Provisioning the application, groups and user accounts'
 DEV_USER='parag'
-DEV_PASS='parag1111'
+# The dev accounts get a random password per install, kept in .env so re-runs sign in the same way.
+# Nothing here is a shared default: a published password would be the same on every lab machine.
+DEV_PASS="$(env_get_ FORGEOPS_DEV_LOGIN_SECRET)"
+if [ -z "$DEV_PASS" ]; then
+  DEV_PASS="$("$LAUNCHER_PY" -c 'import secrets;print(secrets.token_urlsafe(12))')"
+  env_set_ FORGEOPS_DEV_LOGIN_SECRET "$DEV_PASS"
+fi
 PROV_OUT="$(
   FORGEOPS_TEST_OIDC_BASE_URL="http://localhost:${AUTHENTIK_PORT_V}" \
   E2E_OIDC_REDIRECT_URL="http://localhost:${BACKEND_PORT_V}/api/v1/auth/callback" \

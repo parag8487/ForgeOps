@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Shared plumbing for the revision proofs `test_0002` … `test_0009` (§6.5).
 
 Every revision in §6.5 is proven by a gated integration test against a real

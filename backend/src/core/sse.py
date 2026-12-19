@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """SSE event vocabulary and frame encoding (design.md §7.4).
 
 Exactly six event types: status, token, progress, validation, complete, error.

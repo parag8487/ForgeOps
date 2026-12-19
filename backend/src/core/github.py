@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """What every module that talks to GitHub needs, in the one place a domain may import from.
 
 WHY THIS FILE EXISTS RATHER THAN AN IMPORT BETWEEN DOMAINS. `projects/github_import.py` owns the

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Static assertions for Dockerfile and docker-compose.yml (task 5.7).
 
 Docker is not installed, so we verify via file content inspection.

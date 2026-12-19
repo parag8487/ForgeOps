@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Device read surface (design.md §3.1, §3.7, §11.2; criterion 10 step 4).
 
 `agent_routes.py` published a POST to mint a pairing code, a public POST to exchange one, and a

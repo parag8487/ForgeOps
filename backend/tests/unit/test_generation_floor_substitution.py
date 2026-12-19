@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The template floor applies PER ARTIFACT, not only when the whole model answer is unusable.
 
 THE DEFECT THIS PINS, AND HOW IT WAS FOUND. The thirteen-step journey failed at step 8: the change set

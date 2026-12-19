@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """A run that produced most of what it asked for has not failed.
 
 THE REGRESSION THIS PINS. Making the required artifact set derive from the compiled plan's write targets

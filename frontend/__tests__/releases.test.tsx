@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 /**
  * §2.3's timeline and comparison. Two properties: health is three states in words, and a rollback button
  * exists only for a deployment the server called stable — offering one for a degraded deployment would

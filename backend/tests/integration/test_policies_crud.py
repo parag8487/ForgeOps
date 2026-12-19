@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The policy surface: CRUD, the list route, tenant confinement and an honest dry-run.
 
 Three things about this module changed with the policy management UI, and each was a defect the old

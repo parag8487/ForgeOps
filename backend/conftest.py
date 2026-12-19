@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Root conftest for backend tests.
 
 The backend is ONE package rooted at ``src``. Tests therefore import through the

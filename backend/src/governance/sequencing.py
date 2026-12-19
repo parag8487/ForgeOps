@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Per-device envelope `seq` allocation and nonce reservation (design.md §7.6, §11.10).
 
 Why this lands with the chokepoint rather than with the hub

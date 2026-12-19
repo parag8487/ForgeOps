@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`scripts/check-test-credentials.py` catches what it claims to (secret-safety.md).
 
 A gate is only worth having if it has been observed to fail. This drives the checker against a

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Plan analysis API endpoint (Design §14.4).
 
 POST /api/v1/analysis/plan — accepts plan JSON, runs the validation pipeline

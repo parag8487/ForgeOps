@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Checks that judge the six categories against each other rather than one at a time.
 
 WHY A CATEGORY-AT-A-TIME SCORE MISSES THE WORST FAULTS

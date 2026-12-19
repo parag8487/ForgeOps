@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Unit tests verifying incident remediation for autonomous deployment pipeline:
 1. Unhandled worker exceptions transition runs to 'failed' (no permanently stuck 'running' runs).
 2. Worker lease duration provides adequate headroom (60s) for verification probes.

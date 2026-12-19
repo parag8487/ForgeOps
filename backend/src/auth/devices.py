@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Device custody of the per-device envelope key (design.md §11.2, §2.2.1, §2.2.2, D-62).
 
 What this module owns

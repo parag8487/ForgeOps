@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Unit tests for Autonomous Deployment Orchestrator Stage 6:
 Cancellation Settlement, Compensation Rollback & Recovery Sweeper.
 

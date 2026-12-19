@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Control of the control: prove a `VACUOUS` verdict is reachable for each mutation row.
 
 `scripts/mutation-harness.py` answers "does the property fail under its own mutation?". This answers

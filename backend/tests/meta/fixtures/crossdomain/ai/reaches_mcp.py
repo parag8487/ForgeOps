@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """NEGATIVE CONTROL for the cross-domain module bans (design.md §2.2.1, finding 55).
 
 This file must be REPORTED. It is `ai/` reaching into `mcp/`, which is the exact case that Ruff

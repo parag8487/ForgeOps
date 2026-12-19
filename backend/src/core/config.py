@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Strict project configuration loading (design.md §7.1, §13.1).
 
 Settings uses pydantic-settings with extra=forbid and env_file=None. Unknown keys

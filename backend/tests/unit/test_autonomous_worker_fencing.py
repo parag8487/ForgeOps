@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Unit tests for Autonomous Deployment Worker, Fencing Token Claim, and State Machine (Phase 4).
 
 Tests:

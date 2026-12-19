@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Property test Q-13: the semantic cache is keyed over redacted prompts (leaf 13.10).
 
 Appendix B states the property as:

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Device authentication for HTTP routes an AGENT calls (§3.1, §11.10, D-73).
 
 WHY THIS EXISTS SEPARATELY FROM `require_principal`

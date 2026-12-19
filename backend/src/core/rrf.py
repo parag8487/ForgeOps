@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Reciprocal Rank Fusion (RRF) for hybrid search (Leaf 13.1).
 
 IN `core` RATHER THAN `ai`, AND MOVED HERE BY A GATE. §2.2.1 forbids a cross-domain import and permits

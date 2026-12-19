@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """A generation run must be able to show the instruction its model was given.
 
 The row recorded the tier, the endpoint, the token counts, the retrieval record and the outcome —

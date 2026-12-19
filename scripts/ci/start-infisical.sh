@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 #
 # Start Infisical and its prerequisites via Compose for the `secrets` CI job.
 set -euo pipefail

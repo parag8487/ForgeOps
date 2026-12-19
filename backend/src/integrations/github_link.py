@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The per-user GitHub account link: sealing, the user-to-server flow, and repository listing.
 
 WHAT THIS IS NOT. It is not a way to sign in. Authentik OIDC remains the only identity provider, and

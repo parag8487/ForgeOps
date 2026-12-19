@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Task 13.9: Deterministic endpoint/cascade integration tests.
 
 Uses httpx mock transport to simulate upstream LLM endpoints without real network.

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The connection test: one real call, and the provider's own words carried back.
 
 WHY A REQUEST RATHER THAN AN INSPECTION. The defect this answers is a screen that called model tiers

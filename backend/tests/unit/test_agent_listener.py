@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The agent's mTLS listener (design.md ?10.2, ?3.1, ?4.4).
 
 WHY EVERY ONE OF THESE IS WORTH ASSERTING

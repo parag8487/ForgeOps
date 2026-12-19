@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`POST /analysis/codebase/{id}/index` authenticates a DEVICE on both factors (§3.1, D-73).
 
 WHY THIS ROUTE IS DIFFERENT FROM EVERY OTHER ONE IN THE MODULE

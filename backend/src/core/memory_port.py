@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The seam between prompt assembly and learned preferences. Phase 2 §2.13.
 
 WHY THIS EXISTS. Generation needs this project's learned preferences in its prompt, and `check-chokepoint`

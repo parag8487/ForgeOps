@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # MCP server registry — the set of upstream MCP servers the gateway may route to.
 #
 # `Mcp-Name` is matched against `name` EXACTLY. An unknown name is a 404 and

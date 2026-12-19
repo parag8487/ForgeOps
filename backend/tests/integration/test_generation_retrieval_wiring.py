@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """FR-13 on the RUNTIME path, not in the module.
 
 WHY THIS FILE EXISTS, AND WHAT IT WOULD HAVE CAUGHT

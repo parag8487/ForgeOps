@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The generation port must not sample.
 
 A user submitted an identical prompt twice and got a different NUMBER OF FILES and different contents.

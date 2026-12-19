@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The mutation manifest must describe every Appendix B property, and its counters must
 match the rows that actually exist.
 

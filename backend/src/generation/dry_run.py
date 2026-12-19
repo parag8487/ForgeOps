@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """DryRun validation stage for generation pipeline (Leaf 13.7)."""
 
 from __future__ import annotations

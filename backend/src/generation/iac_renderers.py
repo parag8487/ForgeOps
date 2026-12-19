@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The artifact kinds FR-24 requires beyond a Dockerfile and Kubernetes manifests.
 
 FR-24 is P0 and names four things: containerisation, Kubernetes manifests, **CI/CD pipelines**, and

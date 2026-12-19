@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Positive fixture for the Python half of check-chokepoint (design.md §2.2.1, Q-03).
 
 The mirror of `bad_chokepoint.py`. Everything here must be reported CLEAN, and the meta test

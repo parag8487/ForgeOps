@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """User and Session SQLModel tables (design.md §6.2, §6.3, §6.5 revision `0002`).
 
 Two rules on this file are load-bearing and easy to lose in a refactor:

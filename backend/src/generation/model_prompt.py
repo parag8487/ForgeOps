@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The prompt a generation run sends to a model, and the parse of what comes back.
 
 WHY THIS MODULE EXISTS

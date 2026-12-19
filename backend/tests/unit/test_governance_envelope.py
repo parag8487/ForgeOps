@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """§7.6 envelope canonicalisation, signing, and the cross-runtime fixture corpus.
 
 design.md §7.6, §11.6, Appendix A.2; Q-14; tasks.md leaf 7.4.

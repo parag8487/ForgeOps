@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """generation_runs, with the iteration bound expressed in the schema.
 
 Revision ID: 0008

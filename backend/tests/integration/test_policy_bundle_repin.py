@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Publishing a policy bundle must not invalidate every paired agent.
 
 Admission compares `agent_devices.policy_bundle_digest` against the project's active digest and refuses

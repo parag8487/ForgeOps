@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """§2.1 multi-environment management, against the real database.
 
 WHAT IS WORTH ASSERTING HERE, given that CRUD tests are usually noise.

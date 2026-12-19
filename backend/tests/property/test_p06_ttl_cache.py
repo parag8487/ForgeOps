@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Property test P-06: TtlToolCache — TTL clamping, no-cache, and never-serve-after-expiry.
 
 Compares TtlToolCache behavior against a pure reference model to validate

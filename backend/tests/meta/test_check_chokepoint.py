@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The chokepoint check's own tests (design.md §0.4.5, §2.2.1, leaf 7.3).
 
 A check whose failure path has never fired is not a check. Leaf 7.3's own entry says as much:

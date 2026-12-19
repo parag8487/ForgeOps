@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Revision `0008_generation_runs` against a REAL PostgreSQL.
 
 design.md §6.1, §6.2, §6.5, §11.5, §3.8; Q-08; tasks.md leaf 5.7.

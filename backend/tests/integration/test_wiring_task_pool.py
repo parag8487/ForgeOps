@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The task dispatcher's Redis pool is composed, and reached, by the route that needs it.
 
 WHY THIS EXISTS

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The shared JCS primitive (design.md §7.6, §11.9, §16.2, Appendix A.2, A.8, Q-14).
 
 Two subsystems depend on these bytes being identical: envelope signing, where the Go

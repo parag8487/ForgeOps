@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The chokepoint over the REAL composition (design.md §0.4.1, §2.2, §11.1, §11.6; leaf 7.5).
 
 §0.4.1's clause 1: every component the production lifespan composes has a test that drives it

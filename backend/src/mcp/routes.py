@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """MCP Gateway HTTP surface (Design §5.2, §11.4–§11.6).
 
 Routes exposed here, all under the versioned API prefix:

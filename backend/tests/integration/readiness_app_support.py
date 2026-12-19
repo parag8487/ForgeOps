@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The app fixture for tests that drive the codebase-index route (§0.4.1).
 
 WHY THIS FILE EXISTS, AND WHY THE FIXTURES ARE NOT IN A TEST MODULE

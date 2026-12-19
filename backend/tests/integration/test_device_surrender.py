@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """An agent giving back a device whose credential it could not persist (§3.7).
 
 WHY THIS PATH EXISTS AT ALL

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The GitHub account link, end to end against a real app, a real database and real sockets.
 
 WHY A LOCAL HTTP SERVER RATHER THAN A PATCHED TRANSPORT. §0.4.1 allows a test to substitute a transport

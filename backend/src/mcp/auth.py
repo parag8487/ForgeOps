@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """OAuth 2.1 / OIDC bearer verification with strict issuer checking.
 
 The implementation moved to `core/security.py` in Phase 1 and is re-exported here.

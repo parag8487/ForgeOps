@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The target of the banned crossing. Its contents do not matter; its DOMAIN does."""
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """End-to-end MCP gateway tests (Task 12.12).
 
 Composes the full gateway pipeline with mocked collaborators to verify:

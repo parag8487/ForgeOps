@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Endpoints an operator defined, merged into the routing configuration that ships in the image.
 
 WHY A MERGE RATHER THAN A SECOND ROUTING PATH. `config/model-tiers.yaml` is the shipped cascade, and the

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Reranking with explicit degradation to the fused order (Leaf 13.2).
 
 WHAT WAS HERE, AND WHY IT WAS WORSE THAN NOTHING

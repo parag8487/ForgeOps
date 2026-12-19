@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Upstream MCP server transport with W3C trace propagation (Design §11.4).
 
 The gateway hands this class the routed `ServerDescriptor` and, for a call, a

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """§2.2.1 mechanisms 1 and 2: the mint-only capability and the banned-api rule.
 
 design.md §2.2.1, §5.4, §11.6; Q-03; tasks.md leaf 7.1.

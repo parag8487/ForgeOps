@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Wiring declarations and their collector (design.md §0.4.1).
 
 `app.state` is the production composition's public surface. Every attribute the

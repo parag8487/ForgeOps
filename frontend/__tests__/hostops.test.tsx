@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 /**
  * §2.4's and §2.9's dashboards, and the single property both exist to protect.
  *

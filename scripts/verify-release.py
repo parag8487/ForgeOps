@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Emit every figure a status report is allowed to quote, read from real artifacts only.
 
 WHY THIS EXISTS. A report claimed the backend suite was "1,715 passed at 73.98% vs 70". The real

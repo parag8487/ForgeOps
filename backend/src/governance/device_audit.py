@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The one writer of a device-lifecycle audit record (D-70, §2.2.1, §11.9, Appendix A.1).
 
 Why this file is in `governance/` and holds no authority

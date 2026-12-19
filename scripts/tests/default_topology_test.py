@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Task 7.2 — the exact fresh-clone default service topology.
 
 Appendix E criterion 4 requires that, from a clone with NO `.env`, the direct

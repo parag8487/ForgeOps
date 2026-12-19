@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`generation_runs` rows against a REAL PostgreSQL, written by the real persistence functions.
 
 WHAT THIS PROVES THAT NOTHING ELSE DOES

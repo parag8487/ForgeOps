@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The generation HTTP surface (design.md §1.5, §7.4, §11.5; criterion 10 steps 6-7).
 
 `backend/src/generation/` had twelve modules and no `routes.py`, so the whole pipeline — templates,

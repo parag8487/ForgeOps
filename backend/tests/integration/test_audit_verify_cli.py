@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`make verify-chain`'s CLI against a REAL PostgreSQL (design.md §11.9, §13.4; D-69).
 
 Why this file exists at all

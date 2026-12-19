@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The agent's session endpoint must mean the same thing everywhere it is written down.
 
 WHAT THIS PROTECTS. `Settings.agent_session_ws_url` builds the address every freshly paired agent is

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # scripts/lock-backend.sh — Regenerate hash-pinned backend lockfiles from pyproject.toml.
 # Uses pip-tools==7.6.0. Both lockfiles are committed.
 set -euo pipefail

@@ -1,6 +1,56 @@
 # ForgeOps
 
-AI-powered DevOps automation platform.
+**The open-source, self-hosted AI DevOps platform that ships code the way a careful senior engineer would: it checks every step, asks a human before anything risky, and signs everything it builds.**
+
+Point ForgeOps at a repository and it scores how ready that code is for production, writes the
+missing Dockerfiles, Kubernetes manifests and OpenTofu, then deploys through eight verification
+gates to Docker, GitHub and Vercel. Each step is policy-checked, auditable and reversible.
+
+### Why ForgeOps matters
+
+Most AI coding tools stop at "here is some YAML". Getting software into production safely is
+still the hardest part of shipping, and it is the part students, solo maintainers and small teams
+get least help with. ForgeOps closes that gap without sending your code to anyone's cloud:
+
+- **Verified, not just generated.** Every deployment passes the gates from G1 (blueprint) to G7
+  (cryptographic receipt). The receipt checks the real container port bindings, the live GitHub
+  commit and the Vercel production alias. Nothing counts as done until it has been checked
+  end to end.
+- **Humans stay in charge.** Each change is an immutable `ChangeSet` checked against Open Policy
+  Agent and Cerbos policies. A four-eyes approval gate triggers when the blast radius is large.
+- **Self-healing within limits.** A crash sweeper (G8) uses worker fencing tokens and makes at
+  most three AI repair attempts, and it never edits your application source.
+- **Supply-chain security built in.** Releases are signed keyless with Sigstore Cosign and ship
+  a CycloneDX SBOM and SLSA v1 provenance, so anyone can verify them without a shared secret.
+- **Private by default.** Local models through Ollama (with failover), semantic search with
+  pgvector, and an outbound-only Go agent with mTLS. Your code and credentials stay on your hardware.
+- **One command to a working platform.** `./setup.sh` turns a fresh Ubuntu machine, such as a
+  college lab PC or a new cloud VM, into a running 10–14 service stack and checks that sign-in
+  really works before it reports success.
+
+### By the numbers
+
+| | |
+| :-- | :-- |
+| Languages | Python (FastAPI), TypeScript (Next.js 16 / React 19), Go agent, Rego policies |
+| Test suite | 320+ Python, 130+ Go and 65+ frontend test files, plus mutation testing |
+| CI | 6 GitHub Actions workflows: CI, end-to-end, Kubernetes, mutation, template validation, signed release |
+| Policies | 11 Rego policy modules enforced at the gateway and governance chokepoints |
+| Services | 14 containerised services: Postgres + pgvector, Redis, OPA, Cerbos, Authentik OIDC, Inngest, Ollama and more |
+
+### Who it is for
+
+- **Open-source maintainers** who want reproducible, signed, policy-checked releases without
+  paying for a platform team.
+- **Students and educators** who need a real, production-grade DevOps pipeline they can run on
+  lab hardware in one command.
+- **Small teams** who want AI help with infrastructure, plus approvals, audit logs and RBAC they
+  can show an auditor.
+
+Contributions are welcome: issues, policies, deployment targets and templates for new frameworks
+all make a big difference.
+
+---
 
 - **Repository:** <https://github.com/parag8487/ForgeOps>
 - **Owner:** `parag8487`
@@ -131,11 +181,12 @@ Once `setup.sh` finishes, the stack is fully operational:
 | **Readiness Health Probe**  | <http://localhost:18000/health/ready> | Comprehensive microservice readiness status   |
 | **Authentik Admin Portal**  | <http://localhost:19000/if/admin/>    | Identity provider administration              |
 
-**Default Login Credentials:**
+**Signing in:**
 
-- **Admin**: Username `parag` | Password `parag1111`
-- **Developer**: Username `parag-developer` | Password `parag1111`
-- **Viewer**: Username `parag-viewer` | Password `parag1111`
+Setup creates three role accounts: `parag` (admin), `parag-developer` and `parag-viewer`. They
+share one password, which is **generated randomly for your install**. It is printed in the
+summary at the end of setup and stored in `.env` as `FORGEOPS_DEV_LOGIN_SECRET`, so re-running
+setup keeps it. No default password ships in this repository.
 
 If a port was already taken on your machine, the script will have moved that service and printed
 the new value. The URLs above are also written into `.env`, and the final summary repeats the
@@ -272,30 +323,12 @@ documents at the root — `AI-Powered-DevOps-Platform-Complete-Technical-Researc
 
 ## Licence
 
-ForgeOps is one repository under **two licences**, split by path. The nearest
-`LICENSE` file governs, and the split is stated here explicitly so nothing has
-to be inferred.
+ForgeOps is **open source under the Apache License 2.0** (`Apache-2.0`), the whole repository:
+backend, frontend, policies, scripts, docs, and the `agent/` subtree (the local agent and the
+CLI). You are free to use, modify and redistribute it, commercially or not, under the licence's
+terms, which include an explicit patent grant.
 
-| Path                                                                                                                                             | Licence                                                  | SPDX identifier |
-| :----------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------- | :-------------- |
-| Repository root — everything except paths carrying their own `LICENSE` (`backend/`, `frontend/`, `policies/`, `scripts/`, `docs/`, root tooling) | Functional Source License 1.1, Apache 2.0 future licence | `FSL-1.1-ALv2`  |
-| `agent/` — the local agent and the CLI                                                                                                           | Apache License 2.0                                       | `Apache-2.0`    |
-
-**Two-year Apache conversion.** Under the FSL, each version of the software
-covered by the root `LICENSE` also carries an irrevocable additional grant under
-the Apache License, Version 2.0, which becomes effective on the **second
-anniversary of the date that version is made available**. Before that date, use
-is limited to a Permitted Purpose — any purpose other than a Competing Use, as
-defined in the root `LICENSE`.
-
-**Wording that matters.** `FSL-1.1-ALv2` is the registered SPDX identifier for
-this licence and is the only form used in package metadata and SBOMs; no
-unregistered alias is used anywhere. The FSL is **not** an OSI-approved
-open-source licence, so the platform under the root `LICENSE` is
-**source-available, converting to Apache 2.0 after two years** — it is not
-described as open source. Only the `agent/` subtree, under Apache-2.0, is open
-source.
-
-Full texts: root [`LICENSE`](LICENSE) and [`agent/LICENSE`](agent/LICENSE), with
-the agent's attribution notice in [`agent/NOTICE`](agent/NOTICE). A contribution
-lands under the licence of the directory it touches.
+Full texts: root [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE), plus [`agent/LICENSE`](agent/LICENSE)
+and the agent's attribution notice in [`agent/NOTICE`](agent/NOTICE). `Apache-2.0` is the only
+identifier used in package metadata, SPDX headers and SBOMs. Every contribution lands under
+Apache-2.0.

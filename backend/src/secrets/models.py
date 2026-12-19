@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Secret metadata (design.md §6.2, §6.5 `0006`, §6.6, §11.8, §17.1 D-50).
 
 The table holds *metadata and a pointer*, not a second copy of every secret.

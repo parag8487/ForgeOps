@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Negative and positive fixture apps for `scripts/check-route-auth.py`.
 
 `bad_app()` serves a route that is neither public nor protected — the exact omission

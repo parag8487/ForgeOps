@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The Reflector: feedback in, preferences out. Phase 2 §2.13.
 
 WHAT REFLECTION READS, AND WHAT IT DELIBERATELY DOES NOT.

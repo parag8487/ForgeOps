@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Engine-neutral task dispatcher seam (design.md §7.9).
 
 Phase 0: InlineDispatcher. Phase 1: ARQ or Dramatiq. Phase 2: exactly one

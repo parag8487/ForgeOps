@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 /**
  * The codebase index panel and the per-project change history — the two surfaces that make a
  * project's real state visible.

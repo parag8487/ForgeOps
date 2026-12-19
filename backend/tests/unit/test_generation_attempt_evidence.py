@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """A run that served templates must say which attempt failed, why, and how long it ran. Phase 2 2.3.
 
 WHY THIS EXISTS, AND WHAT IT WOULD HAVE SAVED

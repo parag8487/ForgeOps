@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The deployment settler: the runtime path that was missing. §2.2, §2.6.
 
 Before this existed, `DeploymentService.complete` had no production caller — only tests — so a real

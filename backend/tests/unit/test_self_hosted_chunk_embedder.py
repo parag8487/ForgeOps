@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`build_embedder`'s self-hosted branch, and the dimension guard that makes it safe (D-48).
 
 WHY THIS MATTERS MORE THAN IT LOOKS

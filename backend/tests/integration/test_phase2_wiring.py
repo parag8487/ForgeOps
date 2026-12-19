@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """§2.1 and §2.2 through the REAL object graph, not through constructors this test calls itself.
 
 WHY THIS FILE EXISTS, in the words of the gate that demanded it. `production_app.state` is the production

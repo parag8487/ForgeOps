@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Autonomous Deployment Orchestrator public schemas and strategy validation.
 
 Provides:

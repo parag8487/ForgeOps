@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Notifications: templates, per-user preferences, and delivery to real channels. §2.6.
 
 WHY NOT NOVU. §2.6's first box names Novu, and that box is deliberately left open in `phases.md` rather than

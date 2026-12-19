@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Unit and regression tests for Autonomous Vercel Deployment, file uploads, polling, timeouts, and error handling."""
 
 from __future__ import annotations

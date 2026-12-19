@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Reconcile `change_sets.status` with design §3.6's state machine.
 
 Revision ID: 0010

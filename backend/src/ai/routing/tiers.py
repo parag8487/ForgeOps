@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Six-tier model routing configuration (Design §11.7)."""
 
 from __future__ import annotations

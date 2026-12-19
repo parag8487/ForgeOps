@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """AI model routing HTTP endpoints (Design §13.8).
 
 GET  /api/v1/ai/tiers    — tier names, protocols, availability, breaker state.

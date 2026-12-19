@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 # scripts/check-go-interface-assertions.sh — every concrete type that satisfies a
 # project interface must carry `var _ Iface = (*Impl)(nil)` in a test file
 # (design.md §0.4.2, §8.3, §9).

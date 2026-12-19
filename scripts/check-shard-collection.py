@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Every test the whole tree collects must be collected by exactly one shard.
 
 WHY THIS EXISTS. `ci.yml` splits the backend suite into three matrix jobs — `unit`, `meta`,

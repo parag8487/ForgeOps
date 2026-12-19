@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """P-09 — RFC 9457 compliance across all error paths.
 
 Property: Every non-2xx response from the ForgeOps backend MUST:

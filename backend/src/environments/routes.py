@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The environment HTTP surface. §2.1.
 
 DENY-BY-DEFAULT AT THE ROUTER, like every other domain here: `require_principal` is a router-level

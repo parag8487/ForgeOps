@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`AppTokenVerifier` and the deny-by-default dependencies (design.md §11.2, §14.1).
 
 Every token in this module is signed at runtime with a key pair generated inside the

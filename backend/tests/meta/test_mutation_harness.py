@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The mutation harness's own tests (design.md §0.4.5).
 
 Three properties of the harness are asserted, because all three are load-bearing

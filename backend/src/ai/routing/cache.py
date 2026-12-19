@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Tiered semantic cache — L1 exact-match and L2 semantic similarity via Redis (Design §13.4).
 
 L1: SHA-256 of canonical (model + prompt + params) as exact-match key.

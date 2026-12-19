@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """A deliberately broken artifact must be caught and looped back (§3.8, §11.5.5).
 
 The claim under test is the one Phase 1's criterion makes — "generated files pass validation pipeline"

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Promotion, rollback and the release timeline. §2.1's last box and §2.3.
 
 All three are DEPLOYMENTS, and that is the whole design. A promotion deploys the source environment's

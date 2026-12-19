@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Q-16 — immediate revocation (design §3.1, §11.2, §11.10, Appendix B Q-16; leaf 8.10).
 
 Property, universally quantified over revocation timings relative to an in-flight message stream:

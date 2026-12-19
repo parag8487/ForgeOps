@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Refuse a phase reference that names a phase or subsection `phases.md` does not have.
 
 WHY THIS EXISTS. Phase 3 (Observe, Troubleshoot & Self-Heal) was merged into Phase 2, the former

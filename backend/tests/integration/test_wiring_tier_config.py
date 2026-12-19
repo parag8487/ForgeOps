@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """The shipped tier YAML is what a running backend loads (design.md §0.5 D1, §11.1).
 
 Phase 0 defined `load_tier_config(path, env)` and never called it from production.

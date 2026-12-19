@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Provider credentials an operator set through the UI, sealed at rest.
 
 WHY A SECOND SOURCE AT ALL. `EnvKeyResolver` reads `LLM_KEY_<REF>` from the environment, which is correct

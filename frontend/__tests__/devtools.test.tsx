@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: FSL-1.1-ALv2
+// SPDX-License-Identifier: Apache-2.0
 /**
  * §2.8's panel. Two properties: there is no free-text command field, and a run reports a governance outcome
  * rather than a result — "run the tests" sounds harmless and executes code the repository controls.

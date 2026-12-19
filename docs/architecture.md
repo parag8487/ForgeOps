@@ -156,21 +156,12 @@ baked into the index. A nullable `tenant_id` seam exists with no RLS policies.
 Phase 0 propagates W3C Trace Context in Go and Python and ships a `Tracer` seam with only
 a `NoopTracer` implementation. No OTel SDK, Collector, or exporter is introduced.
 
-## Licence split
+## Licence
 
-One repository, two licences, by path:
-
-| Path                        | SPDX identifier | Covers                                                   |
-| :-------------------------- | :-------------- | :------------------------------------------------------- |
-| `LICENSE` (repository root) | `FSL-1.1-ALv2`  | everything except paths carrying their own `LICENSE`     |
-| `agent/LICENSE`             | `Apache-2.0`    | the whole `agent/` subtree — the local agent and the CLI |
-
-`FSL-1.1-ALv2` is the registered SPDX short identifier and the only form used in package
-metadata and SBOMs. In prose the licence is the Functional Source License 1.1 with an
-Apache 2.0 future licence: the backend and frontend are **source-available, converting to
-Apache 2.0 after two years**, which is not the same as open source. The agent and CLI are
-Apache-2.0 and carry a complete `agent/NOTICE`. Contributors: see `docs/development.md`,
-since the licence a change lands under depends on the directory it touches.
+The whole repository is open source under the Apache License 2.0 (`Apache-2.0`): the root
+`LICENSE` covers the backend, frontend, policies, scripts and docs, and `agent/LICENSE` carries
+the same licence for the agent and CLI, with a complete `agent/NOTICE`. `Apache-2.0` is the only
+identifier used in package metadata, SPDX headers and SBOMs.
 
 ## Recorded decisions carried by Phase 0
 
@@ -180,7 +171,7 @@ since the licence a change lands under depends on the directory it touches.
 | D-2      | Phase 0 vector column is 1536-d with an HNSW index and a `model_id` provenance column                                                                        |
 | D-5      | `go-git/go-git/v5` for local Git operations, `google/go-github` for the PR REST API                                                                          |
 | D-14     | Project identity ForgeOps; module path `github.com/parag8487/ForgeOps/agent`                                                                                 |
-| D-19     | `FSL-1.1-ALv2` for the repository, `Apache-2.0` for the agent and CLI                                                                                        |
+| D-19     | Originally `FSL-1.1-ALv2` for the repository; relicensed to `Apache-2.0` throughout (agent and CLI were always `Apache-2.0`)                                 |
 
 ## Phase 1 additions
 

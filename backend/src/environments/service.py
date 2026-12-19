@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """Environment CRUD, variables, and the promotion rule. §2.1.
 
 WHAT THIS MODULE IS ANSWERABLE FOR, and what it deliberately is not.

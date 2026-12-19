@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: FSL-1.1-ALv2
+# SPDX-License-Identifier: Apache-2.0
 """`scripts/check-added-shapes.py` catches what it claims to, and agrees with the pre-push gate.
 
 The hook exists because the push-time gate found a credential shape three times running and the
