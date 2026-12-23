@@ -1,18 +1,20 @@
 # ForgeOps System Architecture and Technical Specification
 
+> Describes ForgeOps as it is on 2026-12-24.
+
 ---
 
 ## 1. Problem Statement
 
-Modern software delivery pipelines suffer from a fundamental tension between developer velocity and operational safety:
+Getting software into production safely is still the hardest part of shipping it, and the part most projects have no expert for:
 
-1. **Fragility of Manual DevOps Scripting**: Development teams frequently rely on ad-hoc shell scripts, unversioned Dockerfiles, and manual deployment commands. This introduces configuration drift, environment divergence ("it works on my machine"), and high human error rates during production rollouts.
-2. **Hallucination and Security Risks in Autonomous AI**: Generic generative AI models produce invalid Kubernetes manifests, reference non-existent images or entrypoints, expose credentials in cleartext, and lack awareness of the local runtime environment. Providing an unconstrained AI agent with direct production credentials leads to catastrophic, irrecoverable changes.
-3. **Absence of Governance and Blast Radius Controls**: Standard CI/CD systems treat every pull request or deployment command with identical trust assumptions. They lack automatic blast-radius calculation, policy-as-code enforcement, and mandatory approval gates for high-impact infrastructure alterations.
-4. **Credential Exposure and Plaintext Drift**: Development environments routinely litter API tokens, database passwords, and SSH keys inside local `.env` files, shell histories, and unencrypted git commits, violating basic least-privilege standards.
-5. **Disconnected Observability**: Operators are forced to jump between disparate command-line tools (`docker ps`, `kubectl`, Prometheus, Grafana, Slack) to determine if a workload actually converged, leading to delayed incident response and opaque failure modes.
+1. **Fragility of Manual DevOps Scripting**: Scripts, unversioned Dockerfiles and commands typed by hand differ from one computer to the next, and nobody can say later what was done.
+2. **AI That Writes Without Knowing**: A general assistant writes a plausible Dockerfile without having read the project, does not ask what is wanted, and does not notice whether the result runs. Giving it credentials makes its mistakes permanent.
+3. **Automation Without a Say**: Most pipelines trust every command the same. Which change needs a second look, and whose, is left to habit.
+4. **Credentials in the Wrong Places**: Passwords and tokens lie in `.env` files, shell histories and Git commits.
+5. **Costs and Failures Found Out Late**: A cloud service that was forgotten, or a container that restarts for ever, is noticed on the bill or by a customer.
 
-ForgeOps solves this problem by providing a deterministic, policy-governed, agent-based DevOps platform. It combines static codebase indexing, strict policy-as-code enforcement, blast-radius scoring, write-only secrets management, and a zero-trust local agent bridge.
+ForgeOps is a DevOps engineer that people run themselves. It reads the project, scores it, asks, writes the files this project needs, delivers them, and looks after what runs. The AI proposes. Rules and people decide. A small agent on the owner's computer carries out, from a fixed list of operations.
 
 ---
 
@@ -20,15 +22,23 @@ ForgeOps solves this problem by providing a deterministic, policy-governed, agen
 
 ### In-Scope & Completed Objectives
 
-- **Local Agent Runtime Architecture**: Secure, firewall-friendly daemon (`forgeops-agent`) written in Go that runs directly on the target host or developer workstation, performing local codebase scanning, validator runs, and container orchestration without exposing inbound network ports.
-- **Deterministic Codebase Indexing Engine**: Multi-language static scanner that parses ASTs, directory trees, Dockerfiles, and workspace manifests into a structured dependency graph and hybrid vector index without transmitting raw source files to cloud third parties.
-- **Multi-Tier Readiness Evaluation Engine**: Automated scoring system (0-100) analyzing containerization, CI/CD, orchestration, environment configuration, policy compliance, and infrastructure-as-code across 50+ deterministic heuristics before generation or deployment occurs.
-- **Grounded Generation with Deterministic Fallbacks**: Framework-aware manifest generator (supporting Next.js, Vite, Node.js, Python, Go, and monorepos) backed by local LLM tiers (Ollama) and guaranteed deterministic fallbacks that eliminate missing entrypoint and dependency failures.
-- **Governance Chokepoint & Blast-Radius Engine**: Central mutation gate ensuring every deployment, container action, and codebase change is cryptographically signed, evaluated against Open Policy Agent (OPA) and Cerbos policies, assigned an empirical blast-radius score (0-100), and held for human approval when risk thresholds are exceeded.
-- **Write-Only Vault & Ephemeral Secrets Pipeline**: Encrypted secrets engine providing project-scoped credential storage where values cannot be read back by API callers and are injected into execution containers in-memory only.
-- **High-Performance Native BuildKit Optimization (G4)**: Subshell-free container compilation via native BuildKit Engine API (v2) over UDS, in-memory Protobuf trace demuxer, intermediate container commit elimination, automatic tar-sanitization fallback to legacy V1 builder, and multi-tenant cache isolation yielding 23.2x warm build speedups.
-- **Real-Time Deployment & Metrics Streaming**: Streaming WebSocket pipeline providing terminal-style build and image download feedback to the web interface, paired with live CPU, memory, and network I/O sampling.
-- **Promotion & Rollback Lifecycle Management**: Multi-tier environment pipelines (development -> staging -> production) with atomic rollback handles to previous converged states.
+- **One engine for both ways of working**: **Step by step** and **Automatic** use the same plan, the same checks and the same agent.
+- **No templates**: Every file is written for the project in front of it, and a check in CI keeps ready-made files out of the product.
+- **Local Agent Runtime Architecture**: `forgeops-agent`, one Go binary for Windows, macOS and Linux, which connects out and opens no port.
+- **Readiness score**: 0 to 100 in six categories from 41 checks, in plain code, with every finding explained.
+- **Delivery** to Docker, Compose, Kubernetes, Helm, AWS, GitHub and Vercel, and through OpenTofu to other providers.
+- **AWS from the first question to the bill**: account, region, prices before anything is made, a yes to exactly that plan, delivery, watching, changes, going back, taking down.
+- **Governance chokepoint**: roles, ForgeOps' own rules, rules in one's own words, blast radius, approvals, a hash-chained audit log, signed commands.
+- **Repair from the exact output**, with the cause quoted from it.
+- **Vault**: values are sealed, never given back, never written into a file and never shown to a model.
+- **Incidents**: what fails or stops working, with its evidence, its cause and what was done about it.
+
+### Not Proven Yet
+
+- AWS with a real account. Everything was run against a simulated one, with the real OpenTofu, provider, Docker and registry.
+- Google Cloud and Azure go through OpenTofu without connecting an account, prices or watching.
+- ForgeOps has not been run on a server for several people.
+- The published agent (`v0.1.3`) is older than this. Delivering a plan needs one built from the repository.
 
 ---
 
@@ -36,176 +46,172 @@ ForgeOps solves this problem by providing a deterministic, policy-governed, agen
 
 ---
 
-### Module 0: ForgeOps Web Operations Dashboard (v2.4)
+### Module 0: The Pages
 
 #### What It Is
 
-The single-pane-of-glass operator web interface (`http://localhost:13000`) built with Next.js 16 (React 19), Tailwind CSS, TanStack Query, and Lucide React. It provides real-time health telemetry, autonomous deployment strategy selection, interactive gate pipeline visualizers, and direct workspace management.
+The web application at `http://localhost:13000` after the setup script (Next.js 16, React 19, Tailwind CSS, TanStack Query).
 
 #### Why It Is Needed
 
-Traditional DevOps platforms force operators to switch between multiple decoupled consoles (Docker CLI, GitHub, Vercel, cloud logs). ForgeOps unifies local containerization, cloud Git commits, and edge hosting into one interactive interface while practicing strict architectural honesty (declining to render fabricated data when an API fact is unobservable).
+A deployment touches files, rules, costs, logs and people. They belong in one place, and what is not known has to be said and not painted green.
 
 #### How It Is Implemented
 
-- **Platform & Engine Health Panel**: Live unauthenticated polling of `/api/v1/health` providing immediate status, version, and commit validation.
-- **Distributed Subsystems Status**: Instant monitoring for the native BuildKit Engine API (v2) over UDS, ARQ/Redis task queues with worker fencing, Open Policy Agent (18182), and Cerbos RBAC (3592).
-- **Multi-Target Autonomous Strategy Matrix**: One-click visual launch for `docker_github_vercel`, `docker_github`, `vercel_only`, and `github_only`.
-- **G1–G8 Interactive Verification Pipeline**: Stage progression cards displaying G1 Blueprint, G2 Synthesis, G3 Port Consistency, G4 BuildKit Engine, G5 Container Apply, G6 Workload Verification, G7 Final Verification, and G8 Self-Healing Recovery.
-- **Navigation Command Hub**: Direct links to Projects, Deployment Readiness, Approvals, Model Tiers, Audit Trail, and Integrations.
+- **Home** says what is connected, what is missing before something can be deployed, and what waits for a decision.
+- **Deploy** leads through score, questions, files, prompt, writing and delivery.
+- **Deployments** shows everything that runs in every project and what it costs together; each one has a page of its own.
+- **Approvals, Policies, Vault, Monitoring, Incidents, Audit, AI models, Integrations, Pairing** are what their names say. **Getting started** leads through the first seven steps.
+- **The engineer sits beside every page.** It can be asked, and may comment on what somebody just did when that is worth saying: at most 20 times an hour, nothing twice, and it can be switched off.
+- What a role may not do is not offered.
 
 ---
 
-### Module 1: Project Onboarding & GitHub Integration
+### Module 1: Projects & GitHub
 
 #### What It Is
 
-The project management interface represents the single source of truth for an application codebase. It links an indexed repository path, metadata tags, deployment targets, and VCS lineage.
+A project is a folder on somebody's computer or a repository on GitHub, with its environments, its secrets, its agent and its history.
 
 #### Why It Is Needed
 
-DevOps configurations cannot exist in isolation from code. Infrastructure manifests must remain tightly coupled to the application framework, dependency graph, and runtime environment. Alternative approaches (such as generic dashboard tools) treat infrastructure as disconnected text files, causing drift between what the application code expects and what the deployment manifests provide.
+Everything that is decided about a deployment depends on the code it is for, so everything hangs on the project.
 
 #### How It Is Implemented
 
-- **Repository Registration**: Users provide either a local filesystem path or a GitHub repository URL (`https://github.com/org/repo`).
-- **GitHub Integration**: ForgeOps interfaces with GitHub via OAuth/Personal Access Tokens or Git transport over SSH/HTTPS. It extracts repository metadata, default branches, and commit SHAs without permanently storing user git credentials in application logs.
-- **Workspace Association**: The project entity generates a globally unique UUID (`project_id`). This identifier scopes all subsequent operations: codebase indices, secret references, approval change sets, and agent pairing sessions.
+- **A path or a repository**: A project from GitHub is cloned by the agent, on the computer where it will be worked on.
+- **GitHub** is connected on the Integrations page, with GitHub's own page or a token. The token is sealed.
+- **Tags, favourites and archiving** help to find it again. Deleting a project is for administrators, and is refused while something of it still runs in AWS.
 
 #### Alternatives Considered
 
-- _Direct Git Clone by Central Backend_: Rejected because it requires the backend server to hold network access to private corporate intranets and developer firewalls. Using a distributed agent pattern allows the repository to remain exclusively on the user's local machine or private cloud VPC.
+- _Working on a copy on the server_: Not chosen as the normal way, because the server would need access to private repositories and to the network the project lives in. With an agent the code stays where it is.
 
 ---
 
-### Module 2: Codebase Indexing Engine (§1.3)
+### Module 2: Codebase Index
 
 #### What It Is
 
-The codebase indexer is a hybrid static analysis engine executed by `forgeops-agent` directly on the local project directory. It parses files, generates lexical chunks, extracts symbol declarations, traces dependency import graphs, and generates vector embeddings.
+What the agent sends about a project: the tree, the text of its files without secrets, languages, frameworks, entry points, functions and classes, and what files import each other.
 
 #### Why It Is Needed
 
-Generative models fail when prompted with entire codebases due to context window limits, noise, and token costs. Conversely, simple keyword searches (grep) miss semantic context and cross-file import relationships. A hybrid index allows precise retrieval of only the relevant manifests, dependencies, and configuration files needed for deployment.
+The score and the engineer work on the real project and not on a description of it.
 
 #### How It Is Implemented
 
-- **Scanning Architecture**: The agent runs `forgeops-agent scan --project <id>`. It walks the directory tree while adhering to `.gitignore`, `.dockerignore`, and internal safety blocklists (excluding binary files, `.git`, `node_modules`, `.env`).
-- **Dependency Resolution**: AST and regex parsers inspect package manifests (`package.json`, `go.mod`, `requirements.txt`, `pom.xml`, `Cargo.toml`). When import statements point to external libraries or unindexed files, they are flagged as "unresolved dependencies" (e.g., 11 of 444 resolved). This transparency lets operators see how complete cross-file retrieval is.
-- **Continuous File Watching**: The `forgeops-agent watch` command registers operating-system-level filesystem notifications via `fsnotify`. When a developer edits a file, the agent debounces file events, re-indexes the changed file, and updates any dependent nodes in the local graph.
-- **Hybrid Retrieval**: Combines BM25 lexical keyword search over extracted symbols with dense vector embeddings stored in the backend database.
+- **Scanning**: The agent walks the folder and leaves out `.git`, `node_modules`, its own backups, binaries and files over 1 MB. `.env`, `.pem` and SSH or AWS credentials are never opened. The project's `.gitignore` is not read, so build folders inside it are indexed.
+- **Redaction**: Gitleaks' rules replace every secret before the report exists. Its place shows which kind it was.
+- **Functions and classes** are found by their declaration lines in Go, Python, JavaScript and TypeScript.
+- **What external tools say** about files that exist, such as `docker compose config` or `kubectl`, is part of the report.
+- **Vectors** are made only when a model for them is configured, and nothing searches them yet. The engineer reads the whole project.
+- **Reading again** is a button on the Readiness page and in the first step of a plan, or `forgeops-agent watch` while somebody edits.
 
 ---
 
-### Module 3: Readiness Scoring Engine (§1.4)
+### Module 3: Readiness Scoring Engine
 
 #### What It Is
 
-The Readiness Engine is a multi-dimensional diagnostic suite that evaluates whether a project is safe and mature enough for containerized production deployment. It computes a granular score from 0 to 100 across six distinct categories:
+A score from 0 to 100 in six categories:
 
-1. **Containerization** (e.g., presence of multi-stage Dockerfiles, non-root users, explicit base image tags).
-2. **CI Config** (e.g., GitHub Actions, automated test pipelines, linting stages).
-3. **Orchestration** (e.g., Compose configurations, Kubernetes manifests, Helm charts, replica counts).
-4. **Env Config** (e.g., absence of hardcoded passwords, presence of `.env.example`, explicit port configurations).
-5. **Security Policy** (e.g., static secret scanning via Gitleaks rules, security scanning tools, absence of privileged flags).
-6. **Infrastructure as Code (IaC)** (e.g., Terraform/OpenTofu configurations, state definitions).
+1. **Containerization** (25): a Dockerfile, several stages, no root user, a pinned base image, a health check.
+2. **CI configuration** (20): a pipeline that runs the tests, linting, pinned actions.
+3. **Orchestration** (15): manifests, a chart or Compose, limits, probes, valid files.
+4. **Environment** (15): an example of the variables, no committed `.env`, declared dependencies.
+5. **Security** (15): no secrets in files or images, a lock file, a security policy.
+6. **Infrastructure as code** (10): sources, a provider lock, remote state.
 
 #### Why It Is Needed & Why It Does Not Just Hand Files to an AI
 
-**Crucial Architectural Decision**: ForgeOps does NOT simply pass raw files to an LLM and ask "give this a score". LLM evaluations are non-deterministic, prone to hallucinations, impossible to audit, and susceptible to prompt injection.
+The same project has to get the same score, every point has to be explainable, and a text in the project must not be able to talk to the one who judges it. So the score is code. The engineer explains findings and does not decide them.
 
 #### How It Is Implemented
 
-The engine runs deterministic, rule-based static analyzers and pinned external validation tools:
-
-- **AST & Manifest Scanners**: Inspect `package.json`, `Dockerfile`, and Kubernetes YAMLs against concrete schema rules.
-- **Local Security Scanners**: Runs Gitleaks regex patterns and Trivy checks locally via `agent/internal/validator`.
-- **Category Weighting**: Each check produces a Boolean pass/fail or integer penalty. The scores are normalized across each category and summed into the overall readiness score (e.g., 83/100 - `production_ready`).
-- **Actionable Gap Reports**: The output details exactly which checks failed (e.g., missing healthcheck, running container as root) with instructions on how to rectify them.
+- **41 checks** over the index, each with points, partial points and an explanation.
+- **What does not apply is not counted**: A static site is not blocked for having no Kubernetes manifests, and a plan for Vercel does not lose points for a missing Dockerfile.
+- **From 80** it is ready, from 50 it needs improvement, below it is blocked. Nothing else is offered before there is a score.
 
 ---
 
-### Module 4: Infrastructure & Manifest Generation
+### Module 4: The Engineer and the Writer
 
 #### What It Is
 
-An intelligent generation pipeline that outputs production-ready `Dockerfile` configurations, `docker-compose.yml` stacks, Kubernetes manifests, and CI/CD workflows based on the scanned project architecture.
+The part that decides, with the owner, what a project needs, and writes it.
 
 #### Why It Is Needed
 
-Modern multi-framework applications (Next.js with standalone output, Vite monorepos, Go microservices) require specialized build stages, caching parameters, and non-root execution environments. Handcrafted configurations frequently suffer from common failure modes: forgetting `npm run build`, omitting production dependencies, or specifying invalid entrypoints (e.g., guessing `server.js` when only an `app` directory exists).
+The same Dockerfile does not fit every project. Which files are needed, what they are called and what goes into them depends on the code, on where it should run, and on what its owner wants.
 
 #### How It Is Implemented
 
-- **Grounding via Scanned Inventory**: The generation service loads the latest `inventory` generated by the scanner. This inventory includes exact package scripts (`start`, `build`, `dev`), detected frameworks (React, Next.js, FastAPI, Gin), and filesystem entrypoints.
-- **Prompt Compilation**: If an LLM tier is active, the prompt compiler injects strict OCI and security rules (e.g., "Must use non-root user 10001", "Must include multi-stage build", "Must expose port 3000").
-- **Consolidated Layer ENV Synthesis**: Rather than emitting fragmented single `ENV` statements that bloat layer counts, the template library synthesizes atomic directives: `ENV NODE_ENV=production PORT={port}`.
-- **Multi-Tenant Cache Mounts**: When generating package manager commands, the compiler injects keyed cache mounts (`RUN --mount=type=cache,target=/root/.npm,id=npm-{clean_tenant}-{clean_proj},sharing=locked npm ci`), eliminating remote tarball downloads without risking cross-tenant cache contamination.
-- **Deterministic Fallback Pipeline**: If the AI model fails, times out, or hallucinates an unparseable structure, ForgeOps invokes `generate_deterministic_fallback`. This fallback reads the inventory directly, determines the framework structure, writes valid multi-stage Dockerfiles, sets `ENV HOSTNAME="0.0.0.0"`, configures proper workspace build commands, and generates complete compose setups without requiring external AI generation.
+- **Questions** with a recommendation, a reason and the line of the project it comes from. Where it should run, how it is packaged, scaling and recovery are always asked.
+- **Files**: each with a purpose and a reason, details that can be switched on and off, and what was left out and why. Every decision says which file carries it out.
+- **Prompt**: written when the button is pressed. It can be read and edited, and the files it names are the files that are written.
+- **Writing**: checked without a model (syntax, paths, ports, services, volumes, variables, permissions, versions that exist, no credentials, nothing left to fill in), corrected up to twice, and read once more by the model as a second engineer.
+- **No template takes over**: A run that cannot do it fails, and says which file and why. The files that were right are kept.
 
 ---
 
-### Module 5: Approval Center & Blast Radius Engine (§1.7)
+### Module 5: Approvals & Blast Radius
 
 #### What It Is
 
-A centralized gatekeeper that reviews every proposed codebase change, deployment action, or container operation before execution. It assigns a numerical **Blast Radius Score** (0 to 100) and halts execution for human sign-off when risk thresholds are exceeded.
+Everything that changes something is a change set or an operation that waits for its yes, where one is needed.
 
 #### Why It Is Needed
 
-**Why do we need approvals if the AI already generated the fix?**
-AI systems lack organizational context and accountability. An automated system must never have unmitigated authority to execute destructive infrastructure actions (such as dropping databases, exposing ports to `0.0.0.0`, or overwriting existing configs). The Approval Center enforces human-in-the-loop oversight and creates an immutable change ledger.
+**Why approve what the AI wrote?** Because it does not know what a mistake would cost in this company on this day. Somebody has to be able to look, and has to have looked.
 
 #### How It Is Implemented
 
-- **Change Set Model**: Every proposed mutation is packaged into an atomic `ChangeSet` containing unified diffs of files to be modified, created, or deleted.
-- **Blast Radius Calculation**: Evaluates the surface area of the proposed modification:
-  - Number of files modified and deleted.
-  - Presence of critical configuration targets (e.g., production database strings, root security policies).
-  - Exposure of external network ports.
-  - Scores from 0-20 are classified as low risk (`allow`), while higher scores trigger warning states (`warn` or `requires_approval`).
-- **Atomic Rollback Storage**: Before applying changes to the working tree, the agent creates an atomic filesystem snapshot in `.forgeops-rollback`. If a deployment or application fails, the change set triggers `change_set_rolled_back`, immediately restoring the codebase to its prior clean state.
+- **What is shown**: who asked, where it goes, which rule wants somebody to look, the difference in every file, and for AWS the price.
+- **Blast radius**: a number for how much a change could break. A new file counts 2, a changed one 4, a deleted one 16, and a restart 4. From 10 a person is asked, and a large set that deletes something is blocked. An infrastructure plan is not judged by a number: a person sees every resource, its price and what would be deleted.
+- **Step by step**, the button that puts files into the project is the yes. **An automatic run** is started with the files somebody has seen, and that is the yes for them. New or dearer infrastructure, an environment that asks for one and a rule that wants a person always wait.
+- **Taking it back**: The agent keeps a backup of each file it overwrites. An applied change can be undone once, for 30 days.
 
 ---
 
-### Module 6: Policy-as-Code Engine
+### Module 6: Policy-as-Code
 
 #### What It Is
 
-An enforcement layer evaluating every action against security and operational policies using industry-standard policy engines: **Open Policy Agent (OPA)** with Rego policies, and **Cerbos** for context-aware role-based access control.
+Rules for what may be changed, by whom and when, in **Open Policy Agent** (Rego), and roles in **Cerbos**.
 
 #### Who the Policy Is For & What It Enforces
 
-Policies govern both the human operators and the automated agents:
-
-1. **Developer Restrictions**: Restricts junior developers from deploying directly to production environments.
-2. **Infrastructure Rules**: Blocks containers running as root (`UID 0`), enforces mandatory resource limits (CPU/Memory caps), forbids mounting host sockets (`/var/run/docker.sock`), and requires healthcheck declarations.
-3. **Network Ingress Rules**: Forbids wildcard binding (`0.0.0.0/0`) on administrative ports.
+1. **Roles**: A viewer looks. A developer works. An administrator also writes rules, revokes agents, deletes projects and secrets and keeps the keys of AI models.
+2. **ForgeOps' own rules** in `policies/agent`: when a person has to agree, and the times and paths a project may set.
+3. **Rules in one's own words**: "Nothing goes to production on a Friday." "Two people have to agree before infrastructure is changed in production."
 
 #### How It Is Implemented
 
-- **Evaluation Pipeline**: Before a manifest is dispatched to the agent, the backend serializes the request context and queries the OPA engine (`http://opa:8181/v1/data/forgeops/allow`).
-- **Decoupled Rule Definitions**: Policies are written in declarative Rego (`policies/opa/`) and Cerbos YAML files (`policies/cerbos/`).
-- **Extensibility**: Adding new enterprise compliance rules requires dropping a new `.rego` file into the policy directory. OPA hot-reloads policy bundles without requiring backend recompilation or database schema changes.
+- **From a sentence**: On the Policies page the engineer writes the rule in Rego, says in plain words what it does and what no rule can do, and proposes examples. Their answers come from the OPA that decides, so what is shown is what will happen.
+- **At once and everywhere**: A rule holds from the moment it is saved, for files, deployments, infrastructure, GitHub, Vercel and a restart, in both ways of working.
+- **Only stricter**: It can never allow what ForgeOps' own rules deny.
+- **Twice**: The agent holds ForgeOps' own rules and asks them again before it does anything.
 
 ---
 
-### Module 7: Vault & Secrets Management (§1.8)
+### Module 7: Vault & Secrets Management
 
 #### What It Is
 
-A zero-leakage, write-only credential storage and injection engine managing database passwords, cloud tokens, and environment secrets.
+A place for the values an application runs with, for each environment.
 
-#### Why We Need Vault When `.env` Already Exists
+#### Why We Need a Vault When `.env` Already Exists
 
-- **`.env` Files Leak Constantly**: `.env` files are frequently committed to git repositories by accident, copied across insecure developer machines, and bundled into Docker image layers during builds.
-- **Plaintext Disk Storage**: Storing production database credentials in plaintext files on host disks violates compliance standards (SOC2, ISO 27001, HIPAA).
-- **Environment Drift & Rotation**: When a database password changes, updating thirty static `.env` files across multiple machines is error-prone. A centralized Vault allows instantaneous rotation.
+- **`.env` files get committed**, copied and built into images.
+- **They are readable** by everybody who has the disk or a backup.
+- **Nobody knows who changed one.** A value in the vault has an entry in the audit log, with its name and never its value.
 
 #### How It Is Implemented
 
-- **Write-Only API Design**: Secrets entered into the UI (`DATABASE_PASSWORD`, etc.) are written directly to encrypted storage (Postgres with AES-256-GCM encryption or external HashiCorp Vault). The API **never returns the secret value back to any caller**—only the key name and target environment metadata are exposed.
-- **In-Memory Ephemeral Injection**: During deployment, the backend resolves the registered secret references, constructs an in-memory environment payload, and signs it inside a cryptographic execution envelope. The agent receives the envelope, launches the container with the injected environment variables, and clears the plaintext secrets from memory. No `.env` file is written to the developer's disk.
+- **Goes in, never comes out**: sealed with AES-256-GCM in ForgeOps' database, or in the owner's own Infisical project.
+- **To the application**: inside a signed command to the agent, as an environment variable, a Secret of the cluster, or Parameter Store in AWS. Not into OpenTofu's state, and not into a file.
+- **By name only** to a model, which is told that a value exists and never what it is.
 
 ---
 
@@ -213,23 +219,24 @@ A zero-leakage, write-only credential storage and injection engine managing data
 
 #### What It Is
 
-A secure communication bridge between the ForgeOps backend and the host machine running the target workloads. The agent is a compiled Go binary (`forgeops-agent.exe`) that operates entirely within the user's workspace.
+The agent runs next to the code, connects out to ForgeOps, and does what is on its list: 38 operations, 17 of which change something.
 
 #### Why Pairing Codes & What Are the Commands
 
-1. **One-Time Pairing Codes**: The backend generates an ephemeral, high-entropy 6-character code (e.g., `554XW2`) with an 8-minute TTL.
+1. **A code** of six characters, valid for five minutes and for one use, made on the page by a developer or an administrator.
 2. **Commands**:
-   - `forgeops-agent pair --code 554XW2 --backend ws://localhost:18000/api/v1/ws/agent`: Exchanges the one-time code for a long-lived cryptographically signed device certificate and project credential.
-   - `forgeops-agent connect`: Establishes the real-time runtime bridge.
-   - `forgeops-agent scan`: Triggers local codebase static analysis.
-   - `forgeops-agent watch`: Starts background filesystem monitoring.
+   - `forgeops-agent connect --code <code> --backend <url> --project <id> --workspace <folder>`: pairs, reads the project and stays connected. The page prints it filled in.
+   - `forgeops-agent run`: connects again later.
+   - `forgeops-agent scan`, `watch`: read the project once, or while it is edited.
+   - `forgeops-agent doctor`: says what works and what does not.
+   - `forgeops-agent uninstall`: removes it.
 
 #### How the Connection Works Under the Hood
 
-- **Connection Protocol**: The agent establishes an outbound WebSocket (`ws://` or `wss://`) connection to the backend hub. Because the connection is outbound from the agent to the backend, **no inbound firewall ports need to be opened** on the developer's machine or corporate network.
-- **Cryptographic Envelopes**: All commands dispatched from the backend to the agent are packaged in signed envelopes verified via ed25519 public keys and checked against a monotonic nonce replay guard (`NewMemoryReplayGuard`).
-- **Heartbeat & Reconnection**: The WebSocket maintains bi-directional ping/pong heartbeats every 15 seconds. If network interruption occurs, the agent automatically retries with exponential backoff while preserving local workspace state.
-- **Why the Backend Does Not Access Files Directly**: Security boundary isolation. The backend never has filesystem credentials to the host machine. The agent confines its actions strictly to the configured workspace root, preventing path traversal attacks.
+- **Two ways in**: Pairing goes to the ordinary port. Everything after it goes to a listener of its own that demands the client certificate the agent got when it paired, and a device token.
+- **Signed commands**: HMAC-SHA256 with a key of this device, a growing number, a nonce that works once, and five minutes to live. The agent checks all of that before anything else.
+- **Heartbeats** every 30 seconds. After a break the agent connects again within a second to a minute and sends what it could not send before.
+- **Why the backend does not read files itself**: It has no access to the computer and does not want any. The agent writes only inside the project's folder.
 
 ---
 
@@ -237,33 +244,35 @@ A secure communication bridge between the ForgeOps backend and the host machine 
 
 #### What It Is
 
-A pre-execution validation stage that executes dry-run evaluations of infrastructure alterations before applying them to physical hosts or clusters.
+The page **Plan analysis** takes the JSON of any OpenTofu plan and says what it would do and how much it could break. The infrastructure plans ForgeOps makes itself are shown on the deployment's page, resource by resource.
 
 #### Why It Is Needed
 
-Deploying untested infrastructure manifests directly to a cluster frequently results in runtime crashes (e.g., syntax errors in Kubernetes manifests, conflicting host port allocations, or unresolvable persistent volume claims). Plan analysis executes client-side dry-runs, OpenTofu/Terraform plan generations, and Trivy security scans before any mutation occurs.
+A plan is hundreds of lines. Which of them deletes a database is the question that matters.
 
 #### How It Is Implemented
 
-- The agent invokes validators in dry-run mode (`kubectl apply --dry-run=client`, `tofu plan`, `docker compose config`).
-- The stdout/stderr output is parsed and verified for schema correctness, resource attribution, and deprecated API versions.
-- The synthesized report is submitted to the backend as part of the ChangeSet evidence bundle, giving approvers proof of validity before approving the rollout.
+- On the page, each resource counts by what happens to it (creating 1, changing 2, replacing 5, deleting 8) and by its kind (data and permissions 3, networks 2, computing 1). From 10 it warns, from 25 it blocks, and replacing or deleting something that stores data blocks always.
+- For its own plans in AWS, ForgeOps shows what is new, changed, replaced and deleted, the price of each resource from AWS's list, the price when it has scaled to its limit, and says plainly what has no price.
+- `iac.apply` carries out exactly the plan somebody agreed to, found by its digest.
 
 ---
 
-### Module 10: Model Tiers & AI Fallback Hierarchy
+### Module 10: Models
 
 #### What It Is
 
-A tiered, cost-aware LLM routing layer supporting local models (Ollama running Qwen, DeepSeek, or Llama) alongside cloud providers (Anthropic Claude, OpenAI GPT-4, Google Gemini).
+ForgeOps thinks with a hosted model, Google Gemini by default, with the owner's own key.
 
 #### Why It Is Needed
 
-- **Data Sovereignty & Privacy**: Enterprise codebases cannot always be transmitted to cloud LLM providers due to regulatory or IP constraints. Local Ollama tiers process code entirely on the host machine.
-- **Cost & Availability**: Cloud APIs can encounter rate limits or network outages. Tiered routing provides graceful degradation:
-  1. Primary Cloud / Heavy Local Model.
-  2. Fast Local Tier (Ollama).
-  3. Deterministic AST Template Engine (Zero LLM reliance).
+- **Reading a whole project and planning for it** needs a large model. Those that run on an ordinary computer can be switched on, and are too small for most projects.
+- **Availability**: A free key answers a limited number of requests a day, and providers are slow sometimes. So there is a list: when one model is used up the next one answers, and when one is slow to begin the next is asked as well. Work that was begun is not thrown away.
+- **Costs**: Remarks and summaries use small models, so that they do not use up what a plan needs.
+
+#### What Leaves the Computer
+
+The text of the project, with passwords and keys taken out twice. With a free Google key, Google may use it to improve its products; with a key whose project has billing turned on, it does not. No document of ForgeOps promises that code never leaves the computer.
 
 ---
 
@@ -271,188 +280,142 @@ A tiered, cost-aware LLM routing layer supporting local models (Ollama running Q
 
 #### What It Is
 
-An append-only security log recording every single system interaction, pairing event, approval decision, deployment execution, and rollback.
+One entry for every change that went through governance, chained by hashes.
 
 #### Why It Is Needed & How It Works
 
-- **Accountability & Compliance**: Enterprise compliance standards (SOC2, ISO 27001) require verifiable evidence of who authorized changes to production systems.
-- **Implementation**: Every audit record captures:
-  - Timestamp (RFC 3339 UTC).
-  - Actor identity (authenticated principal or system agent).
-  - Event type (`pairing_code_issued`, `approval_required`, `change_set_approved`, `change_set_rolled_back`, `device_paired`).
-  - Cryptographic hash and rationale (e.g., policy gate verdicts, approver comments).
-- Logs are strictly append-only in Postgres and cannot be mutated or purged via API endpoints.
+- **Who, what, when, on which grounds, with which result.** Files, deliveries, approvals, rules, secrets (by name), pairing.
+- **Chained**: Every entry contains the hash of the one before it. Changing or deleting one breaks the chain from there on.
+- **Protected by the database**: The application's own role may add and read, and a trigger refuses the rest.
+- **Checked on demand**: An administrator has the chain verified on the Audit page.
 
 ---
 
-### Module 12: Integrations Hub
+### Module 12: Integrations
 
 #### What It Is
 
-An integration router that connects ForgeOps to enterprise identity providers, developer notification channels, and source control repositories.
+What ForgeOps is connected to: AWS accounts, GitHub, Vercel, and the identity provider.
 
 #### How It Is Implemented
 
-- **Authentik IdP**: Integrates OIDC/OAuth2 authentication via an internal Authentik server container, separating unauthenticated traffic from tenant workloads.
-- **Webhook Credential Masking**: Webhook URLs (Slack, Discord, custom HTTP targets) are treated as write-only secrets. Once saved, they are never exposed back to the UI or API endpoints, preventing token theft.
-- **Event Dispatcher**: Asynchronous event handlers publish state shifts (e.g., `deploy_failed`, `approval_required`) to configured channels with zero blocking of pipeline threads.
+- **AWS**: signed in with AWS's own page, with a login of the computer, or with a sealed access key. The account is looked at before anything is planned, and its region is the one its login names.
+- **GitHub and Vercel**: with tokens that are sealed and never put into the browser's storage. ForgeOps commits or opens a pull request, and deploys to Vercel, through their APIs.
+- **Authentik**: signs people in (OIDC with PKCE).
+- **Notifications**: in the app, and in Slack, Discord or by e-mail where somebody has set that up in a project.
 
 ---
 
-### Module 13: Autonomous Deployment Engine & Native BuildKit Optimization (G1–G7)
+### Module 13: Deliveries, Automatic Runs and Repairs
 
 #### What It Is
 
-An immutable deployment state machine that orchestrates multi-target deployments across local Docker containers, remote GitHub repositories, and Vercel edge infrastructure through seven sequential verification gates (G1 through G7) with bounded self-healing recovery (G8).
+The steps of a plan carried out in order, by a person or by a worker in the background, with a repair when one fails.
 
 #### Why It Is Needed
 
-Traditional CI/CD pipelines suffer from four major operational defects:
-
-1. **False-Positive Success Reporting**: Marking pipelines green when containers start, even if internal application processes crashed, failed to bind, or were blocked by browser safety policies (`ERR_UNSAFE_PORT` on port 4045).
-2. **Intermediate Commit Disk Thrashing**: Legacy Docker V1 builders execute each Dockerfile instruction in an ephemeral container and call `docker commit` to disk, wasting hundreds of seconds on large monorepos.
-3. **Cross-Tenant Cache Contamination**: Shared CI runners risk cache poisoning or cache eviction conflicts when multiple projects share an unkeyed package directory.
-4. **Destructive Auto-Remediation**: Generic AI assistants frequently attempt to resolve deployment failures by destructively altering the user's application source code.
+1. **Success that is not one**: A pipeline is green when a container starts, even if nothing answers.
+2. **Correcting blind**: An assistant that did not see the output changes what it thinks of first.
+3. **Losing the thread**: When a computer or a worker stops in the middle, nobody knows what was done.
 
 #### How It Is Implemented
 
-- **Sequential Verification Gates (G1–G7)**:
-  - **G1 (Blueprint Baseline)**: Strategy configuration validation and baseline readiness scoring (R0).
-  - **G2 (Artifact Evaluation & Synthesis)**: Manifest reuse or deterministic multi-stage Dockerfile synthesis with consolidated layer variables (`ENV NODE_ENV=production PORT={port}`) and post-generation readiness (R1).
-  - **G3 (Pre-Execution Consistency)**: Port range validation (1–65535) and Chromium bad-ports safety guard (rejecting restricted ports like 4045).
-  - **G4 (Native BuildKit v2 Build)**: Direct Docker Engine API execution over Unix Domain Sockets (`POST http://docker/build?version=2&t={tag}&dockerfile=Dockerfile`) with an in-memory Protobuf trace demuxer (`moby.buildkit.trace`), automatic tar-sanitization fallback to Docker V1, and intermediate commit elimination.
-  - **G5 (Container Process Apply)**: Container launch with strict runtime port authority and in-memory environment injection (`PORT` and `HOST=0.0.0.0`).
-  - **G6 (Workload Readiness)**: Direct HTTP endpoint probing against the published container listener, failing fast on `ECONNREFUSED` or non-200 responses.
-  - **Operational Stages**: Transactional publishing via GitHub Git Data API (blobs/trees/commits) and Vercel REST deployment API v13.
-  - **G7 (Multi-Target Verification)**: Exact `HostConfig.PortBindings` mapping verification, remote GitHub commit SHA confirmation, and Vercel assigned production alias verification (bypassing SSO walls and rejecting synthetic placeholders).
-  - **G8 (Remediation & Sweeper)**: Bounded AI/rule-based recovery (maximum 3 iterations) and fence-token sweeper reconciliation with strict application source code immutability.
-- **Multi-Tenant Keyed Cache Mounts**:
-  Synthesizes project-scoped cache mounts (`--mount=type=cache,target=/root/.npm,id=npm-{clean_tenant}-{clean_proj},sharing=locked`), preventing cross-tenant contamination while accelerating dependency ingestion.
-- **Empirical Monorepo Performance Benchmark (Code Review Platform)**:
-  Verified on the production Next.js 16 monorepo, demonstrating dramatic performance gains:
-
-| Deployment / Build Stage             | Legacy Docker V1 Baseline | ForgeOps Native BuildKit (Cold) | ForgeOps Native BuildKit (Warm) | Performance Gain                                          |
-| :----------------------------------- | :------------------------ | :------------------------------ | :------------------------------ | :-------------------------------------------------------- |
-| **Step 9: `npm ci`**                 | 455.12s                   | 288.40s                         | **0.82s (CACHED)**              | Cache mount avoids redownloading modules.                 |
-| **Step 13: `next build`**            | 668.20s                   | 442.10s                         | **1.14s (CACHED)**              | Parallel AST compilation; zero layer re-runs.             |
-| **Intermediate Commits**             | **808.10s** (14 commits)  | **0.00s (Eliminated)**          | **0.00s (Eliminated)**          | Zero intermediate disk serialization overhead.            |
-| **Final Layer Export**               | 84.71s                    | 34.86s                          | 50.14s                          | Single-pass containerd snapshotter export.                |
-| **Total Build Time**                 | **1,208.03s** (~20m 08s)  | **765.36s** (~12m 45s)          | **52.10s** (~0m 52s)            | **95.7% total reduction (23.2x speedup on warm builds)**. |
-| **Improvement Relative to Baseline** | _Baseline (0%)_           | **36.6% Reduction**             | **95.7% Reduction (23.2x)**     | **Single-pass compilation with 100% layer hit**.          |
+- **Steps**: `docker`, `compose`, `kubernetes`, `helm`, `opentofu`, `github`, `vercel`, and `manual` for what only a person can do.
+- **Done means that it answers**: a health check, a finished rollout, a first request that was answered. With Docker, the old container comes back when the new one is not healthy.
+- **Repair**: The engineer gets the exact output, the files, the whole project and everything tried before. It quotes the line that shows the cause and changes only the files that caused it. Automatic does this at most three times.
+- **A run survives its worker**: It has a lease, and another worker goes on at the stage that was reached. A number that only grows keeps the old one from interfering.
+- **A receipt** at the end says what was verified and when, signed with a key of this installation.
+- **Incidents**: A failure is filed with its output. So is something in AWS that stops working later, which a watchman notices by looking every five minutes.
 
 ---
 
 ## 4. Comprehensive Breakdown of the Project View Interface
 
-The Project Details dashboard is divided into specific architectural sections. Below is an exhaustive breakdown of each section visible on screen:
-
 ```
 +---------------------------------------------------------------------------------------------------+
-| PROJECT: Code_review_platform (UUID: 8b1f298d-ce07-4a9a-9d04-64e16bebfd83)                        |
-| Working-Tree: C:\...\Code_review_platform | Repo: https://github.com/parag8487/Code_review_platform|
+| PROJECT: its name, its folder on the computer, its repository, tags                               |
 +---------------------------------------------------------------------------------------------------+
-| 1. CODEBASE INDEX (§1.3)          | 2. READINESS ENGINE (§1.4)      | 3. CHANGE HISTORY (§1.7)    |
-| - Files: 178 | Chunks: 18         | - Overall Score: 83/100         | - applied (manual, blast: 4)|
-| - Bytes: 2.54 MB                  | - Containerization: 85          | - rolled_back (blast: 4)    |
-| - Dependencies: 11 / 444          | - Orchestration: 100            | - applied (gen, blast: 66)  |
-| - Languages: tsx, yaml, dockerfile| - Security Policy: 100          | - Reversible from rollback  |
+| 1. CODEBASE INDEX                 | 2. READINESS                    | 3. CHANGE HISTORY           |
+| - files, languages, frameworks    | - score of six categories       | - every change set, its      |
+| - what imports what               | - every finding                 |   radius, state and undo    |
 +-----------------------------------+---------------------------------+-----------------------------+
-| 4. ENVIRONMENTS (§2.1)            | 5. DEPLOYMENTS (§2.2)           | 6. RELEASES (§2.3)          |
-| - Staging (development tier)      | - Manifests: docker-compose.yml | - 5 Total Releases Recorded |
-| - Promotion Order: 1 -> None      | - Status: Applied / Converged   | - Handles: Promote, Rollback|
-| - Human Approval: Unattended      | - Live: http://localhost:3000   | - Manifest Diffs Available  |
+| 4. ENVIRONMENTS                   | 5. DEPLOYMENTS                  | 6. RELEASES                 |
+| - values, approval, AWS place     | - what was delivered where      | - promote, go back          |
 +-----------------------------------+---------------------------------+-----------------------------+
-| 7. HOST RUNTIME MONITORS (§2.4/§2.9)                                | 8. WRITE-ONLY SECRETS (§1.8)|
-| - Docker: Live CPU, Memory, Network I/O (Real-time polling)         | - Key Name & Target Tier    |
-| - Status: Distinguishes "not measured" from "idle 0%"               | - Values Never Read Back    |
-+---------------------------------------------------------------------------------------------------+
-| 9. IMMUTABLE AUDIT LOG: pairing_code_issued -> device_paired -> change_set_approved -> applied    |
-+---------------------------------------------------------------------------------------------------+
+| 7. NOTIFICATIONS                  | 8. DEVELOPER TOOLS              | 9. DOCKER AND KUBERNETES    |
+| - what, to whom, by which way     | - the project's own tests,      | - what runs on the agent's  |
+|                                   |   linters, build, migrations    |   computer and cluster      |
++-----------------------------------+---------------------------------+-----------------------------+
+| 10. SECRETS: names only           | 11. ACTIVITY: who did what, in the order it happened          |
++-----------------------------------+---------------------------------------------------------------+
 ```
 
 ---
 
 ### Detailed Section Breakdown
 
-#### 1. Header & Identity Metadata
+#### 1. Codebase Index
 
-- **Working-Tree Path**: The absolute path on the developer's workstation where the local agent operates.
-- **Repository Lineage**: The remote origin URL linking code artifacts back to version control.
-- **Project State & Tags**: Tenant tags used by the OPA policy engine to enforce environment policies (e.g., tagging a project as `production` automatically revokes unattended deployment waivers).
+- **Files and size** say what the agent has read, and when. What it left out is listed with the reason.
+- **Dependencies** that lead to a file of the project are resolved. The others are libraries, and are shown as such instead of being guessed at.
+- **Reading again** is a button; the agent does the reading.
 
-#### 2. Codebase Index Panel (§1.3)
+#### 2. Readiness
 
-- **Files (178) & Bytes (2,543,047)**: The boundary of the scanned project. Proves that the scanner discovered and indexed all application layers.
-- **Chunks (18)**: Lexical segmentations used by the vector retrieval engine to answer semantic queries.
-- **Dependencies Resolved (11 of 444)**: Explicit metric of cross-file import graph completeness. Unresolved dependencies identify third-party packages or dynamic imports without fabricating false graph links.
-- **Languages**: Multi-language detection identifying syntax parsers required (TypeScript, TSX, Dockerfile, YAML, HCL, Bash).
-- **Agent-Initiated Scan Command**: The UI intentionally provides a copyable terminal command (`forgeops-agent scan --project <id>`) rather than a web button. This reflects the security model: the backend cannot force a host to read files; the host agent must initiate all local disk reading.
+- The score, the six categories and every finding, each with what it means and where. **Deploy** starts from here.
 
-#### 3. Readiness Breakdown Panel (§1.4)
+#### 3. Change History
 
-- **Overall Score (83/100 — `production_ready`)**: Weighted aggregate score indicating the application meets containerization and orchestration readiness standards.
-- **Category Breakdown**:
-  - _Containerization (85)_: Multi-stage Dockerfiles present, standard exposed ports.
-  - _CI Config (76)_: CI workflow present; flagged minor missing lint stages.
-  - _Orchestration (100)_: Complete Compose specification with healthy dependency chains.
-  - _Env Config (58)_: Deducted points due to missing sample environment documentation (`.env.example`).
-  - _Security Policy (100)_: Clean secret scan report; zero leaked credentials.
-  - _IaC (75)_: Terraform manifests detected with partial state definitions.
+- Every change set with where it came from, its blast radius and its state: waiting, applied, rolled back, undone.
+- `rolled_back` means that writing failed and everything is as it was. `reverted` means that somebody undid something that had worked.
 
-#### 4. Change History & Rollback Ledger (§1.7)
+#### 4. Environments
 
-- Displays the complete lifecycle of code mutations submitted for this project:
-  - **applied (blast radius 4 — allow)**: Small changes (e.g., config updates) accepted and written to disk.
-  - **rolled_back (blast radius 4)**: Demonstrates self-healing: when an apply fails during execution, ForgeOps automatically reverts the working tree using `.forgeops-rollback`.
-  - **applied from generation (blast radius 66 — warn)**: Structural additions (such as multi-stage Dockerfiles) assigned a higher blast radius, triggering warning logs and approver reviews.
+- Where this project runs: development, test, staging, production or one of its own. Each has its values, whether it asks for a confirmation, and for AWS the account and region. Production always asks.
+- An environment that still has something in AWS cannot be deleted.
 
-#### 5. Environments & Promotion Pipeline (§2.1)
+#### 5. Deployments
 
-- **Promotion Sequence**: Hierarchical deployment tiers (`development` -> `staging` -> `production`).
-- **Approval Requirements**: Stated explicitly in words on each row rather than obscured in hidden settings. Staging can be configured for unattended deployment, while production tiers enforce mandatory human sign-off.
+- What was delivered into which environment, by which plan and step, and whether it is healthy. Each leads to its page: parts, logs, load, costs, restart, pause, go back, change in one's own words, take down.
 
-#### 6. Deployment Orchestration (§2.2)
+#### 6. Releases
 
-- **Mutation Chokepoint Execution**: Manifests (`docker-compose.yml`) are submitted through the signed envelope pipeline.
-- **Convergence Verification**: Unlike standard CI tools that exit as soon as `docker compose up -d` returns, ForgeOps waits for workload convergence, checking healthcheck endpoints until the container reports `Up (healthy)` and confirms live availability at `http://localhost:3000`.
+- What was healthy can be promoted to the next environment, with the images that were tested, or gone back to.
 
-#### 7. Release Timeline & Promotion Handles (§2.3)
+#### 7. Notifications
 
-- Every successful deployment registers a stable Release checkpoint.
-- Provides **Roll Back to This** and **Promote This Environment** handles, allowing operators to instantly rollback to known-good images or promote verified images to higher tiers.
+- Who is told what, and by which way.
 
-#### 8. Host Operations: Docker & Kubernetes Runtimes (§2.4, §2.9)
+#### 8. Developer Tools
 
-- **Live Resource Sampling**: Streams real-time container metrics: **CPU %**, **Memory Usage / Limit**, and **Network I/O In / Out**.
-- **Zero Coercion Contract**: The dashboard explicitly refuses to coerce unmeasured data to zero. If the agent is disconnected or a container is starting, the UI renders `not measured` rather than `0.00%`, preventing stale or missing telemetry from being misinterpreted as idle workloads.
+- The project's own tests, linters, build, Compose stack and migrations, started on the agent's computer. A kind of tool is named, never a command line, and it needs an approval, because a project's own scripts can do anything.
 
-#### 9. Secret References (§1.8)
+#### 9. Docker and Kubernetes
 
-- Maps sensitive credentials (`DATABASE_PASSWORD`, etc.) to runtime configurations.
-- Enforces write-only semantics: the API returns only metadata, never raw secret material.
+- Containers, images and volumes, or workloads and pods, with their logs. Load is a sample. What could not be measured says so and is not shown as zero.
 
-#### 10. Immutable Activity Audit Log
+#### 10. Secrets
 
-- Chronological audit log showing every system interaction:
-  - `project_imported`: Repository record created.
-  - `pairing_code_issued` / `device_paired`: Cryptographic agent handshake completed.
-  - `approval_required` / `change_set_approved`: Human governance approval granted.
-  - `change_set_auto_approved`: Governance rules allowing unattended low-risk staging rollout.
-  - `change_set_rolled_back`: Automated rollback executed upon container build timeout.
+- Names and environments. A value can be replaced and never read.
+
+#### 11. Activity
+
+- The audit entries of this project.
 
 ---
 
 ## 5. Technical Summary Table
 
-| Architectural Dimension        | Traditional CI/CD / Scripts                                       | Generic AI Assistants          | ForgeOps Platform                                                                                      |
-| :----------------------------- | :---------------------------------------------------------------- | :----------------------------- | :----------------------------------------------------------------------------------------------------- |
-| **Execution Boundary**         | Central server needs open firewall ports                          | Unconstrained cloud execution  | Local Agent via outbound secure WebSocket                                                              |
-| **Codebase Context**           | Blind to code semantics                                           | Context-window truncated       | Local hybrid AST + vector indexing                                                                     |
-| **Manifest Generation**        | Static templates only                                             | Hallucination-prone, unchecked | Inventory-grounded with deterministic fallback                                                         |
-| **Container Compilation (G4)** | Subshell `docker build` with heavy intermediate container commits | None                           | Native BuildKit v2 Engine API over UDS + Protobuf trace demuxer + 0 intermediate commits + V1 fallback |
-| **Build Cache Isolation**      | Unkeyed shared host cache (poisoning/eviction risk)               | None                           | Multi-tenant keyed locked cache mounts (`id=npm-{tenant}-{proj}`)                                      |
-| **Safety Governance**          | Binary pass/fail CI steps                                         | None (executes unchecked)      | OPA/Cerbos policy engine + Blast Radius Gate                                                           |
-| **Runtime Verification**       | Superficial container status checks (false positives)             | Unchecked guesses              | Multi-target G1–G7 verification with browser bad-ports rejection & genuine HTTP probing                |
-| **Secrets Handling**           | Plaintext `.env` / unencrypted variables                          | Plaintext in prompt tokens     | Write-only storage + In-memory runtime injection                                                       |
-| **Observability**              | External disconnected monitoring                                  | None                           | Real-time terminal streaming & live container stats                                                    |
-| **Failure Recovery**           | Manual intervention                                               | None                           | Atomic rollback via local snapshot handles                                                             |
+| Architectural Dimension   | Traditional CI/CD / Scripts          | Generic AI Assistants | ForgeOps                                                                     |
+| :------------------------ | :----------------------------------- | :-------------------- | :--------------------------------------------------------------------------- |
+| **Execution Boundary**    | A server with access to the machines | A shell, or none      | An agent that connects out and knows 38 operations                           |
+| **Knowledge of the code** | None                                 | What fits into a chat | The whole project, read by the agent, without secrets                        |
+| **Files**                 | Templates                            | Plausible, unchecked  | Written for the project, checked by code, corrected, reviewed                |
+| **Decisions**             | Written into scripts                 | Taken silently        | Asked, with a recommendation and a reason                                    |
+| **Governance**            | Pass or fail                         | None                  | Roles, ForgeOps' rules, one's own rules, blast radius, approvals             |
+| **Success**               | A command returned 0                 | An answer in a chat   | The result was seen running                                                  |
+| **Failure**               | Somebody reads a log                 | A new guess           | Cause quoted from the output, corrected files, at most three times by itself |
+| **Costs in the cloud**    | On the bill                          | From memory           | Priced from AWS's list before anything is made, real costs afterwards        |
+| **Secrets**               | `.env` files, CI variables           | In the prompt         | Sealed, handed over at the last moment, never shown to a model               |
+| **Afterwards**            | Another tool                         | Nothing               | One page: status, logs, load, costs, new versions, going back, taking down   |
+| **Traceability**          | Log files                            | A chat history        | A hash chain with who, what, when and why                                    |

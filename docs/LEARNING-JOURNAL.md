@@ -1,12 +1,12 @@
 # ForgeOps — Learning Journal
 
-| Field                  | Value                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Snapshot date          | **2026-08-02**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| Branch                 | `phase-1-implementation` (Phase 0 lives on `phase-0-implementation`, unmerged into `main`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| Phase                  | Phase 1 — MVP Core: Analysis, Generation & Approval, `in-progress`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| Leaves reflected       | **68 of 166** `done` in `PROGRESS.md`, 0 `blocked`, 98 `pending`. Reconciled 2026-08-02; all three sources agree via `scripts/_state.sh`. **Groups 7 and 8 are both complete, close-outs included**, and group 9 is under way: leaf 9.1 authored the governance Rego bundle (`policies/agent/{governance,schedule,paths,approval}.rego`, `opa test` **PASS: 68/68**) and added the `policy` CI job, so `ci-jobs-baseline.txt` is down to five staged rows; leaf 9.2 wired `OpaGovernancePolicy` into the chokepoint's stage-1 seam, put OPA into `/health/ready`, and started writing the `side="backend"` half of `policy_evaluations`. `mutations.toml` stands at **14 of 31**, every row proved attributable by `scripts/control-of-the-control.py`. Decisions run to **D-93**; findings run to **73**, and patterns T and U are new. See chapter 10. |
-| Comprehension artifact | `docs/understand-anything/` (see chapter 1)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| Field                  | Value                                                                                                                                             |
+| :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Snapshot date          | **2026-12-24** for chapter 12. Chapters 2 to 11 were written in July and August 2026 and describe that time                                       |
+| Branch                 | `main`, which holds Phases 0 and 1 and the work on Phase 2                                                                                        |
+| Phase                  | Phase 2 — Deploy, Manage, Observe & Self-Heal, `in-progress`                                                                                      |
+| Leaves reflected       | Phase 1: 166 of 166. Phase 2: 121 of the 122 boxes in its `tasks.md`; the open one is a hosted notification service that native adapters replaced |
+| Comprehension artifact | `docs/understand-anything/` (see chapter 1)                                                                                                       |
 
 This document teaches. It is not a changelog, not a status report, and never an
 authority. Where it disagrees with `.antigravity/specs/*/design.md`, `.antigravity/specs/*/tasks.md` or
@@ -34,6 +34,7 @@ and TypeScript, and assumes nothing about this project.
 | 9       | Defects found in pre-existing code, grouped by pattern. This is where you learn to be suspicious. |
 | 10      | Exactly where the work stands, as of the dated snapshot above                                     |
 | 11      | Glossary                                                                                          |
+| 12      | December 2026: one engineer instead of two pipelines, AWS, and what a real model taught           |
 
 **Where the authoritative documents live.**
 
@@ -5451,6 +5452,10 @@ CI was last exercised at commit `30f74f4`: `ci` run `32289535507` green across a
 "the job was not started because recent account payments have failed or your spending limit needs to
 be increased" — so any red run after `30f74f4` is a billing state, not a code state.
 
+### Snapshot: 2026-08-02, as the header of this journal gave it
+
+**68 of 166** `done` in `PROGRESS.md`, 0 `blocked`, 98 `pending`. Reconciled 2026-08-02; all three sources agree via `scripts/_state.sh`. **Groups 7 and 8 are both complete, close-outs included**, and group 9 is under way: leaf 9.1 authored the governance Rego bundle (`policies/agent/{governance,schedule,paths,approval}.rego`, `opa test` **PASS: 68/68**) and added the `policy` CI job, so `ci-jobs-baseline.txt` is down to five staged rows; leaf 9.2 wired `OpaGovernancePolicy` into the chokepoint's stage-1 seam, put OPA into `/health/ready`, and started writing the `side="backend"` half of `policy_evaluations`. `mutations.toml` stands at **14 of 31**, every row proved attributable by `scripts/control-of-the-control.py`. Decisions run to **D-93**; findings run to **73**, and patterns T and U are new. See chapter 10.
+
 ### The record and the tree agreed on 2026-07-31 — and how they had drifted
 
 Read this before the numbers below, because until 2026-07-31 three sources gave three
@@ -5790,6 +5795,105 @@ certificate and is deliberately **not** called attestation.
 drives them through the real entry point. May substitute a transport; never a collaborator.
 
 ---
+
+## 12. December 2026: one engineer, AWS, and what a real model taught
+
+Chapters 2 to 11 describe July and August and stay as they were. This chapter says what has changed since, and why.
+[How a deployment is made](architecture.md#how-a-deployment-is-made) describes the result, and the two designs
+([the engine](superpowers/specs/2026-12-22-senior-engineer-planner-design.md),
+[AWS](superpowers/specs/2026-12-23-aws-design.md)) keep every decision.
+
+### One engine instead of two pipelines
+
+**What changed**: Working step by step and Automatic were two programs with their own prompts, their own Dockerfiles and
+their own way of repairing. Now both work on one plan (`backend/src/engineer/`, table `deployment_plans`): score, questions,
+files, prompt, writing, delivery, repair. Automatic only presses the buttons.
+**Why this approach**: The development database had settled it. Of 21 automatic runs, 7 had succeeded, and all 7 were
+simulations. Two programs for one idea drift apart, and every correction is made in one of them.
+**What was rejected**: Sharing helper functions between the two. What differed was not the helpers but what each of them knew
+about the project.
+**What cost was accepted**: One plan can be worked on by one request at a time, so somebody else has to wait, and a claim on a
+plan needs an expiry for the case that its owner disappears.
+
+### No templates, not even as a safety net
+
+**What changed**: Ready-made files and prompts were in eight places of the product, some of them to stand in for what the
+model had got wrong. All are gone. Every file name and every line comes from the model, for the project in front of it. What
+does not pass the checks goes back with the exact complaint, at most twice, and then the run fails and says why.
+`scripts/check-nothing-is-canned.py` keeps it that way.
+**Why this approach**: A template that "works" hides that nobody has read the project. The one for an unknown stack ran
+`sleep infinity`: a container that is healthy and does nothing.
+**What was rejected**: Templates as a fallback. It sounds careful, and it makes every failure invisible.
+**What cost was accepted**: A weak model now fails in the open. A strong one is hosted, so the text of the project leaves the
+computer, with secrets taken out. The README used to promise the opposite and had to be corrected.
+
+### AWS, with a price before anything exists
+
+**What changed**: The agent connects to the account, takes the region from its login, plans with OpenTofu, and prices the plan
+from Amazon's own list. A person agrees to exactly that plan, and the agent applies no other. It counts as done when the
+address answers. Afterwards there are logs, costs, new versions, the way back, and taking it down.
+**Why this approach**: The agent runs where the project is, so it can use a login that is already there. A plan with a price
+is the moment at which somebody can still say no for free.
+**What was rejected**: Terraform, whose licence forbids offering it in a product that competes with HashiCorp's own. A fixed
+region. Applying in the same step as planning, which had been approved before anybody saw what it would create.
+**What cost was accepted**: The proof is a simulation. moto plays the account and Docker runs its containers, while OpenTofu
+and Amazon's provider are the real ones. How long Amazon takes, its quotas and the figures of a bill are open until somebody
+deploys to a real account.
+
+### Pattern: a control that is tested and never called
+
+Chapter 9 sorts defects by pattern. This one was missing there. Three controls had good tests and no caller:
+
+- **Roles.** Cerbos had 83 passing policy tests, and no route asked it. Only a few looked at the role at all, so a viewer
+  could change almost everything.
+- **Rules of one's own.** They were stored, checked for syntax and tried out. No decision ever read them.
+- **The agent's second check.** The evaluator was there, and the program was put together without it.
+
+Coverage does not show this, because the function is covered by its own tests. What shows it is a request for something
+forbidden, sent to the outermost interface, and the expectation that it is refused. For the roles and for the organisations
+the test takes its list of routes from the application, so a new route is in it without anybody remembering. The full
+account is in
+[the case study](https://github.com/parag8487/engineering-writeups/blob/main/research/green-tests-broken-gateway.md#addendum-24-december-2026-the-same-gap-three-more-times).
+
+### An id is not a permission
+
+**What changed**: About fifty routes that take an id from the address now act only on what belongs to the organisation of
+whoever is asking.
+**Why this approach**: Lists were filtered by organisation, and single records were not. Whoever knew an id could read and
+change what it belongs to. The condition is in the statement itself, so where nobody belongs, nothing is found.
+**What was rejected**: A check at the top of each route. It is one more thing to forget, and the ones that were missing are how
+this came about.
+**What cost was accepted**: One more condition in every statement. The database has no row-level security as a second line, so
+a statement without the condition is caught by the test and by nothing else.
+
+### What a scripted model could not show
+
+The tests play the model with a script. A real one, on a small Go service meant for AWS, stopped at the third step. It forgot
+a folder that could be read off the file names, thought for a minute without a sound and was given up on, dropped a decision
+with a polite excuse, read a setting from a place where nobody puts it, and was "certain" about the cause of a failure that
+the program had seen itself. The rule that came out of it: **what the program can know is decided by the program.** The model
+is asked about the rest. All of it is described in
+[What a scripted model could not tell me](https://github.com/parag8487/engineering-writeups/blob/main/live-model-in-the-pipeline.md).
+
+### What writing the documents found
+
+On 24 December the setup scripts were read in order to describe them, and two faults came out that no test had seen:
+
+- Every new installation would have asked the scripted model of the browser tests instead of Gemini. The script had been added
+  to `docker-compose.e2e.yml`, and the setup loads that file for the sign-in and the agent in it. It was found before it was
+  published, and the script has a file of its own now.
+- Every installation had an administrator for the browser tests, with a password that is in this repository. Setup makes no
+  such account any more, and closes the one it made earlier.
+
+**The pattern**: the test stack and the installation were partly the same thing, so whatever was good for the tests reached
+the user. `backend/tests/unit/test_setup_is_real.py` now asks what an installation contains, and not only whether it starts.
+
+### What is not proven
+
+- No deployment to a real AWS account.
+- The plan that the real model made for AWS was accepted by OpenTofu. Applying it was not repeated after the last corrections.
+- The changed account step of the setup was tested against a stand-in for Authentik, not against a running one.
+- What comes next is at the top of [`PROGRESS.md`](../PROGRESS.md).
 
 ## Appendix — how to keep this journal current
 

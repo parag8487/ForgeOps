@@ -1,5 +1,7 @@
 # ForgeOps — As-Built Architecture (Phase 0 + Phase 1)
 
+> **Record of 2026-08-27, commit `2f2d08e`.** Deployments, AWS, the engineer, incidents and rules of one's own were built later. What there is today is in [the architecture](architecture.md).
+
 > **Scope:** only what exists in the tree and is covered by a test. Nothing here is
 > aspirational. Every box corresponds to code at commit `2f2d08e`; every number in the
 > tables below was read from the repository, not from a design document.

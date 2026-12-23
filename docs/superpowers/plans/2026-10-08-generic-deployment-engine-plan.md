@@ -1,5 +1,7 @@
 # Generic Deployment Engine Step-by-Step Implementation Plan
 
+> **Record of 2026-10-08, replaced on 2026-12-22.** The agent neither writes nor repairs a Dockerfile any more. It delivers the approved files as they are (`agent/internal/executor/deliver*.go`), and a repair is a new version of a file; read [How a deployment is made](../../architecture.md#how-a-deployment-is-made).
+
 **Plan Version:** 1.0.0
 **Date:** 2026-10-08
 **Architecture Spec:** [`2026-10-08-generic-deployment-engine-design.md`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/docs/superpowers/specs/2026-10-08-generic-deployment-engine-design.md)

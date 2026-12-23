@@ -1,38 +1,8 @@
-# ForgeOps API â€” Phase 0
+# ForgeOps API
 
-> **Stale as of 2026-08-21, and kept rather than deleted so the gap stays visible.** This
-> document describes the **Phase 0** API surface. Phase 1 has since shipped and this file was not
-> updated with it, so it is wrong in two ways that matter.
->
-> It states there is **no login flow and no general user authentication**. There is: Phase 1 added
-> the OIDC flow at `/api/v1/auth/login`, `/callback`, `/refresh` and `/logout`, and
-> `require_principal` now guards every route not listed in the `PUBLIC_ROUTES` table.
->
-> It also **documents none of the Phase 1 surfaces**. `projects`, `policies`, `audit` and
-> `approvals` are not mentioned once, and twelve routers are registered in `create_app`. Until this
-> file is rewritten, the accurate and self-updating source is the generated schema â€” Swagger UI at
-> <http://localhost:8000/api/v1/docs> and `openapi.json` beside it â€” because it is produced from the
-> routers themselves and cannot drift from them.
->
-> **Phase 2 Autonomous Deployment API & G1–G7 Verification Gates:**
-> Phase 2 adds `/api/v1/projects/{project_id}/autonomous-deploy` and its associated routes for orchestrating multi-target deployments across Docker, GitHub, and Vercel. Autonomous deployments transition through 7 sequential verification gates:
->
-> - **G1 (Blueprint Baseline)**: Strategy constraints validation, required target configuration checks, workspace path verification, and R0 readiness assessment.
-> - **G2 (Synthesis & Template Library)**: Existing manifest evaluation or deterministic multi-stage Dockerfile synthesis, consolidated `ENV` instructions (`ENV NODE_ENV=production PORT=...`), stable tenant/project-scoped npm cache mounts (`id=npm-{clean_tenant}-{clean_proj}`), and post-generation readiness (R1).
-> - **G3 (Cross-artifact Consistency)**: Static pre-execution consistency audit verifying port ranges (1–65535), immutability of reserved environment variables, and rejection of all 77 Chromium/WHATWG browser-restricted host ports (such as `4045` with `ERR_UNSAFE_PORT`).
-> - **G4 (Build & Compile)**: Direct Docker Engine daemon integration via Unix Domain Socket (`/var/run/docker.sock`) utilizing the native **BuildKit HTTP API** (`version=2`) with tar streaming, BuildKit trace streaming (`moby.buildkit.trace`), and protobuf decoding. Evaluates the build graph directly without intermediate container commits (saving 808s on Code Review Platform), with sensitive credential exclusion (`.env*`, `*.pem`, `*.key`), symlink boundary confinement, and automatic graceful fallback to the legacy Docker V1 builder if BuildKit negotiation fails.
-> - **G5 (Apply)**: Container launch via Docker Engine API over Unix Domain Socket with strict runtime port authority, conflict detection with immutable startup commands, and environment variable injection (`PORT`, `HOST=0.0.0.0`).
-> - **G6 (Workload Convergence)**: Real-time container inspect publication check and live HTTP readiness probing with fast-failure on connection refusal or non-200 responses.
-> - **G7 (Final Verification & Cryptographic Receipt)**: Comprehensive multi-target sign-off verifying exact physical container port bindings (`HostConfig.PortBindings`), live remote GitHub commit presence via Git Data API, and Vercel assigned production alias accessibility with SSO redirect bypass and synthetic placeholder rejection.
->
-> Executions run on the active 14-service compose topology (10–14 active: `postgres`, `redis`, `opa`, `cerbos`, `authentik-server`, `authentik-worker`, `backend`, `backend-agent`, `worker`, `frontend`, `ollama`, `ollama-secondary`, `inngest`).
-> For complete schemas, endpoints, request/response models, and error behaviors, consult:
->
-> - Master Reference: [FORGEOPS_PROJECT_MASTER_DOCUMENT.md](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/FORGEOPS_PROJECT_MASTER_DOCUMENT.md)
-> - OpenAPI interactive documentation: <http://localhost:8000/api/v1/docs>
-
-Authority: `.antigravity/specs/phase-0-foundation/design.md` Â§4.2, Â§4.3, Â§4.4, Â§11, Â§14.2, Â§15.2.
-Only the surfaces listed here exist in Phase 0.
+Everything the pages do goes through this API, and there is nothing behind it that they alone can do. Automatic mode calls the
+same routes. The table at the end is generated from the running application (`scripts/dump-openapi.py`), and CI fails when it
+is out of date. A running installation shows the same at `/api/v1/docs`.
 
 ## Versioning
 
@@ -41,24 +11,42 @@ at `/api/v1/openapi.json`. Probe endpoints are deliberately **unversioned**: the
 infrastructure contract for container orchestrators, not part of the public API, so they do
 not move when the API version bumps.
 
-## Authentication
+## Who may call what
 
-Phase 0 has **no general user authentication**. There is no login flow, no session or
-refresh-token lifecycle, no user records, and no RBAC; those arrive in Phase 1 Â§1.11.
+Phase 0 had no general user authentication. Since Phase 1 every route needs somebody who is signed in, except the ones in
+`backend/src/auth/public_routes.py`: the probes, the sign-in itself, the exchange of a pairing code, and two webhooks that
+prove themselves in another way.
 
-Two surfaces verify an OAuth 2.1/OIDC bearer token:
+- **Signing in** is OpenID Connect: `/api/v1/auth/login`, `/callback`, `/refresh` and `/logout`. The access token is sent as a
+  bearer token and is never accepted in an address.
+- **Organisations.** Whatever belongs to another one answers exactly as something that does not exist.
+- **Roles.** Every request that changes something is put to Cerbos (`backend/src/auth/permissions.py`). A viewer gets `403`
+  for all of them. A developer may do everything but write rules, remove agents, and delete a project or a secret. Without
+  Cerbos the answer is `503`, and nothing is changed.
+- **Rules.** What changes files, starts something or publishes is also asked about by the organisation's own rules. A rule that
+  is against it answers `403 policy-denied` with its name and reason. When one wants somebody to look, the answer is a change
+  set with the status `pending_approval`, and `POST /api/v1/approvals/{id}/approve` lets it go on.
+- **Agents** prove themselves with a certificate and a token. `POST /api/v1/ai/complete` and `/api/v1/mcp*` take a token for
+  the MCP audience, whose `sub` counts for the rate limit.
 
-- `/api/v1/mcp*` â€” the MCP Gateway. Verification runs before routing.
-- `POST /api/v1/ai/complete` â€” verification supplies the `sub` that keys the per-caller
-  rate-limit bucket.
+## A deployment through the API
 
-Verification enforces the JWT signature against JWKS fetched from the token issuer, an
-`iss` value inside an explicit allowlist (required to be non-empty when
-`APP_ENV=production`), the required `aud`, and `exp`/`nbf`/`iat`. Failures return `401`
-problem documents. Every other route is unauthenticated in Phase 0, which is why the
-Phase 0 topology is local-development-only â€” see `docs/deployment.md`.
+| | Request | Answer |
+| :- | :- | :- |
+| 1 | `POST /projects/{id}/plans` | the plan, from the readiness score |
+| 2 | `POST /plans/{id}/consult`, then `PUT /plans/{id}/answers` | the engineer's questions; `{"decide_for_me": true}` takes what it recommends |
+| 3 | `POST /plans/{id}/files`, then `PUT /plans/{id}/files` | the files it proposes, kept or dropped |
+| 4 | `POST /plans/{id}/prompt`, `PUT /plans/{id}/prompt` | the prompt, which can be edited |
+| 5 | `POST /generation/runs` with `plan_id` | the files, streamed, and one change set with all of them |
+| 6 | `POST /approvals/{change_set}/approve` | the agent writes them, with a backup |
+| 7 | `POST /projects/{id}/deployments` with `environment_id`, `plan_id` and `step` | the deployment |
+| 8 | for infrastructure: `POST …/deployments/{d}/apply` with the `plan_digest` that was seen | exactly that plan is carried out |
 
-## Error contract â€” RFC 9457
+Steps 2, 3, 4 and 5 are streams. `POST /projects/{id}/fix` diagnoses a deployment that failed, and
+`POST /projects/{id}/improve` changes one that works. Afterwards `GET …/deployments/{d}/now`, `…/log`, `…/actions`,
+`…/go-back` and `…/take-down` look after it.
+
+## Error contract — RFC 9457
 
 Every non-2xx response carries `Content-Type: application/problem+json` and this shape:
 
@@ -91,7 +79,7 @@ not RFC 9457 conforming.
 
 | Route                | Purpose                 | Dependency I/O                                         | Success                                                                                    | Failure                                                           |
 | :------------------- | :---------------------- | :----------------------------------------------------- | :----------------------------------------------------------------------------------------- | :---------------------------------------------------------------- |
-| `GET /health`        | Liveness                | none                                                   | `200 {"status":"ok","version":"â€¦","commit":"â€¦"}`, including during a dependency outage | only when the process is dead or wedged                           |
+| `GET /health`        | Liveness                | none                                                   | `200 {"status":"ok","version":"…","commit":"…"}`, including during a dependency outage | only when the process is dead or wedged                           |
 | `GET /health/ready`  | Readiness               | PostgreSQL `SELECT 1` + Redis `PING`, 2 s timeout each | `200 {"status":"ready","checks":{"postgres":"ok","redis":"ok"}}`                           | RFC 9457 `503`, one `errors[]` item per failed or timed-out check |
 | `GET /api/v1/health` | Versioned liveness echo | none                                                   | `200`                                                                                      | process-level failure only                                        |
 
@@ -106,26 +94,26 @@ not RFC 9457 conforming.
 | `/api/v1/mcp/servers`     | `GET`  | Registered MCP servers, OPA-filtered                                                                                                                  |
 | `/api/v1/mcp/apps/{name}` | `GET`  | MCP Apps descriptor `{name, title, entry_url, capabilities, csp}`                                                                                     |
 
-`tools/list` order: verify bearer/OIDC â†’ route from headers â†’ Redis TTL cache or upstream
-list â†’ OPA filter on every response (cache hit or miss) â†’ return. Only the unfiltered
+`tools/list` order: verify bearer/OIDC → route from headers → Redis TTL cache or upstream
+list → OPA filter on every response (cache hit or miss) → return. Only the unfiltered
 upstream list is cached. A Redis failure is treated as a cache miss; an OPA failure returns
 an empty allowed set.
 
-`tools/call` order: verify bearer/OIDC â†’ route from headers â†’ parse the called tool â†’
-resolve tool metadata locally or from an already-valid cache entry with no upstream I/O â†’
-OPA authorise â†’ invoke upstream only on allow. Invalid bearer, malformed call, unresolved
+`tools/call` order: verify bearer/OIDC → route from headers → parse the called tool →
+resolve tool metadata locally or from an already-valid cache entry with no upstream I/O →
+OPA authorise → invoke upstream only on allow. Invalid bearer, malformed call, unresolved
 metadata, unknown tool, policy denial, and policy error all return before any upstream
 operation.
 
 Status codes: `400` for missing routing headers, `401` for token failures, `403` for policy
-denial, `404` for an unknown server or task, `504` for an upstream timeout â€” all as RFC 9457
+denial, `404` for an unknown server or task, `504` for an upstream timeout — all as RFC 9457
 problems.
 
 ### Tasks Extension
 
 Task states are `submitted`, `working`, `input_required`, `completed`, `failed`,
 `cancelled`. Terminal states absorb further transitions, and `tasks/cancel` on a terminal
-task returns that state with `200` â€” cancellation is idempotent. Records live in Redis so
+task returns that state with `200` — cancellation is idempotent. Records live in Redis so
 any replica can serve `tasks/get`; concurrent updates use compare-and-set so only one
 writer wins.
 
@@ -134,7 +122,7 @@ writer wins.
 The host page sets
 `Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'`
 and the iframe carries `sandbox="allow-scripts allow-forms"` without `allow-same-origin`.
-The parentâ†”app channel is `postMessage` with the envelope `{v: 1, type, requestId, payload}`
+The parent↔app channel is `postMessage` with the envelope `{v: 1, type, requestId, payload}`
 and the parent drops messages whose origin does not match the descriptor origin. Phase 0
 ships one descriptor, for the agent's `agent.health` tool.
 
@@ -143,7 +131,7 @@ ships one descriptor, for the agent's `agent.health` tool.
 | Route                 | Method | Notes                                                                                                                            |
 | :-------------------- | :----- | :------------------------------------------------------------------------------------------------------------------------------- |
 | `/api/v1/ai/tiers`    | `GET`  | The six tiers with protocol, availability reason, and circuit-breaker state                                                      |
-| `/api/v1/ai/complete` | `POST` | Fixed order: OIDC verify â†’ require `claims.sub` â†’ Redis token-bucket limiter â†’ semantic cache â†’ registry/router/provider |
+| `/api/v1/ai/complete` | `POST` | Fixed order: OIDC verify → require `claims.sub` → Redis token-bucket limiter → semantic cache → registry/router/provider |
 
 Before admission completes, no semantic-cache or provider operation runs. Invalid bearer
 returns `401`; a Redis or limiter script failure fails closed with `503`; an exhausted
@@ -160,16 +148,17 @@ Malformed plan documents return RFC 9457 `422` with JSON-pointer field detail.
 
 ## Streaming
 
-Server-to-browser streaming uses SSE through FastAPI's native support with a fixed
-six-value event vocabulary; `sse-starlette` is not a dependency. The agentâ†”backend protocol
-is JSON-RPC 2.0 over WSS, outbound-only, and in Phase 0 only the transport mechanics exist.
+What takes longer is sent as server-sent events: `status`, `token`, `progress`, `log`, `validation`, `complete` and `error`. A stream
+ends with `complete` or `error`. Closing it stops nothing: the work goes on, and its result can be read afterwards.
+
+An agent and the backend speak JSON-RPC 2.0 over a WebSocket that the agent opens.
 
 <!-- BEGIN GENERATED ENDPOINTS -->
 
 <!-- Generated by scripts/dump-openapi.py from the live app. Do not edit by hand:
      `python scripts/dump-openapi.py --check` fails the build when this drifts. -->
 
-The application publishes **168 operations across 144 paths**.
+The application publishes **199 operations across 170 paths**.
 
 ### `agents`
 
@@ -227,7 +216,6 @@ The application publishes **168 operations across 144 paths**.
 | Method | Path | Summary | Auth |
 | --- | --- | --- | --- |
 | `POST` | `/api/v1/argocd/webhook` | Record a repository change (does NOT sync) | public |
-| `POST` | `/api/v1/projects/{project_id}/argocd/manifests` | Render an ArgoCD or Rollouts manifest | principal |
 | `POST` | `/api/v1/projects/{project_id}/argocd/sync` | Sync one ArgoCD Application | principal |
 
 ### `audit`
@@ -256,11 +244,29 @@ The application publishes **168 operations across 144 paths**.
 | `POST` | `/api/v1/projects/{project_id}/autonomous-deploy` | Create or retrieve an autonomous deployment run (idempotent) | principal |
 | `GET` | `/api/v1/projects/{project_id}/autonomous-deploy/{run_id}` | Get authoritative run snapshot and stages | principal |
 | `POST` | `/api/v1/projects/{project_id}/autonomous-deploy/{run_id}/cancel` | Request cooperative cancellation of an autonomous deployment run | principal |
-| `GET` | `/api/v1/projects/{project_id}/autonomous-deploy/{run_id}/events` | Real-time Server-Sent Events (SSE) streaming with outbox replay and live Redis relay | principal |
+| `GET` | `/api/v1/projects/{project_id}/autonomous-deploy/{run_id}/events` | What happens in a run, from the beginning or from `since_event_seq` on, as it happens | principal |
 | `GET` | `/api/v1/projects/{project_id}/autonomous-deploy/{run_id}/logs` | Cursor-paginated log retrieval strictly ordered by monotonic log_seq ASC | principal |
 | `POST` | `/api/v1/projects/{project_id}/autonomous-deploy/{run_id}/reconcile` | Reconcile an existing cloud deployment stage (e.g. Vercel) and verify without redeploying | principal |
 | `POST` | `/api/v1/projects/{project_id}/autonomous-deploy/{run_id}/retry` | Create a new immutable attempt for a failed or rolled-back run | principal |
 | `POST` | `/api/v1/projects/{project_id}/autonomous-deploy/{run_id}/start` | Initiate execution of a pending autonomous deployment run | principal |
+
+### `cloud`
+
+| Method | Path | Summary | Auth |
+| --- | --- | --- | --- |
+| `GET` | `/api/v1/cloud/accounts` | The cloud accounts you may deploy to | principal |
+| `GET` | `/api/v1/cloud/accounts/{account_id}` | One account with everything that is in it | principal |
+| `PATCH` | `/api/v1/cloud/accounts/{account_id}` | Rename an account or change its usual region | principal |
+| `DELETE` | `/api/v1/cloud/accounts/{account_id}` | Forget an account | principal |
+| `POST` | `/api/v1/projects/{project_id}/cloud/accounts` | Connect a cloud account | principal |
+| `POST` | `/api/v1/projects/{project_id}/cloud/accounts/{account_id}/look` | Look at an account again | principal |
+| `POST` | `/api/v1/projects/{project_id}/cloud/accounts/{account_id}/prepare` | Make the bucket for the state | principal |
+| `GET` | `/api/v1/projects/{project_id}/cloud/actions/{change_set_id}` | How an action on the agent's computer or in the account went | principal |
+| `GET` | `/api/v1/projects/{project_id}/cloud/computer` | What the agent's computer has for deploying to a cloud | principal |
+| `POST` | `/api/v1/projects/{project_id}/cloud/computer/opentofu` | Install OpenTofu for the agent's own use | principal |
+| `GET` | `/api/v1/projects/{project_id}/cloud/places` | Which account and region each environment runs in | principal |
+| `PUT` | `/api/v1/projects/{project_id}/cloud/places/{environment_id}` | Say in which account and region an environment runs | principal |
+| `POST` | `/api/v1/projects/{project_id}/cloud/sign-in` | Open the AWS sign-in on the agent's computer | principal |
 
 ### `commands`
 
@@ -275,14 +281,43 @@ The application publishes **168 operations across 144 paths**.
 
 | Method | Path | Summary | Auth |
 | --- | --- | --- | --- |
+| `GET` | `/api/v1/deployments` | What runs in every environment of every project | principal |
 | `GET` | `/api/v1/projects/{project_id}/deployments` | List Deployments | principal |
 | `POST` | `/api/v1/projects/{project_id}/deployments` | Request Deployment | principal |
 | `GET` | `/api/v1/projects/{project_id}/deployments/detected-manifests` | Get Detected Manifests | principal |
 | `GET` | `/api/v1/projects/{project_id}/deployments/rollback-target` | Rollback Target | principal |
 | `GET` | `/api/v1/projects/{project_id}/deployments/{deployment_id}` | Read Deployment | principal |
+| `POST` | `/api/v1/projects/{project_id}/deployments/{deployment_id}/actions` | Restart, pause or resume a deployment | principal |
+| `POST` | `/api/v1/projects/{project_id}/deployments/{deployment_id}/apply` | Say yes to a plan that was worked out | principal |
+| `GET` | `/api/v1/projects/{project_id}/deployments/{deployment_id}/events` | Everything that was done with a deployment | principal |
+| `POST` | `/api/v1/projects/{project_id}/deployments/{deployment_id}/go-back` | Run the version of an earlier deployment again | principal |
+| `GET` | `/api/v1/projects/{project_id}/deployments/{deployment_id}/log` | What a part has written lately | principal |
 | `GET` | `/api/v1/projects/{project_id}/deployments/{deployment_id}/logs` | Live deployment output as SSE `log` events | principal |
+| `GET` | `/api/v1/projects/{project_id}/deployments/{deployment_id}/now` | How a deployment is doing now | principal |
+| `POST` | `/api/v1/projects/{project_id}/deployments/{deployment_id}/take-down` | Remove everything a deployment has made | principal |
 | `POST` | `/projects/{project_id}/pipelines/deployment` | Start the durable deployment pipeline | principal |
 | `POST` | `/projects/{project_id}/pipelines/deployment/release` | Release a gated pipeline step (does not replace the environment's own approval) | principal |
+
+### `engineer`
+
+| Method | Path | Summary | Auth |
+| --- | --- | --- | --- |
+| `POST` | `/api/v1/engineer/ask` | Ask the engineer about this project | principal |
+| `POST` | `/api/v1/engineer/observe` | A remark on what the user just did, when it deserves one | principal |
+| `POST` | `/api/v1/engineer/rule` | Write a rule for changes from what it should do, tried on examples | principal |
+| `GET` | `/api/v1/plans/{plan_id}` | One plan | principal |
+| `PUT` | `/api/v1/plans/{plan_id}/answers` | Decide, or let the engineer decide | principal |
+| `POST` | `/api/v1/plans/{plan_id}/consult` | The engineer reads the project and asks what has to be decided | principal |
+| `POST` | `/api/v1/plans/{plan_id}/files` | The engineer chooses the files the decisions need | principal |
+| `PUT` | `/api/v1/plans/{plan_id}/files` | Keep, drop and adjust the files | principal |
+| `PUT` | `/api/v1/plans/{plan_id}/ideas` | Choose which of the engineer's ideas are carried out | principal |
+| `POST` | `/api/v1/plans/{plan_id}/prompt` | Write the prompt from the score, the project and the choices | principal |
+| `PUT` | `/api/v1/plans/{plan_id}/prompt` | Edit the prompt; the files it names are the files that are written | principal |
+| `PUT` | `/api/v1/plans/{plan_id}/values` | Say that it starts without some of the values the plan asks for | principal |
+| `POST` | `/api/v1/projects/{project_id}/fix` | Diagnose a failed deployment from its exact error | principal |
+| `POST` | `/api/v1/projects/{project_id}/improve` | Say what should be different about a deployment, or ask what the engineer would do about it | principal |
+| `GET` | `/api/v1/projects/{project_id}/plans` | This project's plans, newest first | principal |
+| `POST` | `/api/v1/projects/{project_id}/plans` | Start a deployment plan from the readiness score | principal |
 
 ### `environments`
 
@@ -300,8 +335,8 @@ The application publishes **168 operations across 144 paths**.
 
 | Method | Path | Summary | Auth |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/generation/models` | The models a manual generation run may be pinned to | principal |
-| `POST` | `/api/v1/generation/runs` | Generate deployment artifacts, streaming progress as SSE | principal |
+| `GET` | `/api/v1/generation/models` | The models a plan may be made with | principal |
+| `POST` | `/api/v1/generation/runs` | Write the files of an approved plan, streaming progress as SSE | principal |
 | `GET` | `/api/v1/generation/runs/{run_id}` | Read one generation run and the prompt it was given | principal |
 
 ### `host-operations`
@@ -323,9 +358,7 @@ The application publishes **168 operations across 144 paths**.
 | Method | Path | Summary | Auth |
 | --- | --- | --- | --- |
 | `GET` | `/api/v1/incidents/{incident_id}` | Read Incident | principal |
-| `POST` | `/api/v1/incidents/{incident_id}/analysis` | Analyse Incident | principal |
-| `GET` | `/api/v1/incidents/{incident_id}/suggestions/{suggestion_id}/preview` | Preview Suggestion | principal |
-| `POST` | `/api/v1/incidents/{incident_id}/suggestions/{suggestion_id}/submit` | Submit Suggestion | principal |
+| `POST` | `/api/v1/incidents/{incident_id}/resolve` | Say that an incident is over | principal |
 | `GET` | `/api/v1/projects/{project_id}/incidents` | List Incidents | principal |
 
 ### `integrations`
@@ -400,12 +433,12 @@ The application publishes **168 operations across 144 paths**.
 | `GET` | `/api/v1/policies` | List the caller's stored policies | principal |
 | `POST` | `/api/v1/policies` | Create Policy | principal |
 | `GET` | `/api/v1/policies/active-bundle` | Which policy bundle is active for a project | principal |
-| `POST` | `/api/v1/policies/publish` | Publish Bundle | principal |
-| `GET` | `/api/v1/policies/templates` | List Templates | principal |
+| `GET` | `/api/v1/policies/changes` | What a rule can be asked about, in words | principal |
+| `POST` | `/api/v1/policies/publish` | Publish ForgeOps' own rules to the agents | principal |
+| `POST` | `/api/v1/policies/try` | Ask a rule about examples, without keeping it | principal |
 | `GET` | `/api/v1/policies/{policy_id}` | Get Policy | principal |
 | `PATCH` | `/api/v1/policies/{policy_id}` | Update Policy | principal |
 | `DELETE` | `/api/v1/policies/{policy_id}` | Delete Policy | principal |
-| `POST` | `/api/v1/policies/{policy_id}/test` | Test Policy Dry Run | principal |
 
 ### `projects`
 
@@ -423,14 +456,11 @@ The application publishes **168 operations across 144 paths**.
 | `POST` | `/api/v1/projects/{project_id}/clone` | Clone the project's GitHub repository onto the paired agent's machine | principal |
 | `PUT` | `/api/v1/projects/{project_id}/favourite` | Mark as this caller's favourite | principal |
 | `DELETE` | `/api/v1/projects/{project_id}/favourite` | Unstar | principal |
-| `POST` | `/api/v1/projects/{project_id}/github/push` | Push project codebase to GitHub | principal |
 | `GET` | `/api/v1/projects/{project_id}/readiness` | Readiness score | principal |
 | `POST` | `/api/v1/projects/{project_id}/scan` | Trigger an agent codebase scan for this project | principal |
 | `PUT` | `/api/v1/projects/{project_id}/tags` | Add a tag to a project | principal |
 | `DELETE` | `/api/v1/projects/{project_id}/tags/{tag}` | Remove a tag | principal |
 | `POST` | `/api/v1/projects/{project_id}/unarchive` | Restore an archived project | principal |
-| `GET` | `/api/v1/projects/{project_id}/vercel/config-check` | Check project Vercel deployment configuration | principal |
-| `POST` | `/api/v1/projects/{project_id}/vercel/deploy` | Deploy project to Vercel | principal |
 
 ### `releases`
 
@@ -445,10 +475,10 @@ The application publishes **168 operations across 144 paths**.
 
 | Method | Path | Summary | Auth |
 | --- | --- | --- | --- |
-| `GET` | `/api/v1/secrets` | List Secrets | principal |
-| `POST` | `/api/v1/secrets` | Create Secret | principal |
-| `PATCH` | `/api/v1/secrets/{secret_id}` | Update Secret | principal |
-| `DELETE` | `/api/v1/secrets/{secret_id}` | Delete Secret | principal |
+| `GET` | `/api/v1/secrets` | A project's secrets, without their values | principal |
+| `POST` | `/api/v1/secrets` | Store a secret, or replace its value | principal |
+| `PATCH` | `/api/v1/secrets/{secret_id}` | Replace a secret's value | principal |
+| `DELETE` | `/api/v1/secrets/{secret_id}` | Delete a secret | principal |
 
 ### `self-healing`
 

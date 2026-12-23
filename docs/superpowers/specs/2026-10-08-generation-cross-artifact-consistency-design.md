@@ -1,5 +1,7 @@
 # Design Spec: Generation Cross-Artifact Consistency & Compulsory Docker Compose
 
+> **Record of 2026-10-08, replaced on 2026-12-22.** No file is compulsory any more, and the prompt compiler named here is gone. That the files of a plan agree with each other is checked in `backend/src/generation/gate.py`; read [How a deployment is made](../../architecture.md#how-a-deployment-is-made).
+
 - **Date:** 2026-10-08
 - **Topic:** Cross-Artifact Consistency Gate, Compulsory `docker-compose.yml`, and Repair Drift Elimination
 - **Target Subsystem:** `backend/src/generation/` (`artifact_checks.py`, `model_prompt.py`, `service.py`, `prompt_compiler.py`)

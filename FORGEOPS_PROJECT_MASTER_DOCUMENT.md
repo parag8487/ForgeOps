@@ -1,10 +1,11 @@
-# ForgeOps Autonomous Deployment — Master Technical Document
+# ForgeOps — Master Technical Document
+
+> Describes ForgeOps as it is on 2026-12-24.
 
 **Authoritative Technical Reference and System Specification**
 **Repository:** [github.com/parag8487/ForgeOps](https://github.com/parag8487/ForgeOps)
-**Branch:** `phase-2-implementation`
 **License:** Apache-2.0 (whole repository)
-**Document Version:** 2.4.0 (Final Autonomous Release)
+**Version:** 2.4.0
 
 ---
 
@@ -12,25 +13,37 @@
 
 ### 1.1 Simple Overview
 
-ForgeOps is an autonomous, self-healing DevOps platform that deploys modern web applications to local containers, GitHub repositories, and Vercel edge infrastructure without requiring manual pipeline scripts or error-prone configuration. When an operator connects a project repository, ForgeOps scans the codebase, determines readiness, synthesizes container blueprints, launches containerized workloads, synchronizes code to GitHub, deploys to Vercel, and runs strict runtime verification gates (G1 through G7). If a deployment encounters non-code defects—such as port collisions or environment misconfigurations—it attempts bounded, self-healing recovery (G8) without ever mutating the user's application source code.
+ForgeOps is a self-hosted DevOps engineer. It reads a project, says how ready it is to be deployed, asks what its owner wants, writes the files that this project needs, and delivers them: to Docker or a Kubernetes cluster, to AWS, to GitHub or to Vercel. When a step fails, it reads the exact output, names the cause and corrects the files that caused it. What runs afterwards is watched, and can be restarted, changed in plain words, taken back to an earlier version or taken down.
+
+The thinking is done by a hosted AI model, Google Gemini by default, with the owner's own key. The deciding is done by people and by rules. The carrying out is done by a small program on the owner's computer, which knows a fixed list of operations.
 
 ### 1.2 Technical Overview
 
-Architecturally, ForgeOps is a distributed control plane comprising an asynchronous FastAPI modular monolith backend, an asynchronous ARQ/Redis distributed task engine, a Next.js 16 (React 19) web dashboard, an Open Policy Agent (OPA) and Cerbos governance chokepoint, and an optional outbound-only Go agent. Autonomous deployments execute through an immutable state machine where each deployment run transitions through strict, sequential gate contracts:
+Architecturally, ForgeOps is a control plane made of a FastAPI modular monolith, an ARQ worker on Redis, a Next.js 16 (React 19) web application, Open Policy Agent (OPA) and Cerbos for decisions, Authentik for signing in, and a Go agent that connects out from the computer where the project is. Every deployment goes through the same steps, whether a person presses each button (**Step by step**) or starts a run that presses them (**Automatic**):
 
-- **G1 (Blueprint Baseline)**: Strategy constraints, required configuration presence, and pre-execution consistency.
-- **G2 (Artifact & Synthesis)**: Detection of reusable manifests or deterministic synthesis of framework-specific multi-stage Dockerfiles with consolidated layer `ENV` declarations (`ENV NODE_ENV=production PORT={port}`) and multi-tenant keyed npm cache mounts (`id=npm-{clean_tenant}-{clean_proj}`).
-- **G3 (Consistency)**: Static validation of port ranges, reserved environment variables, and browser-safe host ports.
-- **G4 (Image Build)**: High-performance image builds via native BuildKit Engine API (`POST http://docker/build?version=2&t={tag}&dockerfile=Dockerfile`) over UDS, streaming protobuf trace demuxer (`moby.buildkit.trace`), automatic fallback to Docker V1 builder with tar sanitization (stripping `--mount=type=cache`), intermediate container commit elimination, and sensitive-file exclusion.
-- **G5 (Container Apply)**: Execution of containers via Docker Engine API over Unix Domain Sockets (UDS) with strict runtime port authority and environment injection.
-- **G6 (Workload Verification)**: Real-time container inspect verification and HTTP readiness probing with fast-failure on connection refusal.
-- **github_release & vercel_deploy**: Transactional cloud publishing via GitHub Git Data API and Vercel REST deployment engine.
-- **G7 (Final Verification)**: Multi-target validation verifying exact container port bindings (`HostConfig.PortBindings`), live GitHub commit presence, and Vercel assigned production aliases with SSO redirect bypass and placeholder content rejection.
-- **G8 (Remediation & Sweeper)**: Bounded AI/rule-based recovery (maximum 3 iterations) and lease-expiring sweeper reconciliation.
+1. **Score.** The agent sends the project's files, with secrets taken out. Plain code scores them in six categories.
+2. **Questions.** The engineer asks what only the owner can decide, each time with a recommendation, a reason and the line of the project it comes from.
+3. **Files.** It proposes the files this project needs. Every decision names the file that carries it out, or says why it needs none. The owner keeps, drops and adjusts them.
+4. **Prompt.** Written when the owner presses the button, from the score, the answers and the files. It can be edited.
+5. **Writing.** Exactly those files, checked without a model, corrected up to twice, and read once more by the model as a reviewer.
+6. **Governance.** The files become one change set: policy, blast radius, approval, an audit entry and a signed command to the agent.
+7. **Delivery.** The steps of the plan, in order: `docker`, `compose`, `kubernetes`, `helm`, `opentofu`, `github`, `vercel`, or `manual` for what only a person can do.
+8. **Verification and repair.** A step succeeded when the result was seen running. When it fails, the engineer gets the output, the files, the project and everything tried before.
+
+There are no templates and no predefined file names. `scripts/check-nothing-is-canned.py` fails the build when a ready-made file body appears in the product.
 
 ### 1.3 Implementation Status
 
-The autonomous deployment engine is fully implemented on the `phase-2-implementation` branch. Local container management, multi-target orchestration, port-consistency authority, browser-port safety, and assigned Vercel alias verification are fully backed by unit, schema, and live runtime test evidence.
+| Part                                            | State on 2026-12-24                                                                                                                      |
+| :---------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
+| Step by step and Automatic                      | Built, one engine for both                                                                                                               |
+| Docker, Compose, Kubernetes, Helm               | Built. Tests run against a real Docker daemon and a real cluster in CI                                                                   |
+| AWS, from connecting the account to taking down | Built and proven with the real OpenTofu, AWS provider, Docker and registry against a **simulated** AWS. Not yet used with a real account |
+| Google Cloud, Azure                             | Through OpenTofu only: no connection of the account, no prices, no watching                                                              |
+| GitHub, Vercel                                  | Built, through their APIs                                                                                                                |
+| Rules of one's own                              | Built                                                                                                                                    |
+| Command Center, release pipeline, rollouts      | An API and no page yet                                                                                                                   |
+| The published agent (`v0.1.3`)                  | Older than all of this. It connects and applies files; delivering a plan and AWS need an agent built from this repository                |
 
 ---
 
@@ -38,14 +51,15 @@ The autonomous deployment engine is fully implemented on the `phase-2-implementa
 
 ### 2.1 Core Problem Statement
 
-1. Traditional application deployment pipelines suffer from fragmented multi-target orchestration, configuration drift, and superficial health checks that report false-positive successes without verifying true runtime listener integrity, correct port bindings, or genuine cloud workload availability.
+1. Getting software into production safely needs an experienced engineer, and most projects of students, maintainers and small teams do not have one. AI tools write configuration on request, but do not know the project, do not ask, do not carry anything out and do not notice whether it works.
 
 ### 2.2 Supporting Industry & Engineering Challenges
 
-- **Configuration & Port Mismatch**: A user configures host port `4045` and container port `8080`. Chrome blocks port `4045` with `ERR_UNSAFE_PORT` because it belongs to the restricted lockd/NFS port range. Concurrently, a containerized Vite application defaults to listening on `0.0.0.0:3000` inside the container. Docker maps `4045:3000`. Legacy CI/CD tools mark this deployment as successful because the container is running, even though the application is unreachable from the browser and completely mismatched from user intent.
-- **Fragmented Workflows**: Deploying a modern fullstack application typically requires three disjoint tools: Docker CLI for local verification, Git CLI / GitHub Actions for source versioning, and Vercel CLI for frontend previews. Coordinating these stages with unified logging, atomic rollbacks, and shared secrets introduces excessive cognitive load and error risk.
-- **Misleading Cloud Indicators**: Vercel reports a deployment as `READY` when its infrastructure finishes build steps. However, if the deployment URL redirects to Vercel SSO/authentication or displays an initial placeholder page, an automated pipeline that only checks Vercel API status marks the deployment as successful, creating false confidence.
-- **Destructive Auto-Remediation**: Generic AI coding assistants often "fix" deployment bugs by editing the user's application source code, introducing subtle regressions. Automated recovery must be bounded, deterministic, and strictly confined to deployment manifests and runtime parameters.
+- **Generic files.** Generators and assistants write the same Dockerfile and the same manifests for every project. A port that the application does not listen on, a path that is not in the build context or a version that does not exist is found at the end, during the deployment.
+- **Fragmented Workflows.** Deploying a modern application takes Docker, Git, an infrastructure tool, a cloud console and a hosting provider, each with its own credentials, logs and idea of success.
+- **Misleading success.** A container that is "running" may refuse every connection. A platform may report `READY` while its address redirects to a login page. An infrastructure tool that exits with 0 says nothing about whether the service answers.
+- **Costs without a price tag.** A plan for a cloud account rarely says what it will cost each month, and what was forgotten goes on costing money.
+- **Unaccountable automation.** An assistant with a shell can do anything. Who allowed what, on which grounds, and how it is taken back has to be a property of the system and not of the prompt.
 
 ---
 
@@ -53,38 +67,35 @@ The autonomous deployment engine is fully implemented on the `phase-2-implementa
 
 ### 3.1 In-Scope Capabilities
 
-- **Workspace Source Preparation**: Agent-assisted or local repository discovery, branch checkout, and path traversal validation.
-- **Multi-Target Autonomous Strategies**: Four canonical deployment strategies:
-  1. `docker_github_vercel`: Full-spectrum local container, GitHub release, and Vercel edge deployment.
-  2. `docker_github`: Local Docker containerization and GitHub release.
-  3. `vercel_only`: Direct frontend edge deployment to Vercel.
-  4. `github_only`: Cloud Git Data API repository synchronization.
-- **Deterministic Port Authority**: Enforcing explicitly declared container ports over framework heuristics, with browser-safe host port validation.
-- **Multi-Stage Blueprint Synthesis**: Generating production-grade Dockerfiles for Vite, Node.js, Python, Go, and static applications.
-- **Docker Engine API UDS Execution**: Interacting directly with the Docker daemon without invoking unsafe shell subshells.
-- **Multi-Target G7 Verification**: Cross-checking physical port bindings, remote commit SHAs, and HTTP 200 responses on production aliases.
-- **Real-Time Streaming & Logs**: Monotonic log recording and Server-Sent Events (SSE) streaming via transactional outbox patterns.
-- **Bounded G8 Recovery**: Crash-recovery sweeper with fencing tokens and AI-assisted remediation bounded to 3 iterations.
+- **Reading any project**: a folder on the owner's computer or a repository on GitHub, whatever kind of software it is: a web application, a worker, a job, a static site, a model server.
+- **Readiness**: a score from 0 to 100 with every finding explained, computed by code from the indexed files.
+- **Planning with the owner**: questions with recommendations, a reasoned list of files, an editable prompt, one plan for both ways of working.
+- **Delivery** to Docker, Compose, Kubernetes, Helm, AWS, GitHub and Vercel, and through OpenTofu to other providers.
+- **AWS for its whole life**: connecting an account, choosing a region, prices before anything is made, delivery, logs, load, real costs, new versions, going back, changes, taking down.
+- **Repair** from the exact output, at most three times in an automatic run.
+- **Incidents**: what fails or stops working is kept with its evidence, its cause and what was done.
+- **Governance**: roles, ForgeOps' own rules, rules of one's own in plain words, approvals, a tamper-evident audit log, backups of every file.
+- **Separate organisations**: every request is answered for the caller's organisation only.
 
 ### 3.2 Out-of-Scope & Intentional Limitations
 
-- **Mutating Application Source Code**: ForgeOps never modifies user code files (`.js`, `.ts`, `.py`, `.go`, `.html`). Code defects must be resolved by the repository owner.
-- **Non-Standard Cloud Providers**: Cloud providers outside GitHub, Vercel, and local Docker (e.g., AWS ECS, Google Cloud Run, Azure App Services) are not natively orchestrated in this phase.
-- **Unbounded Retries**: Autonomous retries are strictly capped at 3 iterations to prevent infinite loops and resource exhaustion.
-- **Production Public Exposure**: The local development topology binds to loopback (`127.0.0.1`) and is designed for secure, trusted local execution.
+- **Running ForgeOps itself in production.** The Compose stack binds to loopback (`127.0.0.1`) and is meant for local use on a trusted machine. What else would be needed is listed in [docs/deployment.md](docs/deployment.md#before-any-non-local-deployment).
+- **Local models as the normal way.** They can be switched on with `docker compose --profile local-models up -d`, are off by default, and are too small for most projects.
+- **Changing application code without a reason.** The engineer proposes a change to the project's own source only when the deployment is unsafe or impossible without it, and a repair may make one when the cause is there. It is marked as such, and it is a change like any other: seen, recorded, backed up.
+- **Unbounded retries.** An automatic run repairs at most three times and then says what is left to do.
 
 ---
 
 ## 4. Project Objectives
 
-| Objective                          | Rationale                                               | ForgeOps Mechanism                                                         | Success Metric                                                                       |
-| :--------------------------------- | :------------------------------------------------------ | :------------------------------------------------------------------------- | :----------------------------------------------------------------------------------- |
-| **Full Deployment Automation**     | Eliminate manual multi-step scripting.                  | Asynchronous pipeline executing G1 through G7.                             | Single-click deployment completion without manual CLI intervention.                  |
-| **Deterministic Port Consistency** | Prevent silent port overwrites and browser blocks.      | `resolve_intended_runtime_port` and `BROWSER_RESTRICTED_PORTS` validation. | Zero false-positive deployments on port mismatches or unsafe browser ports.          |
-| **Multi-Target Synchronization**   | Keep local containers, GitHub code, and Vercel in sync. | Coordinated execution of Docker, Git Data API, and Vercel REST deployment. | All active targets verified in G7 before marking run `succeeded`.                    |
-| **Genuine Workload Verification**  | Distinguish process startup from functional serving.    | G6 HTTP readiness probe and G7 assigned alias content checks.              | 100% rejection of HTTP connection refused, SSO redirects, or synthetic placeholders. |
-| **Non-Destructive Self-Healing**   | Recover from transient infrastructure failures safely.  | G8 recovery engine and worker fencing sweeper.                             | Automatic recovery from orphaned leases and port collisions without source edits.    |
-| **Complete Traceability & Safety** | Provide end-to-end auditability and secret isolation.   | Monotonic logs, transactional outbox, and zero-token exposure.             | Zero unredacted credentials in logs and full chronological event stream.             |
+| Objective                   | Rationale                                            | ForgeOps Mechanism                                                                                       | How it is judged                                                              |
+| :-------------------------- | :--------------------------------------------------- | :------------------------------------------------------------------------------------------------------- | :---------------------------------------------------------------------------- |
+| **Fit the project**         | Generic files fail late.                             | The model reads the whole project, and nothing is written from a template.                               | Files pass the checks of `generation/gate.py`, or the run fails and says why. |
+| **Decide with the owner**   | Where and how something runs is a business decision. | Four topics are always asked; the rest is asked or settled with a reason.                                | Every decision is in the plan, with who made it.                              |
+| **Mean "done"**             | A finished command is not a working service.         | The agent waits for rollouts, health checks and an answer from the address.                              | `applied` and `degraded` are different states.                                |
+| **No surprise on the bill** | Cloud costs are found out after the fact.            | `iac.plan` changes nothing and is priced from AWS's price list; `iac.apply` does exactly that plan.      | Nothing dearer is created without a yes.                                      |
+| **Stay in charge**          | Automation must be accountable.                      | One chokepoint for every change: policy, approval, audit, signed command.                                | `scripts/check-chokepoint.sh` proves that there is no other path.             |
+| **Keep secrets out**        | Projects contain credentials, and prompts travel.    | Redaction on the computer and again before each prompt; values are sealed and never written into a file. | A model never sees a value.                                                   |
 
 ---
 
@@ -92,109 +103,113 @@ The autonomous deployment engine is fully implemented on the `phase-2-implementa
 
 ```mermaid
 flowchart TD
-    A["Operator Selects Project & Strategy"] --> B["Configures Ports (e.g., 18080:8080) & Credentials"]
-    B --> C["Pre-G1 Source Preparation (Workspace & Agent Check)"]
-    C --> D["G1 Blueprint Validation & R0 Readiness Assessment"]
-    D --> E["G2 Artifact Evaluation (Reuse or Synthesis) & R1 Check"]
-    E --> F["G3 Pre-Execution Consistency & Browser Port Safety"]
-    F --> G{"Strategy Includes Docker?"}
-    G -- Yes --> H["G4 Secure Image Build (Sensitive Files Excluded)"]
-    H --> I["G5 Container Launch (PORT/HOST Env Injected)"]
-    I --> J["G6 Live Workload Verification (HTTP Probe & Listener Check)"]
-    G -- No --> K{"Strategy Includes GitHub?"}
-    J --> K
-    K -- Yes --> L["github_release (Git Data API Commit & Tree Sync)"]
-    K -- No --> M{"Strategy Includes Vercel?"}
-    L --> M
-    M -- Yes --> N["vercel_deploy (Upload, Polling & Alias Resolution)"]
-    M -- No --> O["G7 Final Multi-Target Verification"]
-    N --> O
-    O --> P{"All Targets Verified?"}
-    P -- Yes --> Q["Deployment Succeeded & Operational Artifacts Persisted"]
-    P -- No --> R["G8 Bounded Recovery or Compensation Rollback"]
+    A["Owner adds a project and connects the agent"] --> B["The agent sends the files, without secrets"]
+    B --> C["Score: six categories, every finding explained"]
+    C --> D["The engineer asks, with recommendations"]
+    D --> E["Files, each with its reason, and the owner decides"]
+    E --> F["Prompt, written on request and editable"]
+    F --> G{"Step by step or Automatic?"}
+    G -- "Step by step" --> H["The owner starts each step"]
+    G -- "Automatic" --> I["The worker starts each step"]
+    H --> J["Write, check, correct, review"]
+    I --> J
+    J --> K["Change set: policy, blast radius, approval, audit"]
+    K --> L["The agent writes the files, with a backup"]
+    L --> M["Deliver the steps of the plan"]
+    M --> N{"Does it answer?"}
+    N -- Yes --> O["It has a page: status, logs, load, costs, history"]
+    N -- No --> P["Exact output to the engineer: cause and correction"]
+    P --> J
+    O --> Q["Restart, new version, change in words, go back, take down"]
 ```
 
 ### User Walkthrough
 
-1. **Initiation**: The operator opens the ForgeOps dashboard at `http://localhost:13000`, selects a project (e.g., `Portfolio`), and clicks **Autonomous Deploy**.
-2. **Configuration**: The operator chooses a strategy (`Docker + GitHub + Vercel`), inputs host port `18080`, container port `8080`, and supplies GitHub/Vercel credentials.
-3. **Preflight**: ForgeOps validates that host port `18080` is not restricted by web browsers, checks that the paired agent or local path is accessible, and registers the run.
-4. **Execution & Live Monitoring**: The pipeline executes asynchronously. The operator watches live streaming logs and progressive gate status badges in the **Operational Artifacts** panel.
-5. **Completion & Verification**: ForgeOps reports final success only after verifying that the local container answers HTTP 200 on `http://localhost:18080/`, the GitHub commit is pushed, and the Vercel assigned production alias returns valid HTML.
+1. **Set up.** The owner opens ForgeOps, adds a Google Gemini key under **AI models**, creates a project from a folder or from GitHub, and connects the agent on the computer where it is.
+2. **Score.** The page shows what is there, what is missing and what would go wrong. Nothing else is offered before there is a score.
+3. **Questions.** Where should it run? How is it packaged? Should it scale? How does it recover? Each has a recommendation. For AWS the engineer knows the account and its prices.
+4. **Files.** A list with a reason for each file, the details that can be switched on and off, and what was left out and why.
+5. **Prompt.** One button. The text can be read and changed, and the files it names are the files that are written.
+6. **Writing and putting them there.** The files appear while they are written. **Put them into my project** makes the agent write them.
+7. **Delivery.** Step by step the owner starts each one. For AWS, the plan with every resource and its monthly price comes first, and waits for a yes.
+8. **Afterwards.** The deployment has a page of its own.
 
 ---
 
 ## 6. Complete Feature Catalogue
 
-| Feature                             | Description                                                                                                                   | Component          | Implementation File                                                                                                                           | Status      | Limitations                                         |
-| :---------------------------------- | :---------------------------------------------------------------------------------------------------------------------------- | :----------------- | :-------------------------------------------------------------------------------------------------------------------------------------------- | :---------- | :-------------------------------------------------- |
-| **Strategy Selection**              | Supports 4 deployment strategies combining Docker, GitHub, and Vercel.                                                        | Orchestrator       | [`autonomous_schemas.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_schemas.py)   | Implemented | Fixed to the 4 defined strategy enums.              |
-| **Browser Port Safety**             | Validates host ports against Chromium/WHATWG restricted list (e.g. rejects 4045).                                             | Schema / G3        | [`autonomous_schemas.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_schemas.py)   | Implemented | Applies to browser-facing host ports.               |
-| **Container Port Authority**        | Enforces user-declared container port (e.g. 8080) over framework defaults (3000).                                             | Port Resolver      | [`autonomous_gates.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_gates.py)       | Implemented | Fails if app startup command is strictly immutable. |
-| **Blueprint Synthesis**             | Synthesizes multi-stage Dockerfiles with consolidated layer `ENV` and framework-tailored arguments.                           | G2 Gate            | [`autonomous_gates.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_gates.py)       | Implemented | Supports Vite, Node, Python, Go, and Base.          |
-| **Multi-Tenant Cache Mounts**       | Keyed, locked cache mounts (`id=npm-{tenant}-{proj}`) preventing cross-tenant contamination.                                  | G2 Synthesis       | [`autonomous_gates.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_gates.py)       | Implemented | Requires BuildKit builder backend.                  |
-| **Native BuildKit Engine API**      | Direct `POST http://docker/build?version=2` over UDS with protobuf trace demuxing (`moby.buildkit.trace`).                    | G4 Build           | [`autonomous_gates.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_gates.py)       | Implemented | Falls back to Docker V1 on negotiation error.       |
-| **Intermediate Commit Elimination** | LLB DAG execution eliminates intermediate container commits, yielding 23.2x warm build speedups.                              | G4 Build           | [`autonomous_gates.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_gates.py)       | Implemented | Single-pass layer export via containerd.            |
-| **UDS Docker Client**               | Communicates directly with Docker daemon via Unix Domain Sockets without subshells.                                           | Docker Client      | [`autonomous_gates.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_gates.py)       | Implemented | Requires access to Docker socket.                   |
-| **Git Data API Publishing**         | Synchronizes full workspaces to GitHub via low-level Blobs, Trees, and Commits.                                               | GitHub Integration | [`autonomous_gates.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_gates.py)       | Implemented | Requires GitHub PAT with repo scope.                |
-| **Vercel Edge Deployment**          | Streams hashed file assets and polls deployment readiness over Vercel REST API.                                               | Vercel Integration | [`autonomous_gates.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_gates.py)       | Implemented | Requires Vercel API token.                          |
-| **Vercel Alias Resolution**         | Extracts and verifies assigned production aliases to bypass SSO login walls.                                                  | Vercel Stage / G7  | [`autonomous_gates.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_gates.py)       | Implemented | Requires assigned alias in Vercel metadata.         |
-| **Readiness Checkpoints**           | Multi-dimensional scoring (R0 baseline, R1 post-generation) across 4 pillars.                                                 | Readiness Engine   | [`readiness.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/readiness.py)                     | Implemented | Max score 100 (25 per pillar).                      |
-| **Transactional Outbox**            | Guarantees atomic state transitions and ordered SSE event streaming.                                                          | Persistence        | [`autonomous_service.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_service.py)   | Implemented | Relies on PostgreSQL sequence counters.             |
-| **Worker Lease & Fencing**          | Prevents split-brain worker executions using monotonic fence tokens.                                                          | Worker Engine      | [`autonomous_worker.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_worker.py)     | Implemented | Lease expiration threshold is 60s.                  |
-| **G8 Crash Sweeper**                | Recovers abandoned deployments by verifying external resource labels.                                                         | Sweeper            | [`autonomous_recovery.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_recovery.py) | Implemented | Runs background sweep on orphaned runs.             |
-| **AI Incident Remediation**         | Generates manifest fixes for configuration failures while forbidding code edits.                                              | AI Resolver        | [`ai_resolver.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/recovery/ai_resolver.py)                    | Implemented | Hard bounded to 3 iterations.                       |
-| **Compensation Rollback**           | Cleans up containers labeled with `forgeops.run_id` upon failure or cancellation.                                             | Rollback Engine    | [`autonomous_recovery.py`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_recovery.py) | Implemented | Scoped strictly to project run ID.                  |
-| **Control Plane Web Dashboard**     | Next.js 16 single-pane-of-glass operations center: platform health, subsystem status, strategy matrix, G1–G8 gate visualizer. | UI Presentation    | [`page.tsx`](<file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/frontend/app/(shell)/page.tsx>)                              | Implemented | Zero-fabrication honest observability.              |
+| Feature                    | Description                                                                                                           | Component             | Implementation                                                                                                                                   | Limitations                                                                                                                                                           |
+| :------------------------- | :-------------------------------------------------------------------------------------------------------------------- | :-------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Readiness score**        | 41 checks in six categories, computed by code from the indexed files. What the plan has no use for does not count.    | Core                  | [`core/readiness.py`](backend/src/core/readiness.py)                                                                                             | Judges files, not a running system.                                                                                                                                   |
+| **Engineer**               | Questions, files, prompt, diagnosis, improvements, remarks.                                                           | Engineer              | [`engineer/`](backend/src/engineer)                                                                                                              | Needs a model key.                                                                                                                                                    |
+| **Writing**                | Writes the approved files, checks, corrects, reviews.                                                                 | Generation            | [`generation/`](backend/src/generation/README.md)                                                                                                | A run started step by step stops when its page is left.                                                                                                               |
+| **Governance chokepoint**  | The one way to change anything.                                                                                       | Governance            | [`governance/chokepoint.py`](backend/src/governance/chokepoint.py)                                                                               | —                                                                                                                                                                     |
+| **Rules of one's own**     | Written from a sentence, tried in the OPA that decides, in force when saved, only stricter.                           | Policies              | [`policies/rules.py`](backend/src/policies/rules.py), [`engineer/ruling.py`](backend/src/engineer/ruling.py)                                     | Sees the kind of change, not its content.                                                                                                                             |
+| **Automatic run**          | The same plan, carried out by the worker with a lease and repairs.                                                    | Deployments, worker   | [`autonomous_worker.py`](backend/src/deployments/autonomous_worker.py), [`plan_delivery.py`](backend/src/deployments/plan_delivery.py)           | Three repairs.                                                                                                                                                        |
+| **Docker and Compose**     | Builds and starts the approved files, waits for an answer, puts the old version back when the new one is not healthy. | Agent                 | [`deliver_docker.go`](agent/internal/executor/deliver_docker.go), [`deliver_compose.go`](agent/internal/executor/deliver_compose.go)             | Docker has to run on that computer.                                                                                                                                   |
+| **Kubernetes and Helm**    | Applies manifests, Kustomize or a chart to a chosen context and follows the rollout.                                  | Agent                 | [`deliver_cluster.go`](agent/internal/executor/deliver_cluster.go)                                                                               | Needs `kubectl`, and `helm` for charts.                                                                                                                               |
+| **AWS**                    | Account, region, plan with prices, yes, apply, watching, day two.                                                     | Agent, deployments    | [`agent/internal/cloud/`](agent/internal/cloud), [`cloud/`](backend/src/cloud), [`infrastructure.py`](backend/src/deployments/infrastructure.py) | Not yet with a real account.                                                                                                                                          |
+| **Watchman**               | Asks every five minutes how the deployments in AWS are doing.                                                         | Deployments           | [`watchman.py`](backend/src/deployments/watchman.py)                                                                                             | AWS only.                                                                                                                                                             |
+| **GitHub publishing**      | Commits or opens a pull request with only the files that differ.                                                      | Deployments           | [`github_publish.py`](backend/src/deployments/github_publish.py)                                                                                 | Needs a connected account or token.                                                                                                                                   |
+| **Vercel**                 | Deploys, stores the variables in the Vercel project, checks the production address.                                   | Deployments           | [`autonomous_gates.py`](backend/src/deployments/autonomous_gates.py)                                                                             | Needs a token.                                                                                                                                                        |
+| **Incidents**              | Failures and what broke while running, counted, with evidence and cause.                                              | Incidents             | [`incidents/`](backend/src/incidents/README.md)                                                                                                  | Looks after AWS by itself; elsewhere when somebody looks or something fails.                                                                                          |
+| **Guarded healing**        | A safe remedy, restarting a container, with limits on number and frequency.                                           | Incidents             | [`healing.py`](backend/src/incidents/healing.py)                                                                                                 | Only for the incident of a container that exited, and nothing files that kind yet. The remedy for a pod names an operation that does not exist and is always refused. |
+| **Environments and vault** | Environments with their own values, approval rule and AWS place; secrets sealed with AES-256-GCM.                     | Environments, secrets | [`environments/`](backend/src/environments), [`secrets/`](backend/src/secrets/README.md)                                                         | Infisical is optional.                                                                                                                                                |
+| **Audit chain**            | Every transit of the chokepoint is a hash-linked row the database refuses to change.                                  | Audit                 | [`audit/`](backend/src/audit)                                                                                                                    | An administrator has it verified.                                                                                                                                     |
+| **Learning**               | What somebody tells the engineer to remember about how they work; readable and removable.                             | Learning              | [`learning/`](backend/src/learning)                                                                                                              | Drawing conclusions from feedback has an API and no page.                                                                                                             |
+| **MCP gateway**            | A Model Context Protocol gateway with its own token audience and policy.                                              | MCP                   | [`mcp/`](backend/src/mcp)                                                                                                                        | For machines, no page.                                                                                                                                                |
 
 ---
 
 ## 7. Functional Requirements
 
-- **FR-01 (Strategy Validation)**: The system must validate that the requested strategy matches one of four supported strategies and that corresponding configuration blocks (Docker, GitHub, Vercel) are present.
-- **FR-02 (Browser Port Safety)**: The system must reject host ports belonging to the Chromium/WHATWG bad-ports list (including port `4045`) during schema validation and G3 consistency checks with error code `ERR_UNSAFE_PORT`.
-- **FR-03 (Container Port Authority)**: The system must honor an explicitly declared `container_port` as primary authority over framework defaults or image metadata hints.
-- **FR-04 (Blueprint Synthesis)**: G2 must synthesize a framework-accurate multi-stage Dockerfile configuring consolidated `ENV NODE_ENV=production PORT={container_port}`, `EXPOSE {container_port}`, and multi-tenant keyed cache mounts (`id=npm-{clean_tenant}-{clean_proj}`) when no reusable Dockerfile exists.
-- **FR-05 (Build Security & Engine Optimization)**: G4 must exclude sensitive patterns (`.git`, `.env*`, `*.pem`, `*.key`), verify symlink confinement, and build images via native BuildKit Engine API (`POST http://docker/build?version=2&t={tag}&dockerfile=Dockerfile`) over UDS with in-memory protobuf trace demuxing (`moby.buildkit.trace`). If BuildKit negotiation fails, G4 must sanitize the context tar (stripping `--mount=type=cache...`) and fall back to legacy Docker V1 builder without crashing. Intermediate container commits must be eliminated to prevent disk thrashing.
-- **FR-06 (Environment Injection)**: G5 must inject `PORT={container_port}` and `HOST=0.0.0.0` environment variables and bind `{container_port}/tcp: {host_port}`.
-- **FR-07 (Workload Verification)**: G6 must verify that container inspect metadata publishes `{container_port}/tcp` and probe the candidate endpoint, failing on connection refusal or non-200 responses.
-- **FR-08 (GitHub Release)**: The GitHub publishing stage must push project tree blobs and update branch heads using the GitHub Git Data API without local Git binary dependencies.
-- **FR-09 (Vercel Deployment)**: The Vercel stage must hash project files, upload missing assets, initiate a deployment, poll until status is `READY`, and capture deployment ID, URL, and assigned aliases.
-- **FR-10 (Vercel Alias Verification)**: G7 must attempt HTTP verification against assigned production aliases before falling back to raw deployment URLs, rejecting SSO redirects and synthetic placeholder content.
-- **FR-11 (Exact Docker Verification)**: G7 must verify that `HostConfig.PortBindings` maps the exact requested container port to the requested host port, failing if the host port is mapped under a different container port.
-- **FR-12 (Monotonic Logging)**: Log lines must be persisted with strictly increasing line numbers, capped at 5,000 lines per run to prevent denial-of-service.
-- **FR-13 (Worker Fencing)**: Background workers must maintain custody via periodic heartbeat renewal and monotonic fence tokens, halting immediately if custody is lost.
-- **FR-14 (Graceful Cancellation)**: When cancellation is requested, the system must terminate active subprocesses within a 5-second grace period and set run status to `cancelled`.
-- **FR-15 (Compensation Rollback)**: If a deployment fails after creating containers, the system must terminate and remove all containers bearing `forgeops.run_id={run_id}`.
-- **FR-16 (Bounded Remediation)**: The G8 remediation loop must halt with `HALTED_MAX_ITERATIONS` if failure resolution exceeds 3 attempts, and halt immediately if a defect is classified as `APPLICATION_CODE`.
+- **FR-01 (Score first)**: The system must score the indexed project before it offers a plan, in code and without a model, and say for every finding what it is and where.
+- **FR-02 (Questions)**: The engineer must always ask about target, packaging, scaling and recovery. Every other topic (exposure, data, secrets, CI/CD, observability, environments, cost and security, machine learning) must be asked, or settled with a reason. An evidence line it quotes must exist in the project.
+- **FR-03 (Files)**: A plan must propose each file with a purpose and a reason, say what it left out and why, and account for every decision by the file that carries it out. The owner must be able to remove any file and any optional detail.
+- **FR-04 (Prompt)**: The prompt must be written only on request, must be editable, and must name exactly the files that will be written.
+- **FR-05 (Writing)**: Only the named files may be written. A file that fails a check must go back to the model with the exact complaint, at most twice. A run that cannot produce a passing file must fail and say which file and why.
+- **FR-06 (No canned content)**: No product code may contain a ready-made deployment file or a fixed list of file names.
+- **FR-07 (Safeguards)**: A correction must not make an error go away by giving up a non-root user, a health check, a limit, a pinned version or a password; one that does must be reported.
+- **FR-08 (One way to change)**: Every change must pass the chokepoint: role, policy, blast radius, approval where one is needed, audit, and a signed command whose approval the agent checks.
+- **FR-09 (Files on disk)**: The agent must refuse to overwrite a file that changed since it was read, keep a backup of each file it overwrites, and put everything back when a write fails.
+- **FR-10 (Delivery)**: The agent must deliver the approved files unchanged, wait until the result is seen running, and report the exact output otherwise.
+- **FR-11 (Infrastructure in two steps)**: `iac.plan` must change nothing. `iac.apply` must carry the digest of the plan a person agreed to and refuse any other. Only a plan that changes nothing may go on without a new yes, and one that only puts a new version in place and costs no more, where the environment asks for no confirmation.
+- **FR-12 (Prices)**: An AWS plan must show the monthly price of each resource from AWS's price list for the region, and name a resource whose price is not known.
+- **FR-13 (Repair)**: A diagnosis must quote a line that is in the output. An automatic run may repair at most three times.
+- **FR-14 (Rules of one's own)**: A saved rule must count for every kind of change at once, may only make a decision stricter, and must be tried in OPA before it is saved.
+- **FR-15 (Cancellation)**: An automatic run must be cancellable, and a run whose worker died must be taken over by another with a higher fence token.
+- **FR-16 (Traceability)**: Every step must stream its events, keep its log (up to 5,000 lines for a run) and leave an audit entry that can be verified.
 
 ---
 
 ## 8. Non-Functional Requirements
 
-- **NFR-01 (Security & Secret Isolation)**: Secrets and access tokens must never be written to logs, stored in unredacted outbox payloads, or sent to client browsers. All logs pass through `redact_secrets`.
-- **NFR-02 (Reliability & Crash Resilience)**: In the event of a worker crash, the Autonomous Recovery Sweeper must reclaim expired leases and reconcile external state without leaving zombie processes.
-- **NFR-03 (Deterministic Performance)**: G6 healthcheck polling must default to 1.5-second intervals with configurable timeouts (default 30 seconds). Local schema validation must complete in under 5 milliseconds.
-- **NFR-04 (Configuration Consistency)**: G5, G6, G7, and persisted Operational Artifacts must strictly agree on effective port mapping values (`container_port` and `host_port`).
-- **NFR-05 (Resource Isolation)**: Containers and build contexts are strictly scoped by project and run identifiers. Docker cleanup operations must never prune resources outside the specific run.
-- **NFR-06 (Observability & Auditability)**: Every state transition and gate verdict must emit a structured transactional outbox event and persist diagnostic details in the database.
+- **NFR-01 (Secret isolation)**: Secrets are removed on the computer before a file is sent, and again from every prompt. Values are sealed in the database, travel inside a signed command, and are masked in logs.
+- **NFR-02 (Resilience)**: A lease of 300 seconds, renewed every 10, protects an automatic run. When the worker is gone, the run is resumed at the stage it had reached.
+- **NFR-03 (Determinism where it matters)**: The score, the checks, the price of a plan, the blast radius and every policy decision are computed by code, not by a model.
+- **NFR-04 (Fail closed)**: An OPA or Cerbos that does not answer means a refusal, reported as unavailable and not as forbidden.
+- **NFR-05 (Isolation)**: Every query names the caller's organisation, and something that belongs to another one looks as if it did not exist.
+- **NFR-06 (Observability)**: Work that takes longer is streamed with server-sent events. Metrics and traces go to an OpenTelemetry collector when one is configured, without prompts or answers.
 
 ---
 
 ## 9. Technology Stack and Dependencies
 
-| Layer                 | Technology              | Version                      | Purpose in ForgeOps                                           | Configuration & Integration                                        |
-| :-------------------- | :---------------------- | :--------------------------- | :------------------------------------------------------------ | :----------------------------------------------------------------- |
-| **Frontend**          | Next.js / React         | Next 16 / React 19           | Web management dashboard and real-time deployment viewer.     | App Router, Tailwind CSS, TanStack Query, Zustand.                 |
-| **Backend API**       | FastAPI / Python        | FastAPI 0.139 / Python 3.13  | Modular monolith providing REST APIs and SSE streaming.       | Uvicorn runner, Pydantic v2 schemas, RFC 9457 errors.              |
-| **Task Queue**        | ARQ / Redis             | arq 0.26.3 / Redis 7.4       | Distributed asynchronous background execution engine.         | `autonomous_deploy_run` worker job consuming from Redis.           |
-| **Database**          | PostgreSQL              | PostgreSQL 17                | Relational persistence for runs, stages, logs, checkpoints.   | SQLModel / SQLAlchemy 2.0 async engine, `pgvector` 0.3.6.          |
-| **Vector Engine**     | pgvector / Ollama       | pgvector 0.3.6 / Ollama 0.12 | Semantic code embedding and retrieval-augmented generation.   | Local embedding model (`bge-m3:567m`), HNSW cosine indexing.       |
-| **Policy Engine**     | Open Policy Agent (OPA) | OPA 1.4.2                    | Gate decision validation and governance policy enforcement.   | HTTP sidecar at `http://127.0.0.1:18182` evaluating Rego policies. |
-| **RBAC Sidecar**      | Cerbos                  | Cerbos 0.54.0                | Role-based access control for backend users and principals.   | Evaluates resource permissions via HTTP at port `3592`.            |
-| **Identity Provider** | Authentik               | Authentik 2026.5.6           | Enterprise OIDC and OAuth 2.0 PKCE authentication.            | Issues RSA-256 signed JWTs verified against local JWKS.            |
-| **Container Engine**  | Docker Engine API       | Docker 29.7 / Engine v1.47   | Direct container lifecycle, image building, and port mapping. | Native Unix Domain Socket transport (`httpx.AsyncHTTPTransport`).  |
-| **Testing Suite**     | Pytest                  | Pytest 8.3.4                 | Unit, gate, schema, and regression test execution.            | `pytest-asyncio`, `pytest-cov`, `hypothesis` property tests.       |
+| Layer                 | Technology                                                         | Version                       | Purpose in ForgeOps                                                                                                           |
+| :-------------------- | :----------------------------------------------------------------- | :---------------------------- | :---------------------------------------------------------------------------------------------------------------------------- |
+| **Frontend**          | Next.js / React                                                    | 16.3.4 / 19.2.8               | The pages. App Router, Tailwind CSS 4, TanStack Query, Zustand.                                                               |
+| **Backend API**       | FastAPI / Python                                                   | 0.139.2 / 3.13                | Modular monolith with REST, server-sent events and RFC 9457 errors.                                                           |
+| **Task Queue**        | ARQ / Redis Stack                                                  | 0.26.3 / 7.4                  | Runs automatic deployments. Redis also holds caches, limits and commands on their way.                                        |
+| **Durable execution** | Inngest                                                            | 0.4.19 (SDK), 1.13.1 (server) | The release pipeline, only with `TASK_DISPATCHER=inngest`.                                                                    |
+| **Database**          | PostgreSQL + pgvector                                              | 17                            | 52 tables, 43 migrations. Vectors only when an embedding model is configured.                                                 |
+| **AI models**         | Google Gemini                                                      | `gemini-3.8-flash` first      | Plans, files, reviews and repairs, with the owner's key. Other providers are configured in `backend/config/model-tiers.yaml`. |
+| **Policy engine**     | Open Policy Agent                                                  | 1.4.2                         | ForgeOps' own rules, rules of one's own, the MCP gateway. The same library is inside the agent.                               |
+| **Roles**             | Cerbos                                                             | 0.54.0                        | What a role may do with a resource.                                                                                           |
+| **Identity**          | Authentik                                                          | 2026.5.6                      | OIDC with PKCE.                                                                                                               |
+| **Agent**             | Go                                                                 | 1.26                          | One static binary (`CGO_ENABLED=0`) for six platforms.                                                                        |
+| **Infrastructure**    | OpenTofu                                                           | 1.12.5                        | Fetched by the agent and checked by checksum.                                                                                 |
+| **Monitoring**        | OpenTelemetry, Prometheus, Mimir, Loki, Tempo, Grafana             | see `docker-compose.yml`      | Optional, Compose profile `observability`.                                                                                    |
+| **Tests**             | Pytest, Go test, Vitest, Playwright, Hypothesis, rapid, fast-check | see the lock files            | Unit, integration, property, mutation and browser tests.                                                                      |
 
 ---
 
@@ -202,357 +217,265 @@ flowchart TD
 
 ```mermaid
 graph TB
-    subgraph Client["Client Tier"]
-        UI["Next.js Web Dashboard (Port 13000)"]
+    subgraph YOU["The owner's computer"]
+        BROWSER["Browser"]
+        AGENT["Agent (Go): 38 named operations"]
+        PROJECT[("The project")]
+        TOOLS["Docker · kubectl · Helm · OpenTofu"]
     end
 
-    subgraph ControlPlane["ForgeOps Control Plane (FastAPI - Port 18000)"]
-        API["REST API Router (/api/v1/autonomous/deployments)"]
-        SSE["SSE Event Stream Relay (/stream)"]
-        SCH["Pydantic Schema Validation & Browser Port Guard"]
-        SRV["AutonomousDeploymentService"]
-        OUT["Transactional Outbox Writer"]
+    subgraph CONTROL["ForgeOps (Docker Compose)"]
+        UI["Frontend (Next.js 16)"]
+        API["Backend (FastAPI): 199 operations"]
+        ENG["Engineer and generation"]
+        GOV["Governance chokepoint"]
+        HUB["backend-agent (mTLS)"]
+        WRK["Worker (ARQ)"]
+        PG[("PostgreSQL 17")]
+        RD[("Redis Stack")]
+        OPA["OPA"]
+        CERBOS["Cerbos"]
+        IDP["Authentik"]
     end
 
-    subgraph TaskPlane["Worker Execution Plane (ARQ Worker)"]
-        WRK["AutonomousWorker Consumer"]
-        FENCE["Lease & Fencing Token Monitor"]
-        ORCH["Stage Pipeline Orchestrator"]
-        GATES["Gate Evaluators (G1 - G7)"]
-        RECOV["G8 Bounded Recovery & Compensation Rollback"]
-    end
+    MODEL["Google Gemini"]
+    AWS["AWS"]
+    CLUSTER["Kubernetes"]
+    GH["GitHub"]
+    VC["Vercel"]
 
-    subgraph DataPlane["Data & Cache Plane"]
-        PG[("PostgreSQL 17 + pgvector (Port 15432)")]
-        RD[("Redis Stack Server (Port 16379)")]
-    end
-
-    subgraph ExternalTargets["Deployment Execution Targets"]
-        DOCKER["Docker Engine Daemon (Unix Domain Socket)"]
-        GH["GitHub Git Data API (api.github.com)"]
-        VERCEL["Vercel Deployment API (api.vercel.com)"]
-    end
-
-    UI -->|HTTP POST Create Run| API
-    UI -->|EventSource Listen| SSE
-    API --> SCH --> SRV
-    SRV --> OUT --> PG
-    SRV -->|Enqueue Task| RD
-    RD -->|Dequeue Job| WRK
-    WRK --> FENCE
-    WRK --> ORCH --> GATES
-    GATES --> DOCKER
-    GATES --> GH
-    GATES --> VERCEL
-    GATES --> RECOV
-    WRK -->|State & Logs| PG
+    BROWSER --> UI --> API
+    BROWSER --> IDP
+    API --> ENG --> MODEL
+    API --> CERBOS
+    ENG --> GOV
+    API --> GOV --> OPA
+    WRK --> API
+    WRK --> GH
+    WRK --> VC
+    GOV --> RD --> HUB
+    AGENT -- "connects out" --> HUB
+    AGENT --> PROJECT
+    AGENT --> TOOLS --> CLUSTER
+    AGENT --> AWS
+    API --- PG
+    WRK --- PG
 ```
 
 ### Component Trust Boundaries
 
-- **Browser to Backend**: All API requests pass through OIDC token authentication or trusted loopback development bypass. Unsafe inputs are rejected at schema validation before database ingestion.
-- **Backend to Worker**: Decoupled via transactional database persistence and Redis task dispatch. Monotonic fencing tokens prevent duplicate task execution.
-- **Worker to Docker Daemon**: Direct communication over `/var/run/docker.sock` via HTTP. The worker sanitizes image tags, binds container ports, and injects runtime configuration without shell expansion.
-- **Worker to Remote APIs**: External communication with GitHub and Vercel uses TLS 1.3 with token authorization. Tokens are read from secure project links or configuration and are strictly redacted from logs.
+- **Browser to backend**: A session cookie that no script can read, and a short-lived access token in the page's memory. Every request that changes something is put to Cerbos once, and a route that nobody listed in `auth/permissions.py` is refused.
+- **Backend to model**: The project's text leaves the installation for the model's provider, with secrets taken out first. With a free Google key, Google may use it to improve its products.
+- **Backend to agent**: The agent connects out and proves itself with a client certificate of ForgeOps' own CA and a device token. Commands are signed (HMAC-SHA256 over canonical JSON, one key per device), numbered and valid for five minutes.
+- **Agent to the owner's computer**: Only named operations. Files are written inside the project's folder and nowhere else. Every command is checked against ForgeOps' own rules a second time.
+- **Agent to AWS**: With a login that is on the owner's computer, or an access key that the server keeps sealed and lends for one command.
+- **Worker to GitHub and Vercel**: Over TLS with the owner's token, after the same policy as every other change.
 
 ---
 
 ## 11. Repository and Source-Code Structure
 
 ```text
-Devops Automation/
+ForgeOps/
+├── agent/                                # The Go agent
+│   ├── cmd/agent/                        # Entry point
+│   └── internal/
+│       ├── app/                          # Commands: connect, pair, scan, run, watch, doctor, uninstall
+│       ├── session/ connection/ identity/ # The connection to ForgeOps, reconnecting, the journal
+│       ├── envelope/ policy/             # Signature, freshness, order; the agent's own rules
+│       ├── executor/                     # The 38 operations; internal/mutate writes files
+│       ├── cloud/ iac/                   # AWS, and OpenTofu
+│       └── scanner/ secretscan/          # Reading a project, taking secrets out
 ├── backend/
 │   ├── src/
-│   │   ├── deployments/
-│   │   │   ├── autonomous_models.py      # Authoritative database models (Runs, Stages, Logs, Outbox)
-│   │   │   ├── autonomous_schemas.py     # Pydantic schemas, strategy enums, browser port validators
-│   │   │   ├── autonomous_routes.py      # REST endpoints for creation, streaming, logs, cancellation
-│   │   │   ├── autonomous_service.py     # Stage graph builder, idempotency, canonical hashing
-│   │   │   ├── autonomous_worker.py      # ARQ job consumer, lease renewal, gate execution loop
-│   │   │   ├── autonomous_gates.py       # Gate implementations G1-G7, Docker client, port resolver
-│   │   │   ├── autonomous_source.py      # Pre-G1 source preparation, workspace validation, agent preflight
-│   │   │   ├── autonomous_recovery.py    # G8 cancellation settlement, rollback, recovery sweeper
-│   │   │   └── readiness.py              # Multi-dimensional readiness scoring (R0, R1)
-│   │   ├── recovery/
-│   │   │   └── ai_resolver.py            # Bounded AI incident remediation (max 3 iterations)
-│   │   └── main.py                       # FastAPI application factory and router registration
-│   └── tests/unit/
-│       ├── test_autonomous_schemas.py    # Unit tests for schema validation and unsafe port rejection
-│       ├── test_autonomous_gates.py      # Unit tests for G1-G7 gate contracts and Vercel alias verification
-│       ├── test_autonomous_api_and_streaming.py  # Unit tests for API endpoints and SSE stream
-│       ├── test_autonomous_e2e.py        # End-to-end simulated autonomous pipeline execution tests
-│       └── test_autonomous_worker_fencing.py     # Worker lease, fencing token, and heartbeat tests
+│   │   ├── core/                         # What the domains share: readiness, plan contract, dossier, ports
+│   │   ├── engineer/                     # Questions, files, prompt, diagnosis, improving, ruling, watching
+│   │   ├── generation/                   # Writing and checking files
+│   │   ├── governance/                   # Chokepoint, blast radius, envelope
+│   │   ├── deployments/ cloud/           # Delivering, what runs, AWS accounts, automatic runs
+│   │   ├── policies/ auth/ audit/        # Rules, sign-in and roles, the audit chain
+│   │   ├── incidents/ monitoring/        # Failures, and what was measured
+│   │   ├── ai/ analysis/ mcp/            # Models, the code index, the MCP gateway
+│   │   └── main.py                       # The application factory
+│   ├── alembic/versions/                 # 0001 to 0043
+│   ├── config/                           # Model tiers, MCP servers
+│   └── tests/                            # unit, integration, property, meta, mutation
 ├── frontend/
-│   ├── features/deployments/
-│   │   ├── AutonomousDeployModal.tsx     # Strategy selection, port input, credentials modal
-│   │   ├── AutonomousDeployForm.tsx      # Form components and validation
-│   │   ├── JenkinsPipelineDashboard.tsx  # Stage visualizer and operational artifacts panel
-│   │   └── useAutonomousDeployStream.ts  # React hook consuming real-time SSE stream
-│   └── app/(shell)/projects/[projectId]/autonomous-deploy/[runId]/page.tsx
-├── docker-compose.yml                    # Multi-service local development compose configuration
-├── setup.sh                              # Automated Ubuntu 1-click installation script
-└── FORGEOPS_PROJECT_MASTER_DOCUMENT.md   # This master technical specification document
+│   ├── app/(shell)/                      # The pages
+│   └── features/                         # What they are made of
+├── policies/                             # agent/ and mcp/ (Rego), cerbos/ (roles)
+├── infra/                                # Monitoring and service mesh settings
+├── scripts/                              # Setup, checks, CI helpers
+├── docker-compose.yml                    # 22 services, 11 of them by default
+├── setup.sh, setup.cmd                   # One-command installation
+└── docs/
 ```
 
 ---
 
 ## 12. Complete Deployment Workflow — User-Level Explanation
 
-### 12.1 Operational Stages vs. Verification Gates
+### 12.1 What was done, and whether it works
 
-A core design tenet of ForgeOps is the strict distinction between an operational action succeeding and a verification gate passing:
+A core tenet of ForgeOps is the distinction between an action that ended and a result that works:
 
-1. **Image Build Success vs. Running Container**: Building a Docker image proves compilation and packaging succeeded. It does not prove the container can run or that required host ports are bindable.
-2. **Running Container vs. Healthy Application**: A Docker container reporting `Status: running` only means the root process has not exited. If the internal Node or Python process crashed into a restart loop or only bound to internal loopback `127.0.0.1`, external traffic cannot reach it. G6 proves health via active HTTP probes.
-3. **Vercel READY vs. Application Verification**: Vercel marks a deployment `READY` as soon as serverless lambdas or static assets are packaged. If the deployment URL is locked behind Vercel SSO or renders a static error placeholder, the deployment is not functionally available. G7 independently verifies that the assigned alias serves authentic application HTML.
+1. **Written and valid.** A file that passed its checks can still be wrong for the cluster. The checks prove what can be proven without running anything.
+2. **Started and answering.** A container that runs may refuse connections. The agent waits for a health check, for a rollout to finish, or for the address to answer over HTTP or TCP.
+3. **`READY` and reachable.** Vercel reports `READY` when a build is finished. ForgeOps asks the production address itself, follows its redirects, and treats a login page as not reachable.
+4. **Applied and healthy.** OpenTofu can finish while a service in AWS restarts for ever. The agent follows services, virtual machines, databases, functions and distributions until they are steady. AWS's own fall-back to the previous version counts as the failure it is.
 
----
-
-## 13. Detailed Gate-by-Gate Workflow: G1–G7
-
-### G1: Blueprint Baseline & Strategy Validation
-
-- **Trigger**: Run initialization by worker.
-- **Inputs**: Run strategy, project configuration, workspace path.
-- **Validations**: Validates that the strategy is one of the four supported types and ensures that active targets have valid configuration objects. Assesses baseline readiness (R0).
-- **Failure Conditions**: Missing strategy, missing required config for target, workspace path unresolvable.
-
-### G2: Artifact Evaluation & Blueprint Synthesis
-
-- **Trigger**: Following G1 success.
-- **Inputs**: Workspace directory contents, `package.json`, `requirements.txt`, `go.mod`, `container_port`, `tenant_id`, `project_id`.
-- **Validations**: Reuses valid existing Dockerfile/Compose manifests. If absent, synthesizes a multi-stage Dockerfile explicitly setting consolidated `ENV NODE_ENV=production PORT={container_port}`, `EXPOSE {container_port}`, and container startup flags. Discovers monorepo workspace directories and injects multi-tenant keyed cache mounts (`--mount=type=cache,target=/root/.npm,id=npm-{clean_tenant}-{clean_proj},sharing=locked`). Computes post-generation readiness (R1).
-- **Failure Conditions**: Incompatible syntax in existing manifests, unresolvable language stack.
-
-### G3: Pre-Execution Consistency & Browser Safety
-
-- **Trigger**: Prior to any container build or execution.
-- **Inputs**: `docker_config`, `host_port`, `container_port`, `port_bindings`, `environment_overrides`.
-- **Validations**: Checks that reserved variables (`PORT`, `NODE_ENV`, `FORGEOPS_*`) are not illegally overridden. Audits host port and port bindings against [`BROWSER_RESTRICTED_PORTS`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_schemas.py#L125).
-- **Failure Conditions**: Host port in restricted bad ports list (e.g. `4045`), port out of range 1–65535, reserved environment override.
-
-### G4: Native BuildKit Image Build & Optimization
-
-- **Trigger**: After G3 passes on Docker-enabled strategies.
-- **Inputs**: Build context path, target image tag, `FORGEOPS_DOCKER_BUILDKIT` setting.
-- **Validations**:
-  - Enforces `.dockerignore` rules and strips sensitive credentials (`.env*`, `*.pem`, `*.key`).
-  - Verifies build context boundaries without symlink escapes.
-  - Initiates build via native BuildKit Engine API (`POST http://docker/build?version=2&t={tag}&dockerfile=Dockerfile`) over Unix Domain Socket with asynchronous tar streaming.
-  - Runs in-memory Protobuf trace demuxer parsing `moby.buildkit.trace` chunks (Vertex names, `CACHED` flags, VertexStatus, VertexLog) without external C-libraries.
-  - Eliminates intermediate container commits via Low-Level Builder (LLB) directed acyclic graph execution.
-  - If BuildKit negotiation fails on older engines, executes automatic context tar sanitization (stripping `--mount=type=cache...`), repacks GNU tar, and falls back to legacy Docker V1 builder (`POST http://docker/build?t={tag}&dockerfile=Dockerfile`).
-- **Failure Conditions**: Build execution failure, compiler/package error, context boundary escape.
-
-### G5: Container Process Apply & Port Binding
-
-- **Trigger**: Following G4 success.
-- **Inputs**: Built image tag, `container_name`, resolved runtime ports.
-- **Validations**: Injects `PORT` and `HOST=0.0.0.0` environment variables. Establishes port bindings (`{container_port}/tcp: {host_port}`). Checks for conflicts with immutable application commands.
-- **Failure Conditions**: Application startup hardcodes an incompatible conflicting port, Docker daemon container launch error.
-
-### G6: Workload Readiness & Listener Verification
-
-- **Trigger**: Following G5 container launch.
-- **Inputs**: Container ID, inspect metadata, healthcheck path (default `/`).
-- **Validations**: Verifies that inspect metadata publishes `{container_port}/tcp`. Probes the container endpoint over HTTP.
-- **Failure Conditions**: Inspect metadata missing target container port, host port browser-restricted, HTTP connection refused, non-200 probe response.
-
-### Operational Stage: github_release
-
-- **Trigger**: Parallel or sequential stage for GitHub strategies.
-- **Inputs**: GitHub token, repository owner/name, target branch, workspace files.
-- **Operations**: Commits workspace tree blobs using GitHub Git Data API, creates commit object, updates branch reference.
-- **Failure Conditions**: Authentication failure, permission denied, rate limit exceeded.
-
-### Operational Stage: vercel_deploy
-
-- **Trigger**: Sequential stage for Vercel strategies.
-- **Inputs**: Vercel token, project name, workspace files.
-- **Operations**: Hashes assets, uploads files via REST API, triggers deployment, polls readiness until `READY`, extracts canonical URL and assigned aliases.
-- **Failure Conditions**: Token invalid, file upload error, deployment error status.
-
-### G7: Final Multi-Target Verification
-
-- **Trigger**: Final gate for all active targets.
-- **Validations**:
-  - **Docker**: Inspects `HostConfig.PortBindings` to confirm `{req_container_port}/tcp` maps directly to `{req_host_port}`. Rejects browser-restricted host ports.
-  - **GitHub**: Verifies that commit SHA exists on the remote branch and matches the published payload digest.
-  - **Vercel**: Evaluates assigned production aliases in order of specificity. Follows redirects while detecting and rejecting Vercel SSO login walls. Rejects synthetic placeholder pages.
-- **Failure Conditions**: Any active target fails verification.
+`applied`, `degraded` and `failed` are different states of a deployment, and only a healthy one can be gone back to later.
 
 ---
 
-## 14. G8 Recovery and Remediation
+## 13. Detailed Step-by-Step Workflow
 
-### 14.1 Crash Recovery Sweeper
+### 13.1 Score
 
-The `AutonomousRecoverySweeper` continuously scans the database for orphaned or crashed deployment runs whose worker leases have expired (`lease_expires_at < now() - 60s`).
+- **Input**: The agent's scan: paths, contents without secrets, languages, manifests, frameworks, what external validators said.
+- **Work**: 41 checks in six categories with the weights 25 (containers), 20 (CI), 15 (orchestration), 15 (configuration), 15 (security) and 10 (infrastructure as code). A check that does not apply to this project is not counted. 80 and more is ready, 50 and more needs work, less is blocked.
+- **Result**: A score with the findings, each with an explanation. The page can ask the engineer about any of them.
 
-- **Atomic Custody Claim**: Increments `fence_token` using an atomic PostgreSQL `UPDATE ... RETURNING` query.
-- **Identity Reconciliation**: Queries the Docker daemon, GitHub API, and Vercel API using recorded operation identities (`forgeops.run_id` label, commit SHA, deployment ID).
-- **Resolution**: If all active target resources are confirmed healthy and intact, the sweeper marks the run `recovered` and resumes processing. If reconciliation fails, the run is safely marked `failed`.
+### 13.2 Questions
 
-### 14.2 Bounded AI Incident Remediation
+- **Input**: The project as a dossier of at most 240,000 characters, the score, what ForgeOps can deliver on this computer, what is remembered, and for AWS the facts of the account.
+- **Work**: Between four and ten questions with two to seven options each, one recommendation and its reason. Quoted lines are looked up in the project and dropped when they are not there.
+- **Result**: Open questions, and settled topics with their reasons. The owner answers or takes the recommendations.
 
-When an artifact or configuration defect causes a pipeline failure, the error is classified into one of four root cause categories:
+### 13.3 Files
 
-1. `BLUEPRINT_MISMATCH`: Port or configuration mismatch between manifests.
-2. `ARTIFACT_DEFECT`: Syntax or lint error in synthesized Dockerfile.
-3. `APPLICATION_CODE`: Exception or syntax error inside user application code.
-4. `INFRASTRUCTURE`: Host port collision or external network unavailability.
+- **Work**: Up to 32 files, each new or replacing one, with a purpose, a reason, optional details and the findings it resolves, and up to eight delivery steps. Every decision accounts for itself: these files carry it out, or none is needed because of this.
+- **Checks**: The plan is checked against the project and against itself, and goes back to the model with the exact complaint. A file name is the engineer's decision, and the project's own layout comes first.
 
-**Strict Guardrails**:
+### 13.4 Prompt
 
-- **Source Code Immutability**: If an error is classified as `APPLICATION_CODE`, the engine immediately halts with `HALTED_APPLICATION_CODE_DEFECT`. ForgeOps is strictly prohibited from modifying user source files.
-- **Iteration Ceiling**: Recovery attempts are capped at 3 iterations. If the failure persists after 3 cycles, the engine terminates with `HALTED_MAX_ITERATIONS`.
+- Written when the button is pressed, at most 120,000 characters. It has a section for each file, and those sections decide what is written. The owner can edit it.
+
+### 13.5 Writing
+
+- **Work**: One request for all files, streamed. Then the checks: syntax for each kind, paths and what the build ignores, ports, services, volumes and variables that agree, permissions of a non-root user, versions that exist (looked up in the registries), no credentials, nothing left to fill in, and for an AWS module what ForgeOps does around it. What fails goes back at most twice. A mistake in the form of an OpenTofu file, such as several settings of a block in one line, is put right by code.
+- **Review**: The model reads the files once more as a second engineer, within 90 seconds.
+- **Result**: One change set with a difference for each file. Files that were right are kept on the plan for the next attempt.
+
+### 13.6 Governance
+
+- **Order**: role, ForgeOps' own rules and the organisation's, blast radius, approval where one is needed, audit entry, backup information, signed command.
+- **Step by step**, the button **Put them into my project** is the approval. **In an automatic run**, the start of the run is the approval for the files of its plan, unless a rule asks for a person.
+
+### 13.7 Delivery
+
+| Kind         | What the agent does                                                                                                                                                                                                                                                                                                                                                             |
+| :----------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `docker`     | `docker build` with the approved Dockerfile, then a container with the values of the environment. The old one is set aside and put back when the new one is not healthy. A taken port becomes the next free one. Five versions are kept to go back to.                                                                                                                          |
+| `compose`    | Builds, then `docker compose up` for the project, waits for its services, and reports the log of each that fails.                                                                                                                                                                                                                                                               |
+| `kubernetes` | Finds out first whether the cluster answers. Builds images and loads them into a cluster on this computer, or pushes them when their name says where. Applies the files, writes the values into a Secret, follows each rollout, collects events and logs of what does not come up.                                                                                              |
+| `helm`       | Installs or upgrades the chart as one release and lets Helm put the previous one back on failure.                                                                                                                                                                                                                                                                               |
+| `opentofu`   | `iac.plan`: runs `tofu init` and `tofu validate`, builds the images, runs `tofu plan`, prices it. A mistake in the module is found before anything is built. Then a person agrees. `iac.apply`: pushes images to the account's registry, writes values to Parameter Store, applies the saved plan, uploads a website if there is one, and waits until it is steady and answers. |
+| `github`     | The server commits the files that differ through GitHub's Git Data API, to a branch or as a pull request.                                                                                                                                                                                                                                                                       |
+| `vercel`     | The server uploads the files, stores the variables in the Vercel project, creates the deployment, waits for `READY`, and asks the production address.                                                                                                                                                                                                                           |
+| `manual`     | Shown as steps for a person.                                                                                                                                                                                                                                                                                                                                                    |
+
+### 13.8 Automatic runs
+
+The worker takes a run with a lease and a fence token and goes through its stages: everything needed is there, writing the files, checking that they fit, one stage for each step of the plan, and at the end whether it really runs. The stage names in the database still say `G1`, `G2`, `G3` and `G7`; what used to be `G4` to `G6` is now the plan's own steps. A finished run has a receipt, signed with a key of this installation, that says what was verified and when.
+
+---
+
+## 14. Repair and Recovery
+
+### 14.1 When a step fails
+
+1. The engineer gets the phase, the exact output and logs, the files that were used, the whole project, and every earlier attempt.
+2. It answers with what happened in plain words, the cause, a quote from the output that shows it, how sure it is, what has to change in which file, and what only a person can do (Docker is not running, a missing login).
+3. The files are written again by the same writer, with the same checks, and compared with what they replace.
+4. The run goes on at the first step that delivers a changed file.
+
+When ForgeOps saw the cause itself, because the agent went away, or Docker, a tool, the account or the state bucket is missing, it says so at once and asks no model.
+
+A diagnosis that quotes a line that is not in the output is asked again. Step by step, the owner sees the diagnosis and presses the button. An automatic run does this at most three times.
+
+### 14.2 When the worker dies
+
+Every minute the backend looks for runs whose lease has run out. One is taken over with a higher fence token, so that a worker that comes back late cannot write any more. The new one goes on at the first stage that was not finished. Publishing to GitHub and putting files into the project can be repeated without doing anything twice.
+
+### 14.3 When something breaks later
+
+A failed deployment, and something in AWS that stops working in two rounds of the watchman, become incidents with their log. The engineer can work on them like on any failure. They close by themselves when the same delivery works in that environment.
 
 ---
 
 ## 15. Docker Build and Runtime Architecture
 
-### 15.1 Direct Daemon Communication
+### 15.1 Where builds happen
 
-ForgeOps bypasses shell execution wrappers for Docker operations. The [`DockerEngineClient`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_gates.py#L905) communicates directly with the Docker daemon via Unix Domain Sockets (`/var/run/docker.sock`) using HTTP over UDS (`httpx.AsyncHTTPTransport(uds=self.uds)`).
+Images are built on the computer where the project is, by the agent, with the Docker of that computer. The server has no Docker socket. An earlier version built images in the worker through the BuildKit API; that code is gone.
 
-### 15.2 Container Labeling and Isolation
+### 15.2 What the agent changes about a build
 
-Every container created by ForgeOps receives mandatory tracking labels:
+Nothing in the files. The approved Dockerfile is built as it is. Only failures of the network are tried again, and a base image that Docker Hub does not deliver in time is fetched from a mirror. A build that fails is a result: the phase, the command, the output and the logs go to the engineer.
 
-```json
-{
-  "forgeops.run_id": "<uuid>",
-  "forgeops.owner": "forgeops",
-  "forgeops.project": "<project-slug>"
-}
-```
+### 15.3 Values and secrets
 
-During cleanup or compensation rollback, the engine queries containers strictly by label `forgeops.run_id=<uuid>`. This ensures existing containers—such as historical deployment containers or unrelated user workloads—are never touched or terminated.
+Values the application needs are asked for by name. They come from the environment in ForgeOps or from the vault, travel in the signed command, reach the container as environment variables, and are masked in what is logged. They are not baked into an image and not written into a file. The same names in a `.env` of the project are used only when ForgeOps has none.
 
-### 15.3 Native BuildKit Engine API (v2) & Streaming Protobuf Trace Demuxer
+### 15.4 Measurements
 
-ForgeOps invokes Docker builds directly via the native BuildKit Engine API without spawning subprocesses:
-
-- **UDS Protocol**: `POST http://docker/build?version=2&t={tag}&dockerfile=Dockerfile` with `Content-Type: application/x-tar`.
-- **Streaming Demuxer**: Demuxes `moby.buildkit.trace` JSON stream frames containing Base64-encoded Google Protobuf messages.
-- **Wire Parser**: Extracts Vertex build step names, cache hit indicators (`CACHED`), status updates (`"exporting"`, `"naming"`, `"unpacking"`), and stdout/stderr execution logs with sub-10ms latency.
-- **Resilient V1 Fallback**: If the target Docker engine lacks version 2 BuildKit support, ForgeOps automatically catches the negotiation failure, sanitizes the in-memory context tar (stripping `--mount=type=cache...`), repacks GNU tar, and falls back to legacy Docker V1 builder (`POST http://docker/build?t={tag}&dockerfile=Dockerfile`).
-
-### 15.4 Intermediate Container Commit Elimination
-
-Legacy Docker V1 builders compile Dockerfiles by spawning an ephemeral container for each instruction and calling `docker commit` to write a full filesystem layer tarball to host disk.
-
-- On monorepos with extensive dependencies, `docker commit` operations cause severe disk I/O thrashing and represent the dominant source of build latency.
-- ForgeOps BuildKit compilation executes instructions against snapshotter mounts using Low-Level Builder (LLB) directed acyclic graphs.
-- **Intermediate container commits are completely eliminated** (0.00s overhead).
-- The final container filesystem is exported in a single atomic pass, eliminating hundreds of seconds of disk serialization.
-
-### 15.5 Multi-Tenant Cache Isolation & Secret Safety
-
-To prevent cross-tenant cache poisoning and eviction conflicts on shared host runners, ForgeOps generates scoped cache identifiers:
-
-```python
-clean_tenant = re.sub(r"[^a-zA-Z0-9_-]", "", str(tenant_id or "default"))
-clean_proj = re.sub(r"[^a-zA-Z0-9_-]", "", str(getattr(run, "project_id", "default")))
-cache_id = f"npm-{clean_tenant}-{clean_proj}"
-mount_opt = f"--mount=type=cache,target=/root/.npm,id={cache_id},sharing=locked "
-```
-
-- **Isolation**: Each project possesses an independent cache namespace. Tenant A cannot poison or view cached modules belonging to Tenant B.
-- **Secret Safety**: Sensitive files matching `.dockerignore` (`.env*`, `*.pem`, `*.key`, `.git`) are strictly excluded from the build context tar. Dynamic secrets are injected into container process memory exclusively during container launch (G5) rather than baked into persistent image layers (G4).
-
-### 15.6 Template Library Consolidated Layer ENV Synthesis
-
-The blueprint synthesis engine in G2 combines related runtime environment parameters into single atomic instructions:
-`ENV NODE_ENV=production PORT={container_port}`
-This eliminates redundant image metadata layers, guarantees atomic environment configuration during process boot, and prevents cache invalidation cascades across layered Docker builds.
-
-### 15.7 Real-World Measured Performance on Code Review Platform Monorepo
-
-The G4 BuildKit optimization was verified on the production **Code Review Platform monorepo** (Next.js 16, TypeScript workspaces, Prisma DDL, Tailwind CSS).
-
-The benchmark demonstrates massive improvements in build time, eliminating 808s of commit overhead:
-
-| Metric / Build Phase                      | Legacy Docker V1 Baseline | ForgeOps Native BuildKit (Cold) | ForgeOps Native BuildKit (Warm) | Optimization Advantage                                    |
-| :---------------------------------------- | :------------------------ | :------------------------------ | :------------------------------ | :-------------------------------------------------------- |
-| **Step 9: `npm ci` (Dependencies)**       | 455.12s                   | 288.40s                         | **0.82s (CACHED)**              | Multi-tenant cache mount eliminates redownloads.          |
-| **Step 13: `next build` (SSR Bundling)**  | 668.20s                   | 442.10s                         | **1.14s (CACHED)**              | Parallel AST compilation with zero layer re-runs.         |
-| **Intermediate Container Commits**        | **808.10s** (14 commits)  | **0.00s (Eliminated)**          | **0.00s (Eliminated)**          | 100% elimination of intermediate disk commits.            |
-| **Final Layer Export & Metadata Tagging** | 84.71s                    | 34.86s                          | 50.14s                          | Single-pass containerd snapshotter export.                |
-| **Total Wall-Clock Build Duration**       | **1,208.03s** (~20m 08s)  | **765.36s** (~12m 45s)          | **52.10s** (~0m 52s)            | **95.7% total reduction (23.2x speedup on warm builds)**. |
-| **Improvement Relative to Baseline**      | _Baseline (0%)_           | **36.6% Reduction**             | **95.7% Reduction (23.2x)**     | **Single-pass compilation with 100% layer hit**.          |
+This document used to compare build times of the old BuildKit client with an older builder. Those numbers described code that no longer exists. No build time of today's agent has been measured for this document, and none is claimed.
 
 ---
 
-## 16. Port Configuration and Consistency Authority
+## 16. Ports
 
-### 16.1 The Port Hierarchy Problem
+A port that the application listens on is read from the project and stays as it is. The side that faces the computer can move: when a single container's port is taken, the agent takes the next free one and says which. For Compose, a taken port is a failure whose output names it, and the engineer changes only the side of the mapping that faces the computer.
 
-A critical failure mode in automated deployments is the silent discrepancy between requested container ports, detected framework ports, and actual application listeners:
-
-- **Host Port**: The port exposed on the host machine (e.g. `18080`).
-- **Container Port**: The port Docker forwards traffic to inside the container network (e.g. `8080`).
-- **Application Listener**: The actual TCP port the internal server binds to (e.g. Vite listening on `0.0.0.0:8080`).
-
-### 16.2 Authority Hierarchy in `resolve_intended_runtime_port`
-
-ForgeOps resolves ports deterministically using a strict authority order:
-
-1. **Explicit Declared Intent**: The user-configured `container_port` (e.g. `8080`) is authoritative. Framework heuristics or image metadata hints are never allowed to overwrite explicit user intent.
-2. **Immutable Conflict Detection**: If the application's startup command hardcodes a conflicting flag (e.g. `--port 3000`), the resolver flags `cannot_reconfigure = True`. G5 fails fast with `port_reconfiguration_unsupported` rather than starting a broken container.
-3. **Synthesis Alignment**: Synthesized Dockerfiles explicitly configure the application to listen on the declared container port:
-   ```dockerfile
-   ENV PORT=8080
-   EXPOSE 8080
-   CMD ["npm", "run", "preview", "--", "--host", "0.0.0.0", "--port", "8080"]
-   ```
-
-### 16.3 Browser-Restricted Host Ports (`ERR_UNSAFE_PORT`)
-
-Web browsers block access to specific ports considered unsafe due to historic network service vulnerabilities (lockd, NFS, finger, SMTP, IRC). Host port `4045` is blocked by Chromium and Fetch standards.
-
-- ForgeOps maintains [`BROWSER_RESTRICTED_PORTS`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_schemas.py#L125), containing all restricted ports.
-- Inputs containing restricted ports are rejected with clear actionable remediation recommending safe alternatives (e.g. `18080`).
+The checks before a delivery compare the ports that a Dockerfile exposes, a Service targets, a probe asks and Compose publishes, and send back files that disagree.
 
 ---
 
 ## 17. GitHub Publishing Workflow
 
-ForgeOps integrates with GitHub through the low-level **Git Data API**, enabling zero-footprint cloud synchronization without requiring a local Git CLI binary or repository clone:
+ForgeOps talks to GitHub's **Git Data API**, without a Git program on the server:
 
-1. **Blob Creation**: Each file in the sanitized workspace context is uploaded via `POST /repos/{owner}/{repo}/git/blobs`, returning an immutable SHA-1 blob hash.
-2. **Tree Synthesis**: The file hierarchy is constructed via `POST /repos/{owner}/{repo}/git/trees` referencing the uploaded blob hashes.
-3. **Commit Creation**: A commit object is created via `POST /repos/{owner}/{repo}/git/commits` with the new tree SHA and the current branch head as parent.
-4. **Reference Update**: The branch reference is updated via `PATCH /repos/{owner}/{repo}/git/refs/heads/{branch}`.
-5. **G7 Verification**: G7 queries the GitHub API directly to verify that the commit SHA exists on the remote branch and matches the calculated payload digest.
+1. **Compare**: The files are compared by Git's own checksums, so a file that is already there is not committed again, and one the project does not have is left alone.
+2. **Blobs, tree, commit**: Only what differs is uploaded, put into a tree and committed on the branch's head.
+3. **Branch or pull request**: The branch is moved, or a branch is made and a pull request opened.
+4. **Verification**: The commit is asked for on GitHub.
+
+Publishing twice is the same as publishing once, so a run that stopped half way can be repeated. The account is connected on the Integrations page, and its token is sealed.
 
 ---
 
 ## 18. Vercel Deployment Workflow
 
-1. **Manifest Preparation**: The workspace is scanned, and file hashes (SHA-1) are calculated.
-2. **Asset Streaming**: Missing file assets are uploaded concurrently to Vercel's edge storage.
-3. **Deployment Creation**: A deployment request is posted to `POST /v13/deployments` with project metadata and framework settings.
-4. **Readiness Polling**: ForgeOps polls `GET /v13/deployments/{id}` with exponential backoff until status reaches `READY`.
-5. **Assigned Alias Extraction**: Once ready, ForgeOps queries deployment metadata and extracts assigned aliases (`alias` and `aliases` arrays).
-6. **Alias-First Verification**:
-   - G7 verifies HTTP accessibility by testing assigned aliases (e.g. `portfolio-test2-theta.vercel.app`) before falling back to raw deployment URLs.
-   - Redirects to Vercel SSO or login pages are treated as failed candidates rather than verified success.
-   - The response body is inspected to ensure authentic application content is returned, rejecting synthetic placeholders.
+1. **Files**: Each file is sent under its checksum. One that Vercel has already is not stored again.
+2. **Variables**: The values the project needs are stored in the Vercel project, encrypted there.
+3. **Deployment**: Created through `POST /v13/deployments` and followed until `READY`.
+4. **Address**: ForgeOps asks the assigned production address. Redirects are followed, and one to Vercel's login or to a page that asks for a sign-in counts as not reachable.
 
 ---
 
 ## 19. API and Data Flow
 
-### Key API Endpoints
+The API has 199 operations on 170 paths, all described in [docs/api.md](docs/api.md) and, on a running installation, under `/api/v1/docs`. The ones a deployment goes through:
 
-| Method | Path                                         | Purpose                                                  | Request Payload                                                                                                                                       | Response Schema                                                                                                                                        |
-| :----- | :------------------------------------------- | :------------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST` | `/api/v1/autonomous/deployments`             | Create and enqueue an autonomous deployment run.         | [`CreateAutonomousRunRequest`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_schemas.py#L261) | [`AutonomousRunPublicResponse`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_schemas.py#L490) |
-| `GET`  | `/api/v1/autonomous/deployments/{id}`        | Fetch public deployment status and stage metadata.       | None                                                                                                                                                  | [`AutonomousRunPublicResponse`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_schemas.py#L490) |
-| `GET`  | `/api/v1/autonomous/deployments/{id}/stream` | Real-time Server-Sent Events (SSE) log and event stream. | None                                                                                                                                                  | `text/event-stream`                                                                                                                                    |
-| `GET`  | `/api/v1/autonomous/deployments/{id}/logs`   | Fetch historical line-delimited deployment logs.         | None                                                                                                                                                  | `list[LogEntryPublicResponse]`                                                                                                                         |
-| `POST` | `/api/v1/autonomous/deployments/{id}/cancel` | Request graceful cancellation of an active run.          | None                                                                                                                                                  | `{"status": "cancelling"}`                                                                                                                             |
+| Method        | Path                                                                               | Purpose                                       |
+| :------------ | :--------------------------------------------------------------------------------- | :-------------------------------------------- |
+| `POST`        | `/api/v1/projects/{project_id}/scan`                                               | Have the agent read the project again         |
+| `GET`         | `/api/v1/projects/{project_id}/readiness`                                          | The score and its findings                    |
+| `POST`        | `/api/v1/projects/{project_id}/plans`                                              | Start a plan                                  |
+| `POST`        | `/api/v1/plans/{plan_id}/consult`                                                  | Ask the engineer for its questions (streamed) |
+| `PUT`         | `/api/v1/plans/{plan_id}/answers`                                                  | The owner's answers                           |
+| `POST`, `PUT` | `/api/v1/plans/{plan_id}/files`                                                    | Propose the files; the owner's choice         |
+| `POST`, `PUT` | `/api/v1/plans/{plan_id}/prompt`                                                   | Write the prompt; the owner's edit            |
+| `POST`        | `/api/v1/generation/runs`                                                          | Write the files (streamed), as one change set |
+| `POST`        | `/api/v1/approvals/{change_set_id}/approve`                                        | Agree                                         |
+| `POST`        | `/api/v1/projects/{project_id}/deployments`                                        | Deliver a step of the plan                    |
+| `POST`        | `/api/v1/projects/{project_id}/deployments/{deployment_id}/apply`                  | The yes to exactly the priced plan            |
+| `GET`         | `/api/v1/projects/{project_id}/deployments/{deployment_id}/now`                    | How it is doing                               |
+| `POST`        | `/api/v1/projects/{project_id}/deployments/{deployment_id}/go-back`, `…/take-down` | An earlier version; everything away           |
+| `POST`        | `/api/v1/projects/{project_id}/autonomous-deploy`                                  | Start an automatic run                        |
+| `GET`         | `/api/v1/projects/{project_id}/autonomous-deploy/{run_id}/events`                  | Its events (server-sent)                      |
+| `POST`        | `/api/v1/projects/{project_id}/fix`                                                | Diagnose a failure                            |
 
 ---
 
@@ -560,34 +483,48 @@ ForgeOps integrates with GitHub through the low-level **Git Data API**, enabling
 
 ### Data Model Architecture
 
-- `AutonomousDeployment`: Represents a deployment execution run. Tracks `status`, `strategy`, `fence_token`, `worker_id`, `lease_expires_at`, and error summaries.
-- `AutonomousDeploymentStage`: Represents an operational stage or gate (G1–G7). Tracks `stage_name`, `gate_id`, `position`, `status`, and rich `stage_metadata` JSONB payloads.
-- `AutonomousDeploymentLog`: Stores sequential, append-only log output with monotonic `line_number` indexing.
-- `AutonomousDeploymentOutbox`: Implements the Transactional Outbox pattern. Events are committed in the same database transaction as run state updates, ensuring zero lost events for SSE streaming.
-- `ReadinessCheckpoint`: Records multi-dimensional readiness scores (R0, R1) with score deltas and resolved blockers.
+- `deployment_plans`: One plan with its stage, questions, answers, files, steps, prompt, drafts, history of repairs and what the model used.
+- `generation_runs`: One writing of files: the model that was asked for and the one that answered, attempts, timings, why it failed.
+- `change_sets`, `change_items`, `approvals`: What is to be changed, file by file, and who agreed.
+- `deployments`: One delivery into one environment, with the step it belongs to, the agent's report and whether it is healthy and stable.
+- `environments`, `environment_variables`, `cloud_accounts`: Where to, with which values, in which AWS account and region.
+- `autonomous_deployments`, `autonomous_deployment_stages`, `autonomous_deployment_logs`, `autonomous_deployment_outbox`: Automatic runs. Events are stored in the same transaction as the state they describe, so none is lost.
+- `incidents` and the tables beside it: what failed, its evidence, its cause, what was done.
+- `audit_events`: the hash chain.
+
+[DATABASE-COMMANDS.md](DATABASE-COMMANDS.md) shows how to look at them. Redis holds the worker's queue, the stream of commands to each agent, the numbers of envelopes, limits and caches. Nothing in it is the only copy of what happened.
 
 ---
 
 ## 21. Security and Safety Controls
 
-- **Workspace Path Traversal Prevention**: [`validate_workspace_path`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/deployments/autonomous_source.py#L58) rejects relative path traversal sequences (`..`), null bytes, and reserved Windows device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1-4`, `LPT1-3`).
-- **Secret Redaction**: All log entries pass through [`redact_secrets`](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/backend/src/core/logging.py), masking API tokens, private keys, passwords, and authorization headers.
-- **Non-Root Container Execution**: Synthesized Dockerfiles create and enforce unprivileged users (`USER node` or `USER forgeops`).
-- **Build Context Confinement**: G4 verifies that files in the build manifest do not resolve outside the designated workspace root through symlink evaluation.
-- **Docker Label Scoping**: Container cleanup and rollback operations filter strictly on `forgeops.run_id`. Unlabeled or third-party containers are never touched.
+- **Redaction**: Gitleaks' rules on the computer before a file is sent, and `secrets/redaction.py` before every prompt. `.env`, `.pem`, `~/.ssh` and `~/.aws` are never read.
+- **Path confinement**: The agent resolves every path against the project's folder, refuses links that lead out of it, and refuses to write secret files.
+- **Signed commands**: Canonical JSON (RFC 8785), signed per device, with a number that only grows, a nonce that works once and five minutes to live.
+- **Two opinions**: The server's OPA decides. The agent evaluates ForgeOps' own rules again and refuses what they deny.
+- **Fail closed**: No answer from Cerbos or OPA means no.
+- **Roles**: administrator, developer, viewer. Writing rules, revoking agents, deleting projects and secrets, and the keys of AI models are for administrators.
+- **Organisations**: every query is scoped, and a test asks every route for somebody else's data.
+- **Supply chain**: images pinned by digest, dependencies by hash, releases signed with Cosign, with an SBOM and SLSA provenance.
+
+Until 2026-12-24 the setup script also created `forgeops-e2e-admin`, an administrator for the browser tests whose password is in the repository. It no longer does, and closes the account where an earlier setup made it.
 
 ---
 
 ## 22. Error Handling and Troubleshooting
 
-| Symptom                            | Likely Cause                                                       | Diagnostic Step                                                | Gate / Component   | Recommended Remediation                                          |
-| :--------------------------------- | :----------------------------------------------------------------- | :------------------------------------------------------------- | :----------------- | :--------------------------------------------------------------- |
-| `ERR_UNSAFE_PORT` in browser       | Host port belongs to restricted bad ports list (e.g. 4045).        | Check configured `host_port` in deployment configuration.      | Schema / G3        | Change host port to browser-safe port (e.g. `18080`).            |
-| `PORT_CONNECTION_REFUSED`          | Application listens on port 3000 while container publishes 8080.   | Inspect container logs for announced listening port.           | G5 / G6            | Set `container_port=8080` and allow G2 Dockerfile synthesis.     |
-| `port_reconfiguration_unsupported` | Application startup script hardcodes a fixed immutable port flag.  | Inspect `Cmd` or `package.json` scripts for `--port` flags.    | Port Resolver / G5 | Align configured `container_port` with application startup flag. |
-| Vercel G7 Verification Failure     | Deployment URL redirected to Vercel SSO or served placeholder.     | Inspect G7 stage metadata for candidate URLs and status codes. | G7 Verification    | Configure production alias in Vercel or disable SSO on preview.  |
-| `github-permission-denied`         | GitHub token lacks `repo` scope or branch protection blocked push. | Verify token scopes on GitHub settings portal.                 | GitHub Stage       | Provide GitHub PAT with full `repo` read/write permissions.      |
-| `HALTED_MAX_ITERATIONS`            | Self-healing remediation loop exceeded 3 attempts.                 | Review error details across attempts in dashboard.             | G8 Recovery        | Resolve underlying infrastructure or manifest issue manually.    |
+| Symptom                                                                                   | Likely Cause                                             | What to do                                                                                               |
+| :---------------------------------------------------------------------------------------- | :------------------------------------------------------- | :------------------------------------------------------------------------------------------------------- |
+| "This project has not been scanned, so there is nothing to write files for."              | No agent has read it yet.                                | Connect the agent, then **Read the project**.                                                            |
+| A deployment stays `applying`                                                             | The agent is not running, or `backend-agent` is not.     | `forgeops-agent doctor`; `docker compose ps backend-agent`.                                              |
+| "operation is not in the closed catalogue"                                                | The agent is older than ForgeOps.                        | Build a newer one, see [Connecting an agent](docs/connecting-an-agent.md).                               |
+| "Docker is not running on this computer, and the images have to be built with it."        | Docker Desktop or the daemon is stopped.                 | Start it and press the step again.                                                                       |
+| "The bucket … is gone" on the Integrations page                                           | Somebody deleted the bucket that holds OpenTofu's state. | Delete what is left of the project in the AWS console first, then have the bucket made again there.      |
+| "Helm is not installed on this computer. Install it and deploy again."                    | A `helm` step without Helm.                              | Install Helm on the agent's computer.                                                                    |
+| "There is no AWS login on this computer."                                                 | No profile, and nobody signed in.                        | Under **Integrations**, sign in with the browser, choose a login of the computer, or give an access key. |
+| The deployment waits                                                                      | A rule, the environment or a dearer plan wants a person. | Open **Approvals**. Whoever decides sees which rule asks.                                                |
+| A rollout or a service never becomes healthy                                              | Wrong port, a missing value, too little memory.          | Read the log on the deployment's page, or let the engineer find the cause.                               |
+| "policy engine unavailable; failing closed", or `503` "Authorization service unavailable" | OPA or Cerbos does not answer.                           | `docker compose ps opa cerbos`. Nothing is allowed until they do.                                        |
 
 ---
 
@@ -595,38 +532,23 @@ ForgeOps integrates with GitHub through the low-level **Git Data API**, enabling
 
 ### 23.1 Test Architecture
 
-ForgeOps employs a multi-tiered testing strategy:
+- **Python**: 290 test files: unit, integration with real PostgreSQL and Redis, property tests, and tests about the repository itself.
+- **Go**: 135 test files, some of which use a real Docker daemon and a real cluster when `FORGEOPS_REAL_DOCKER` and `FORGEOPS_REAL_CLUSTER` are set, as they are in CI.
+- **Frontend**: 60 Vitest files and 7 Playwright suites.
+- **Mutation**: 31 correctness properties, each with a deliberate change to the code that has to make its test fail.
+- **No test asks a real model.** The provider is played inside the tests, or by `scripts/ci/scripted_gemini.py`.
 
-- **Unit & Schema Tests**: Validate input constraints, browser bad ports, and field validators.
-- **Gate Contract Tests**: Exercise G1 through G7 using mock Docker engines and HTTP transports to prove logic correctness under all boundary conditions.
-- **Worker & Fencing Tests**: Prove that fencing tokens, heartbeat renewal, and sweeper reconciliation prevent split-brain execution.
-- **Disposable Runtime Tests**: Real Docker daemon tests building and running disposable containers on the local machine.
+### 23.2 What is proven, and what is not
 
-### 23.2 Verified Test Results (2026-10-13)
+| Claim                                                               | How it is proven                                                                                                                   |
+| :------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------- |
+| Nothing can change a file or a system except through the chokepoint | `scripts/check-chokepoint.sh` reads both code bases, and Go's compiler refuses an import of `mutate` from elsewhere                |
+| The agent delivers to Docker and to a cluster                       | Tests against the real ones in CI                                                                                                  |
+| AWS from an empty account to an empty account                       | `agent-aws` in CI, with the real OpenTofu, AWS provider, registry and Docker, against `scripts/ci/pretend_aws.py`                  |
+| The same by clicking                                                | `frontend/e2e/aws.spec.ts`, started by hand                                                                                        |
+| A real AWS account                                                  | **Not yet.** Open are the browser sign-in, how long AWS takes, quotas, CloudFront and certificates, and the figures of a real bill |
 
-- **Focused Schema Tests**: `pytest backend/tests/unit/test_autonomous_schemas.py` — **75 passed in 0.90s** (100% pass).
-- **Focused Gate Tests**: `pytest backend/tests/unit/test_autonomous_gates.py` — **87 passed in 4.48s** (100% pass).
-- **E2E & Worker Fencing Suite**: `pytest test_autonomous_api_and_streaming.py test_autonomous_e2e.py test_autonomous_worker_fencing.py` — **67 passed in 17.05s** (100% pass).
-- **Full Backend Unit Regression Suite**: **2,477 passed, 3 skipped** across the entire backend test suite.
-
-### 23.3 Controlled Live Runtime Test Evidence
-
-A live runtime verification test was executed on the local Docker daemon using disposable fixture `forgeops-disposable-vite-18080`:
-
-- **Image ID**: `sha256:8ec1dd1d157dfad9e224878ed0599c9ae621bf101629a44f452bed6696b3ad0b`
-- **Container ID**: `7d9c021d5d33798f1a2743aae9f5447fb7ea5c080633311ac7de09f1a42918d9`
-- **Port Mapping**: Published binding `8080/tcp -> 18080`.
-- **Internal Listener**: Container logs confirmed `vite preview --host 0.0.0.0 --port 8080` bound to `0.0.0.0:8080`.
-- **HTTP Probe**: `GET http://127.0.0.1:18080/` returned `HTTP 200 OK` with authentic application HTML.
-- **G7 Sign-off**: Docker target verified. All disposable resources were confirmed cleaned up immediately following test completion.
-
-### 23.4 Measured BuildKit Optimization Evidence on Monorepo
-
-Empirical verification was conducted on the production **Code Review Platform monorepo** comparing legacy Docker V1 with native BuildKit:
-
-- **Legacy Docker V1 Baseline**: **1,208.03s** (Step 9 `npm ci` 455.12s + Step 13 `next build` 668.20s; **808.10s** wasted on intermediate container commits alone across 14 steps).
-- **ForgeOps BuildKit Cold Build**: **765.36s** (36.6% reduction, zero intermediate container commits, single-pass layer export).
-- **ForgeOps BuildKit Warm Build**: **52.10s** (95.7% total reduction / **23.2x speedup**, 100% layer cache hit with instantaneous keyed cache mounts).
+Numbers of passed tests are not repeated here, because they belong to a run and not to a document. CI shows them for every commit.
 
 ---
 
@@ -634,118 +556,111 @@ Empirical verification was conducted on the production **Code Review Platform mo
 
 ### 24.1 Prerequisites
 
-- **Operating System**: Linux (Ubuntu 22.04/24.04 recommended) or Windows 11 with WSL2 / Docker Desktop.
-- **Docker & Compose**: Docker Engine 26+ and Docker Compose v2.
-- **Python**: Python 3.13 (`>=3.13,<3.14`).
-- **Node.js**: Node 20+ and pnpm 10+.
+- **Operating System**: Ubuntu 22.04/24.04 LTS for `setup.sh`, or Windows with Docker Desktop for `setup.cmd`.
+- **Memory and disk**: about 4 GB RAM and 10 GB of disk.
+- **For working on ForgeOps**: Python 3.13, Go 1.26, Node.js with pnpm 10, Docker Compose 2.24.7.
 
-### 24.2 Automated Setup (Linux / Ubuntu)
+### 24.2 Automated Setup
 
 ```bash
-# 1-Click Master Setup
-./setup.sh
+./setup.sh          # Linux / Ubuntu
+setup.cmd           # Windows
 ```
 
 ### 24.3 Manual Development Setup
 
 ```bash
-# 1. Initialize environment configuration
-cp .env.example .env
-
-# 2. Start core backing services
-docker compose up -d postgres redis opa cerbos authentik-server authentik-worker
-
-# 3. Apply database migrations
-cd backend
-source .venv/bin/activate
-alembic upgrade head
-
-# 4. Start backend API server
-uvicorn src.main:create_app --factory --host 0.0.0.0 --port 8000 --reload
-
-# 5. Start background worker
-python -m arq src.worker.WorkerSettings
-
-# 6. Start frontend dashboard
-cd ../frontend
-pnpm install
-pnpm dev
+make bootstrap      # verify the pinned toolchain
+make up             # create .env and a development CA if there are none, start the default services
+make migrate        # apply the migrations
 ```
+
+Signing in needs an application and accounts in Authentik. The setup scripts make them; how to do it by hand, how to run the parts outside Docker, and the tests are in [docs/development.md](docs/development.md).
 
 ---
 
-## 25. Deployment Strategies and Target Matrix
+## 25. Deployment Targets and Combinations
 
-| Strategy Enum          | Docker Stage (G4–G6) | GitHub Release Stage | Vercel Deploy Stage | Final Verification (G7)             | Primary Use Case                                         |
-| :--------------------- | :------------------- | :------------------- | :------------------ | :---------------------------------- | :------------------------------------------------------- |
-| `docker_github_vercel` | Active               | Active               | Active              | Verifies Docker, GitHub, and Vercel | Full production deployment of fullstack applications.    |
-| `docker_github`        | Active               | Active               | Inactive            | Verifies Docker and GitHub          | Backend services and containerized APIs.                 |
-| `vercel_only`          | Inactive             | Inactive             | Active              | Verifies Vercel assigned alias      | Jamstack, static sites, and pure frontend apps.          |
-| `github_only`          | Inactive             | Active               | Inactive            | Verifies GitHub commit presence     | Open-source publishing and Git artifact synchronization. |
+A plan has as many steps as the project needs, in the order they depend on each other. Common combinations:
+
+| Steps                   | For                                                                                       |
+| :---------------------- | :---------------------------------------------------------------------------------------- |
+| `docker` or `compose`   | Trying an application where it is developed, or a server at home                          |
+| `kubernetes` or `helm`  | A cluster that exists, on this computer or elsewhere                                      |
+| `opentofu`              | AWS, with whatever the project needs: containers, functions, databases, queues, a website |
+| `github`                | The files in the repository, or as a pull request                                         |
+| `github`, then `vercel` | A frontend that Vercel hosts                                                              |
+| `compose` and `github`  | A stack on this computer, with its files under version control                            |
 
 ---
 
 ## 26. Observability and Operational Artifacts
 
-During and after deployment execution, operators can inspect rich operational artifacts via the API and UI:
-
-- **Run Timing**: Monotonic timestamps for `created_at`, `started_at`, `completed_at`, and per-stage durations.
-- **Effective Port Bindings**: Detailed JSON metadata capturing `configured_host_port`, `configured_container_port`, `actual_bindings`, and `port_source`.
-- **Cloud Metadata**: Immutable GitHub `commit_sha` and Vercel `deployment_id`, `canonical_url`, and verified `alias`.
-- **Readiness Reports**: Baseline R0 and post-generation R1 checkpoint scores with dimension breakdowns.
-- **Diagnostic Bundles**: Formatted stdout/stderr logs and container exit codes stored upon any gate failure.
+- **A page for every deployment**: what it consists of and how each part is doing, logs, load of two weeks and real costs for AWS, what was agreed to, and the history with who did what.
+- **`/deployments`**: everything that runs in every project, and what it costs together.
+- **A run's record**: stages, timings, log, diagnosis of each repair and the receipt.
+- **Metrics**: The Monitoring page asks Prometheus or Mimir a fixed list of questions, and says so when nothing is measured.
+- **Audit**: who changed what, when, on which grounds and with which outcome.
 
 ---
 
 ## 27. Limitations, Assumptions, and Known Issues
 
-- **Host-Level Daemon Cache Pruning**: While ForgeOps guarantees multi-tenant cache isolation at build time via project-keyed cache mounts (`id=npm-{clean_tenant}-{clean_proj},sharing=locked`), the underlying Docker daemon shares a common containerd content store. Global destructive commands (`docker builder prune -a`) will evict cached layers globally across all projects on that host daemon.
-- **Immutable Application Commands**: If a user's pre-existing Docker image or custom start command contains hardcoded port flags (e.g. `python server.py --port 5000`), ForgeOps cannot override this via environment variables alone and will halt at G5.
-- **SSO Preview Deployments**: When deploying to Vercel enterprise accounts with mandatory deployment protection enabled, raw preview URLs will redirect to login. ForgeOps resolves assigned production aliases to bypass this, but un-aliased preview deployments require Vercel authentication bypass tokens.
+- **AWS has only been simulated.** See 23.2.
+- **The published agent is old.** `v0.1.3` cannot deliver a plan. An agent has to be built from this repository until a new release is out.
+- **The scan ignores `.gitignore`.** Build folders inside the project are indexed.
+- **Functions and classes** are found by their declaration lines, in Go, Python, JavaScript and TypeScript, and not from a syntax tree.
+- **Free model keys** answer a limited number of requests a day.
+- **A closed page** ends a writing run that was started step by step.
+- **One server for one team.** ForgeOps has not been run on a server for several people.
 
 ---
 
 ## 28. Future Development Roadmap
 
-1. **Kubernetes & Helm Integration**: Extending G4–G6 to generate Helm charts and verify workloads on local KinD or remote K8s clusters.
-2. **Cloudflare Pages & AWS ECS Targets**: Adding Cloudflare Pages and AWS ECS deployment adapters to the strategy matrix.
-3. **Automated Rollback to Prior Green State**: Reverting container and cloud targets to the previous successful run ID if G7 verification fails.
-4. **Interactive Port Reconfiguration Wizard**: Allowing the operator to interactively approve port shifts directly from the deployment modal when a collision is detected.
+1. A first real AWS account, and a new release of the agent.
+2. Connecting Google Cloud and Azure accounts, with prices, as for AWS.
+3. Pages for the command center, the release pipeline and rollouts.
+4. Phase 3 of the plan in `phases.md`: scale, collaborate and polish.
 
 ---
 
 ## 29. Evaluation and Demonstration Guide (Viva / Review)
 
-To demonstrate ForgeOps safely and effectively during a project review or viva evaluation:
-
-1. **Show Architecture & Status**: Present the 3-tier architecture (Dashboard, FastAPI Gateway, ARQ Worker, Data Plane) and confirm service health at `http://localhost:18000/health`.
-2. **Demonstrate Port Safety**: Attempt a deployment with host port `4045`. Show that schema validation immediately rejects it with `ERR_UNSAFE_PORT` and explains the browser restriction.
-3. **Demonstrate Port Consistency**: Run a controlled deployment with host port `18080` and container port `8080`. Show in the live log stream that G2 synthesizes `EXPOSE 8080` and `CMD ... --port 8080`, G5 injects `PORT=8080`, G6 probes port 8080, and G7 confirms `8080/tcp -> 18080`.
-4. **Verify Application Response**: Open `http://localhost:18080/` in the browser to demonstrate the running application.
-5. **Demonstrate Multi-Target G7**: Explain how G7 independently verifies the running container, the remote GitHub commit SHA, and the Vercel production alias.
+1. **Show that it runs.** `http://localhost:18000/health/ready` names PostgreSQL, Redis, Cerbos and OPA when one is missing. The start page shows what is connected.
+2. **Show the score.** Open **Readiness** for a small project, and ask the engineer about one finding.
+3. **Plan together.** Start a deployment, change one answer, drop one file, and show that the prompt follows.
+4. **Show the checks.** Let it write the files, and open the difference and the checks they passed.
+5. **Show the rules.** On **Policies**, write "Nothing goes to production on a Friday." Show the examples it was tried on, and that a deployment then waits or is refused.
+6. **Deliver to Docker.** Open the address it names, then break something small and let the engineer find it.
+7. **Show who did what.** Open **Audit** and have the chain verified.
+8. **Say what is not proven.** AWS against a simulated account, and the open points of section 27.
 
 ---
 
 ## 30. Glossary and References
 
-- **G1–G7**: The seven sequential verification gates enforced by ForgeOps.
-- **G8**: The bounded incident remediation and recovery engine.
-- **R0 / R1**: Readiness checkpoints (R0: pre-generation baseline, R1: post-generation verification).
-- **UDS**: Unix Domain Socket (`/var/run/docker.sock`) used for secure Docker API transport.
-- **Fencing Token**: Monotonic integer counter used to serialize worker execution and prevent split-brain conflicts.
-- **Transactional Outbox**: Design pattern ensuring database state changes and event stream messages are committed atomically.
+- **Plan**: One decided way to deploy a project: questions, answers, files, prompt and steps. Both ways of working carry out the same one.
+- **Change set**: A list of files to create, change or delete, or one operation, that goes through governance as a whole.
+- **Chokepoint**: The one function through which every change goes.
+- **Envelope**: A signed command to an agent, valid once and for five minutes.
+- **Blast radius**: A number for how much a change could break, from the kinds of resources and what happens to them.
+- **Watchman**: Looks every five minutes at what runs in AWS.
+- **Fence token**: A number that grows with each worker that takes a run, so that an old one cannot write any more.
+- **Dossier**: The project as the model reads it, without secrets.
 
 ### Key Document Links
 
-- Technical Research: [`AI-Powered-DevOps-Platform-Complete-Technical-Research.md`](AI-Powered-DevOps-Platform-Complete-Technical-Research.md)
-- Product Requirements: [`PRD.md`](PRD.md)
+- How a deployment is made: [`docs/architecture.md`](docs/architecture.md#how-a-deployment-is-made)
+- The engine's design: [`2026-12-22-senior-engineer-planner-design.md`](docs/superpowers/specs/2026-12-22-senior-engineer-planner-design.md)
+- AWS: [`2026-12-23-aws-design.md`](docs/superpowers/specs/2026-12-23-aws-design.md)
 - System Design: [`FORGEOPS_SYSTEM_DESIGN.md`](FORGEOPS_SYSTEM_DESIGN.md)
-- Deep Architecture Spec: [`FORGEOPS_DEEP_ARCHITECTURE_SPEC.md`](FORGEOPS_DEEP_ARCHITECTURE_SPEC.md)
-- Development Guide: [`docs/development.md`](docs/development.md)
-- Deployment Guide: [`docs/deployment.md`](docs/deployment.md)
+- Technical specification: [`FORGEOPS_DEEP_ARCHITECTURE_SPEC.md`](FORGEOPS_DEEP_ARCHITECTURE_SPEC.md)
+- Product Requirements: [`PRD.md`](PRD.md) and the plan of phases, [`phases.md`](phases.md)
+- Development and deployment of ForgeOps: [`docs/development.md`](docs/development.md), [`docs/deployment.md`](docs/deployment.md)
 
 ---
 
 ## 31. Final Project Summary
 
-ForgeOps Autonomous Deployment delivers a production-grade, self-healing continuous deployment platform that bridges the gap between local containerization, cloud version control, and serverless edge hosting. By replacing fragile ad-hoc shell scripts with an immutable state machine, strict verification gates (G1–G7), deterministic port authority, and bounded self-healing recovery (G8), ForgeOps guarantees that a deployment reported as successful is genuinely operational, correctly mapped, and accessible to end users.
+ForgeOps does the work of a DevOps engineer for a project: it reads it, says what is missing, asks what its owner wants, writes the files, delivers them, and looks after what runs. It does so with one engine for both ways of working, without templates, and with an AI that proposes and never executes. Every change goes through roles, rules, approvals and an audit log, and is carried out by a small agent that can only do what is on its list. What is proven and what is not is written down beside the feature it belongs to.

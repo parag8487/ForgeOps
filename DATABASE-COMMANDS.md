@@ -1,17 +1,19 @@
 # Database Reference — Commands for Inspecting ForgeOps Data
 
-A copy-paste reference for showing the data the platform actually stores. Every command below
-was run against the live stack before being written down; the output shown is real.
+A copy-paste reference for showing the data the platform actually stores. Every table and column
+named below exists in the migrations up to revision `0043`, compared on 2026-12-23. The queries were
+not run again after that comparison.
 
-> **Container names are fixed.** Compose derives them from the project name, so they are
-> `forgeops-postgres-1` and `forgeops-redis-1` regardless of which host ports are in use.
+> **Container names are fixed.** Compose derives them from the project name in `docker-compose.yml`,
+> so they are `forgeops-postgres-1` and `forgeops-redis-1` whatever the folder is called and
+> regardless of which host ports are in use.
 
 ---
 
 ## Quick start — the two commands most likely to be asked for
 
 ```bash
-# Every table in the database, with its row count
+# Every table in the database, with its size
 docker exec forgeops-postgres-1 psql -U forgeops -d forgeops -c "\dt+"
 
 # Every key in Redis
@@ -64,29 +66,33 @@ You land at `127.0.0.1:6379>`. Useful commands:
 
 ## 2. PostgreSQL — tables in this platform
 
-The database holds **46 tables**. The ones worth showing:
+The database holds **52 tables**, and `alembic_version` beside them. The ones worth showing:
 
-| Table                         | What it holds                                                 |
-| :---------------------------- | :------------------------------------------------------------ |
-| `users`                       | accounts synced from the identity provider, with their role   |
-| `sessions`                    | live login sessions — one row per authenticated browser       |
-| `projects`                    | imported repositories                                         |
-| `file_tree`                   | every indexed path in a project                               |
-| `file_contents`               | the content of each indexed file (what the AI is grounded on) |
-| `embeddings`                  | vector embeddings per file chunk, for semantic search         |
-| `analysis_reports`            | readiness scores and their five-category breakdown            |
-| `generation_runs`             | each AI generation run — prompt, model tier, tokens, outcome  |
-| `change_sets`                 | a proposed modification, awaiting or past approval            |
-| `change_items`                | the individual file operations inside a change set            |
-| `approvals`                   | who approved or rejected which change set, and when           |
-| `audit_events`                | the hash-linked, tamper-evident audit chain                   |
-| `agent_devices`               | paired agents, their status and last heartbeat                |
-| `deployments`                 | deployment attempts and their outcome                         |
-| `environments`                | deployment targets                                            |
-| `incidents`                   | failures and their analyses                                   |
-| `policies` / `policy_bundles` | OPA policies and their published bundles                      |
-| `secrets`                     | secret metadata (never plaintext values)                      |
-| `alembic_version`             | the applied migration revision                                |
+| Table                                    | What it holds                                                                                                                |
+| :--------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- |
+| `users`                                  | accounts synced from the identity provider, with their role                                                                  |
+| `sessions`                               | live login sessions, one row per authenticated browser                                                                       |
+| `projects`                               | imported repositories and folders                                                                                            |
+| `file_tree`                              | every indexed path in a project                                                                                              |
+| `file_contents`                          | the content of each indexed file, with secrets replaced (what the AI is grounded on)                                         |
+| `embeddings` / `embeddings_local`        | vectors per file chunk, 1536 numbers from Voyage or 1024 from a local model; empty by default, and nothing searches them yet |
+| `analysis_reports`                       | readiness scores, their six categories and what was found in the project                                                     |
+| `deployment_plans`                       | the engineer's plans: questions, answers, files, steps, the prompt, and what the AI used                                     |
+| `generation_runs`                        | each time files were written: model, attempts, tokens, outcome                                                               |
+| `change_sets`                            | a proposed change, awaiting or past approval; since `0042` also what the agent answered                                      |
+| `change_items`                           | the individual file operations inside a change set                                                                           |
+| `approvals`                              | who approved or rejected which change set, and when                                                                          |
+| `audit_events`                           | the hash-linked, tamper-evident audit chain                                                                                  |
+| `agent_devices`                          | paired agents, their status and last heartbeat                                                                               |
+| `environments` / `environment_variables` | deployment targets, their AWS account and region, and their values (secret ones sealed)                                      |
+| `deployments`                            | what was deployed: the step of the plan, the agent's report, whether it is healthy                                           |
+| `autonomous_deployments`                 | automatic runs, with their stages, logs and events in three more tables                                                      |
+| `cloud_accounts`                         | connected AWS accounts: how to sign in, the region, the state bucket                                                         |
+| `incidents`                              | failures and what broke while it ran; analyses, fixes and healing have tables of their own                                   |
+| `policies` / `policy_bundles`            | rules of your own, and the published bundles of ForgeOps' own rules                                                          |
+| `provider_credentials`                   | the sealed keys of AI providers                                                                                              |
+| `secrets`                                | the vault: sealed values, or the folder in Infisical (never plaintext)                                                       |
+| `alembic_version`                        | the applied migration revision                                                                                               |
 
 ### List every table
 
@@ -115,12 +121,15 @@ UNION ALL SELECT 'file_tree', count(*) FROM file_tree
 UNION ALL SELECT 'file_contents', count(*) FROM file_contents
 UNION ALL SELECT 'embeddings', count(*) FROM embeddings
 UNION ALL SELECT 'analysis_reports', count(*) FROM analysis_reports
+UNION ALL SELECT 'deployment_plans', count(*) FROM deployment_plans
 UNION ALL SELECT 'generation_runs', count(*) FROM generation_runs
 UNION ALL SELECT 'change_sets', count(*) FROM change_sets
 UNION ALL SELECT 'approvals', count(*) FROM approvals
 UNION ALL SELECT 'audit_events', count(*) FROM audit_events
 UNION ALL SELECT 'agent_devices', count(*) FROM agent_devices
 UNION ALL SELECT 'deployments', count(*) FROM deployments
+UNION ALL SELECT 'cloud_accounts', count(*) FROM cloud_accounts
+UNION ALL SELECT 'incidents', count(*) FROM incidents
 ORDER BY 2 DESC;"
 ```
 
@@ -149,14 +158,19 @@ docker exec forgeops-postgres-1 psql -U forgeops -d forgeops -c \
 docker exec forgeops-postgres-1 psql -U forgeops -d forgeops -c \
   "SELECT id, project_id, score, created_at FROM analysis_reports ORDER BY created_at DESC LIMIT 5;"
 
-# Generation runs: which model tier, how many tokens, whether a provider served it
+# The engineer's plans: how far each one is, and what stopped it
 docker exec forgeops-postgres-1 psql -U forgeops -d forgeops -c \
-  "SELECT id, tier, served_from, prompt_tokens, completion_tokens, created_at
+  "SELECT id, mode, stage, working, problem, created_at
+     FROM deployment_plans ORDER BY created_at DESC LIMIT 5;"
+
+# Generation runs: the model that answered, how many tokens, whether a provider or the cache served it
+docker exec forgeops-postgres-1 psql -U forgeops -d forgeops -c \
+  "SELECT id, status, endpoint_id, served_from, iterations_used, prompt_tokens, completion_tokens, created_at
      FROM generation_runs ORDER BY created_at DESC LIMIT 5;"
 
 # Change sets, with the blast-radius verdict that gates them
 docker exec forgeops-postgres-1 psql -U forgeops -d forgeops -c \
-  "SELECT id, status, blast_radius_score, blast_radius_verdict, created_at
+  "SELECT id, operation, status, blast_radius_score, blast_radius_verdict, created_at
      FROM change_sets ORDER BY created_at DESC LIMIT 5;"
 
 # The individual file operations inside change sets
@@ -182,13 +196,32 @@ docker exec forgeops-postgres-1 psql -U forgeops -d forgeops -c \
 docker exec forgeops-postgres-1 psql -U forgeops -d forgeops -c \
   "SELECT id, status, agent_version, last_seen FROM agent_devices ORDER BY created_at DESC LIMIT 5;"
 
-# Vector embeddings stored (0 until an embedding provider is reachable)
+# Deployments: where to, what kind, and whether they work
 docker exec forgeops-postgres-1 psql -U forgeops -d forgeops -c \
-  "SELECT count(*) AS embeddings FROM embeddings;"
+  "SELECT d.id, e.name AS environment, d.delivery->>'kind' AS kind, d.status, d.healthy, d.created_at
+     FROM deployments d JOIN environments e ON e.id = d.environment_id
+     ORDER BY d.created_at DESC LIMIT 5;"
+
+# Automatic runs, and the stage each one reached
+docker exec forgeops-postgres-1 psql -U forgeops -d forgeops -c \
+  "SELECT id, strategy, status, current_stage, progress_pct, created_at
+     FROM autonomous_deployments ORDER BY created_at DESC LIMIT 5;"
+
+# Connected AWS accounts, without the sealed key
+docker exec forgeops-postgres-1 psql -U forgeops -d forgeops -c \
+  "SELECT name, kind, account, region, state_bucket, problem FROM cloud_accounts ORDER BY created_at DESC LIMIT 5;"
+
+# Open incidents, the most frequent first
+docker exec forgeops-postgres-1 psql -U forgeops -d forgeops -c \
+  "SELECT severity, source, title, occurrences, last_seen_at
+     FROM incidents WHERE resolved_at IS NULL ORDER BY occurrences DESC LIMIT 10;"
+
+# Vectors stored (0 as long as EMBEDDING_BACKEND is none, which is the default)
+docker exec forgeops-postgres-1 psql -U forgeops -d forgeops -c \
+  "SELECT (SELECT count(*) FROM embeddings) AS voyage, (SELECT count(*) FROM embeddings_local) AS local;"
 ```
 
-Every query above was run against the live stack before being written down. If a column is
-ever renamed, `\d <table>` is the authority — check it rather than trusting this list.
+If a column is ever renamed, `\d <table>` is the authority. Check it rather than trusting this list.
 
 ### Wide rows are easier to read vertically
 
@@ -206,9 +239,11 @@ docker exec forgeops-postgres-1 psql -U forgeops -d forgeops -c \
   "SELECT version_num FROM alembic_version;"
 ```
 
+The newest revision in this repository is `0043`.
+
 ### Database roles
 
-The platform uses three, deliberately separated so the application cannot alter its own schema:
+The platform knows three, so that the application cannot alter its own schema or rewrite the audit log:
 
 ```bash
 docker exec forgeops-postgres-1 psql -U forgeops -d forgeops -c "\du"
@@ -220,27 +255,42 @@ docker exec forgeops-postgres-1 psql -U forgeops -d forgeops -c "\du"
 | `forgeops_app`      | the running backend — data access only      |
 | `forgeops_migrator` | Alembic migrations — owns the schema        |
 
+The two smaller roles get their passwords from `FORGEOPS_APP_DB_PASSWORD` and `FORGEOPS_MIGRATOR_DB_PASSWORD` when the
+database is made, and the backend signs in with them through `DATABASE_URL` and `ALEMBIC_DATABASE_URL`.
+`python scripts/check-db-roles.py` says whether that arrangement is in effect.
+
 ---
 
 ## 3. Redis — keys in this platform
 
-Redis holds ephemeral state: caches, rate-limit buckets, and the in-flight envelope
-bookkeeping. **Nothing here is the system of record** — losing it is survivable, which is why
-it is a cache and not a database.
+Redis holds ephemeral state: caches, rate-limit buckets, the queue of the worker, and the in-flight envelope
+bookkeeping. **Nothing here is the system of record.** Losing it costs caches, sign-ins that are under way and work that
+was queued at that moment, and nothing that has happened.
 
-| Prefix                   | Holds                                                              |
-| :----------------------- | :----------------------------------------------------------------- |
-| `ai:cache:l2:`           | semantic cache entries — the L2 vector cache for model responses   |
-| `forgeops:agentcmd:`     | commands in flight, awaiting an agent's result                     |
-| `forgeops:cmdchangeset:` | the change set a delivered command belongs to                      |
-| `forgeops:agentsession:` | which agent session owns an in-flight operation                    |
-| `forgeops:nonce:`        | envelope nonces, so a replayed command is refused                  |
-| `forgeops:envseq:`       | per-device envelope sequence numbers, so `seq` cannot go backwards |
-| `forgeops:health-check`  | the readiness probe's own liveness marker                          |
+| Prefix                                        | Holds                                                                      |
+| :-------------------------------------------- | :------------------------------------------------------------------------- |
+| `ai:cache:l1:`                                | answers of models, by the exact request                                    |
+| `ai:cache:l2:`                                | the same by meaning, only with a model for embeddings                      |
+| `ai:ratelimit:`                               | the buckets that limit the calls to a model                                |
+| `forgeops:agentcmd:`                          | the stream of commands for one agent                                       |
+| `forgeops:agentsession:`                      | which backend process holds an agent's session                             |
+| `forgeops:cmdchangeset:`                      | the change set a delivered command belongs to                              |
+| `forgeops:cmddevice:`                         | the agent a command was sent to                                            |
+| `forgeops:nonce:`                             | envelope nonces, so a replayed command is refused                          |
+| `forgeops:envseq:`                            | per-device envelope sequence numbers, so `seq` cannot go backwards         |
+| `forgeops:devtok:revoked`                     | the revoked agents, asked before every message of one                      |
+| `pair:`                                       | pairing codes that wait to be used, by their HMAC                          |
+| `forgeops:pair:ip:` / `forgeops:pair:global:` | the limits on trying pairing codes                                         |
+| `forgeops:oidc:state:` / `githublink:state:`  | sign-ins that are under way, at the identity provider and at GitHub        |
+| `forgeops:engineer:`                          | what the engineer has already said to somebody, so that it is not repeated |
+| `forgeops:watch:`                             | the round of the watchman, and what it found out of order once             |
+| `mcp:tools:` / `mcp:task:`                    | the MCP gateway's tool lists and tasks                                     |
+| `forgeops` / `arq:job:` / `arq:result:`       | the worker's queue, its jobs and their results                             |
+| `forgeops:health-check`                       | the worker's own sign of life                                              |
 
-> That list is measured, not assumed: `redis-cli --scan` on a running stack shows exactly these
-> six `forgeops:` groups plus `ai:cache`. If the code adds a namespace, this table is what goes
-> stale — check with the command below rather than trusting it.
+> The prefixes come from the code, searched on 2026-12-23, and not from a running stack. If the code adds a namespace,
+> this table is what goes stale: check with the command below rather than trusting it. Two names that look like keys are
+> channels and never show up in a listing: `forgeops:cmdresult:` and `forgeops:sse:command:`.
 
 ### Every key
 
@@ -255,7 +305,7 @@ docker exec forgeops-redis-1 redis-cli KEYS '*'
 ### Keys by prefix, with counts
 
 ```bash
-docker exec forgeops-redis-1 redis-cli --scan --pattern 'ai:cache:l2:*' | wc -l
+docker exec forgeops-redis-1 redis-cli --scan --pattern 'ai:cache:l1:*' | wc -l
 docker exec forgeops-redis-1 redis-cli --scan --pattern 'forgeops:agentcmd:*' | wc -l
 docker exec forgeops-redis-1 redis-cli --scan --pattern 'forgeops:nonce:*' | wc -l
 docker exec forgeops-redis-1 redis-cli --scan --pattern 'forgeops:envseq:*' | wc -l
@@ -298,9 +348,8 @@ docker exec forgeops-redis-1 redis-cli --scan --pattern 'forgeops:envseq:*' | he
 
 ### Vector index used by the semantic cache
 
-Redis Stack exposes RediSearch. On this stack the L2 cache is keyed directly rather than
-served by an index, so the list is empty and that is expected — the command is here for the
-case where an index is added:
+Redis Stack exposes RediSearch. ForgeOps does not use it: the cache keeps its vectors in ordinary hashes, one per
+model, so this list is empty and that is expected. The command is here for the case where an index is added:
 
 ```bash
 docker exec forgeops-redis-1 redis-cli FT._LIST
@@ -310,22 +359,22 @@ docker exec forgeops-redis-1 redis-cli FT._LIST
 
 ## 4. Find the live ports before connecting from the host
 
-The launcher moves services off a port that is already taken, so the numbers are not
-guaranteed. Read them from `.env` at the repository root:
+The setup script moves services off a port that is already taken, so the numbers are not guaranteed. Read them from
+`.env` at the repository root (only the lines named here, because the file also holds secrets):
 
 ```bash
 grep -E '^(POSTGRES_PORT|REDIS_PORT|BACKEND_PORT|FRONTEND_PORT|AUTHENTIK_PORT)=' .env
 ```
 
-On this machine they are:
+What they start from:
 
-| Service     | Host port |
-| :---------- | :-------- |
-| PostgreSQL  | 15432     |
-| Redis       | 16379     |
-| Backend API | 18000     |
-| Frontend    | 13000     |
-| Authentik   | 19000     |
+| Service     | Setup script | `docker compose up` without a `.env` |
+| :---------- | :----------- | :----------------------------------- |
+| PostgreSQL  | 15432        | 5432                                 |
+| Redis       | 16379        | 6379                                 |
+| Backend API | 18000        | 8000                                 |
+| Frontend    | 13000        | 3000                                 |
+| Authentik   | 19000        | 9000                                 |
 
 To connect from the host rather than `docker exec`, use the host port:
 
@@ -335,8 +384,8 @@ redis-cli -h 127.0.0.1 -p 16379
 ```
 
 Both are bound to `127.0.0.1` only, so neither is reachable from another machine. That is
-deliberate — see the compose file's port bindings — and it is also why `docker exec` is the
-simpler route when demonstrating on a lab machine.
+deliberate, and it is also why `docker exec` is the simpler route when demonstrating on a lab
+machine.
 
 The password is `POSTGRES_PASSWORD` in `.env`. Where `PGPASSWORD` is set, `psql` in the
 container does not need it, because the container authenticates locally as the superuser.
@@ -349,7 +398,7 @@ container does not need it, because the container authenticates locally as the s
 docker compose ps --format '{{.Service}}  {{.Name}}  {{.State}}'
 ```
 
-The names are stable for a given checkout directory, but confirm rather than assume:
+The names are stable, because the project name is written into `docker-compose.yml`, but confirm rather than assume:
 
 ```bash
 docker ps --format '{{.Names}}\t{{.Status}}' | grep -E 'postgres|redis'
@@ -381,5 +430,6 @@ docker exec forgeops-redis-1 redis-cli --scan --pattern 'forgeops:*' | wc -l
   anything, and none of them needs the stack to be stopped.
 - **`docker exec` needs the container running.** If a service is down, `docker compose up -d`
   first, or read the host-port table above and connect from the host instead.
-- The Postgres password in `.env` starts as `change-me-locally` only for a hand-written file;
-  the setup script replaces it with a generated value on first run.
+- **The PostgreSQL password is the one from `.env.example`** unless you changed it before the database was made. The setup
+  script generates other secrets, not this one. It is reachable only from this computer; choose your own before anything
+  else changes that.

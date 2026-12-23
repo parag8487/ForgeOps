@@ -1,5 +1,7 @@
 # ForgeOps Autonomous Deployment: GitHub Direct Push & Pull Request Publishing Specification
 
+> **Built, in another form.** `backend/src/deployments/github_publish.py` commits to a branch or opens a pull request, and sends only the files that differ. What exactly it does today is there and in [How a deployment is made](../../architecture.md#how-a-deployment-is-made).
+
 **Document Version:** 1.6.0
 **Date:** 2026-10-10
 **Status:** Draft — Pending Review

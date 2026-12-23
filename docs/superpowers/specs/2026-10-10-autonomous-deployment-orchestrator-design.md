@@ -1,5 +1,7 @@
 # ForgeOps Autonomous Deployment Orchestrator: Complete Technical Specification
 
+> **Record of 2026-10-10.** The automatic run, its lease and its stages exist, but the stages between G3 and G7 are now the steps of a plan. What this says about G4 to G6 and about ports is gone; read [How a deployment is made](../../architecture.md#how-a-deployment-is-made).
+
 **Document Version:** 1.0.0
 **Date:** 2026-10-10
 **Status:** Approved Architecture Specification

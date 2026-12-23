@@ -1,64 +1,97 @@
 # ForgeOps
 
-**The open-source, self-hosted AI DevOps platform that ships code the way a careful senior engineer would: it checks every step, asks a human before anything risky, and signs everything it builds.**
+**The open-source, self-hosted DevOps engineer. It reads your project, asks what you want, writes the files your project needs, deploys it, and looks after it.**
 
-Point ForgeOps at a repository and it scores how ready that code is for production, writes the
-missing Dockerfiles, Kubernetes manifests and OpenTofu, then deploys through eight verification
-gates to Docker, GitHub and Vercel. Each step is policy-checked, auditable and reversible.
+Point ForgeOps at a project. It scores how ready the project is, asks the questions an experienced engineer would ask,
+proposes each file with its reason, writes the ones you approve, and delivers them: to Docker on your computer, to a
+Kubernetes cluster, to **AWS**, to GitHub or to Vercel. When something fails, it reads the exact output and corrects what
+caused it. You decide which files it writes, and you see every price before anything is made.
 
 ### Why ForgeOps matters
 
 Most AI coding tools stop at "here is some YAML". Getting software into production safely is
 still the hardest part of shipping, and it is the part students, solo maintainers and small teams
-get least help with. ForgeOps closes that gap without sending your code to anyone's cloud:
+get least help with. ForgeOps does the whole of it:
 
-- **Verified, not just generated.** Every deployment passes the gates from G1 (blueprint) to G7
-  (cryptographic receipt). The receipt checks the real container port bindings, the live GitHub
-  commit and the Vercel production alias. Nothing counts as done until it has been checked
-  end to end.
-- **Humans stay in charge.** Each change is an immutable `ChangeSet` checked against Open Policy
-  Agent and Cerbos policies. A four-eyes approval gate triggers when the blast radius is large.
-- **Self-healing within limits.** A crash sweeper (G8) uses worker fencing tokens and makes at
-  most three AI repair attempts, and it never edits your application source.
+- **No templates.** Every file is written for the project in front of it, and no file name is decided beforehand. A run that
+  cannot produce a file that passes the checks fails and says why. Nothing canned takes its place, and a check in CI keeps it
+  that way.
+- **You decide, with advice.** Where it runs, how it is packaged, scaling, recovery, databases, secrets: every question comes
+  with a recommendation and its reason. The prompt is written when you press the button, and you can change it.
+- **One engine.** _Step by step_ and _Automatic_ use the same plan, the same checks and the same agent. Automatic only presses
+  the buttons for you.
+- **AWS from the first question to the bill.** Connect the account with a browser sign-in. ForgeOps works out the plan, shows
+  every resource with its monthly price before anything is made, deploys, watches, and stays: logs, load, real costs, new
+  versions, going back, changes in your own words, and taking it all down again.
+- **Done means that it answers.** A deployment succeeded when the result was seen running. What breaks later is noticed, filed
+  with its log, and told to its owner.
+- **Your rules, in your words.** "Nothing goes to production on a Friday." "Two people have to agree before infrastructure is
+  changed in production." The engineer writes the rule, shows what it really answers in a few situations, and it counts from the
+  moment you keep it, in every way of deploying.
+- **The AI proposes and never executes.** Every change passes Cerbos (who may) and Open Policy Agent (what may) and is
+  recorded in a hash chain. Whatever happens on your computer or in AWS is done by a small Go agent, which knows a fixed list
+  of operations and keeps a backup of every file it touches.
 - **Supply-chain security built in.** Releases are signed keyless with Sigstore Cosign and ship
   a CycloneDX SBOM and SLSA v1 provenance, so anyone can verify them without a shared secret.
-- **Private by default.** Local models through Ollama (with failover), semantic search with
-  pgvector, and an outbound-only Go agent with mTLS. Your code and credentials stay on your hardware.
-- **One command to a working platform.** `./setup.sh` turns a fresh Ubuntu machine, such as a
-  college lab PC or a new cloud VM, into a running 10–14 service stack and checks that sign-in
-  really works before it reports success.
+
+**What leaves your computer.** ForgeOps thinks with a hosted model, Google Gemini by default, with your own key. The text of
+your project goes there, with passwords and keys taken out first. With a free Google key, Google may use it to improve its
+products; with a key whose project has billing turned on, it does not. Everything else, your credentials included, stays in
+your installation. Models on your own computer can be switched on, but are too small for most projects.
 
 ### By the numbers
 
-| | |
-| :-- | :-- |
-| Languages | Python (FastAPI), TypeScript (Next.js 16 / React 19), Go agent, Rego policies |
-| Test suite | 320+ Python, 130+ Go and 65+ frontend test files, plus mutation testing |
-| CI | 6 GitHub Actions workflows: CI, end-to-end, Kubernetes, mutation, template validation, signed release |
-| Policies | 11 Rego policy modules enforced at the gateway and governance chokepoints |
-| Services | 14 containerised services: Postgres + pgvector, Redis, OPA, Cerbos, Authentik OIDC, Inngest, Ollama and more |
+|            |                                                                                                             |
+| :--------- | :---------------------------------------------------------------------------------------------------------- |
+| Languages  | Python (FastAPI), TypeScript (Next.js 16 / React 19), Go agent, Rego policies                               |
+| Test suite | 290 Python, 135 Go and 67 frontend test files, plus mutation testing                                        |
+| CI         | 5 GitHub Actions workflows: CI, end-to-end, Kubernetes, mutation, signed release                            |
+| Policies   | 7 Rego policy modules and 6 Cerbos resource policies, with their own tests                                  |
+| Services   | 11 containers by default: PostgreSQL + pgvector, Redis, OPA, Cerbos, Authentik, Inngest and ForgeOps itself |
+
+### Where it stands
+
+On 24 December 2026:
+
+- **Docker, Compose, Kubernetes and Helm** run for real in the tests: a real Docker, a real cluster, a real browser on the
+  pages.
+- **AWS has only been simulated.** The tests use the real OpenTofu and Amazon's real provider, with a pretend account behind
+  them. Nobody has deployed to a real AWS account with it yet. Read the plan and its price before you agree to one.
+- **The model is played by a script in the tests**, so that they give the same result every time. With the real Gemini, a
+  small Go service was planned for AWS and its files were written, and OpenTofu accepted them. Applying that plan has not been
+  repeated since the last corrections.
+- **The published agent `v0.1.3` is older than this code** and cannot deliver a plan. Until there is a new release,
+  [build the agent from this repository](docs/connecting-an-agent.md).
+- **It is made for one computer or a small team**, not for a server on the internet.
+  [What is missing for that](docs/deployment.md#before-any-non-local-deployment).
+
+What was done last, and what comes next, is at the top of [`PROGRESS.md`](PROGRESS.md).
 
 ### Who it is for
 
 - **Open-source maintainers** who want reproducible, signed, policy-checked releases without
   paying for a platform team.
-- **Students and educators** who need a real, production-grade DevOps pipeline they can run on
-  lab hardware in one command.
+- **Students and educators** who need a real DevOps pipeline they can run on lab hardware in one command.
 - **Small teams** who want AI help with infrastructure, plus approvals, audit logs and RBAC they
   can show an auditor.
 
-Contributions are welcome: issues, policies, deployment targets and templates for new frameworks
-all make a big difference.
+Contributions are welcome: issues, policies and deployment targets all make a big difference.
 
 ---
 
 - **Repository:** <https://github.com/parag8487/ForgeOps>
 - **Owner:** `parag8487`
 - **Go module path (agent):** `github.com/parag8487/ForgeOps/agent`
-- **Master Technical Document:** For the complete, authoritative specification covering the full architecture, problem statement, objectives, feature catalogue, G1–G7 gate workflows, G8 recovery, port authority, testing evidence, and evaluation guide, see [`FORGEOPS_PROJECT_MASTER_DOCUMENT.md`](FORGEOPS_PROJECT_MASTER_DOCUMENT.md).
-- **Canonical Architecture & System Diagrams:** For the complete, unified architectural flowchart and subsystem breakdown (UI, Security/Governance, FastAPI, ARQ/Redis queues, G1–G7 verification gates, Docker UDS/BuildKit v2, multi-target execution, and automated host setup), see [`docs/architecture/FORGEOPS_CANONICAL_ARCHITECTURE.md`](docs/architecture/FORGEOPS_CANONICAL_ARCHITECTURE.md) and [`ARCHITECTURE-DIAGRAMS.md`](ARCHITECTURE-DIAGRAMS.md).
-- **Status:** **Phase 2 Autonomous Deployment Engine Implemented.**
-  Phase 0 (foundation scaffolding) and Phase 1 (MVP core analysis, generation, and approval) are complete. Phase 2 (Autonomous Deployment Orchestrator, multi-target deployment strategies across Docker, GitHub, and Vercel, G1–G7 verification gates, deterministic port authority, and G8 bounded self-healing recovery) is implemented and merged into `main`.
+- **How it works:** [the whole system on one page](docs/architecture/FORGEOPS_CANONICAL_ARCHITECTURE.md), and
+  [how a deployment is made](docs/architecture.md#how-a-deployment-is-made), step by step.
+- **Design documents:** [the engine](docs/superpowers/specs/2026-12-22-senior-engineer-planner-design.md) and
+  [AWS](docs/superpowers/specs/2026-12-23-aws-design.md).
+- **The longer descriptions** for presenting the project are at the root: the
+  [master document](FORGEOPS_PROJECT_MASTER_DOCUMENT.md), the [system design](FORGEOPS_SYSTEM_DESIGN.md), the
+  [technical specification](FORGEOPS_DEEP_ARCHITECTURE_SPEC.md), the [presentation](FORGEOPS_SYSTEM_PRESENTATION.md) and the
+  [diagrams](ARCHITECTURE-DIAGRAMS.md). They describe the system of 2026-12-24.
+- **How it was built, and what went wrong on the way:** the [learning journal](docs/LEARNING-JOURNAL.md), and the
+  [engineering write-ups](https://github.com/parag8487/engineering-writeups) with a case study.
 
 ## Running on Linux / Ubuntu (1-Click Master Setup)
 
@@ -72,7 +105,7 @@ needs, configures the environment, and then starts and verifies the entire platf
 Open your Ubuntu terminal and execute the following commands:
 
 ```bash
-# 1. Clone the repository (Phase 2 is on the default branch, main)
+# 1. Clone the repository
 git clone https://github.com/parag8487/ForgeOps.git
 cd ForgeOps
 
@@ -84,17 +117,23 @@ chmod +x setup.sh
 ```
 
 That is the whole install. No manual installation of Docker, PostgreSQL, Redis, or Node.js is required.
-Once the script completes, all 10–14 microservices will be healthy, and you can open your browser at **<http://localhost:13000>** to access the platform.
+Once the script completes, the services are healthy, and you can open your browser at **<http://localhost:13000>**.
+
+On **Windows**, `setup.cmd` does the same: it installs what is missing with `winget` and starts everything in Docker Desktop.
+
+Then three things are left, and the start page leads through them: add a model key (a free
+[Google Gemini key](https://aistudio.google.com/) is enough to try it), [connect the agent](docs/connecting-an-agent.md) on
+the computer where your project is, and create the project.
 
 ### Before you start
 
-| Requirement          | Why                                             | If it is missing                                                                      |
-| :------------------- | :---------------------------------------------- | :------------------------------------------------------------------------------------ |
-| **Supported OS**     | Ubuntu 22.04 / 24.04 LTS (or 20.04 w/ Py 3.10+) | Ubuntu 22.04+ includes Python >= 3.10 in base repos; 20.04 requires Python 3.10+ pkg  |
-| **~10 GB free disk** | four images plus their base layers              | the script stops with the measured free space rather than failing deep inside a build |
-| **Internet access**  | Docker's repository, PyPI, and base images      | —                                                                                     |
-| **sudo rights**      | Docker and system packages                      | —                                                                                     |
-| **~4 GB RAM**        | Authentik alone wants about 1 GB                | under 2.5 GB with no swap, a safe 2 GB swapfile is created if filesystem supports it  |
+| Requirement          | Why                                                   | If it is missing                                                                      |
+| :------------------- | :---------------------------------------------------- | :------------------------------------------------------------------------------------ |
+| **Supported OS**     | Ubuntu 22.04 / 24.04 LTS (or 20.04 w/ Py 3.10+)       | Ubuntu 22.04+ includes Python >= 3.10 in base repos; 20.04 requires Python 3.10+ pkg  |
+| **~10 GB free disk** | four images plus their base layers                    | the script stops with the measured free space rather than failing deep inside a build |
+| **Internet access**  | Docker's repository, PyPI, base images, and the model | —                                                                                     |
+| **sudo rights**      | Docker and system packages                            | —                                                                                     |
+| **~4 GB RAM**        | Authentik alone wants about 1 GB                      | under 2.5 GB with no swap, a safe 2 GB swapfile is created if filesystem supports it  |
 
 A first run takes roughly **10–20 minutes**, most of it pulling base images and building. Later
 runs detect the existing images and finish in seconds.
@@ -131,9 +170,10 @@ runs detect the existing images and finish in seconds.
    bytes and how to reclaim more, rather than failing partway through.
 8. **Port collision avoidance.** Finds free host ports for PostgreSQL, Redis, Cerbos, OPA, Authentik,
    backend and frontend, and records them in `.env`. A machine already using 3000 or 8080 is fine.
-9. **Secrets and certificates.** Generates cryptographically random values for every secret
-   (Authentik key, bootstrap token, admin password, envelope pepper) and a development internal CA
-   into `.env`. It never overwrites a secret that already exists.
+9. **Secrets and certificates.** Generates cryptographically random values for the Authentik key, bootstrap
+   token and admin password, the envelope pepper and the key that seals stored values, and a development
+   internal CA, into `.env`. It never overwrites a secret that already exists. The PostgreSQL passwords stay
+   those of `.env.example`; the database listens on this computer only.
 10. **Full boot and verification.** Builds the images, starts the services in dependency order,
     provisions the Authentik identity provider, applies the database migrations, and then **proves**
     the result — reading `/health/ready`, confirming the identity provider is reachable from both the
@@ -177,7 +217,7 @@ Once `setup.sh` finishes, the stack is fully operational:
 | Surface                     | Local URL                             | Notes                                         |
 | :-------------------------- | :------------------------------------ | :-------------------------------------------- |
 | **Frontend Web Dashboard**  | <http://localhost:13000>              | Main UI for codebase analysis and deployments |
-| **Backend REST API & Docs** | <http://localhost:18000/docs>         | Interactive Swagger documentation             |
+| **Backend REST API & Docs** | <http://localhost:18000/api/v1/docs>  | Interactive Swagger documentation             |
 | **Readiness Health Probe**  | <http://localhost:18000/health/ready> | Comprehensive microservice readiness status   |
 | **Authentik Admin Portal**  | <http://localhost:19000/if/admin/>    | Identity provider administration              |
 
@@ -186,89 +226,91 @@ Once `setup.sh` finishes, the stack is fully operational:
 Setup creates three role accounts: `parag` (admin), `parag-developer` and `parag-viewer`. They
 share one password, which is **generated randomly for your install**. It is printed in the
 summary at the end of setup and stored in `.env` as `FORGEOPS_DEV_LOGIN_SECRET`, so re-running
-setup keeps it. No default password ships in this repository.
+setup keeps it.
+
+Nobody else can sign in. Setup before 24 December 2026 also made `forgeops-e2e-admin`, an administrator for the browser
+tests whose password is in this repository. Running setup again closes that account.
 
 If a port was already taken on your machine, the script will have moved that service and printed
 the new value. The URLs above are also written into `.env`, and the final summary repeats the
 addresses actually in use.
 
-**Compose Services Topology (14 services declared, 10–14 active):**
-The platform declares 14 containerized services in `docker-compose.yml`, with 10–14 active in the default profile without requiring manual flags:
+**The services.** Eleven start by default:
 
-1. `postgres`: PostgreSQL 17 with `pgvector` extension for relational data and semantic vector embeddings.
-2. `redis`: Redis Stack Server 7.4 providing L1/L2 semantic caching, rate limiting, and task queues.
-3. `opa`: Open Policy Agent 1.4.2 policy engine evaluating Rego rules for gateway and governance control.
-4. `cerbos`: Cerbos 0.54.0 RBAC sidecar enforcing principal resource permissions for backend requests.
-5. `authentik-server`: Authentik 2026.5.6 enterprise identity provider for OIDC/OAuth 2.1 authentication.
-6. `authentik-worker`: Background asynchronous worker process for Authentik identity tasks.
-7. `backend`: FastAPI Python 3.13 REST API control plane and SSE streaming engine.
-8. `backend-agent`: Dedicated mTLS listener (ports 8443 / 18443) terminating client certificates from paired agents.
-9. `worker`: Asynchronous ARQ task worker executing background jobs and autonomous deployment pipelines.
-10. `frontend`: Next.js 16 (React 19) App Router web dashboard.
-11. `ollama`: Primary local model server serving completion models (`qwen3-coder-next`) and embeddings (`bge-m3:567m`).
-12. `ollama-secondary`: Secondary model server providing live cascade failover (`glm-5.2`) using shared weights.
-13. `inngest`: Durable execution engine coordinating multi-step deployment pipelines and events.
-14. Optional profile services: `infisical` (`--profile vault`), `agent-dev` (`--profile tools`), and the OTel observability tier (`--profile observability`: `otel-agent`, `otel-gateway`, `prometheus`, `mimir`, `loki`, `tempo`, `grafana`).
+1. `postgres`: PostgreSQL 17 with `pgvector`; everything that has to survive.
+2. `redis`: Redis Stack 7.4; queues, rate limits, streams and caches.
+3. `opa`: Open Policy Agent 1.4.2; decides whether a change is allowed, needs approval, or is refused.
+4. `cerbos`: Cerbos 0.54.0; decides what a role may do with a resource.
+5. `authentik-server`: Authentik 2026.5.6; signs people in (OIDC).
+6. `authentik-worker`: its background tasks.
+7. `backend`: the FastAPI application (Python 3.13).
+8. `backend-agent`: the mTLS listener that agents connect to.
+9. `worker`: runs Automatic mode in the background.
+10. `frontend`: the Next.js 16 pages.
+11. `inngest`: durable execution for release pipelines, used only with `TASK_DISPATCHER=inngest`.
+
+Others start when they are asked for: `--profile local-models` (Ollama), `--profile vault` (Infisical), `--profile tools`
+(`agent-dev`), and `--profile observability` (OpenTelemetry, Prometheus, Mimir, Loki, Tempo, Grafana).
 
 ---
 
-## Core Features & Capabilities
+## What it does
 
-### 1. ForgeOps Control Plane Web Dashboard (v2.4)
+### Reads and scores the project
 
-The web dashboard (<http://localhost:13000>) serves as the unified single-pane-of-glass operations center:
+The agent sends the project's files, with secrets taken out. Plain code scores them, without a model: what is there, what is
+missing, and what would go wrong. What your plan has no use for is not counted against you.
 
-- **Executive Platform Health**: Live unauthenticated health monitoring via `/api/v1/health` displaying engine status, version, and commit SHA with instant visual feedback.
-- **Distributed Subsystems Status**: Instant visibility into the native BuildKit Engine API (v2) over UDS, ARQ/Redis asynchronous task queue with worker fencing, Open Policy Agent (port 18182), and Cerbos RBAC chokepoint (port 3592).
-- **Multi-Target Autonomous Strategy Matrix**: One-click visual orchestration across four core strategies:
-  1. `docker_github_vercel`: Full-spectrum local container, GitHub release, and Vercel edge deployment with alias verification.
-  2. `docker_github`: Containerized workload with BuildKit multi-stage synthesis and synchronized GitHub repository tree.
-  3. `vercel_only`: Direct frontend edge deployment with SSO-bypass verification and placeholder detection.
-  4. `github_only`: Cloud Git Data API repository synchronization via low-level Blobs, Trees, and Commits.
-- **Interactive Verification Gate Pipeline (G1–G8)**: Comprehensive stage visualizer representing the sequential gate transitions (G1 Blueprint -> G2 Synthesis -> G3 Consistency -> G4 BuildKit -> G5 Container Apply -> G6 Workload Probing -> G7 Final Verification -> G8 Self-Healing Sweeper).
-- **Workspaces & Command Hub**: Direct navigation to Projects Hub (`/projects`), Deployment Readiness (`/readiness`), Approvals (`/approvals`), Model Tiers (`/models`), Audit Log (`/audit`), and Integrations (`/settings/integrations`).
-- **Architectural Honesty & Boundary Clarity**: Explicitly states unobservable facts (such as policy bundle publish state, agent attestation vs staleness, on-demand readiness evaluation, and passive model tier monitoring) instead of rendering fabricated or synthetic data.
+### Plans it with you
 
-### 2. Codebase Analysis & Production Readiness Scoring
+The engineer asks where it should run, how it is packaged, whether it scales and how it recovers, and settles the rest with a
+reason. Then it proposes the files: each with its purpose and what goes into it, and what it left out. You keep, drop and
+adjust. What kind of software it is does not matter: a web app, a worker, a job, a static site or a model server are all read
+the same way.
 
-- Scans target codebases across five operational pillars: Docker, CI/CD, Kubernetes, Observability, and Cloud/IaC.
-- Indexes project files into PostgreSQL with `pgvector` semantic vector embeddings powered by Ollama.
-- Generates tailored Dockerfiles, Kubernetes manifests, and OpenTofu configurations with AI RAG context grounding and deterministic template fallbacks.
+### Writes exactly those files
 
-### 2. Push to GitHub (Cloud Source Sync)
+Each file is checked without a model (syntax, paths, ports, volumes, permissions, versions that exist, no credential, no blank
+left to fill in), corrected, and read once more by the model as a reviewer. Then it is one change: with a diff, a policy
+decision, an approval and a backup.
 
-- Synchronize your generated deployment artifacts and code directly to GitHub.
-- **Push to Existing Repository**: Select from any repository accessible to your GitHub Personal Access Token (`repo` scope).
-- **Create New Repository**: Create a brand new GitHub repository on the fly, with customizable repository name, description, and **Public** or **Private** visibility toggle.
-- **Git Data API Pipeline**: Uses the low-level GitHub Git Data API (Blobs, Trees, Commits, Refs) to commit all workspace files directly without requiring a local `git` binary or local disk cloning.
+### Delivers
 
-### 3. Deploy to Vercel (Edge Hosting)
+| Where               | How                                                                                                                                                                                         |
+| :------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Docker, Compose     | built and started on the agent's computer, and watched until it answers                                                                                                                     |
+| Kubernetes, Helm    | applied to the cluster you choose, followed until the rollout is finished                                                                                                                   |
+| AWS                 | an OpenTofu module written for this project: containers, functions, virtual machines, databases, queues, buckets, websites, whatever it needs. Planned, priced, agreed to, applied, watched |
+| Google Cloud, Azure | through OpenTofu                                                                                                                                                                            |
+| GitHub, Vercel      | through their APIs                                                                                                                                                                          |
 
-- Deploy frontend applications directly to Vercel edge infrastructure.
-- **Automatic Framework Detection**: Automatically inspects project dependencies (`package.json`) to detect frameworks including Next.js, Vite, Create React App, or static HTML.
-- **Smart SPA Routing**: Automatically injects Single Page Application rewrite rules into `vercel.json` (`"source": "/(.*)", "destination": "/index.html"`) so that client-side routers don't throw 404 errors on deep paths.
-- **REST Deployment Engine**: Deploys project files directly through Vercel's REST API (`POST /v13/deployments`) with live deployment status and URL reporting.
+### Looks after it
 
-### 4. Autonomous Deployment Engine & Verification Gates (G1–G7)
+**Deployments** shows what runs everywhere and what it costs. Each deployment has a page: how its parts are doing, their logs,
+restart, pause, deploy the current code, go back to an earlier version without building it again, say what should be
+different, and the whole history of who did what. Something in AWS that stops working later becomes an incident by itself.
 
-- **Multi-Target Strategies**: Orchestrates unified deployments across Docker, GitHub, and Vercel (`docker_github_vercel`, `docker_github`, `vercel_only`, `github_only`).
-- **Deterministic Port Authority**: Enforces user-declared container ports (e.g. `8080`) over framework defaults, injecting runtime `PORT` and `HOST=0.0.0.0` environment variables and configuring Dockerfile synthesis.
-- **Browser Port Safety**: Protects operators by strictly rejecting browser-restricted host ports (such as `4045` with `ERR_UNSAFE_PORT`) during schema validation and G3.
-- **Sequential Gate Verification (G1–G7)**:
-  - **G1 (Blueprint Baseline)**: Strategy constraints, required configuration presence, workspace path resolution, and baseline readiness assessment (R0).
-  - **G2 (Synthesis & Template Library)**: Existing manifest evaluation or deterministic multi-stage Dockerfile synthesis for Vite, Node.js, Python, and Go with consolidated `ENV` declarations, stable tenant/project-scoped npm cache mounts (`id=npm-{clean_tenant}-{clean_proj}`), and post-generation readiness assessment (R1).
-  - **G3 (Cross-artifact Consistency)**: Static pre-execution audit verifying port range integrity (1–65535), immutability of reserved environment variables, and enforcement of browser-safe host ports (rejecting all 77 Chromium/WHATWG bad ports).
-  - **G4 (Build & Compile)**: Direct Docker Engine daemon integration featuring the native BuildKit HTTP API (`version=2`) with tar streaming, BuildKit trace streaming (`moby.buildkit.trace`), and protobuf decoding. Evaluates the build graph directly without intermediate container commits (saving 808s on Code Review Platform), with sensitive credential exclusion, symlink boundary confinement, and automatic graceful fallback to legacy Docker V1 builder.
-  - **G5 (Apply)**: Container launch via Docker Engine API over Unix Domain Socket (`/var/run/docker.sock`) with strict runtime port authority, conflict detection with immutable commands, and environment variable injection (`PORT`, `HOST=0.0.0.0`).
-  - **G6 (Workload Convergence)**: Real-time container inspect publication check and live HTTP readiness probing with fast-failure on connection refusal or non-200 responses.
-  - **G7 (Final Verification & Cryptographic Receipt)**: Comprehensive multi-target sign-off verifying exact physical container port bindings (`HostConfig.PortBindings`), live remote GitHub commit presence via Git Data API, and Vercel assigned production alias accessibility with SSO redirect bypass and synthetic placeholder rejection.
-- **G8 Bounded Self-Healing**: Automated crash recovery sweeper with monotonic worker fencing tokens and AI incident remediation bounded to 3 iterations with zero application source code mutation.
+### Corrects what fails
 
-### 5. Zero-Trust Local Agent & Governance Chokepoint
+The engineer gets the exact output, the files that were used, the whole project and everything tried before. It names the cause
+with a quote from the output, changes only the files that caused it, and the step runs again. Automatic does this at most three
+times. When the cause is in the application's own code, that is where the correction is made, as a change with a backup.
 
-- Local Go agent connects via outbound-only WebSockets to the control plane.
-- Every modification is modeled as an immutable `ChangeSet` validated against Cerbos/OPA policies.
-- Four-Eyes human approval gate enforced whenever the calculated blast radius exceeds safe limits.
+### Works beside you
+
+On every page a small model may comment on what you just did, when it is worth saying. It can be asked, and it can be
+switched off.
+
+### Keeps people in charge
+
+- Every organisation sees only its own projects, and roles decide who may do what.
+- Step by step, nothing is written or delivered before you say so. Starting an automatic run says it for the files of the plan.
+  New or dearer infrastructure, an environment that wants a confirmation, and whatever a rule asks for wait for a person in both.
+  A rule can also ask for a second person. Whoever decides sees who asked, where it goes, which rule wants them to look, and
+  what it costs.
+- Every change is in a hash chain, and an administrator can have it checked on the Audit page.
+- The agent connects out over mTLS and opens no port. It checks every command against its own copy of the rules.
+- Values and keys are sealed. They are never written into a file and never shown to a model.
 
 ---
 
@@ -281,15 +323,12 @@ make bootstrap   # verify the pinned toolchain, install the git hooks
 make up          # start the default Compose profile, polling until readiness answers
 ```
 
-`make down` stops the containers and preserves the volumes. Everything else — the Compose
-profiles, the seeded development credentials, the test containers, the full target list —
-is in [`docs/development.md`](docs/development.md).
+`make down` stops the containers and preserves the volumes. The Compose profiles, the test containers, and what the setup
+script does beyond this, such as the accounts for signing in, are in [`docs/development.md`](docs/development.md).
 
-**What is reachable without signing in.** Only the readiness probe, the versioned health
-echo and the API documentation are public (§4.4). Every project, policy, secret and audit
-route requires an authenticated principal, so the UI shows an explicit sign-in-required
-state on those panels rather than inventing data to fill them. `docs/development.md`
-covers bringing up the identity provider if you want the authenticated surfaces.
+**What is reachable without signing in.** The health probes, the API documentation, the sign-in itself, and what proves
+itself in another way: an agent with a pairing code, a signed webhook, and GitHub's answer to somebody who connected it.
+`backend/src/auth/public_routes.py` is the whole list. Every other route requires an authenticated principal.
 
 ## Verifying a release
 
@@ -316,8 +355,8 @@ API, so it is **not** discoverable via `gh attestation verify`. See decision D-2
 [`PROGRESS.md`](PROGRESS.md) for why.
 
 The monorepo lives directly in the repository root: `agent/` (Go local agent and
-CLI), `backend/` (FastAPI platform), `frontend/` (Next.js shell), `policies/`
-(OPA policy), `scripts/`, `docs/`, and `.github/workflows/`. The four reference
+CLI), `backend/` (FastAPI platform), `frontend/` (Next.js pages), `policies/`
+(OPA and Cerbos), `infra/` (monitoring and service mesh settings), `scripts/`, `docs/`, and `.github/workflows/`. The four reference
 documents at the root — `AI-Powered-DevOps-Platform-Complete-Technical-Research.md`,
 `PRD.md`, `Tech-Stack-Analysis.md` and `phases.md` — are read-only inputs.
 

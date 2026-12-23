@@ -1,5 +1,7 @@
 # System Specification: GitHub Repository Synchronization & Vercel Cloud Deployment
 
+> **Record of 2026-10-07, replaced since.** Publishing to GitHub is in `backend/src/deployments/github_publish.py`, and Vercel in `autonomous_gates.py` beside it, both as steps of a plan; the two modules in `projects/` that this describes no longer exist. Read [How a deployment is made](../../architecture.md#how-a-deployment-is-made).
+
 **Document ID**: SPEC-2026-10-07-CLOUD-DEPLOY
 **Status**: APPROVED
 **Author**: Antigravity Platform Engineering

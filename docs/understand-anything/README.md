@@ -1,17 +1,22 @@
-?# ForgeOps knowledge graph
+# ForgeOps knowledge graph
 
 An interactive map of this repository, generated with
 [Understand-Anything](https://github.com/Egonex-AI/Understand-Anything) pinned at **v2.9.0**
 (commit `f08763d11d0202a8a8f52b5dedda6d1b2e2ebac8`).
 
-| Field          | Value                                                                                 |
-| :------------- | :------------------------------------------------------------------------------------ |
-| Generated      | **2026-08-19**, rebuilt after the seventeen remaining mutation controls landed        |
-| Tool           | Understand-Anything v2.9.0, installed at user level (see below)                       |
-| Files analysed | 757 of 761 in the inventory (4 excluded)                                              |
-| Graph          | 3,649 nodes · 3,883 edges · 14 layers · 15 tour steps                                 |
-| Edges          | 2,892 `contains` (file to function/class) · 991 `imports` (resolved project-internal) |
-| Validation     | 0 issues, 227 orphan warnings (documents, configs and scripts that no source imports) |
+> **This graph shows the project of 2026-08-19.** The engineer that plans deployments, AWS, rules of one's own, incidents
+> and most of what the pages show today came later and are not in it. For what is there now, read
+> [the architecture](../architecture.md). The graph itself is not in the repository either:
+> what the viewer opens is made on your computer first, as [Regenerate it](#regenerate-it) says.
+
+| Field          | Value                                                                                     |
+| :------------- | :---------------------------------------------------------------------------------------- |
+| Generated      | **2026-08-19**, rebuilt after the seventeen remaining mutation controls landed. Not since |
+| Tool           | Understand-Anything v2.9.0, installed at user level (see below)                           |
+| Files analysed | 757 of 761 in the inventory (4 excluded)                                                  |
+| Graph          | 3,649 nodes · 3,883 edges · 14 layers · 15 tour steps                                     |
+| Edges          | 2,892 `contains` (file to function/class) · 991 `imports` (resolved project-internal)     |
+| Validation     | 0 issues, 227 orphan warnings (documents, configs and scripts that no source imports)     |
 
 ## Open it
 
@@ -22,7 +27,7 @@ read-only from local disk and makes no LLM calls.
 npx https://github.com/Egonex-AI/Understand-Anything/releases/download/v2.9.0/understand-anything-viewer.tgz docs/understand-anything
 ```
 
-It prints a tokenised `http://127.0.0.1:5173/?token=≥` URL. What you get:
+It prints a tokenised `http://127.0.0.1:5173/?token=…` URL. What you get:
 
 - **The structural graph.** Every analysed file, function and class as a node you can click,
   search or filter, colour-coded by architectural layer.

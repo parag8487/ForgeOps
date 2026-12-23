@@ -1,6 +1,36 @@
 {
   "components": {
     "schemas": {
+      "AccountChange": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          }
+        },
+        "title": "AccountChange",
+        "type": "object"
+      },
       "ActionAccepted": {
         "description": "What a mutating call returns.\n\nThe SAME shape a deployment returns, deliberately: a caller handling one handles both, and the three\noutcomes that matter \u2014 delivered, waiting for a human, blocked \u2014 are named rather than inferred from a\nstatus code.",
         "properties": {
@@ -74,6 +104,28 @@
           "details"
         ],
         "title": "ActivityFeedItem",
+        "type": "object"
+      },
+      "AddedFile": {
+        "properties": {
+          "path": {
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "purpose": {
+            "maxLength": 500,
+            "minLength": 3,
+            "title": "Purpose",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "purpose"
+        ],
+        "title": "AddedFile",
         "type": "object"
       },
       "AgentConnectionInfo": {
@@ -341,6 +393,71 @@
         "title": "AgentUninstallResult",
         "type": "object"
       },
+      "Agreement": {
+        "description": "The plan somebody has seen, by its digest. Another one is refused, however alike it is.",
+        "properties": {
+          "plan_digest": {
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Plan Digest",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan_digest"
+        ],
+        "title": "Agreement",
+        "type": "object"
+      },
+      "Answer": {
+        "description": "What was decided for one question, and by whom.",
+        "properties": {
+          "by": {
+            "default": "user",
+            "enum": [
+              "user",
+              "engineer"
+            ],
+            "title": "By",
+            "type": "string"
+          },
+          "choice": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10,
+            "title": "Choice",
+            "type": "array"
+          },
+          "text": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "title": "Answer",
+        "type": "object"
+      },
+      "AnswersRequest": {
+        "properties": {
+          "answers": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Answer"
+            },
+            "maxProperties": 40,
+            "title": "Answers",
+            "type": "object"
+          },
+          "decide_for_me": {
+            "default": false,
+            "title": "Decide For Me",
+            "type": "boolean"
+          }
+        },
+        "title": "AnswersRequest",
+        "type": "object"
+      },
       "ApprovalDecisionRequest": {
         "description": "The body of an approve or reject.\n\nA **body**, not query parameters, and this is the point of the rewrite. The old handlers took\n`approver: str = \"admin\"` and `rejector: str = \"admin\"` in the query string, so the caller\nsupplied the identity that the audit record would attribute the decision to \u2014 and defaulted it\nto an administrator. The approver is now taken from the verified principal and cannot be\nexpressed on the wire at all; there is deliberately no `approver` field here.\n\n`comment` carries the reviewer's reason into `approvals.comment` and into the audit record's\n`reason`. `expected_version` is the change set's `version` as the client last saw it.",
         "properties": {
@@ -432,28 +549,6 @@
           "reason"
         ],
         "title": "ArchiveRequest",
-        "type": "object"
-      },
-      "AskRequest": {
-        "additionalProperties": false,
-        "description": "A question about one project.\n\nNOTE WHAT IS ABSENT: no tenant, no project filter, no similarity threshold, no retrieval limit. Scoping\ncomes from the path parameter and the verified principal, so no field here can widen what is searched.",
-        "properties": {
-          "question": {
-            "maxLength": 2000,
-            "minLength": 3,
-            "title": "Question",
-            "type": "string"
-          },
-          "topic": {
-            "title": "Topic",
-            "type": "string"
-          }
-        },
-        "required": [
-          "topic",
-          "question"
-        ],
-        "title": "AskRequest",
         "type": "object"
       },
       "AuditEventOut": {
@@ -1060,6 +1155,28 @@
             "title": "Approvals",
             "type": "array"
           },
+          "asked_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asked By"
+          },
+          "because": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Because"
+          },
           "blast_radius_score": {
             "title": "Blast Radius Score",
             "type": "integer"
@@ -1072,6 +1189,29 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "deployment_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Id"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
           },
           "generation_run_id": {
             "anyOf": [
@@ -1115,6 +1255,17 @@
             "description": "One of \u00a73.6's thirteen states (CHANGE_SET_STATUSES).",
             "title": "Status",
             "type": "string"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
           },
           "version": {
             "title": "Version",
@@ -1263,6 +1414,24 @@
           "created_at"
         ],
         "title": "ChangeSetSummary",
+        "type": "object"
+      },
+      "ChosenIdeas": {
+        "properties": {
+          "ideas": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "minItems": 1,
+            "title": "Ideas",
+            "type": "array"
+          }
+        },
+        "required": [
+          "ideas"
+        ],
+        "title": "ChosenIdeas",
         "type": "object"
       },
       "ChunkDetailResponse": {
@@ -1684,20 +1853,34 @@
       "CreateAutonomousRunRequest": {
         "description": "Request payload to initiate or register an autonomous deployment run.",
         "properties": {
-          "docker_config": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DockerConfigRequest"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "dry_run": {
             "default": false,
             "title": "Dry Run",
             "type": "boolean"
+          },
+          "endpoint_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Id"
+          },
+          "environment_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment Id"
           },
           "github_config": {
             "anyOf": [
@@ -1720,6 +1903,18 @@
             ],
             "title": "Idempotency Key"
           },
+          "plan_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Id"
+          },
           "simulation_mode": {
             "default": false,
             "title": "Simulation Mode",
@@ -1731,6 +1926,19 @@
             },
             "title": "Stage Delays",
             "type": "object"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "maximum": 31.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
           },
           "strategy": {
             "$ref": "#/components/schemas/DeploymentStrategy"
@@ -1981,11 +2189,30 @@
             ],
             "title": "Namespace"
           },
+          "plan_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Id"
+          },
           "reason": {
             "default": "",
             "maxLength": 500,
             "title": "Reason",
             "type": "string"
+          },
+          "step": {
+            "default": 0,
+            "maximum": 32.0,
+            "minimum": 0.0,
+            "title": "Step",
+            "type": "integer"
           }
         },
         "required": [
@@ -2001,7 +2228,8 @@
           "docker_github_vercel",
           "docker_github",
           "github_only",
-          "vercel_only"
+          "vercel_only",
+          "plan"
         ],
         "title": "DeploymentStrategy",
         "type": "string"
@@ -2223,6 +2451,38 @@
         "title": "DeviceStatus",
         "type": "string"
       },
+      "DidRequest": {
+        "properties": {
+          "method": {
+            "enum": [
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 400,
+            "title": "Path",
+            "type": "string"
+          },
+          "status": {
+            "maximum": 599.0,
+            "minimum": 100.0,
+            "title": "Status",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "path",
+          "status"
+        ],
+        "title": "DidRequest",
+        "type": "object"
+      },
       "DisconnectResponse": {
         "properties": {
           "credential_kind": {
@@ -2277,118 +2537,6 @@
           "stored_hash"
         ],
         "title": "DivergenceOut",
-        "type": "object"
-      },
-      "DockerConfigRequest": {
-        "description": "Target Docker container configuration.",
-        "properties": {
-          "container_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Container Name"
-          },
-          "container_port": {
-            "anyOf": [
-              {
-                "maximum": 65535.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Container Port"
-          },
-          "environment_overrides": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Environment Overrides",
-            "type": "object"
-          },
-          "host_port": {
-            "anyOf": [
-              {
-                "maximum": 65535.0,
-                "minimum": 1.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Host Port"
-          },
-          "image_tag": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Image Tag"
-          },
-          "port_bindings": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "title": "Port Bindings",
-            "type": "object"
-          }
-        },
-        "title": "DockerConfigRequest",
-        "type": "object"
-      },
-      "DryRunInput": {
-        "properties": {
-          "input": {
-            "additionalProperties": true,
-            "title": "Input",
-            "type": "object"
-          }
-        },
-        "required": [
-          "input"
-        ],
-        "title": "DryRunInput",
-        "type": "object"
-      },
-      "DryRunResult": {
-        "description": "The outcome of a real OPA evaluation.\n\n`decision` used to be the whole body, and when the `opa` binary was absent the route\nSYNTHESISED one \u2014 `\"allow\" if input[\"action\"] == \"allow_me\" else \"deny\"` \u2014 so a security surface\nanswered with a verdict no policy engine had computed. There is now no path that returns this\nmodel without OPA having produced the value; a missing binary is `503 dryrun-unavailable`.\n\n`rule` and `evaluated_with` exist so the answer is attributable. A decision with no statement of\nwhat produced it is indistinguishable from the fabricated one it replaces.",
-        "properties": {
-          "decision": {
-            "title": "Decision",
-            "type": "string"
-          },
-          "evaluated_with": {
-            "title": "Evaluated With",
-            "type": "string"
-          },
-          "rule": {
-            "title": "Rule",
-            "type": "string"
-          },
-          "undefined": {
-            "default": false,
-            "title": "Undefined",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "decision",
-          "rule",
-          "evaluated_with"
-        ],
-        "title": "DryRunResult",
         "type": "object"
       },
       "EnvironmentCreate": {
@@ -2462,6 +2610,63 @@
           }
         },
         "title": "EnvironmentUpdate",
+        "type": "object"
+      },
+      "Example": {
+        "description": "One situation a rule is tried in, given the way a person would tell it.",
+        "properties": {
+          "environment": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Environment"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileFate"
+            },
+            "maxItems": 50,
+            "title": "Files",
+            "type": "array"
+          },
+          "now": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Now"
+          },
+          "operation": {
+            "maxLength": 64,
+            "title": "Operation",
+            "type": "string"
+          },
+          "role": {
+            "default": "developer",
+            "enum": [
+              "admin",
+              "developer",
+              "viewer"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation"
+        ],
+        "title": "Example",
         "type": "object"
       },
       "ExchangeRequest": {
@@ -2681,6 +2886,86 @@
         "title": "FeedbackRequest",
         "type": "object"
       },
+      "FileChoice": {
+        "properties": {
+          "details": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "maxProperties": 32,
+            "title": "Details",
+            "type": "object"
+          },
+          "include": {
+            "default": true,
+            "title": "Include",
+            "type": "boolean"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Note",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 400,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "FileChoice",
+        "type": "object"
+      },
+      "FileFate": {
+        "properties": {
+          "action": {
+            "default": "update",
+            "enum": [
+              "create",
+              "update",
+              "delete"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "FileFate",
+        "type": "object"
+      },
+      "FilesRequest": {
+        "properties": {
+          "add": {
+            "items": {
+              "$ref": "#/components/schemas/AddedFile"
+            },
+            "maxItems": 16,
+            "title": "Add",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/FileChoice"
+            },
+            "maxItems": 64,
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "title": "FilesRequest",
+        "type": "object"
+      },
       "FindingResponse": {
         "properties": {
           "code": {
@@ -2718,6 +3003,61 @@
           "message"
         ],
         "title": "FindingResponse",
+        "type": "object"
+      },
+      "FixRequest": {
+        "description": "Which failure to look at. The error itself is read here, on the server, whole.\n\nAn automatic run names itself and the delivery that failed in it. The delivery has the most exact account.",
+        "properties": {
+          "autonomous_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Autonomous Run Id"
+          },
+          "deployment_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployment Id"
+          },
+          "endpoint_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Id"
+          },
+          "incident_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Incident Id"
+          }
+        },
+        "title": "FixRequest",
         "type": "object"
       },
       "GenerationEventEnvelope": {
@@ -2805,20 +3145,9 @@
         "type": "object"
       },
       "GenerationRequest": {
-        "description": "What a caller asks to have generated.",
+        "additionalProperties": false,
+        "description": "Which plan to write files for.",
         "properties": {
-          "endpoint_id": {
-            "anyOf": [
-              {
-                "maxLength": 100,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Endpoint Id"
-          },
           "environment": {
             "anyOf": [
               {
@@ -2831,48 +3160,19 @@
             ],
             "title": "Environment"
           },
-          "project_id": {
+          "plan_id": {
             "format": "uuid",
-            "title": "Project Id",
+            "title": "Plan Id",
             "type": "string"
           },
-          "prompt": {
-            "maxLength": 16000,
-            "minLength": 1,
-            "title": "Prompt",
-            "type": "string"
-          },
-          "target_checks": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "maxItems": 64,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Target Checks"
-          },
-          "target_strategy": {
-            "anyOf": [
-              {
-                "maxLength": 128,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Target Strategy"
+          "repair": {
+            "default": false,
+            "title": "Repair",
+            "type": "boolean"
           }
         },
         "required": [
-          "project_id",
-          "prompt"
+          "plan_id"
         ],
         "title": "GenerationRequest",
         "type": "object"
@@ -2894,6 +3194,29 @@
             },
             "title": "Attempts",
             "type": "array"
+          },
+          "change_set_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Set Id"
+          },
+          "change_set_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change Set Status"
           },
           "compiled_prompt": {
             "anyOf": [
@@ -2971,6 +3294,28 @@
             "default": 0,
             "title": "Iterations Used",
             "type": "integer"
+          },
+          "notes": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Id"
           },
           "project_id": {
             "format": "uuid",
@@ -3362,129 +3707,6 @@
         "title": "GitHubPublishingMode",
         "type": "string"
       },
-      "GitHubPushRequest": {
-        "properties": {
-          "branch": {
-            "default": "main",
-            "maxLength": 100,
-            "title": "Branch",
-            "type": "string"
-          },
-          "commit_message": {
-            "default": "Deploy from ForgeOps",
-            "maxLength": 200,
-            "title": "Commit Message",
-            "type": "string"
-          },
-          "mode": {
-            "default": "existing",
-            "enum": [
-              "existing",
-              "new"
-            ],
-            "title": "Mode",
-            "type": "string"
-          },
-          "new_repo_description": {
-            "default": "",
-            "maxLength": 500,
-            "title": "New Repo Description",
-            "type": "string"
-          },
-          "new_repo_name": {
-            "anyOf": [
-              {
-                "maxLength": 100,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Repository name when mode is new",
-            "title": "New Repo Name"
-          },
-          "new_repo_private": {
-            "default": true,
-            "title": "New Repo Private",
-            "type": "boolean"
-          },
-          "repo_full_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "e.g. 'owner/repo' when mode is existing",
-            "title": "Repo Full Name"
-          }
-        },
-        "title": "GitHubPushRequest",
-        "type": "object"
-      },
-      "GitHubPushResponse": {
-        "properties": {
-          "branch": {
-            "title": "Branch",
-            "type": "string"
-          },
-          "commit_sha": {
-            "title": "Commit Sha",
-            "type": "string"
-          },
-          "files_count": {
-            "title": "Files Count",
-            "type": "integer"
-          },
-          "remote_verified_sha": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Remote Verified Sha"
-          },
-          "repo_full_name": {
-            "title": "Repo Full Name",
-            "type": "string"
-          },
-          "repo_url": {
-            "title": "Repo Url",
-            "type": "string"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "verified_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Verified At"
-          }
-        },
-        "required": [
-          "status",
-          "repo_full_name",
-          "repo_url",
-          "branch",
-          "commit_sha",
-          "files_count"
-        ],
-        "title": "GitHubPushResponse",
-        "type": "object"
-      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -3615,6 +3837,43 @@
           "image"
         ],
         "title": "ImageActionRequest",
+        "type": "object"
+      },
+      "ImproveRequest": {
+        "properties": {
+          "bill": {
+            "default": false,
+            "title": "Bill",
+            "type": "boolean"
+          },
+          "deployment_id": {
+            "format": "uuid",
+            "title": "Deployment Id",
+            "type": "string"
+          },
+          "endpoint_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Id"
+          },
+          "wish": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Wish",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deployment_id"
+        ],
+        "title": "ImproveRequest",
         "type": "object"
       },
       "IndexResult": {
@@ -3758,127 +4017,112 @@
         "title": "LogEntryPublicResponse",
         "type": "object"
       },
-      "ManifestRendered": {
+      "Login": {
+        "description": "How the agent signs in. Nothing is stored of a browser sign-in or a profile but its name.",
         "properties": {
-          "content": {
-            "title": "Content",
-            "type": "string"
-          },
-          "filename": {
-            "title": "Filename",
-            "type": "string"
-          },
-          "kind": {
-            "title": "Kind",
-            "type": "string"
-          },
-          "prerequisites": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Prerequisites",
-            "type": "array"
-          }
-        },
-        "required": [
-          "kind",
-          "filename",
-          "content",
-          "prerequisites"
-        ],
-        "title": "ManifestRendered",
-        "type": "object"
-      },
-      "ManifestRequest": {
-        "description": "What to render. One request, one kind, so a caller cannot get a partially rendered set.",
-        "properties": {
-          "analysis_template": {
+          "access_key_id": {
             "anyOf": [
               {
+                "maxLength": 128,
+                "minLength": 16,
+                "pattern": "^\\s*[A-Z0-9]+\\s*$",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Analysis Template"
+            "title": "Access Key Id"
           },
-          "app_name": {
-            "maxLength": 253,
-            "minLength": 1,
-            "title": "App Name",
-            "type": "string"
-          },
-          "automated": {
-            "default": false,
-            "title": "Automated",
-            "type": "boolean"
-          },
-          "destination_namespace": {
-            "default": "default",
-            "maxLength": 253,
-            "title": "Destination Namespace",
-            "type": "string"
-          },
-          "environments": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Environments",
-            "type": "array"
-          },
-          "image": {
-            "default": "",
-            "maxLength": 512,
-            "title": "Image",
-            "type": "string"
+          "external_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Id"
           },
           "kind": {
             "enum": [
-              "application",
-              "app-of-apps",
-              "applicationset",
-              "rollout-canary",
-              "rollout-bluegreen",
-              "analysis-template"
+              "browser",
+              "profile",
+              "key"
             ],
             "title": "Kind",
             "type": "string"
           },
-          "path": {
-            "default": "k8s",
-            "maxLength": 1024,
-            "title": "Path",
-            "type": "string"
+          "profile": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "pattern": "^[A-Za-z0-9_.@/+ -]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile"
           },
-          "prune": {
-            "default": false,
-            "title": "Prune",
-            "type": "boolean"
+          "region": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
           },
-          "repo_url": {
-            "default": "",
-            "maxLength": 1024,
-            "title": "Repo Url",
-            "type": "string"
+          "role_arn": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "pattern": "^\\s*arn:aws[a-z-]*:iam::\\d{12}:role/.+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role Arn"
           },
-          "self_heal": {
-            "default": false,
-            "title": "Self Heal",
-            "type": "boolean"
+          "secret_access_key": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "minLength": 16,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Secret Access Key"
           },
-          "target_revision": {
-            "default": "main",
-            "maxLength": 255,
-            "title": "Target Revision",
-            "type": "string"
+          "session_token": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Token"
           }
         },
         "required": [
-          "kind",
-          "app_name"
+          "kind"
         ],
-        "title": "ManifestRequest",
+        "title": "Login",
         "type": "object"
       },
       "MetricsQueryRequest": {
@@ -3908,6 +4152,38 @@
           "name"
         ],
         "title": "MetricsQueryRequest",
+        "type": "object"
+      },
+      "ObserveRequest": {
+        "properties": {
+          "did": {
+            "items": {
+              "$ref": "#/components/schemas/DidRequest"
+            },
+            "maxItems": 12,
+            "title": "Did",
+            "type": "array"
+          },
+          "page": {
+            "default": "/",
+            "maxLength": 400,
+            "title": "Page",
+            "type": "string"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          }
+        },
+        "title": "ObserveRequest",
         "type": "object"
       },
       "PaginatedLogsResponse": {
@@ -4029,6 +4305,26 @@
         "title": "PipelineAccepted",
         "type": "object"
       },
+      "Place": {
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "region": {
+            "maxLength": 32,
+            "title": "Region",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_id",
+          "region"
+        ],
+        "title": "Place",
+        "type": "object"
+      },
       "PlanAnalysisRequest": {
         "description": "Request body for plan analysis.",
         "properties": {
@@ -4087,21 +4383,56 @@
         "title": "PlanAnalysisResponse",
         "type": "object"
       },
-      "PolicyCreate": {
+      "PlanRequest": {
         "properties": {
+          "endpoint_id": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Id"
+          },
+          "mode": {
+            "default": "manual",
+            "enum": [
+              "manual",
+              "automatic"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "wish": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Wish",
+            "type": "string"
+          }
+        },
+        "title": "PlanRequest",
+        "type": "object"
+      },
+      "PolicyCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 2000,
+            "title": "Description",
+            "type": "string"
+          },
           "enabled": {
             "default": true,
             "title": "Enabled",
             "type": "boolean"
           },
-          "engine": {
-            "default": "rego",
-            "maxLength": 16,
-            "title": "Engine",
-            "type": "string"
-          },
           "name": {
             "maxLength": 200,
+            "minLength": 1,
             "title": "Name",
             "type": "string"
           },
@@ -4111,31 +4442,20 @@
             "type": "object"
           },
           "rego_rules": {
+            "default": "",
+            "maxLength": 20000,
             "title": "Rego Rules",
             "type": "string"
-          },
-          "template_id": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Template Id"
           }
         },
         "required": [
-          "name",
-          "rego_rules"
+          "name"
         ],
         "title": "PolicyCreate",
         "type": "object"
       },
       "PolicyPage": {
-        "description": "A keyset page of policies, newest first.\n\nShaped exactly like `ProjectPage` and `AuditPage`: a list plus the cursor that fetches the next\npage, `None` on the last one. Keyset over `(created_at, id)` rather than `OFFSET`, for the reason\n`projects/routes.py` gives \u2014 an offset shifts as rows are inserted, so a client paging while\npolicies are authored sees duplicates or gaps.",
+        "description": "Newest first. `next_cursor` fetches the next page, and is None on the last one.",
         "properties": {
           "next_cursor": {
             "anyOf": [
@@ -4176,6 +4496,10 @@
             ],
             "title": "Created At"
           },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
           "enabled": {
             "title": "Enabled",
             "type": "boolean"
@@ -4214,17 +4538,6 @@
             "title": "Rego Rules",
             "type": "string"
           },
-          "template_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Template Id"
-          },
           "tenant_id": {
             "anyOf": [
               {
@@ -4255,50 +4568,29 @@
           "project_id",
           "tenant_id",
           "name",
+          "description",
           "engine",
           "rego_rules",
-          "enabled",
-          "template_id"
+          "enabled"
         ],
         "title": "PolicyRead",
         "type": "object"
       },
-      "PolicyTemplateRead": {
+      "PolicyUpdate": {
+        "additionalProperties": false,
         "properties": {
           "description": {
-            "title": "Description",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
           },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "parameters": {
-            "additionalProperties": true,
-            "title": "Parameters",
-            "type": "object"
-          },
-          "rego_rules": {
-            "title": "Rego Rules",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "description",
-          "rego_rules",
-          "parameters"
-        ],
-        "title": "PolicyTemplateRead",
-        "type": "object"
-      },
-      "PolicyUpdate": {
-        "properties": {
           "enabled": {
             "anyOf": [
               {
@@ -4314,6 +4606,7 @@
             "anyOf": [
               {
                 "maxLength": 200,
+                "minLength": 1,
                 "type": "string"
               },
               {
@@ -4337,6 +4630,7 @@
           "rego_rules": {
             "anyOf": [
               {
+                "maxLength": 20000,
                 "type": "string"
               },
               {
@@ -4344,18 +4638,6 @@
               }
             ],
             "title": "Rego Rules"
-          },
-          "template_id": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Template Id"
           }
         },
         "title": "PolicyUpdate",
@@ -4391,6 +4673,17 @@
           }
         },
         "title": "PreferenceUpdate",
+        "type": "object"
+      },
+      "Preparation": {
+        "properties": {
+          "show_everything": {
+            "default": false,
+            "title": "Show Everything",
+            "type": "boolean"
+          }
+        },
+        "title": "Preparation",
         "type": "object"
       },
       "ProjectCreateRequest": {
@@ -4583,6 +4876,21 @@
         "title": "PromoteRequest",
         "type": "object"
       },
+      "PromptRequest": {
+        "properties": {
+          "text": {
+            "maxLength": 120000,
+            "minLength": 20,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "PromptRequest",
+        "type": "object"
+      },
       "ProviderCredentialRequest": {
         "description": "A credential an operator is setting.\n\nTrimmed, because a key pasted from a web page routinely carries whitespace and a leading or trailing\nspace produces a 401 that looks exactly like a wrong key.",
         "properties": {
@@ -4705,6 +5013,16 @@
             "title": "Max Points",
             "type": "integer"
           },
+          "needed": {
+            "default": true,
+            "title": "Needed",
+            "type": "boolean"
+          },
+          "not_needed_because": {
+            "default": "",
+            "title": "Not Needed Because",
+            "type": "string"
+          },
           "partial_offer": {
             "default": "",
             "title": "Partial Offer",
@@ -4721,11 +5039,6 @@
           "remedy": {
             "default": "",
             "title": "Remedy",
-            "type": "string"
-          },
-          "remedy_path": {
-            "default": "",
-            "title": "Remedy Path",
             "type": "string"
           },
           "why_it_matters": {
@@ -5291,6 +5604,46 @@
         "title": "RollbackRequest",
         "type": "object"
       },
+      "RuleRequest": {
+        "properties": {
+          "current": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Current",
+            "type": "string"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "time_zone": {
+            "default": "UTC",
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9_+\\-]+(/[A-Za-z0-9_+\\-]+){0,2}$",
+            "title": "Time Zone",
+            "type": "string"
+          },
+          "wish": {
+            "maxLength": 2000,
+            "minLength": 3,
+            "title": "Wish",
+            "type": "string"
+          }
+        },
+        "required": [
+          "wish"
+        ],
+        "title": "RuleRequest",
+        "type": "object"
+      },
       "SSEEventType": {
         "description": "The fixed SSE event-type vocabulary from Research \u00a70.\n\nPhase 1 producers use only these values; no divergent names may be invented.",
         "enum": [
@@ -5304,6 +5657,29 @@
         ],
         "title": "SSEEventType",
         "type": "string"
+      },
+      "Said": {
+        "properties": {
+          "text": {
+            "maxLength": 4000,
+            "title": "Text",
+            "type": "string"
+          },
+          "who": {
+            "enum": [
+              "user",
+              "engineer"
+            ],
+            "title": "Who",
+            "type": "string"
+          }
+        },
+        "required": [
+          "who",
+          "text"
+        ],
+        "title": "Said",
+        "type": "object"
       },
       "ScanChunkIn": {
         "description": "One cAST chunk as the agent produced it.",
@@ -5602,6 +5978,13 @@
             "title": "Package Managers",
             "type": "array"
           },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/ScanSkippedIn"
+            },
+            "title": "Skipped",
+            "type": "array"
+          },
           "total_size_bytes": {
             "default": 0,
             "title": "Total Size Bytes",
@@ -5684,6 +6067,34 @@
         "title": "ScanReportIn",
         "type": "object"
       },
+      "ScanSkippedIn": {
+        "description": "A file that exists and was not read, so that \"too large to read\" is never mistaken for \"not there\".",
+        "properties": {
+          "path": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Reason",
+            "type": "string"
+          },
+          "size_bytes": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "ScanSkippedIn",
+        "type": "object"
+      },
       "ScanValidationIn": {
         "description": "One external tool's verdict on one artifact the repository already contains.\n\nWHY THIS ARRIVES ON A SCAN AT ALL. Six real validators exist in the agent and every one of them only\never judged GENERATED files: the `validations` table is keyed by `change_item_id`, so a file the user\nwrote themselves could never appear in it, and the table held no rows. A hand-written\n`docker-compose.yml` was therefore scored on whether its PATH existed, while the tool that could have\nsaid \"this does not parse\" sat unused on the same machine the scan was running on.\n\n`tool` and `tool_version` are carried because \"it passed\" is only meaningful alongside what did the\npassing, and `status` has FOUR values because \"fine\", \"broken\", \"the tool is not installed\" and \"the\ntool could not run\" are four different facts. Collapsing the last two into either of the first two is\nhow a security control comes to fabricate a verdict, which is the defect the agent's validator package\nwas written to remove.",
         "properties": {
@@ -5747,10 +6158,19 @@
       "SecretCreate": {
         "properties": {
           "environment": {
+            "enum": [
+              "dev",
+              "test",
+              "staging",
+              "prod"
+            ],
             "title": "Environment",
             "type": "string"
           },
           "key": {
+            "description": "The variable's name.",
+            "maxLength": 255,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
             "title": "Key",
             "type": "string"
           },
@@ -5760,6 +6180,7 @@
             "type": "string"
           },
           "value": {
+            "minLength": 1,
             "title": "Value",
             "type": "string"
           }
@@ -5885,6 +6306,7 @@
       "SecretUpdate": {
         "properties": {
           "value": {
+            "minLength": 1,
             "title": "Value",
             "type": "string"
           }
@@ -5893,6 +6315,24 @@
           "value"
         ],
         "title": "SecretUpdate",
+        "type": "object"
+      },
+      "SignIn": {
+        "properties": {
+          "region": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Region"
+          }
+        },
+        "title": "SignIn",
         "type": "object"
       },
       "StagePublicResponse": {
@@ -6122,29 +6562,6 @@
         "title": "StartPipelineRequest",
         "type": "object"
       },
-      "SuggestionSubmission": {
-        "additionalProperties": false,
-        "properties": {
-          "environment": {
-            "maxLength": 64,
-            "minLength": 1,
-            "title": "Environment",
-            "type": "string"
-          },
-          "reason": {
-            "maxLength": 500,
-            "minLength": 10,
-            "title": "Reason",
-            "type": "string"
-          }
-        },
-        "required": [
-          "environment",
-          "reason"
-        ],
-        "title": "SuggestionSubmission",
-        "type": "object"
-      },
       "SymbolQueryResponse": {
         "properties": {
           "chunk_id": {
@@ -6287,6 +6704,20 @@
         "title": "TagRequest",
         "type": "object"
       },
+      "TakeDown": {
+        "properties": {
+          "confirm": {
+            "maxLength": 64,
+            "title": "Confirm",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm"
+        ],
+        "title": "TakeDown",
+        "type": "object"
+      },
       "TierInfoResponse": {
         "description": "What is known about a tier \u2014 and, as importantly, what is not.\n\n`available` USED TO MEAN \"an adapter exists for this protocol\" and was rendered as \"this will answer\". A\nfresh install therefore reported three tiers as available with nothing behind them but the\nplaceholders `.env.example` ships.\nThe facts are separated here so the screen can state each one and stop implying the others.",
         "properties": {
@@ -6418,6 +6849,72 @@
         "title": "TokenLinkRequest",
         "type": "object"
       },
+      "Tried": {
+        "properties": {
+          "decision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision"
+          },
+          "reason": {
+            "default": "",
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "Tried",
+        "type": "object"
+      },
+      "TryRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "examples": {
+            "items": {
+              "$ref": "#/components/schemas/Example"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Examples",
+            "type": "array"
+          },
+          "rego_rules": {
+            "maxLength": 20000,
+            "title": "Rego Rules",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rego_rules",
+          "examples"
+        ],
+        "title": "TryRequest",
+        "type": "object"
+      },
+      "TryResult": {
+        "properties": {
+          "answers": {
+            "items": {
+              "$ref": "#/components/schemas/Tried"
+            },
+            "title": "Answers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "answers"
+        ],
+        "title": "TryResult",
+        "type": "object"
+      },
       "TurnRequest": {
         "additionalProperties": false,
         "properties": {
@@ -6486,6 +6983,25 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "ValuesRequest": {
+        "description": "What the user knows better: it starts without these.",
+        "properties": {
+          "not_needed": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 40,
+            "minItems": 1,
+            "title": "Not Needed",
+            "type": "array"
+          }
+        },
+        "required": [
+          "not_needed"
+        ],
+        "title": "ValuesRequest",
+        "type": "object"
+      },
       "VariableWrite": {
         "properties": {
           "is_secret": {
@@ -6495,7 +7011,7 @@
           },
           "key": {
             "maxLength": 128,
-            "minLength": 1,
+            "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$",
             "title": "Key",
             "type": "string"
           },
@@ -6511,68 +7027,9 @@
         "title": "VariableWrite",
         "type": "object"
       },
-      "VercelConfigCheckResponse": {
-        "properties": {
-          "framework": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Framework"
-          },
-          "framework_display": {
-            "title": "Framework Display",
-            "type": "string"
-          },
-          "has_vercel_json": {
-            "title": "Has Vercel Json",
-            "type": "boolean"
-          },
-          "needs_vercel_json": {
-            "title": "Needs Vercel Json",
-            "type": "boolean"
-          },
-          "reason": {
-            "title": "Reason",
-            "type": "string"
-          },
-          "suggested_vercel_json": {
-            "anyOf": [
-              {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Suggested Vercel Json"
-          }
-        },
-        "required": [
-          "framework",
-          "framework_display",
-          "has_vercel_json",
-          "needs_vercel_json",
-          "reason"
-        ],
-        "title": "VercelConfigCheckResponse",
-        "type": "object"
-      },
       "VercelConfigRequest": {
         "description": "Target Vercel cloud deployment configuration.",
         "properties": {
-          "environment_variables": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Environment Variables",
-            "type": "object"
-          },
           "production_deploy": {
             "default": true,
             "title": "Production Deploy",
@@ -6587,100 +7044,6 @@
           "project_name"
         ],
         "title": "VercelConfigRequest",
-        "type": "object"
-      },
-      "VercelDeployRequest": {
-        "properties": {
-          "auto_configure_spa": {
-            "default": true,
-            "description": "Automatically supply vercel.json SPA rewrites if needed",
-            "title": "Auto Configure Spa",
-            "type": "boolean"
-          },
-          "project_name": {
-            "anyOf": [
-              {
-                "maxLength": 100,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Custom Vercel project name",
-            "title": "Project Name"
-          },
-          "vercel_token": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Vercel Access Token (optional if linked in Settings \u2192 Integrations)",
-            "title": "Vercel Token"
-          }
-        },
-        "title": "VercelDeployRequest",
-        "type": "object"
-      },
-      "VercelDeployResponse": {
-        "properties": {
-          "configured_vercel_json": {
-            "title": "Configured Vercel Json",
-            "type": "boolean"
-          },
-          "deployment_id": {
-            "title": "Deployment Id",
-            "type": "string"
-          },
-          "framework": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Framework"
-          },
-          "inspector_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Inspector Url"
-          },
-          "ready_state": {
-            "title": "Ready State",
-            "type": "string"
-          },
-          "status": {
-            "title": "Status",
-            "type": "string"
-          },
-          "url": {
-            "title": "Url",
-            "type": "string"
-          }
-        },
-        "required": [
-          "status",
-          "deployment_id",
-          "url",
-          "inspector_url",
-          "ready_state",
-          "framework",
-          "configured_vercel_json"
-        ],
-        "title": "VercelDeployResponse",
         "type": "object"
       },
       "VercelLinkStatus": {
@@ -6772,6 +7135,36 @@
           "token"
         ],
         "title": "VercelTokenLinkRequest",
+        "type": "object"
+      },
+      "Wanted": {
+        "properties": {
+          "action": {
+            "enum": [
+              "restart",
+              "pause",
+              "resume"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "part": {
+            "anyOf": [
+              {
+                "maxLength": 253,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Part"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "title": "Wanted",
         "type": "object"
       },
       "WebhookAccepted": {
@@ -6882,6 +7275,81 @@
           "namespace"
         ],
         "title": "WorkloadActionRequest",
+        "type": "object"
+      },
+      "src__engineer__routes__AskRequest": {
+        "properties": {
+          "finding": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finding"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/Said"
+            },
+            "maxItems": 12,
+            "title": "History",
+            "type": "array"
+          },
+          "page": {
+            "default": "/",
+            "maxLength": 400,
+            "title": "Page",
+            "type": "string"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "question": {
+            "maxLength": 4000,
+            "minLength": 2,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "AskRequest",
+        "type": "object"
+      },
+      "src__knowledge__routes__AskRequest": {
+        "additionalProperties": false,
+        "description": "A question about one project.\n\nNOTE WHAT IS ABSENT: no tenant, no project filter, no similarity threshold, no retrieval limit. Scoping\ncomes from the path parameter and the verified principal, so no field here can widen what is searched.",
+        "properties": {
+          "question": {
+            "maxLength": 2000,
+            "minLength": 3,
+            "title": "Question",
+            "type": "string"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          }
+        },
+        "required": [
+          "topic",
+          "question"
+        ],
+        "title": "AskRequest",
         "type": "object"
       },
       "src__learning__routes__PreferenceRequest": {
@@ -7109,7 +7577,7 @@
     },
     "/api/v1/agents/installations": {
       "get": {
-        "description": "List active/known agent installations and registered devices.",
+        "description": "The computers paired with the projects of the caller's organisation, and an agent on this one.",
         "operationId": "list_agent_installations_api_v1_agents_installations_get",
         "parameters": [
           {
@@ -7261,7 +7729,7 @@
     },
     "/api/v1/agents/uninstall": {
       "post": {
-        "description": "Revoke and clean up agent installations matching criteria.",
+        "description": "Revoke the agents of one computer, of one project, or of the caller's whole organisation.",
         "operationId": "uninstall_agents_api_v1_agents_uninstall_post",
         "requestBody": {
           "content": {
@@ -8826,6 +9294,172 @@
         ]
       }
     },
+    "/api/v1/cloud/accounts": {
+      "get": {
+        "operationId": "list_accounts_api_v1_cloud_accounts_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response List Accounts Api V1 Cloud Accounts Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "The cloud accounts you may deploy to",
+        "tags": [
+          "cloud"
+        ]
+      }
+    },
+    "/api/v1/cloud/accounts/{account_id}": {
+      "delete": {
+        "description": "Forget the login. Nothing in the account is changed, so what runs there goes on running, and costing.",
+        "operationId": "disconnect_api_v1_cloud_accounts__account_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "even_if_used",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Even If Used",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Forget an account",
+        "tags": [
+          "cloud"
+        ]
+      },
+      "get": {
+        "operationId": "read_account_api_v1_cloud_accounts__account_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Account Api V1 Cloud Accounts  Account Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One account with everything that is in it",
+        "tags": [
+          "cloud"
+        ]
+      },
+      "patch": {
+        "operationId": "change_account_api_v1_cloud_accounts__account_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Change Account Api V1 Cloud Accounts  Account Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Rename an account or change its usual region",
+        "tags": [
+          "cloud"
+        ]
+      }
+    },
     "/api/v1/commands/catalogue": {
       "get": {
         "description": "Every command that exists, for autocomplete and for inspection.\n\nPublished so the closed set is verifiable from outside rather than asserted in a docstring: an operator\ncan see exactly what natural language is able to resolve to.",
@@ -8994,9 +9628,146 @@
         ]
       }
     },
+    "/api/v1/deployments": {
+      "get": {
+        "description": "For each thing an environment runs: the deployment it is from, and the newest one if that is another.",
+        "operationId": "overview_api_v1_deployments_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Overview Api V1 Deployments Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "What runs in every environment of every project",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
+    "/api/v1/engineer/ask": {
+      "post": {
+        "operationId": "ask_api_v1_engineer_ask_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/src__engineer__routes__AskRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ask the engineer about this project",
+        "tags": [
+          "engineer"
+        ]
+      }
+    },
+    "/api/v1/engineer/observe": {
+      "post": {
+        "description": "Never an error for being unable to say something: a colleague who is silent must not break the page.",
+        "operationId": "observe_api_v1_engineer_observe_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ObserveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Observe Api V1 Engineer Observe Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A remark on what the user just did, when it deserves one",
+        "tags": [
+          "engineer"
+        ]
+      }
+    },
+    "/api/v1/engineer/rule": {
+      "post": {
+        "description": "Nothing is kept here. The page shows the rule with the examples it was tried on, and `POST /policies` keeps it.",
+        "operationId": "write_a_rule_api_v1_engineer_rule_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write a rule for changes from what it should do, tried on examples",
+        "tags": [
+          "engineer"
+        ]
+      }
+    },
     "/api/v1/generation/models": {
       "get": {
-        "description": "The default chain (local Ollama) plus each selectable endpoint, with whether it can be called now.\n\nAn unconfigured provider is LISTED as unavailable with its reason rather than omitted, so the page can\ntell the operator what to fix instead of leaving them wondering why Gemini is missing.",
+        "description": "The automatic choice first, then each model that can be picked, with the reason when one cannot be called.",
         "operationId": "list_generation_models_api_v1_generation_models_get",
         "responses": {
           "200": {
@@ -9014,7 +9785,7 @@
             "description": "Successful Response"
           }
         },
-        "summary": "The models a manual generation run may be pinned to",
+        "summary": "The models a plan may be made with",
         "tags": [
           "generation"
         ]
@@ -9022,7 +9793,7 @@
     },
     "/api/v1/generation/runs": {
       "post": {
-        "description": "Stream one generation run, then persist it and submit its artifacts for approval.\n\nThe frames are \u00a712.6 step 7's sequence: `status`, one `token` per chunk, `validation`, then\n`complete` \u2014 or `error` in place of `complete`, never neither.",
+        "description": "Stream one run, store it, and submit what it wrote for approval.",
         "operationId": "create_generation_run_api_v1_generation_runs_post",
         "requestBody": {
           "content": {
@@ -9044,7 +9815,7 @@
               },
               "text/event-stream": {}
             },
-            "description": "An SSE stream of \u00a77.4 events. The schema describes ONE frame, not the whole body: frames arrive in the order status \u2192 token* \u2192 validation \u2192 complete, or terminate early with a single error."
+            "description": "An SSE stream of \u00a77.4 events. The schema describes ONE frame, not the whole body: `status`, then `progress`, `token` and `validation` in any number, then exactly one of `complete` or `error`."
           },
           "422": {
             "content": {
@@ -9057,7 +9828,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Generate deployment artifacts, streaming progress as SSE",
+        "summary": "Write the files of an approved plan, streaming progress as SSE",
         "tags": [
           "generation"
         ]
@@ -9189,52 +9960,6 @@
           }
         },
         "summary": "Read Incident",
-        "tags": [
-          "incidents"
-        ]
-      }
-    },
-    "/api/v1/incidents/{incident_id}/analysis": {
-      "post": {
-        "description": "Collect evidence and analyse. THE PRODUCTION CALLER of the RCA pipeline.\n\nA POST because it writes evidence and analysis rows, but NOT a governed mutation: it changes nothing\noutside this domain's own bookkeeping, mints no agent command and touches no file. The chokepoint is\nfor actions that alter the world; reading metrics and recording what was concluded is not one.\n\nIT DOES NOT REPLACE THE PREVIOUS ANALYSIS. Each run appends, so a first attempt that reached two\nsources and a later one that reached five are both in the record -- overwriting would hide that the\nconclusion changed, and which evidence changed it.\n\nA REPEAT IS PERMITTED AND CHEAP TO JUSTIFY: evidence that was unreachable an hour ago may be readable\nnow, and that is exactly when re-analysing is worth doing.",
-        "operationId": "analyse_incident_api_v1_incidents__incident_id__analysis_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "incident_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Incident Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Analyse Incident Api V1 Incidents  Incident Id  Analysis Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Analyse Incident",
         "tags": [
           "incidents"
         ]
@@ -9488,10 +10213,10 @@
         ]
       }
     },
-    "/api/v1/incidents/{incident_id}/suggestions/{suggestion_id}/preview": {
-      "get": {
-        "description": "A unified diff of the suggestion against what the file held when it was made.\n\nTHE DIFF IS RENDERED, NOT STORED. A stored diff can disagree with the file it claims to patch once the\nfile moves on, and a preview that lies about the current state is worse than no preview -- a human\napproves a change believing it does one thing.\n\nWhether the file STILL holds what was observed is deliberately not answered here, because this route\ncannot read the working tree -- only the agent touches the filesystem. It is answered at apply time,\nwhere the agent recomputes the pre-image hash and aborts the set on a mismatch. The caveat says so\nrather than implying a freshness this route cannot establish.",
-        "operationId": "preview_suggestion_api_v1_incidents__incident_id__suggestions__suggestion_id__preview_get",
+    "/api/v1/incidents/{incident_id}/resolve": {
+      "post": {
+        "description": "Close it. A deployment that works closes its own failures; this is for everything else.\n\nThe same problem coming back afterwards is a new incident.",
+        "operationId": "resolve_incident_api_v1_incidents__incident_id__resolve_post",
         "parameters": [
           {
             "in": "path",
@@ -9500,16 +10225,6 @@
             "schema": {
               "format": "uuid",
               "title": "Incident Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "suggestion_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Suggestion Id",
               "type": "string"
             }
           }
@@ -9520,7 +10235,7 @@
               "application/json": {
                 "schema": {
                   "additionalProperties": true,
-                  "title": "Response Preview Suggestion Api V1 Incidents  Incident Id  Suggestions  Suggestion Id  Preview Get",
+                  "title": "Response Resolve Incident Api V1 Incidents  Incident Id  Resolve Post",
                   "type": "object"
                 }
               }
@@ -9538,80 +10253,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Preview Suggestion",
-        "tags": [
-          "incidents"
-        ]
-      }
-    },
-    "/api/v1/incidents/{incident_id}/suggestions/{suggestion_id}/submit": {
-      "post": {
-        "description": "Turn a suggestion into a governed change set. The only path from suggestion to file.\n\nSubmits through the chokepoint exactly as generation does, so the suggestion faces policy, approval,\nblast radius and audit. Nothing is written here.",
-        "operationId": "submit_suggestion_api_v1_incidents__incident_id__suggestions__suggestion_id__submit_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "incident_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Incident Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "suggestion_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Suggestion Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/SuggestionSubmission"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Body"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Submit Suggestion Api V1 Incidents  Incident Id  Suggestions  Suggestion Id  Submit Post",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Submit Suggestion",
+        "summary": "Say that an incident is over",
         "tags": [
           "incidents"
         ]
@@ -10450,6 +11092,431 @@
         ]
       }
     },
+    "/api/v1/plans/{plan_id}": {
+      "get": {
+        "operationId": "read_plan_api_v1_plans__plan_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Plan Api V1 Plans  Plan Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One plan",
+        "tags": [
+          "engineer"
+        ]
+      }
+    },
+    "/api/v1/plans/{plan_id}/answers": {
+      "put": {
+        "operationId": "answer_api_v1_plans__plan_id__answers_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnswersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Answer Api V1 Plans  Plan Id  Answers Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide, or let the engineer decide",
+        "tags": [
+          "engineer"
+        ]
+      }
+    },
+    "/api/v1/plans/{plan_id}/consult": {
+      "post": {
+        "operationId": "consult_api_v1_plans__plan_id__consult_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The engineer reads the project and asks what has to be decided",
+        "tags": [
+          "engineer"
+        ]
+      }
+    },
+    "/api/v1/plans/{plan_id}/files": {
+      "post": {
+        "operationId": "propose_files_api_v1_plans__plan_id__files_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The engineer chooses the files the decisions need",
+        "tags": [
+          "engineer"
+        ]
+      },
+      "put": {
+        "operationId": "choose_files_api_v1_plans__plan_id__files_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FilesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Choose Files Api V1 Plans  Plan Id  Files Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Keep, drop and adjust the files",
+        "tags": [
+          "engineer"
+        ]
+      }
+    },
+    "/api/v1/plans/{plan_id}/ideas": {
+      "put": {
+        "description": "The files they concern are written with `POST /generation/runs` and `repair`, like any other correction.",
+        "operationId": "choose_ideas_api_v1_plans__plan_id__ideas_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChosenIdeas"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Choose Ideas Api V1 Plans  Plan Id  Ideas Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Choose which of the engineer's ideas are carried out",
+        "tags": [
+          "engineer"
+        ]
+      }
+    },
+    "/api/v1/plans/{plan_id}/prompt": {
+      "post": {
+        "operationId": "write_prompt_api_v1_plans__plan_id__prompt_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Write the prompt from the score, the project and the choices",
+        "tags": [
+          "engineer"
+        ]
+      },
+      "put": {
+        "operationId": "edit_prompt_api_v1_plans__plan_id__prompt_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PromptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Edit Prompt Api V1 Plans  Plan Id  Prompt Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Edit the prompt; the files it names are the files that are written",
+        "tags": [
+          "engineer"
+        ]
+      }
+    },
+    "/api/v1/plans/{plan_id}/values": {
+      "put": {
+        "operationId": "edit_values_api_v1_plans__plan_id__values_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ValuesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Edit Values Api V1 Plans  Plan Id  Values Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Say that it starts without some of the values the plan asks for",
+        "tags": [
+          "engineer"
+        ]
+      }
+    },
     "/api/v1/policies": {
       "get": {
         "description": "Enumerate stored policies for the caller's tenant, newest first.\n\nTHE ROUTE THAT DID NOT EXIST. This module published publish, templates, create, read, update,\ndelete and test \u2014 every operation on a policy you already know the id of, and no way to learn an\nid. So a policy management screen was unbuildable: the only enumerable thing was the immutable\ntemplate list, which is why `/policies` was a read-only wall of templates.\n\n`project_id` filters to one project's policies; passing it with no value is not the same as\nomitting it, so a global policy (`project_id IS NULL`) is reachable only by omitting the filter.\nThat asymmetry is deliberate \u2014 a \"global\" filter would be a second meaning for an absent\nparameter.",
@@ -10545,7 +11612,7 @@
         ]
       },
       "post": {
-        "description": "Store a policy, owned by the caller's tenant.\n\nTHE TENANT COMES FROM THE PRINCIPAL, not from `current_tenant_id()`, and that is a fix rather\nthan a preference. `TenantContextMiddleware` populates the context variable from the principal it\nfinds on `request.state`, so the two agree on a normal request \u2014 but they diverge wherever the\nmiddleware has not run for this request, and the divergence is silent: the row is written with\n`tenant_id = NULL` while the reader scopes on the principal's real tenant, so a create returns\n201 and the immediately following read returns 403 for the row it just made. `create_project`\nalready reads `principal.tenant_id` for the same reason; this now matches it, and the\ncreate-then-read case above is what holds it there.",
+        "description": "Keep a rule for one project, or for all projects of the organisation. It counts at once, unless it is switched off.",
         "operationId": "create_policy_api_v1_policies_post",
         "parameters": [
           {
@@ -10657,28 +11724,38 @@
         ]
       }
     },
+    "/api/v1/policies/changes": {
+      "get": {
+        "operationId": "list_changes_api_v1_policies_changes_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": {
+                      "type": "string"
+                    },
+                    "type": "object"
+                  },
+                  "title": "Response List Changes Api V1 Policies Changes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "What a rule can be asked about, in words",
+        "tags": [
+          "policies"
+        ]
+      }
+    },
     "/api/v1/policies/publish": {
       "post": {
+        "description": "For whoever has changed the files in `policies/agent`. ForgeOps does it by itself when it starts.\n\nAn agent takes the new rules when it connects the next time. Until then nothing is sent to it.",
         "operationId": "publish_bundle_api_v1_policies_publish_post",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "project_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Project Id"
-            }
-          }
-        ],
         "responses": {
           "202": {
             "content": {
@@ -10687,6 +11764,38 @@
                   "additionalProperties": true,
                   "title": "Response Publish Bundle Api V1 Policies Publish Post",
                   "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Publish ForgeOps' own rules to the agents",
+        "tags": [
+          "policies"
+        ]
+      }
+    },
+    "/api/v1/policies/try": {
+      "post": {
+        "description": "The answers come from the same OPA that decides, so what is shown is what will happen.",
+        "operationId": "try_rule_api_v1_policies_try_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TryResult"
                 }
               }
             },
@@ -10703,32 +11812,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Publish Bundle",
-        "tags": [
-          "policies"
-        ]
-      }
-    },
-    "/api/v1/policies/templates": {
-      "get": {
-        "operationId": "list_templates_api_v1_policies_templates_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/PolicyTemplateRead"
-                  },
-                  "title": "Response List Templates Api V1 Policies Templates Get",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "List Templates",
+        "summary": "Ask a rule about examples, without keeping it",
         "tags": [
           "policies"
         ]
@@ -10857,60 +11941,6 @@
           }
         },
         "summary": "Update Policy",
-        "tags": [
-          "policies"
-        ]
-      }
-    },
-    "/api/v1/policies/{policy_id}/test": {
-      "post": {
-        "description": "Evaluate this policy's Rego against a caller-supplied input document, through OPA.\n\nTHIS ROUTE USED TO FABRICATE ITS ANSWER. When `shutil.which(\"opa\")` found nothing it returned\n\n    decision = \"allow\" if test_input.input.get(\"action\") == \"allow_me\" else \"deny\"\n\nwhich is a verdict on a security surface that no policy engine computed, indistinguishable on\nthe wire from a real one. Worse than useless: an operator testing a `deny` rule would see `deny`\nand conclude the rule worked, when the rule had not been read. It now raises the registered\n`dryrun-unavailable` (503) naming the missing binary, so the failure is legible and retryable\nrather than silent and wrong. `opa` is installed in the backend image (see `Dockerfile`), so the\n503 means a broken deployment rather than an ordinary state.\n\n503 rather than 500, and `dryrun-unavailable` rather than a new type: the operation cannot be\nevaluated right now and may succeed later, which is exactly what that registered type means\n(\u00a74.2, Appendix C.1's registry is closed).",
-        "operationId": "test_policy_dry_run_api_v1_policies__policy_id__test_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "policy_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Policy Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DryRunInput"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DryRunResult"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Test Policy Dry Run",
         "tags": [
           "policies"
         ]
@@ -11396,60 +12426,6 @@
         ]
       }
     },
-    "/api/v1/projects/{project_id}/argocd/manifests": {
-      "post": {
-        "description": "Render one manifest. A read, as far as governance is concerned: nothing leaves this process.",
-        "operationId": "render_manifest_api_v1_projects__project_id__argocd_manifests_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Project Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ManifestRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ManifestRendered"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Render an ArgoCD or Rollouts manifest",
-        "tags": [
-          "argocd"
-        ]
-      }
-    },
     "/api/v1/projects/{project_id}/argocd/sync": {
       "post": {
         "description": "202: the answer is a governance decision, not the sync's outcome.",
@@ -11666,7 +12642,7 @@
     },
     "/api/v1/projects/{project_id}/autonomous-deploy/{run_id}/events": {
       "get": {
-        "description": "Stream outbox events over SSE using the subscribe-before-replay protocol.",
+        "description": "The stored events, then the live ones, until the run is over.\n\nListening starts before the stored ones are read, so none falls in between. The database is asked again every few\nseconds in a session of its own: a page may stay open for an hour, and must neither keep a connection for that long\nnor wait for a last event that got lost.",
         "operationId": "stream_events_api_v1_projects__project_id__autonomous_deploy__run_id__events_get",
         "parameters": [
           {
@@ -11736,7 +12712,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Real-time Server-Sent Events (SSE) streaming with outbox replay and live Redis relay",
+        "summary": "What happens in a run, from the beginning or from `since_event_seq` on, as it happens",
         "tags": [
           "autonomous-deploy"
         ]
@@ -12041,6 +13017,495 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/cloud/accounts": {
+      "post": {
+        "description": "Try the login, look at the account, and keep both. A login AWS refuses is not kept.",
+        "operationId": "connect_api_v1_projects__project_id__cloud_accounts_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Login"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Connect Api V1 Projects  Project Id  Cloud Accounts Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connect a cloud account",
+        "tags": [
+          "cloud"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cloud/accounts/{account_id}/look": {
+      "post": {
+        "operationId": "look_again_api_v1_projects__project_id__cloud_accounts__account_id__look_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Look Again Api V1 Projects  Project Id  Cloud Accounts  Account Id  Look Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Look at an account again",
+        "tags": [
+          "cloud"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cloud/accounts/{account_id}/prepare": {
+      "post": {
+        "description": "One private bucket, in which OpenTofu remembers what it has made. It is all ForgeOps needs in an account for itself.",
+        "operationId": "prepare_api_v1_projects__project_id__cloud_accounts__account_id__prepare_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preparation"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Prepare Api V1 Projects  Project Id  Cloud Accounts  Account Id  Prepare Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Make the bucket for the state",
+        "tags": [
+          "cloud"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cloud/actions/{change_set_id}": {
+      "get": {
+        "operationId": "action_api_v1_projects__project_id__cloud_actions__change_set_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "change_set_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Change Set Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Action Api V1 Projects  Project Id  Cloud Actions  Change Set Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "How an action on the agent's computer or in the account went",
+        "tags": [
+          "cloud"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cloud/computer": {
+      "get": {
+        "description": "The AWS logins that are there by name, whether a browser sign-in is possible, OpenTofu, and Docker.",
+        "operationId": "computer_api_v1_projects__project_id__cloud_computer_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Computer Api V1 Projects  Project Id  Cloud Computer Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "What the agent's computer has for deploying to a cloud",
+        "tags": [
+          "cloud"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cloud/computer/opentofu": {
+      "post": {
+        "operationId": "install_opentofu_api_v1_projects__project_id__cloud_computer_opentofu_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Install Opentofu Api V1 Projects  Project Id  Cloud Computer Opentofu Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Install OpenTofu for the agent's own use",
+        "tags": [
+          "cloud"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cloud/places": {
+      "get": {
+        "operationId": "places_api_v1_projects__project_id__cloud_places_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Places Api V1 Projects  Project Id  Cloud Places Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Which account and region each environment runs in",
+        "tags": [
+          "cloud"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cloud/places/{environment_id}": {
+      "put": {
+        "operationId": "choose_place_api_v1_projects__project_id__cloud_places__environment_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "environment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Environment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Place"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Choose Place Api V1 Projects  Project Id  Cloud Places  Environment Id  Put",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Say in which account and region an environment runs",
+        "tags": [
+          "cloud"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/cloud/sign-in": {
+      "post": {
+        "description": "AWS's own page opens in the browser of the agent's computer. ForgeOps sees neither a password nor what comes back.",
+        "operationId": "sign_in_api_v1_projects__project_id__cloud_sign_in_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Sign In Api V1 Projects  Project Id  Cloud Sign In Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open the AWS sign-in on the agent's computer",
+        "tags": [
+          "cloud"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/deployments": {
       "get": {
         "description": "\u00a72.3's timeline source: this project's deployments, newest first.",
@@ -12298,6 +13763,316 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/deployments/{deployment_id}/actions": {
+      "post": {
+        "description": "Pausing stops what is paid for by the hour, and keeps everything that is stored.",
+        "operationId": "act_api_v1_projects__project_id__deployments__deployment_id__actions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Wanted"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Act Api V1 Projects  Project Id  Deployments  Deployment Id  Actions Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restart, pause or resume a deployment",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/deployments/{deployment_id}/apply": {
+      "post": {
+        "description": "Carry out exactly the plan that was shown, with what it creates, deletes and costs.",
+        "operationId": "agree_api_v1_projects__project_id__deployments__deployment_id__apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Agreement"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Agree Api V1 Projects  Project Id  Deployments  Deployment Id  Apply Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Say yes to a plan that was worked out",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/deployments/{deployment_id}/events": {
+      "get": {
+        "description": "Who asked for it, who said yes and to what, and every restart or pause since.",
+        "operationId": "events_api_v1_projects__project_id__deployments__deployment_id__events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Events Api V1 Projects  Project Id  Deployments  Deployment Id  Events Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Everything that was done with a deployment",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/deployments/{deployment_id}/go-back": {
+      "post": {
+        "description": "The images that deployment ran are started again with its settings. Nothing is built, so today's code plays no part.",
+        "operationId": "go_back_api_v1_projects__project_id__deployments__deployment_id__go_back_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Go Back Api V1 Projects  Project Id  Deployments  Deployment Id  Go Back Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run the version of an earlier deployment again",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/deployments/{deployment_id}/log": {
+      "get": {
+        "description": "`part` is what `now` calls it: the address of a resource in AWS, and a container's or a workload's name elsewhere.",
+        "operationId": "log_api_v1_projects__project_id__deployments__deployment_id__log_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "part",
+            "required": true,
+            "schema": {
+              "maxLength": 400,
+              "title": "Part",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Log Api V1 Projects  Project Id  Deployments  Deployment Id  Log Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "What a part has written lately",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/deployments/{deployment_id}/logs": {
       "get": {
         "description": "Stream one deployment's agent output.\n\nRefuses before opening a stream when the deployment has not been delivered: a stream that opened on a\n`pending_approval` deployment would show an empty log, and an operator would read that as \"the\ndeployment is doing nothing\" rather than \"a human has not approved it yet\".",
@@ -12343,6 +14118,151 @@
           }
         },
         "summary": "Live deployment output as SSE `log` events",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/deployments/{deployment_id}/now": {
+      "get": {
+        "operationId": "now_api_v1_projects__project_id__deployments__deployment_id__now_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Also how busy each part was in the last two weeks.",
+            "in": "query",
+            "name": "busy",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also how busy each part was in the last two weeks.",
+              "title": "Busy",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Also what it really cost. AWS charges a cent for each look.",
+            "in": "query",
+            "name": "costs",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Also what it really cost. AWS charges a cent for each look.",
+              "title": "Costs",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Now Api V1 Projects  Project Id  Deployments  Deployment Id  Now Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "How a deployment is doing now",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/deployments/{deployment_id}/take-down": {
+      "post": {
+        "description": "In a cloud this is worked out first as well, and shown before anything is deleted. Elsewhere what is stored stays.",
+        "operationId": "take_down_api_v1_projects__project_id__deployments__deployment_id__take_down_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakeDown"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Take Down Api V1 Projects  Project Id  Deployments  Deployment Id  Take Down Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove everything a deployment has made",
         "tags": [
           "deployments"
         ]
@@ -13125,10 +15045,9 @@
         ]
       }
     },
-    "/api/v1/projects/{project_id}/github/push": {
+    "/api/v1/projects/{project_id}/fix": {
       "post": {
-        "description": "Push the project's codebase directly to a new or existing GitHub repository.",
-        "operationId": "push_project_github_api_v1_projects__project_id__github_push_post",
+        "operationId": "fix_api_v1_projects__project_id__fix_post",
         "parameters": [
           {
             "in": "path",
@@ -13145,7 +15064,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GitHubPushRequest"
+                "$ref": "#/components/schemas/FixRequest"
               }
             }
           },
@@ -13153,13 +15072,6 @@
         },
         "responses": {
           "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GitHubPushResponse"
-                }
-              }
-            },
             "description": "Successful Response"
           },
           "422": {
@@ -13173,9 +15085,56 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Push project codebase to GitHub",
+        "summary": "Diagnose a failed deployment from its exact error",
         "tags": [
-          "projects"
+          "engineer"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/improve": {
+      "post": {
+        "description": "The ideas are kept with the plan. Nothing is changed before the user has chosen some of them.",
+        "operationId": "improve_api_v1_projects__project_id__improve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImproveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Say what should be different about a deployment, or ask what the engineer would do about it",
+        "tags": [
+          "engineer"
         ]
       }
     },
@@ -13255,7 +15214,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AskRequest"
+                "$ref": "#/components/schemas/src__knowledge__routes__AskRequest"
               }
             }
           },
@@ -14197,6 +16156,114 @@
         ]
       }
     },
+    "/api/v1/projects/{project_id}/plans": {
+      "get": {
+        "operationId": "read_plans_api_v1_projects__project_id__plans_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Plans Api V1 Projects  Project Id  Plans Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "This project's plans, newest first",
+        "tags": [
+          "engineer"
+        ]
+      },
+      "post": {
+        "operationId": "start_plan_api_v1_projects__project_id__plans_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Start Plan Api V1 Projects  Project Id  Plans Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start a deployment plan from the readiness score",
+        "tags": [
+          "engineer"
+        ]
+      }
+    },
     "/api/v1/projects/{project_id}/readiness": {
       "get": {
         "description": "Score the project from its INDEX and return the \u00c2\u00a71.4 category breakdown.\n\nWhat this used to score was `projects.settings`: `config_files` was literally\n`sorted(settings.keys())` and `manifests` was `[\"Dockerfile\"] if repo_url else []`, with\n`\"README.md\"` substituted when the settings were empty. So the number described what an operator\nhad typed into the create form \u00e2\u20ac\u201d it moved when the settings changed and stayed still when the\nrepository did \u00e2\u20ac\u201d and a project with a `favourite` flag scored points for documentation.\n\nIt now reads `file_tree` and `file_contents`: the rows an agent scan persisted through\n`POST /analysis/codebase/{project_id}/index`. `projects.settings` still participates, but only as\na REFINEMENT \u00e2\u20ac\u201d `ignore_globs` removes paths from the evidence, because a path the operator has\ndeclared out of scope is not evidence about the deployment. It can no longer stand in for the\nrepository.\n\nA project with no indexed files scores zero, says `indexed: false`, and recommends running a\nscan. That is the honest answer; scoring the settings instead would produce a number that looks\nlike a measurement of a repository nobody has read.",
@@ -14696,107 +16763,8 @@
         ]
       }
     },
-    "/api/v1/projects/{project_id}/vercel/config-check": {
-      "get": {
-        "description": "Inspect project files and framework to determine if vercel.json is needed.",
-        "operationId": "check_project_vercel_api_v1_projects__project_id__vercel_config_check_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Project Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VercelConfigCheckResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Check project Vercel deployment configuration",
-        "tags": [
-          "projects"
-        ]
-      }
-    },
-    "/api/v1/projects/{project_id}/vercel/deploy": {
-      "post": {
-        "description": "Deploy the project's codebase to Vercel and return the live deployment URL.",
-        "operationId": "deploy_project_vercel_api_v1_projects__project_id__vercel_deploy_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "project_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Project Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VercelDeployRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VercelDeployResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Deploy project to Vercel",
-        "tags": [
-          "projects"
-        ]
-      }
-    },
     "/api/v1/secrets": {
       "get": {
-        "description": "Expose metadata only.",
         "operationId": "list_secrets_api_v1_secrets_get",
         "parameters": [
           {
@@ -14852,13 +16820,12 @@
             "description": "Validation Error"
           }
         },
-        "summary": "List Secrets",
+        "summary": "A project's secrets, without their values",
         "tags": [
           "secrets"
         ]
       },
       "post": {
-        "description": "Create a new secret metadata record and store value in backend.",
         "operationId": "create_secret_api_v1_secrets_post",
         "requestBody": {
           "content": {
@@ -14892,7 +16859,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Create Secret",
+        "summary": "Store a secret, or replace its value",
         "tags": [
           "secrets"
         ]
@@ -14900,7 +16867,7 @@
     },
     "/api/v1/secrets/{secret_id}": {
       "delete": {
-        "description": "Delete a secret.",
+        "description": "Delete the secret here. One that is kept in Infisical stays there, because something else may be using it.",
         "operationId": "delete_secret_api_v1_secrets__secret_id__delete",
         "parameters": [
           {
@@ -14929,13 +16896,12 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Delete Secret",
+        "summary": "Delete a secret",
         "tags": [
           "secrets"
         ]
       },
       "patch": {
-        "description": "Update a secret's value.",
         "operationId": "update_secret_api_v1_secrets__secret_id__patch",
         "parameters": [
           {
@@ -14981,7 +16947,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Update Secret",
+        "summary": "Replace a secret's value",
         "tags": [
           "secrets"
         ]

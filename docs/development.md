@@ -67,27 +67,88 @@ byte-identical. Direct `docker compose up -d --wait` works on a fresh clone with
 present.
 
 Local endpoints (loopback only): frontend `http://localhost:3000` (or `13000` if shifted), backend
-`http://localhost:8000` (or `18000`), OpenAPI `http://localhost:8000/api/v1/openapi.json`. Before
-exposing anything, read `docs/deployment.md`.
+`http://localhost:8000` (or `18000`), OpenAPI `http://localhost:8000/api/v1/openapi.json` and, to click through it,
+`/api/v1/docs`. Before exposing anything, read `docs/deployment.md`.
 
-### Current Compose Services (14 Declared, 10–14 Active)
+### Signing in without the setup script
 
-The active development stack comprises 14 declared services in `docker-compose.yml`, with 10–14 active in the default unprofiled profile:
+`setup.sh` creates the application, the groups and the accounts in Authentik. After `make up` none of them exists, and
+signing in ends at Authentik. `scripts/ci/provision-authentik.py` makes them. This is what the setup script does with it, read
+from there and not tried by hand for this page:
 
-- Core services: `postgres` (PostgreSQL 17 + pgvector), `redis` (Redis Stack 7.4), `opa` (OPA 1.4.2 policy server), `cerbos` (Cerbos 0.54.0 RBAC sidecar), `authentik-server` & `authentik-worker` (Authentik 2026.5.6 OIDC identity provider), `backend` (FastAPI REST API), `backend-agent` (mTLS listener on port 8443 / 18443 for paired agents), `worker` (ARQ distributed task runner), `frontend` (Next.js 16 App Router UI), `ollama` & `ollama-secondary` (local AI model cascade servers with shared weights), `inngest` (durable execution engine).
-- Optional profile services: `infisical` (`vault` profile), `agent-dev` (`tools` profile with OpenTofu), and the OTel observability tier (`observability` profile: `otel-agent`, `otel-gateway`, `prometheus`, `mimir`, `loki`, `tempo`, `grafana`).
+1. Wait until Authentik answers on its published port. Its first start takes a while.
+2. Run the script with these variables. It needs `httpx`.
 
-### Autonomous Deployment Verification Gates (G1–G7) & BuildKit Integration
+   | Variable                                           | Value                                                                  |
+   | :------------------------------------------------- | :--------------------------------------------------------------------- |
+   | `FORGEOPS_TEST_OIDC_BASE_URL`                      | where Authentik is published, `http://localhost:9000`                  |
+   | `AUTHENTIK_BOOTSTRAP_TOKEN`                        | the one from `.env`                                                    |
+   | `E2E_OIDC_REDIRECT_URL`                            | `http://localhost:8000/api/v1/auth/callback`                           |
+   | `FORGEOPS_DEV_USERNAME`, `FORGEOPS_DEV_PASSPHRASE` | your own; makes an administrator, `…-developer` and `…-viewer` with it |
 
-Deployments executed through the Autonomous Deployment Orchestrator pass through 7 sequential gates:
+3. Put what it prints into `.env`, with two changes, because inside Compose the backend reaches Authentik by another name than
+   your browser: `OIDC_ISSUER=http://authentik-server:9000/application/o/forgeops/` and
+   `OIDC_PUBLIC_BASE_URL=http://localhost:9000`.
+4. `docker compose up -d` again. Compose reads `.env` only when it creates a container.
 
-- **G1 (Blueprint Baseline)**: Strategy constraints validation (`docker_github_vercel`, `docker_github`, `vercel_only`, `github_only`), target configuration presence, workspace path resolution, and baseline readiness assessment (R0).
-- **G2 (Synthesis & Template Library)**: Existing manifest evaluation or deterministic multi-stage Dockerfile synthesis for Vite, Node.js, Python, and Go. Consolidates `ENV` instructions (`ENV NODE_ENV=production PORT=...`) and mounts stable tenant/project-scoped npm cache mounts (`id=npm-{clean_tenant}-{clean_proj}`). Computes post-generation readiness (R1).
-- **G3 (Cross-artifact Consistency)**: Static pre-execution audit verifying port range integrity (1–65535), immutability of reserved environment variables, and enforcement of browser-safe host ports (rejecting all 77 Chromium/WHATWG bad ports including 4045).
-- **G4 (Build & Compile)**: Direct Docker Engine daemon integration via Unix Domain Socket (`/var/run/docker.sock`). Integrates the native **BuildKit HTTP API** (`version=2`) with tar streaming, BuildKit trace streaming (`moby.buildkit.trace`), and protobuf decoding. Evaluates the build graph directly without intermediate container commits (saving 808s on Code Review Platform), with sensitive credential exclusion (`.env*`, `*.pem`, `*.key`), symlink boundary confinement, and automatic graceful fallback to the legacy Docker V1 builder.
-- **G5 (Apply)**: Container launch via Docker Engine API over Unix Domain Socket with strict runtime port authority, conflict detection with immutable commands, and environment variable injection (`PORT`, `HOST=0.0.0.0`).
-- **G6 (Workload Convergence)**: Real-time container inspect publication check and live HTTP readiness probing with fast-failure on connection refusal or non-200 responses.
-- **G7 (Final Verification & Cryptographic Receipt)**: Comprehensive multi-target sign-off verifying exact physical container port bindings (`HostConfig.PortBindings`), live remote GitHub commit presence via Git Data API, and Vercel assigned production alias accessibility with SSO redirect bypass and synthetic placeholder rejection.
+Without `FORGEOPS_DEV_USERNAME` and `FORGEOPS_DEV_PASSPHRASE` the script makes `forgeops-e2e-admin` instead, an administrator
+for the browser tests whose password is in this repository. It belongs on a test stack and nowhere else.
+
+### Compose services
+
+Eleven start by default:
+
+- `postgres` (PostgreSQL 17 + pgvector), `redis` (Redis Stack 7.4), `opa` (OPA 1.4.2 policy server), `cerbos` (Cerbos 0.54.0 RBAC sidecar), `authentik-server` & `authentik-worker` (Authentik 2026.5.6 OIDC identity provider), `backend` (FastAPI REST API), `backend-agent` (mTLS listener on port 8443 / 18443 for paired agents), `worker` (ARQ task runner), `frontend` (Next.js 16 App Router UI), `inngest` (durable execution engine).
+- Optional profile services: `ollama` & `ollama-secondary` (`local-models` profile), `infisical` (`vault` profile), `agent-dev` (`tools` profile with OpenTofu), and the OTel observability tier (`observability` profile: `otel-agent`, `otel-gateway`, `prometheus`, `mimir`, `loki`, `tempo`, `grafana`).
+
+### How a deployment is made
+
+The engine is described in [architecture.md](architecture.md#how-a-deployment-is-made). Working on it:
+
+- **No test asks a real model.** Backend tests play the provider inside the test (`tests/integration/engineer_support.py`),
+  and `backend/conftest.py` refuses every connection that leaves the computer. The browser suites run against
+  `scripts/ci/scripted_gemini.py`, a small server that speaks Google's API and answers for `tests/e2e/fixture-project`.
+  `docker-compose.scripted-ai.yml` puts it into the stack. Only those tests load that file: an installation asks the real
+  model, and `backend/tests/unit/test_setup_is_real.py` keeps it that way.
+- **Nothing is canned.** `scripts/check-nothing-is-canned.py` fails when a ready-made file body appears in the product.
+- **What the engineer is told** is in `backend/src/engineer/thinking.py` and `backend/src/generation/writing.py`. Those are
+  the files to change when it decides badly. The checks in `backend/src/generation/gate.py` are for what can be proven
+  without a model.
+- **The agent's deliveries** have tests that use real Docker (`FORGEOPS_REAL_DOCKER=1`) and a real cluster
+  (`FORGEOPS_REAL_CLUSTER=1`), both off by default.
+
+### AWS without an account
+
+`scripts/ci/pretend_aws.py` is an AWS account that exists only on your computer. It keeps the resources, and really runs the
+containers of a service with Docker. OpenTofu, its AWS provider, the registry and everything of ForgeOps are the real ones.
+
+```sh
+pip install "moto[server]"
+docker run -d --name forgeops-pretend-registry -p 127.0.0.1:15000:5000 registry:2
+python scripts/ci/pretend_aws.py 15555 127.0.0.1:15000
+
+cd agent
+PRETEND_AWS=http://127.0.0.1:15555 PRETEND_REGISTRY=127.0.0.1:15000 \
+  go test -tags pretendaws -run PretendAWS ./internal/executor
+```
+
+That takes a small shop from an empty account to an empty account in about four minutes, and is the job `agent-aws` in CI.
+`frontend/e2e/aws.spec.ts` does the same by clicking. It needs a running ForgeOps with `GOOGLE_BASE_URL` pointing at
+`scripts/ci/scripted_gemini.py`; the first lines of the file say how to start the agent for it.
+
+A change to what ForgeOps does around a module (the images, the values, the state) is said in `HOW_IT_IS_DONE` in
+`backend/src/core/aws_module.py`, because that is what the engineer writes for.
+
+### Who may do what
+
+A route that changes something needs a line in `backend/src/auth/permissions.py`, or everybody is refused.
+`tests/integration/test_roles.py` reads the routes from the app and fails for one that is missing. The policies are in
+`policies/cerbos`, and `cerbos compile` runs their own tests. Tests that are about something else answer the question from the
+same files (`tests/support/roles.py`), unless `FORGEOPS_TEST_CERBOS_URL` names a real Cerbos.
+
+Rules an organisation writes itself are another thing: see
+[Rules of your own](architecture.md#rules-of-your-own). `policies/agent/added.rego` puts them together with ForgeOps' own, and
+`bash scripts/policy-test.sh` runs the tests of both.
 
 ## Make targets
 
@@ -98,11 +159,14 @@ Docker volumes, or lockfiles. Optional Compose profiles are separate commands:
 `docker compose --profile tools up -d --wait` and
 `docker compose --profile vault up -d --wait`.
 
+`make build-agent` compiles the agent to see that it compiles, and leaves no program behind. For one to run, build
+`./cmd/agent` with `go build -o`, as in [Connecting an agent](connecting-an-agent.md).
+
 ## Repository layout rules
 
 - One monorepo, root == workspace root. There is no nested project directory.
-- Structural directories required by the authoritative layout but unused in Phase 0 carry
-  only a non-code `README.md` or `.gitkeep`. Do not add `doc.go`, an importable
+- Structural directories required by the authoritative layout but still empty (`agent/internal/devtools`,
+  `backend/src/deployment`) carry only a non-code `README.md` or `.gitkeep`. Do not add `doc.go`, an importable
   `__init__.py`, package docstring modules, or exported placeholder types there.
 - Three kinds of artifact must never be conflated: a **structural artifact** (tracking file
   only), a **seam** (an interface plus at least one implementation genuinely useful in
@@ -121,9 +185,10 @@ Docker volumes, or lockfiles. Optional Compose profiles are separate commands:
   the dev lock, both with `--require-hashes`. CI regenerates both and requires a clean diff.
 - Lockfiles are committed: `go.sum`, both Python locks, `pnpm-lock.yaml`, and the
   six-platform `.terraform.lock.hcl` for the null-provider fixture.
-- `github.com/tree-sitter/go-tree-sitter` must not appear in the Phase 0 `agent/go.mod`,
-  directly or transitively (decision D-1). The deprecated `nhooyr.io/websocket` is likewise
-  forbidden; use `github.com/coder/websocket`.
+- `github.com/tree-sitter/go-tree-sitter` must not appear in `agent/go.mod`, directly or transitively
+  (decision D-1), because it needs cgo and the released binaries are built without it. The deprecated
+  `nhooyr.io/websocket` is likewise forbidden; use `github.com/coder/websocket`. `scripts/check-go-module.sh`
+  asserts both.
 
 ## Testing
 
@@ -147,14 +212,15 @@ winget install --id BrechtSanders.WinLibs.POSIX.UCRT
 ```
 
 Then make sure its `mingw64\bin` is on `PATH` and run with `CGO_ENABLED=1`. Release
-builds are unaffected — they stay `CGO_ENABLED=0` for the six-target static matrix
-(§8.2), which is exactly why `tree-sitter` is deferred to Phase 1 (D-1).
+builds are unaffected: they stay `CGO_ENABLED=0` for the six-target static matrix
+(§8.2), which is exactly why the C library of `tree-sitter` stays out (D-1).
 
 Property-based tests use `hypothesis` (Python), `pgregory.net/rapid` (Go), and `fast-check`
-(TypeScript), and map one-for-one to the numbered correctness properties P-01 through P-15
-in the design appendix. Tests must not use mocks or fake data to manufacture a pass; local
-HTTP servers, real Redis, and real PostgreSQL are used instead of vendor networks or real
-API keys. Backend coverage above 70 % is a reported goal in Phase 0, not a gate.
+(TypeScript), and map to the numbered correctness properties P-01 through P-15 and Q-01 through
+Q-31 in the appendices of the two phase designs. Tests must not use mocks or fake data to
+manufacture a pass; local HTTP servers, real Redis, and real PostgreSQL are used instead of vendor
+networks or real API keys. Backend coverage below 70 % fails the run (`--cov-fail-under=70` in
+`backend/pyproject.toml`), so a run of single files needs `--no-cov`.
 
 ## Local development on Windows
 
@@ -353,9 +419,8 @@ token stays where it already was — in the credential manager for one and in th
 
 ### Running the suite: the two-chunk split
 
-The whole backend suite passes 1,476 tests and takes over an hour, which exceeds the shell
-timeout available to an agent session. It is therefore run in two chunks, and only **once per
-task group** — never per leaf:
+The whole backend suite takes over an hour, which exceeds the shell timeout available to an agent
+session. It is therefore run in two chunks, and only **once per task group**, never per leaf:
 
 ```powershell
 scripts\pytest.ps1 -q tests/unit tests/meta tests/property
@@ -429,9 +494,9 @@ bundle in-process through OPA's Go Rego library. They cannot both be called from
 with the decisions OPA returned; `agent/internal/policy/q06_property_test.go` re-derives the agent
 side and compares. Same asymmetric two-way lock as `Q-14`'s envelope corpus.
 
-Regenerate only when the bundle or the mapping changes. It needs an OPA server holding
-`policies/agent`, which is **not** what the Compose `opa` service serves — that one carries the MCP
-gateway policy and answers this document as undefined:
+Regenerate only when the bundle or the mapping changes. It needs an OPA server that holds
+`policies/agent` and nothing else. The Compose `opa` service serves that folder too, but beside the MCP
+gateway's rules, and a running ForgeOps loads the rules an organisation wrote into it:
 
 ```powershell
 $pol = (Resolve-Path policies\agent).Path
@@ -451,9 +516,11 @@ Every non-2xx backend response is an RFC 9457 problem document with
 secrets. Probe endpoints `/health` and `/health/ready` are unversioned; all product routes
 live under `/api/v1`. Full detail is in `docs/api.md`.
 
-Phase 0 has **no general user authentication**. Only `/api/v1/mcp*` and
-`POST /api/v1/ai/complete` verify OIDC bearer tokens. Do not add login flows, sessions, or
-RBAC in Phase 0 — that is Phase 1 §1.11.
+**General user authentication** is on every product route: a session from Authentik, a short-lived access
+token, and a role that Cerbos is asked about whenever something changes. `/api/v1/mcp*` and
+`POST /api/v1/ai/complete` verify a token of their own audience instead. The routes that ask for nobody are
+listed in `backend/src/auth/public_routes.py`, and `scripts/check-route-auth.py` fails for one that is not. A new
+route needs a line in `permissions.py` as well, see [Who may do what](#who-may-do-what).
 
 ## Licence rules for contributions
 
@@ -542,17 +609,24 @@ Phase 0 route names are documented, the health/readiness distinction and RFC 945
 are stated, the licence identifiers are correct, and the non-registered FSL alias is absent.
 Run it with `sh scripts/check-docs.sh`.
 
+Others look at what the documents say about the product: `check-architecture-diagrams.sh` compares
+`ARCHITECTURE-DIAGRAMS.md` with the Compose files, `check-rendered-commands.py` and `check-powershell-syntax.py` read
+the commands, `check-phase-references.py` the names of phases, and the table in `docs/api.md` is generated from the
+app. None of them reads a sentence. Whoever changes what the code does looks for the sentences about it.
+
 ## Comprehension artifact
 
-`docs/understand-anything/` holds an interactive knowledge graph of this repository — every
-analysed file, function and class as a node, with tree-sitter-derived import edges, fourteen
-architectural layers and a dependency-ordered guided tour. It is generated by
+`docs/understand-anything/` holds what an interactive knowledge graph of this repository is made
+with: every analysed file, function and class as a node, with tree-sitter-derived import edges,
+fourteen architectural layers and a dependency-ordered guided tour. The graph itself is
+generated and git-ignored, so a fresh clone has none. The last one was made on 2026-08-19 and
+shows the project of that day. It is generated by
 [Understand-Anything](https://github.com/Egonex-AI/Understand-Anything) pinned at **v2.9.0**
 (commit `f08763d11d0202a8a8f52b5dedda6d1b2e2ebac8`), installed at user level outside this
-repository. `docs/understand-anything/README.md` documents the layout, the exclusions, and
-which parts of the graph are machine-derived versus authored.
+repository. `docs/understand-anything/README.md` documents the layout, the exclusions, and which
+parts of the graph are machine-derived versus authored.
 
-Open it with Node.js ≥ 18. The viewer serves the graph read-only from local disk and makes no
+Once it is generated, open it with Node.js ≥ 18. The viewer serves the graph read-only from local disk and makes no
 LLM calls and no network requests once the package is cached:
 
 ```sh

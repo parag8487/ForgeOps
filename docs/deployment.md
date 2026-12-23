@@ -1,46 +1,36 @@
-# ForgeOps Deployment — Phase 0
+# Running ForgeOps
 
-**Warning: the Phase 0 `docker-compose.yml` topology is for local development on a trusted
-machine only. It must never be exposed to a network.** Phase 0 adds no general user
-authentication to the API surface, so most non-MCP routes are unauthenticated; the single
-narrow exception is `POST /api/v1/ai/complete`, which verifies
-OIDC solely to key the required per-caller abuse-protection bucket. There is no supported
-non-local deployment of Phase 0, and no production deployment target exists yet.
+**Warning: the `docker-compose.yml` of this repository is for local development on a trusted machine only. It must never be
+exposed to a network.** Every port listens on `127.0.0.1`, nothing in front of it speaks TLS, and the database password is the
+one in the example file until you change it.
 
-> **Stale as of 2026-08-21, and the notice moved on 2026-08-28.** This describes the **Phase 0**
-> topology. The warning above still holds and is deliberately the first paragraph: `scripts/check-docs.sh`
-> asserts that both of its clauses appear there, and this notice previously sat in front of it — so the
-> check had been failing, invisibly, because no workflow and no hook invoked it. It runs in the `audit`
-> job now, beside the other gates that had the same problem.
+> Phase 0 had no general user authentication at all. Since Phase 1 people sign in with OpenID Connect, every change is asked
+> about by role, organisations are kept apart, and agents have certificates. What is still missing for running it anywhere
+> else is in [the last section](#before-any-non-local-deployment).
 >
-> One concrete fact in the text below has since become false: it says Phase 0 has "exactly one
-> revision, `0001_initial`". There are now **thirteen**, `0001` through `0013`, adding identity and
-> devices, codebase-index extensions, change-sets, policies, secrets, the append-only audit table,
-> generation runs, project tags, the change-set status vocabulary, `served_from: pending`, the cAST
-> metadata columns on `embeddings_local`, and project archiving with per-user favourites.
->
-> **Phase 2 Autonomous Deployment Update (2026-10-13):**
-> For complete technical documentation of the Phase 2 autonomous deployment pipeline (Docker daemon management, GitHub Git Data API publishing, Vercel REST API integration), G1–G7 verification gates, G8 bounded self-healing engine, port authority validation, and browser safety rules, refer to [FORGEOPS_PROJECT_MASTER_DOCUMENT.md](file:///C:/IMP/antigravity-cli/Major%20Project/Devops%20Automation/FORGEOPS_PROJECT_MASTER_DOCUMENT.md).
+> This page is about running ForgeOps itself. How it deploys your projects is in
+> [How a deployment is made](architecture.md#how-a-deployment-is-made).
 
 ## What the local topology publishes
 
-The Compose project is named `forgeops`. In the current implementation, **14 services are declared** in `docker-compose.yml`, with **10–14 active** in the default unprofiled set without requiring manual flags:
+The Compose project is named `forgeops`. These services start by default:
 
-| Service            | Local binding     | Notes                                                              |
-| :----------------- | :---------------- | :----------------------------------------------------------------- |
-| `frontend`         | `127.0.0.1:3000`  | Next.js 16 (React 19) App Router web shell                         |
-| `backend`          | `127.0.0.1:8000`  | FastAPI modular monolith; liveness health check only               |
-| `backend-agent`    | `127.0.0.1:18443` | Agent mTLS listener terminating client certificates on port 8443   |
-| `worker`           | — (no port)       | Asynchronous ARQ distributed task runner and deployment pipeline   |
-| `postgres`         | `127.0.0.1:5432`  | PostgreSQL 17 + pgvector (relational data & semantic embeddings)   |
-| `redis`            | `127.0.0.1:6379`  | Redis Stack 7.4, vector search enabled (caching, queues, limitter) |
-| `opa`              | `127.0.0.1:8181`  | Gateway and governance Rego policy server                          |
-| `cerbos`           | `127.0.0.1:3592`  | Principal and resource RBAC policy engine                          |
-| `authentik-server` | `127.0.0.1:9000`  | Authentik 2026.5.6 OIDC identity provider server                   |
-| `authentik-worker` | — (no port)       | Authentik background asynchronous task processor                   |
-| `ollama`           | `127.0.0.1:11434` | Primary local model server (qwen3-coder-next, bge-m3:567m)         |
-| `ollama-secondary` | `127.0.0.1:11435` | Secondary model server for cascade failover (glm-5.2)              |
-| `inngest`          | `127.0.0.1:8288`  | Inngest durable execution workflow engine                          |
+| Service            | Local binding     | Notes                                                           |
+| :----------------- | :---------------- | :-------------------------------------------------------------- |
+| `frontend`         | `127.0.0.1:3000`  | Next.js 16 (React 19) App Router web shell                      |
+| `backend`          | `127.0.0.1:8000`  | FastAPI modular monolith; liveness health check only            |
+| `backend-agent`    | `127.0.0.1:18443` | The agents' own listener, which demands a client certificate    |
+| `worker`           | — (no port)       | Runs automatic deployments in the background (ARQ)              |
+| `postgres`         | `127.0.0.1:5432`  | PostgreSQL 17 + pgvector                                        |
+| `redis`            | `127.0.0.1:6379`  | Redis Stack 7.4 (caches, queue, limits, delivery to the agents) |
+| `opa`              | `127.0.0.1:8181`  | The rules: ForgeOps' own, those of the MCP gateway, and yours   |
+| `cerbos`           | `127.0.0.1:3592`  | What a role may do                                              |
+| `authentik-server` | `127.0.0.1:9000`  | Authentik 2026.5.6, where people sign in                        |
+| `authentik-worker` | — (no port)       | Authentik's background tasks                                    |
+| `inngest`          | `127.0.0.1:8288`  | Durable execution, used only with `TASK_DISPATCHER=inngest`     |
+
+These are the ports without a `.env`. `make init-env` and the setup script write others into it: the agents' port is 8443
+after the first, and the second counts from 13000 (pages), 18000 (API), 18443, 15432, 16379, 18182, 13592 and 19000.
 
 Every published port binds to `127.0.0.1` in the committed file rather than `0.0.0.0`, so a
 laptop on an untrusted network is not serving a database. `CORS_ALLOW_ORIGINS` defaults to
@@ -49,6 +39,7 @@ from the developer's browser.
 
 Optional profiles are never part of the default startup and are exercised separately:
 
+- `docker compose --profile local-models up -d --wait` for AI models on your own computer (Ollama, about 6 GB to download). Nothing uses them unless `GENERATION_DEFAULT_ENDPOINTS` is empty; see `.env.example`.
 - `docker compose --profile vault up -d --wait` for Infisical secret management.
 - `docker compose --profile tools up -d --wait` for the `agent-dev` container carrying OpenTofu 1.12.5.
 - `docker compose --profile observability up -d --wait` for the OTel monitoring tier (`otel-agent`, `otel-gateway`, `prometheus`, `mimir`, `loki`, `tempo`, `grafana`).
@@ -67,24 +58,40 @@ chmod +x setup.sh
 ### Prerequisites
 
 - **Operating System**: Ubuntu 22.04 LTS or 24.04 LTS (Ubuntu 20.04 LTS requires Python 3.10+ package).
-- **Disk Space**: At least ~10 GB free space for Docker base layers and models.
+- **Disk Space**: At least ~10 GB free space for the Docker images. Models on your own computer need about 6 GB more.
 - **Memory**: ~4 GB RAM minimum (a 2 GB safe swapfile is created automatically on low-RAM machines if filesystem allows).
 - **Privileges**: sudo rights for initial package and Docker group configuration (`usermod -aG docker`).
 - **Network**: Internet access for initial Docker repository setup and base image pulls.
 
-`setup.sh` handles package manager locks (`unattended-upgrades`), installs Docker CE and Compose V2 plugin, sets up non-root docker group permissions, detects free ports, generates cryptographic keys and internal CA certificates, runs migrations, boots the services, and validates the entire stack against `/health/ready`.
+`setup.sh` handles package manager locks (`unattended-upgrades`), installs Docker CE and Compose V2 plugin, sets up non-root docker group permissions, detects free ports, generates cryptographic keys and internal CA certificates, creates the accounts for signing in, runs migrations, boots the services, and validates the entire stack against `/health/ready`. `setup.cmd` is its counterpart on Windows, with `winget` and Docker Desktop.
 
-## Autonomous Deployment Verification Gates (G1–G7) & BuildKit Integration
+## The AI key
 
-Phase 2 adds the Autonomous Deployment Engine, executing deployments through 7 sequential gates:
+ForgeOps thinks with a hosted model. Sign in as an administrator, open **AI models**, and add a Google Gemini key. It is
+sealed and used at once; nothing has to be restarted. `LLM_KEY_GOOGLE` in `.env` works too.
 
-1. **G1 (Blueprint Baseline)**: Strategy validation (`docker_github_vercel`, `docker_github`, `vercel_only`, `github_only`), target configuration presence, workspace path resolution, and R0 readiness assessment.
-2. **G2 (Synthesis & Template Library)**: Existing manifest discovery or deterministic multi-stage Dockerfile synthesis for Vite, Node.js, Python, and Go. Consolidates `ENV` instructions (`ENV NODE_ENV=production PORT=...`) and mounts stable tenant/project-scoped npm cache mounts (`id=npm-{clean_tenant}-{clean_proj}`) to avoid redundant dependency downloads. Computes post-generation readiness (R1).
-3. **G3 (Cross-artifact Consistency)**: Static validation ensuring port ranges are valid (1–65535), reserved environment variables are not overwritten, and browser-restricted host ports (such as `4045` with `ERR_UNSAFE_PORT`) are rejected across all 77 Chromium/WHATWG bad ports.
-4. **G4 (Build & Compile)**: Direct Docker Engine daemon integration via Unix Domain Socket (`/var/run/docker.sock`). Integrates the native **BuildKit HTTP API** (`version=2`) with tar streaming, BuildKit trace streaming (`moby.buildkit.trace`), and protobuf decoding. Evaluates the build graph directly without intermediate container commits (saving 808s on Code Review Platform), with sensitive credential exclusion (`.env*`, `*.pem`, `*.key`), symlink boundary confinement, and automatic graceful fallback to the legacy Docker V1 builder if BuildKit negotiation fails.
-5. **G5 (Apply)**: Container launch via Docker Engine API over Unix Domain Socket with strict runtime port authority, conflict detection with immutable commands, and environment variable injection (`PORT`, `HOST=0.0.0.0`).
-6. **G6 (Workload Convergence)**: Real-time container inspect publication check and live HTTP readiness probing with fast-failure on connection refusal or non-200 responses.
-7. **G7 (Final Verification & Cryptographic Receipt)**: Comprehensive multi-target sign-off verifying exact physical container port bindings (`HostConfig.PortBindings`), live remote GitHub commit presence via Git Data API, and Vercel assigned production alias accessibility with SSO redirect bypass and synthetic placeholder rejection.
+- A free key answers a small number of requests a day for each model, which is enough to try a project or two. The next
+  model in the list answers when one is used up.
+- With a free key, Google may use what is sent to improve its products, and people there may read it. For private code, use
+  a key whose project has billing turned on ([terms](https://ai.google.dev/gemini-api/terms)).
+
+## Deploying to AWS
+
+Connect the account under **Integrations**, or when a plan first needs it. The agent has to be paired and running on the
+computer where the project is.
+
+| Way                           | What it needs                                                                                |
+| :---------------------------- | :------------------------------------------------------------------------------------------- |
+| Sign in with the browser      | AWS CLI 2.32 or newer on the agent's computer (`aws --version`)                              |
+| A login that is already there | a profile that works in a terminal, for example `aws sts get-caller-identity --profile work` |
+| Access key                    | the key of an IAM user made for this. Not the root user's                                    |
+
+- **What the login may do** decides what can be deployed. For a first try, `PowerUserAccess` together with
+  `IAMFullAccess` is enough, because most projects need roles of their own. The account's page names what is refused.
+- **Costs** are shown before anything is made, per resource and per month, from AWS's own price list. Every plan that costs
+  more than what runs now waits for a yes. What is left running costs money: take it down on the deployment's page.
+- **OpenTofu** is installed by ForgeOps with one button, and **Docker** has to run when an image is built.
+- To see the real bill, ForgeOps asks Cost Explorer, which costs one cent for each question. It never does so by itself.
 
 ## Starting and stopping (Make & Compose)
 
@@ -95,23 +102,26 @@ make down    # unprofiled docker compose down
 ```
 
 `make up` depends on `make init-env`, which creates `.env` from the committed
-`.env.example` only when `.env` is absent and never overwrites an existing file. Direct
-`docker compose up -d --wait` also works on a fresh clone because every service loads
-`.env.example` as a required env file and `.env` as an optional override.
+`.env.example` only when `.env` is absent and never overwrites an existing file, and on `make init-ca`, which puts
+a development CA for the agents into it. Direct `docker compose up -d --wait` on a fresh clone starts everything
+but `backend-agent`, which has no CA then and says so.
+
+Neither creates the accounts for signing in. The setup script does, and
+[development.md](development.md#signing-in-without-the-setup-script) says how to do it by hand.
 
 Database schema: `make migrate` runs `alembic upgrade head` inside the backend container.
-The schema spans migrations `0001_initial` through `0013`.
+The schema spans migrations `0001_initial` through `0043_own_rules`.
 
 ## Health versus readiness when operating the stack
 
 These two probes answer different questions, and conflating them is the most common
 operational mistake here.
 
-| Probe                | Question                                 | Dependency I/O                                         | During a PostgreSQL or Redis outage                               |
-| :------------------- | :--------------------------------------- | :----------------------------------------------------- | :---------------------------------------------------------------- |
-| `GET /health`        | Is the process alive and accepting work? | none                                                   | still `200` — do not restart the container on a dependency outage |
-| `GET /health/ready`  | Can the process serve dependent traffic? | PostgreSQL `SELECT 1` + Redis `PING`, 2 s timeout each | RFC 9457 `503` naming each failed or timed-out dependency         |
-| `GET /api/v1/health` | Versioned informational liveness echo    | none                                                   | still `200`                                                       |
+| Probe                | Question                                 | Dependency I/O                                                     | During an outage of a dependency                                  |
+| :------------------- | :--------------------------------------- | :----------------------------------------------------------------- | :---------------------------------------------------------------- |
+| `GET /health`        | Is the process alive and accepting work? | none                                                               | still `200` — do not restart the container on a dependency outage |
+| `GET /health/ready`  | Can the process serve dependent traffic? | PostgreSQL `SELECT 1`, Redis `PING`, Cerbos, OPA, 2 s timeout each | RFC 9457 `503` naming each failed or timed-out dependency         |
+| `GET /api/v1/health` | Versioned informational liveness echo    | none                                                               | still `200`                                                       |
 
 The Compose backend container health check uses `/health` only, deliberately: a transient
 data-plane outage must not make Docker mark the backend unhealthy and restart it.
@@ -168,6 +178,17 @@ private and starts producing attestations by itself if the repository is made pu
 
 ## Before any non-local deployment
 
-Phase 1 §1.11 adds Authentik/OIDC login, JWT lifecycle, and RBAC across all routes, plus
-agent pairing, mTLS workload identity, and the governance control plane. Until those land,
-there is no supported way to run this stack anywhere but a trusted developer machine.
+Nobody has run ForgeOps on a server for several people yet, so treat this as a list of what has to be done and not as a
+supported way. The committed compose file is not made for it:
+
+- **TLS** in front of the pages, the API and the sign-in, with one public name each. `OIDC_PUBLIC_BASE_URL` and
+  `CORS_ALLOW_ORIGINS` have to name them.
+- **`APP_ENV=production`**, which refuses to start while a secret is empty.
+- **Passwords of your own** for PostgreSQL. `setup.sh` makes the other secrets, and not the database passwords.
+- **No account of the tests.** An installation from before 24 December 2026 has `forgeops-e2e-admin`, an administrator whose
+  password is in the repository. Running `setup.sh` again closes it. Look in Authentik that it is inactive.
+- **A backup** of the PostgreSQL volume, and apart from it of `LOCAL_SECRET_SEAL_KEY` and `ENVELOPE_PEPPER`. Without those two
+  nobody can open the values in the backup, and every agent has to be paired again.
+- **The agents' port.** They connect out to `backend-agent` with a client certificate (`AGENT_CONNECT_HOST`). It is the only
+  port that has to be reachable from where the projects are.
+- **People.** Accounts are made in Authentik. Its groups decide who is a viewer, a developer or an administrator.

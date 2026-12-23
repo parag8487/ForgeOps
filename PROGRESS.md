@@ -1,12 +1,59 @@
 # PROGRESS
 
-**Current phase:** Phase 2 — Autonomous Deployment Engine & Control Plane v2.4
-**Last updated:** 2026-10-31
+**Current phase:** Phase 2 — Deploy, Manage, Observe & Self-Heal
+**Last updated:** 2026-12-24
 
 This file is the project's durable progress record (design §18). It is updated in the same
 commit as the work it describes, so a fresh clone answers "where are we?" without reading
 history. Task statuses are exactly `done`, `in-progress` or `pending`; phase statuses are
 exactly `completed`, `in-progress`, `not-started` or `blocked`.
+
+### 2026-12-24: one engineer, AWS, and rules that count
+
+The designs are
+[the engine](docs/superpowers/specs/2026-12-22-senior-engineer-planner-design.md) and
+[AWS](docs/superpowers/specs/2026-12-23-aws-design.md).
+
+- **One engine for both ways of working.** Score, questions, files, prompt on a button, writing, delivery, repair. Step by
+  step and Automatic use the same API. All templates are gone, and `scripts/check-nothing-is-canned.py` keeps them away.
+- **AWS from the account to the bill.** Accounts, regions from the account, plans with their price before anything is made,
+  delivery, watching, history, going back, changes in the user's words, taking down. The agent brings its own OpenTofu.
+  Proven against a simulated AWS (`agent-aws` in CI, `frontend/e2e/aws.spec.ts`), **not yet with a real account**.
+- **Rules of one's own count.** They are written from a sentence, tried in the OPA that decides, and hold for every change.
+  Before, the text of a stored rule decided nothing.
+- **Roles are asked for.** Every request that changes something goes to Cerbos. Before, only a few routes checked a role.
+- **Organisations are apart.** About 50 routes that acted on somebody else's id are closed, and every route is tested for it.
+- **The agent's second check runs.** It evaluates ForgeOps' own rules itself. Before, it compared their digest only.
+- Schema: revisions `0041` to `0043`. The update from `0040` ran on a copy of a real installation: no row was lost, and every
+  page's data could be read afterwards.
+- **Tried with a real model.** Google Gemini planned a small Go service for AWS and wrote its files. What it did that the
+  scripted model in the tests never had is dealt with: a decision that was forgotten, a folder that was not named, settings
+  on one line that OpenTofu refuses, a value read from a place where nobody puts it, a long silence before a good answer,
+  and invented causes for failures ForgeOps had seen itself. The agent validates a module before it builds the images.
+
+- **An installation is the product.** Setup no longer makes an administrator for the browser tests, whose password is in this
+  repository, and closes the one it made earlier. The scripted model of those tests has a compose file of its own,
+  `docker-compose.scripted-ai.yml`, which setup does not load.
+- **The documents describe the code as it is now**: the README, the architecture and deployment pages, the descriptions at
+  the root, the module pages, the API reference and [chapter 12 of the learning journal](docs/LEARNING-JOURNAL.md).
+
+**Development is paused here. Open, in this order:**
+
+1. Apply the module that the real model wrote against the simulated AWS (its plan stands: 19 resources), then a service with a
+   database and a static site the same way.
+2. A new release of the agent. The pages offer `v0.1.3`, which cannot deliver a plan and knows nothing of AWS.
+3. A deployment in a real AWS account.
+
+**Found while the documents were written, and still to do:**
+
+- Self-healing only hears of failed deliveries and of what stops working in AWS. Nothing files a failed build, a cluster
+  warning, a container that exited or a pattern in a log, and the remedy for a pod names an operation the agent does not have.
+- A writing run that was started step by step ends when its page is closed. An automatic run does not.
+- Automatic cannot fetch a project from a repository address in an installation, because `git` is not in the backend's image.
+- The score reads what `.gitignore` leaves out, so a build folder in the project counts and may reach the model.
+- An infrastructure plan counts as one action for the blast radius. What protects data there is the person who agrees to it.
+- "Uninstall" on the page takes an agent's access away. It does not remove the program from the computer.
+- Setup prints `/docs` as the address of the API reference. It is `/api/v1/docs`.
 
 ### 2026-10-31: ForgeOps Control Plane Dashboard v2.4 & Modernization
 
@@ -33,6 +80,11 @@ The former Phase 2 (Deploy, Manage & Command) and Phase 3 (Observe, Troubleshoot
 phase: self-healing reads what the observability stack reports and acts through the deployment and
 rollback machinery, so neither half is shippable alone. The former Phase 4 became Phase 3 and the
 former Phase 5 became Phase 4. 126 boxes became 123, with three combined pairs named in `phases.md`.
+
+**On 2026-12-24** 121 of the 122 boxes in
+[its task list](.antigravity/specs/phase-2-deploy-manage-observe/tasks.md) are ticked. The open one is a hosted notification
+service that native adapters replaced. The phase stays `in-progress` because of the open points above. What follows is the
+record as it was written in September.
 
 **Phase 2 is `in-progress` as of 2026-09-21: 8 of 123 boxes carry evidence.** The build order and the
 dependency reasoning behind it are recorded in `phases.md` under "Build order" — 2.1 first because every
