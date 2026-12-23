@@ -13,13 +13,11 @@ import (
 
 // The agent's own policy evaluation (FR-38), and why it can only ever add refusals.
 //
-// FR-38 is "the local agent evaluates the same policy independently and refuses if it disagrees". The
-// backend's half was real — `OpaGovernancePolicy` queries a live OPA and writes a `policy_evaluations`
-// row with `side="backend"`. The agent's half was a DIGEST COMPARISON: `envelope.Verifier` checks that
-// `policy_context.bundle_digest` matches the bundle the agent holds and refuses a stale one, which
-// proves the two sides hold the same rules and says nothing about whether they reach the same verdict.
-// `policy.Evaluator` — real embedded OPA over the real bundle — existed and was reachable only from
-// `cmd/evalhelper`, a debugging binary.
+// FR-38 is "the local agent evaluates the same policy independently and refuses if it disagrees". `envelope.Verifier` proves
+// that the two sides hold the same rules, and says nothing about whether they reach the same verdict. This does: the rules are
+// asked again here, by the embedded OPA (`internal/app/held_rules.go`), before anything is done.
+//
+// They are ForgeOps' own. The ones an organisation wrote itself are decided by the server alone.
 //
 // THE INFORMATION ASYMMETRY, STATED, BECAUSE IT DETERMINES THE DESIGN
 // -------------------------------------------------------------------
@@ -110,7 +108,7 @@ func policyChangeItems(v *envelope.Verified) []map[string]any {
 		if path == "" {
 			continue
 		}
-		items = append(items, map[string]any{"path": path, "action": item.Action})
+		items = append(items, map[string]any{"file_path": path, "action": item.Action}) // as `paths.rego` reads it
 	}
 	return items
 }

@@ -250,7 +250,7 @@ func dockerImagePush(ctx context.Context, d *dispatcher, args imageBuildPushArgs
 	outcome, runErr := runner.Run(ctx, "docker", "push", args.Image)
 	if runErr != nil || !outcome.Passed {
 		return Result{}, fmt.Errorf("executor: docker push refused %s: %w — %s",
-			args.Image, errOrRefused(runErr), firstLine(outcome.Output))
+			args.Image, errOrRefused(runErr), lastLine(outcome.Output))
 	}
 
 	// THE DIGEST IS READ BACK, and its absence fails the operation. `docker push` prints a digest, and
@@ -387,7 +387,7 @@ func localImageID(ctx context.Context, runner *validator.Runner, reference strin
 	if err != nil || !outcome.Passed {
 		return ""
 	}
-	return strings.TrimSpace(firstLine(outcome.Output))
+	return strings.TrimSpace(lastLine(outcome.Output))
 }
 
 // firstOf drops `tailOutput`'s truncation flag where the report does not carry one.

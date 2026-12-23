@@ -15,7 +15,12 @@ type TofuConfig struct {
 	KillGrace      time.Duration // default 10s
 	PluginCacheDir string        // TF_PLUGIN_CACHE_DIR
 	ExtraEnvAllow  []string      // additional env keys permitted through
+	Env            []string      // NAME=value pairs this run gets besides, such as the project's own variables
 	MaxLineBytes   int           // default 64KiB
+	// DataDir holds the providers and what is known about the backend. Empty means `.terraform` beside the module.
+	DataDir string
+	// OwnBinary is an OpenTofu the agent installed itself, used when the computer has none of its own.
+	OwnBinary string
 }
 
 // DefaultTofuConfig returns a TofuConfig with sensible defaults.
@@ -43,6 +48,10 @@ type PlanOptions struct {
 	Vars     map[string]string
 	Target   []string
 	Lock     bool
+	// Destroy plans the removal of everything the state knows.
+	Destroy bool
+	// Out is where the plan is kept. Empty means beside the module.
+	Out string
 }
 
 // PlanResult holds the outcome of a tofu plan invocation.

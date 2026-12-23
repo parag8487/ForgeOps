@@ -220,7 +220,7 @@ func kubectlRunner(ctx context.Context, dir, kubeContext string) (*validator.Run
 	outcome, err := runner.Run(ctx, "kubectl", append(append([]string{}, base...),
 		"version", "-o", "json")...)
 	if err != nil || !outcome.Passed {
-		return nil, nil, "", fmt.Errorf("%w: %s", ErrClusterUnreachable, firstLine(outcome.Output))
+		return nil, nil, "", fmt.Errorf("%w: %s", ErrClusterUnreachable, lastLine(outcome.Output))
 	}
 	var payload struct {
 		ServerVersion struct {
@@ -239,7 +239,7 @@ func kubectlRunner(ctx context.Context, dir, kubeContext string) (*validator.Run
 	// might print is not a list this code can keep current.
 	if decodeErr := decodeFirstJSON(outcome.Output, &payload); decodeErr != nil {
 		return nil, nil, "", fmt.Errorf("%w: kubectl's version output was unreadable (%v): %s",
-			ErrClusterUnreachable, decodeErr, firstLine(outcome.Output))
+			ErrClusterUnreachable, decodeErr, lastLine(outcome.Output))
 	}
 	if payload.ServerVersion.GitVersion == "" {
 		return nil, nil, "", fmt.Errorf("%w: kubectl reported no server version", ErrClusterUnreachable)
@@ -265,7 +265,7 @@ func kubectlRunner(ctx context.Context, dir, kubeContext string) (*validator.Run
 func decodeFirstJSON(output string, target any) error {
 	start := strings.IndexAny(output, "{[")
 	if start < 0 {
-		return fmt.Errorf("no JSON document in %q", firstLine(output))
+		return fmt.Errorf("no JSON document in %q", lastLine(output))
 	}
 	return json.NewDecoder(strings.NewReader(output[start:])).Decode(target)
 }
@@ -279,7 +279,7 @@ func getJSON(ctx context.Context, runner *validator.Runner, base []string, args 
 	full = append(full, "-o", "json")
 	outcome, err := runner.Run(ctx, "kubectl", full...)
 	if err != nil || !outcome.Passed {
-		return "", fmt.Errorf("%w — %s", errOrRefused(err), firstLine(outcome.Output))
+		return "", fmt.Errorf("%w — %s", errOrRefused(err), lastLine(outcome.Output))
 	}
 	return outcome.Output, nil
 }
@@ -338,7 +338,7 @@ func k8sInventory(ctx context.Context, d *dispatcher, v *envelope.Verified, sink
 	}
 	unreadable := func(family string, err error) {
 		inventory.PartialReasons = append(inventory.PartialReasons,
-			fmt.Sprintf("%s: %s", family, firstLine(err.Error())))
+			fmt.Sprintf("%s: %s", family, lastLine(err.Error())))
 	}
 
 	sink.Progress(15, string(OpKubernetesInventory), "reading namespaces and nodes")
@@ -557,7 +557,7 @@ func k8sWorkloadAction(ctx context.Context, d *dispatcher, v *envelope.Verified,
 	outcome, runErr := runner.Run(ctx, "kubectl", append(append([]string{}, base...), actionArgs...)...)
 	if runErr != nil || !outcome.Passed {
 		return Result{}, fmt.Errorf("executor: kubectl %s refused %s: %w — %s",
-			args.Action, target, errOrRefused(runErr), firstLine(outcome.Output))
+			args.Action, target, errOrRefused(runErr), lastLine(outcome.Output))
 	}
 
 	// THE HALF THAT MAKES THIS WORTH HAVING, and the same half `deployment.apply_manifests` has: the
@@ -582,7 +582,7 @@ func k8sWorkloadAction(ctx context.Context, d *dispatcher, v *envelope.Verified,
 	report.Health = WorkloadHealth{
 		Kind: kind, Name: args.Name,
 		Ready:         rolloutErr == nil && rollout.Passed,
-		Detail:        firstLine(rollout.Output),
+		Detail:        lastLine(rollout.Output),
 		WaitedSeconds: int(time.Since(started).Seconds()),
 	}
 	if report.Health.Detail == "" && rolloutErr != nil {

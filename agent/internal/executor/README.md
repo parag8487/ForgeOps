@@ -1,17 +1,21 @@
-# `internal/executor` — the named-operation dispatcher and the mutation boundary
+# `internal/executor` — the named operations, and the only place that changes files
 
-No longer a structural placeholder. Phase 1 leaf 7.2 filled the subtree; the dispatcher
-itself arrives with leaf 8.7.
+Everything the server may ask of an agent is one named operation: the closed list is in `operations.go`, and
+`dispatcher.go` carries each one out. There is none that runs a command somebody else has chosen. Each arrives in an
+envelope whose signature has been checked, and is checked against ForgeOps' own rules once more before it runs
+(`policy_gate.go`).
 
-## What is here now
+| What                                                                          | Where                                                             |
+| :---------------------------------------------------------------------------- | :---------------------------------------------------------------- |
+| Building and starting what a plan delivers: Docker, Compose, Kubernetes, Helm | `deployment.go`, `deliver*.go`                                    |
+| Infrastructure: working out, pricing, carrying out exactly that               | `infrastructure.go`, `aws.go`                                     |
+| Containers, images, workloads, rollouts, logs                                 | `docker.go`, `image.go`, `kubernetes.go`, `rollout.go`, `logs.go` |
+| Reading the project, checking files, running its own tools                    | `scan.go`, `inventory.go`, `validate.go`, `devtools.go`           |
+| Git: a clone, a commit, a pull request; Argo CD                               | `clone.go`, `registry.go`, `argocd.go`                            |
+| Writing files, with a backup of each                                          | `internal/mutate`                                                 |
 
-```
-internal/executor/
-├── internal/
-│   └── mutate/          # the agent's ONLY file-writing code (design §10.5, D-45)
-└── testdata/
-    └── insider/         # boundary fixture: a package INSIDE the subtree may import mutate
-```
+`apply_gate.go`, `build_gate.go`, `consistency.go`, `diagnostics.go`, `final_gate.go`, `workload_gate.go` and
+`workload_verifier.go` belong to an earlier way of deploying. Nothing but their own tests calls them.
 
 ## Why `internal/mutate` is nested
 
@@ -34,11 +38,5 @@ makes the same assertion over the whole import graph in CI.
 
 Both fixture directories are named `testdata`, so `go build ./...` and `go test ./...`
 never build them as part of the module.
-
-## What still arrives later
-
-- `executor.go` — the closed named-operation dispatch table taking a `*envelope.Verified`
-  (design §10.5, leaf 8.7).
-- `contract_test.go` — `var _ Dispatcher = (*dispatcher)(nil)`.
 
 Design references: §2.2.1, §10.1, §10.5, §17.1 D-45, §17.1 D-59.

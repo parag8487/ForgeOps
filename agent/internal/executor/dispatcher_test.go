@@ -128,12 +128,10 @@ func TestEveryDeclaredOperationHasAHandlerAndViceVersa(t *testing.T) {
 	if len(handlerTable) != len(allOperations) {
 		t.Errorf("table has %d rows, %d operations declared", len(handlerTable), len(allOperations))
 	}
-	// 24: Phase 1's 19 plus Phase 2's five — two reads (docker.inventory, kubernetes.inventory) and
-	// three actions (docker.container_action, docker.image_action, kubernetes.workload_action).
-	// 28 since Phase 2 2.2 added `iac.apply`. The count is pinned so growth stays deliberate: every
-	// entry here is a thing an operator's machine can be told to do.
-	if len(allOperations) != 30 {
-		t.Errorf("the catalogue is pinned at 30 operations; this build declares %d. If that is "+
+	// The count is pinned so growth stays deliberate: every entry here is a thing an operator's machine can be told to do.
+	// 38 since `iac.plan`, the tools for infrastructure and the five operations on the user's AWS account.
+	if len(allOperations) != 38 {
+		t.Errorf("the catalogue is pinned at 38 operations; this build declares %d. If that is "+
 			"deliberate, change this number in the same commit as the table.", len(allOperations))
 	}
 }
@@ -163,6 +161,12 @@ func TestTheMutatingSetIsExactlySevenSevensSecondColumn(t *testing.T) {
 		OpDevToolsRun: true,
 		// 2.2. An apply creates and destroys real infrastructure, so it is mutating by any reading.
 		OpIacApply: true,
+		// These change this computer: a program is installed, a login is made.
+		OpToolsInstall: true,
+		OpAwsSignIn:    true,
+		// And these change the user's AWS account.
+		OpAwsPrepare: true,
+		OpAwsAction:  true,
 		// 2.7. A sync applies Git to a live cluster.
 		OpArgoAppAction: true,
 	}
@@ -635,24 +639,10 @@ func TestOperations_IsDerivedFromTheTable(t *testing.T) {
 			implemented++
 		}
 	}
-	// Pinned, so growth is deliberate and visible in a diff rather than drifting.
-	//
-	// Ten rows have bodies in this build: the two change-set operations, the six `validate.*`
-	// validators built against real tools, `readiness.inventory` and `secretscan.run`. The scan pair
-	// is deliberately absent from this count — their `implemented` is computed from whether an
-	// indexer is wired, not from the table, and this dispatcher is constructed without one.
-	//
-	// Named individually rather than counted alone, because a count that matches for the wrong reason
-	// is the failure this pin exists to catch.
-	const expectedImplemented = 28
-	if implemented != expectedImplemented {
-		t.Errorf("%d operations report Implemented, expected %d: changeset.apply, changeset.revert, "+
-			"the six validate.* operations, readiness.inventory, secretscan.run, secrets.inject, "+
-			"project.register, project.unregister, git.branch_commit_push, git.open_pr and "+
-			"repository.clone, deployment.apply_manifests, docker.inventory, kubernetes.inventory, "+
-			"docker.container_action, docker.image_action, kubernetes.workload_action, "+
-			"docker.container_logs, kubernetes.pod_detail and devtools.run. "+
-			"Update this number in the same commit as the new handler.", implemented, expectedImplemented)
+	// Everything has a body in this build. The two scans are the exception here only: whether they can run is computed from
+	// whether an indexer is wired, and this dispatcher is constructed without one.
+	if want := len(handlerTable) - 2; implemented != want {
+		t.Errorf("%d operations report Implemented, expected %d", implemented, want)
 	}
 	for _, op := range []Operation{
 		OpChangeSetApply, OpChangeSetRevert,

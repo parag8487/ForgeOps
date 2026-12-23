@@ -81,12 +81,24 @@ const (
 	OpDockerContainerLogs Operation = "docker.container_logs"
 	OpKubernetesPodDetail Operation = "kubernetes.pod_detail"
 
-	// OpIacApply applies OpenTofu configuration, from a plan it makes inside the same approval. 2.2.
-	//
-	// ONE OPERATION AND NOT plan-then-apply, because the authority is "change this project's
-	// infrastructure" and a plan changes nothing. Two operations would mean two approvals with the state
-	// free to move between them, which defeats the reason an apply runs from a SAVED PLAN.
+	// OpIacPlan works out what an infrastructure module would create, change and delete, and what that costs. It changes
+	// nothing. OpIacApply carries out the plan somebody has agreed to, by its digest, and no other. 2.2.
+	OpIacPlan  Operation = "iac.plan"
 	OpIacApply Operation = "iac.apply"
+
+	// OpInfrastructureTools reports what this computer has for building infrastructure: OpenTofu, the AWS CLI, and the
+	// names of the AWS logins on it. OpToolsInstall fetches OpenTofu for the agent's own use.
+	OpInfrastructureTools Operation = "infrastructure.tools"
+	OpToolsInstall        Operation = "tools.install"
+
+	// The user's AWS account. OpAwsSignIn opens AWS's sign-in page on this computer. OpAwsLook reads whose account it is and
+	// what is in it. OpAwsPrepare makes the one bucket the state is kept in. OpAwsObserve reads how a deployment is doing,
+	// and OpAwsAction starts it again, pauses it or resumes it.
+	OpAwsSignIn  Operation = "aws.sign_in"
+	OpAwsLook    Operation = "aws.look"
+	OpAwsPrepare Operation = "aws.prepare"
+	OpAwsObserve Operation = "aws.observe"
+	OpAwsAction  Operation = "aws.action"
 
 	// OpArgoAppAction acts on ONE ArgoCD Application. 2.7.
 	//
@@ -129,7 +141,9 @@ var allOperations = []Operation{
 	OpDockerContainerAction, OpDockerImageAction, OpKubernetesWorkloadAction,
 	OpDockerContainerLogs, OpKubernetesPodDetail,
 	OpDevToolsRun,
-	OpIacApply,
+	OpIacPlan, OpIacApply,
+	OpInfrastructureTools, OpToolsInstall,
+	OpAwsSignIn, OpAwsLook, OpAwsPrepare, OpAwsObserve, OpAwsAction,
 	OpArgoAppAction,
 	OpKubernetesRolloutDetail,
 }

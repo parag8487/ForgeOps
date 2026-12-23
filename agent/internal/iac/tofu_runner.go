@@ -3,6 +3,7 @@ package iac
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -56,9 +58,127 @@ func NewTofuRunner(cfg TofuConfig, logger *zap.Logger, tracer telemetry.Tracer) 
 	return r
 }
 
+// forReading is the same runner for output that is read here and shown to nobody. A plan or a state is one line of any
+// length, and it holds every secret of what it describes.
+func (r *TofuRunner) forReading() *TofuRunner {
+	quiet := *r
+	quiet.sink = nil
+	quiet.cfg.MaxLineBytes = 512 << 20
+	return &quiet
+}
+
 // SetSink overrides the line sink (useful for testing or streaming to the platform).
 func (r *TofuRunner) SetSink(sink LineSink) {
 	r.sink = sink
+}
+
+// Tool is the name of the program that will run, `tofu` or `terraform`, or ErrTofuNotFound.
+func (r *TofuRunner) Tool() (string, error) {
+	path, err := r.resolvedBinary()
+	if err != nil {
+		return "", err
+	}
+	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	return strings.TrimSuffix(name, "-bin"), nil
+}
+
+// Release is the version of the program that will run, such as 1.12.5.
+func (r *TofuRunner) Release(ctx context.Context, workdir string) (string, error) {
+	binPath, err := r.resolvedBinary()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	stdout, stderr, _, err := r.forReading().run(ctx, binPath, []string{"version", "-json"}, workdir)
+	if err != nil {
+		return "", err
+	}
+	var told struct {
+		Version string `json:"terraform_version"`
+	}
+	if json.Unmarshal([]byte(strings.Join(stdout, "\n")), &told) != nil || told.Version == "" {
+		return "", fmt.Errorf("%s does not say which version it is: %s", binPath, strings.Join(stderr, " "))
+	}
+	return told.Version, nil
+}
+
+// GoodForAWS reports whether a version can do what a module for AWS counts on. Both programs hold the lock of a state in the
+// bucket that has the state since 1.10, and hand a password on without writing it into the state since 1.11.
+func GoodForAWS(version string) bool {
+	major, rest, _ := strings.Cut(version, ".")
+	minor, _, _ := strings.Cut(rest, ".")
+	first, _ := strconv.Atoi(major)
+	second, _ := strconv.Atoi(minor)
+	return first > 1 || first == 1 && second >= 11
+}
+
+// InitResult holds the outcome of an init.
+type InitResult struct {
+	ExitCode int
+	Stdout   []string
+	Stderr   []string
+}
+
+// Init fetches the providers and modules a directory names and connects its backend. A module that was only just written
+// has none of them, and every other command fails until they are there. It changes no infrastructure.
+//
+// `backend` completes the state backend the module declares, for example with the bucket it is kept in.
+func (r *TofuRunner) Init(ctx context.Context, workdir string, backend ...string) (*InitResult, error) {
+	binPath, err := r.resolvedBinary()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := r.ensureDeadline(ctx)
+	defer cancel()
+	args := []string{"init", "-input=false", "-no-color"}
+	if len(backend) > 0 {
+		args = append(args, "-reconfigure")
+	}
+	for _, setting := range backend {
+		args = append(args, "-backend-config="+setting)
+	}
+	stdout, stderr, exitCode, err := r.run(ctx, binPath, args, workdir)
+	if err != nil {
+		return nil, err
+	}
+	return &InitResult{ExitCode: exitCode, Stdout: stdout, Stderr: stderr}, nil
+}
+
+// Outputs are what the module says about the result, such as the address it can be reached at. The sensitive ones are
+// left out here and not later: what this returns is reported.
+func (r *TofuRunner) Outputs(ctx context.Context, workdir string) map[string]string {
+	binPath, err := r.resolvedBinary()
+	if err != nil {
+		return nil
+	}
+	stdout, _, exitCode, err := r.forReading().run(ctx, binPath, []string{"output", "-json", "-no-color"}, workdir)
+	if err != nil || exitCode != 0 {
+		return nil
+	}
+	var declared map[string]struct {
+		Value     json.RawMessage `json:"value"`
+		Sensitive bool            `json:"sensitive"`
+	}
+	if json.Unmarshal([]byte(strings.Join(stdout, "\n")), &declared) != nil {
+		return nil
+	}
+	outputs := make(map[string]string, len(declared))
+	for name, output := range declared {
+		if output.Sensitive {
+			continue
+		}
+		var text string
+		if json.Unmarshal(output.Value, &text) == nil {
+			outputs[name] = text
+			continue
+		}
+		var compact bytes.Buffer
+		if json.Compact(&compact, output.Value) == nil {
+			outputs[name] = compact.String()
+		}
+	}
+	return outputs
 }
 
 // Validate runs `tofu validate -json` in the given workdir.
@@ -116,8 +236,14 @@ func (r *TofuRunner) Plan(ctx context.Context, workdir string, opts PlanOptions)
 	defer cancel()
 
 	// Build plan arguments.
-	planFile := filepath.Join(workdir, "tfplan")
-	args := []string{"plan", "-detailed-exitcode", fmt.Sprintf("-out=%s", planFile)}
+	planFile := opts.Out
+	if planFile == "" {
+		planFile = filepath.Join(workdir, "tfplan")
+	}
+	args := []string{"plan", "-detailed-exitcode", "-no-color", fmt.Sprintf("-out=%s", planFile)}
+	if opts.Destroy {
+		args = append(args, "-destroy")
+	}
 
 	if !opts.Lock {
 		args = append(args, "-lock=false")
@@ -147,8 +273,8 @@ func (r *TofuRunner) Plan(ctx context.Context, workdir string, opts PlanOptions)
 
 	// If plan succeeded (exit 0 or 2), run show -json to get structured output.
 	if exitCode == 0 || exitCode == 2 {
-		showArgs := []string{"show", "-json", planFile}
-		showStdout, _, showExit, showErr := r.run(ctx, binPath, showArgs, workdir)
+		showArgs := []string{"show", "-json", "-no-color", planFile}
+		showStdout, _, showExit, showErr := r.forReading().run(ctx, binPath, showArgs, workdir)
 		if showErr == nil && showExit == 0 && len(showStdout) > 0 {
 			combined := strings.Join(showStdout, "\n")
 			if json.Valid([]byte(combined)) {
@@ -160,9 +286,22 @@ func (r *TofuRunner) Plan(ctx context.Context, workdir string, opts PlanOptions)
 	return result, nil
 }
 
-// resolvedBinary checks whether the configured binary exists on the system.
+// resolvedBinary finds the program. The agent's own comes first, because it is only there when what the computer had was
+// not good enough. Terraform is the last choice: it takes the same commands, files and state.
 func (r *TofuRunner) resolvedBinary() (string, error) {
-	path, err := exec.LookPath(r.cfg.BinaryPath)
+	candidates := []string{r.cfg.BinaryPath}
+	if r.cfg.BinaryPath == "tofu" {
+		candidates = []string{"tofu", "terraform"}
+		if r.cfg.OwnBinary != "" {
+			candidates = append([]string{r.cfg.OwnBinary}, candidates...)
+		}
+	}
+	path, err := "", error(nil)
+	for _, candidate := range candidates {
+		if path, err = exec.LookPath(candidate); err == nil {
+			break
+		}
+	}
 	if err != nil {
 		return "", fmt.Errorf("%w: %s", ErrTofuNotFound, r.cfg.BinaryPath)
 	}

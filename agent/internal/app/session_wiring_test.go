@@ -23,6 +23,7 @@ import (
 
 	"github.com/parag8487/ForgeOps/agent/internal/config"
 	"github.com/parag8487/ForgeOps/agent/internal/envelope"
+	"github.com/parag8487/ForgeOps/agent/internal/executor"
 	"github.com/parag8487/ForgeOps/agent/internal/identity"
 	"github.com/parag8487/ForgeOps/agent/internal/session"
 )
@@ -212,5 +213,17 @@ func TestCredentialBundleState_RefusesBeforeTheHandshake(t *testing.T) {
 	}
 	if _, err := state.BundleDigest(context.Background()); err == nil {
 		t.Error("BundleDigest must error when no bundle is held, not return the empty string")
+	}
+}
+
+func TestNoOperationIsCutOffByItsSession(t *testing.T) {
+	dispatcher, err := executor.New(executor.Deps{Root: t.TempDir(), StateDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, info := range dispatcher.Operations() {
+		if info.Timeout >= session.MaxCommandTime {
+			t.Errorf("%s may take %s, and the session ends it after %s without a result", info.Operation, info.Timeout, session.MaxCommandTime)
+		}
 	}
 }

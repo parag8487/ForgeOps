@@ -138,6 +138,8 @@ type ScanReport struct {
 		// the agent so the generation prompt can say "a Django project" instead of "a Python project".
 		Frameworks      []frameworks.Finding `json:"frameworks"`
 		PackageManagers []string             `json:"package_managers"`
+		// Skipped is never nil: the backend refuses `null` for a list.
+		Skipped []SkippedFile `json:"skipped"`
 	} `json:"inventory"`
 	Files        []ScanFile       `json:"files"`
 	Dependencies []ScanDependency `json:"dependencies"`
@@ -215,6 +217,7 @@ func (r *ReportScanner) BuildReport(ctx context.Context, targetDir string) (*Sca
 	report.Inventory.TotalSizeBytes = inv.TotalSizeBytes
 	report.Inventory.Frameworks = inv.Frameworks
 	report.Inventory.PackageManagers = inv.PackageManagers
+	report.Inventory.Skipped = inv.Skipped
 
 	detector := langdetect.NewDetector("")
 	res := &resolver{
@@ -280,7 +283,7 @@ func (r *ReportScanner) BuildReport(ctx context.Context, targetDir string) (*Sca
 			}
 		}
 		return nil
-	})
+	}, nil)
 	if err != nil {
 		return nil, err
 	}

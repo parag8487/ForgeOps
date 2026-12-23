@@ -45,7 +45,7 @@ func (s *FilteredScanner) WalkFiles(ctx context.Context, targetDir string, visit
 			return nil
 		}
 		return visit(f.RelPath, f.Content)
-	})
+	}, nil)
 }
 
 // ignoreStack answers "does this repository consider this path source?".

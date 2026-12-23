@@ -137,7 +137,7 @@ func k8sRolloutDetail(ctx context.Context, d *dispatcher, v *envelope.Verified, 
 		// analysis" for an object that does not exist -- that is the exact shape of the defect this codebase
 		// keeps finding, where an absence renders as a healthy zero.
 		return Result{}, fmt.Errorf("executor: kubectl could not read rollout %s/%s: %w — %s",
-			namespace, args.Rollout, errOrRefused(runErr), firstLine(outcome.Output))
+			namespace, args.Rollout, errOrRefused(runErr), lastLine(outcome.Output))
 	}
 
 	var document struct {

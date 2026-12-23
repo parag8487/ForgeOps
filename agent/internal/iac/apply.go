@@ -128,6 +128,7 @@ func (r *TofuRunner) Apply(ctx context.Context, workdir string, opts ApplyOption
 	args := []string{
 		"apply",
 		"-input=false",
+		"-no-color",
 		"-lock=true",
 		fmt.Sprintf("-lock-timeout=%s", durationForTofu(timeout)),
 	}
@@ -149,7 +150,7 @@ func (r *TofuRunner) Apply(ctx context.Context, workdir string, opts ApplyOption
 		Duration: time.Since(start),
 	}
 	if exitCode != 0 {
-		result.LockHeld = mentionsStateLock(stderr) || mentionsStateLock(stdout)
+		result.LockHeld = MentionsStateLock(stderr) || MentionsStateLock(stdout)
 		return result, nil
 	}
 
@@ -172,7 +173,7 @@ func (r *TofuRunner) Apply(ctx context.Context, workdir string, opts ApplyOption
 // rendered view would have left an audit row unable to tell two applies apart, which is the one thing the
 // serial is here for.
 func (r *TofuRunner) stateFacts(ctx context.Context, binPath, workdir string) (serial int64, resources int) {
-	stdout, _, exitCode, err := r.run(ctx, binPath, []string{"state", "pull"}, workdir)
+	stdout, _, exitCode, err := r.forReading().run(ctx, binPath, []string{"state", "pull"}, workdir)
 	if err != nil || exitCode != 0 {
 		return 0, 0
 	}
@@ -193,12 +194,12 @@ func (r *TofuRunner) stateFacts(ctx context.Context, binPath, workdir string) (s
 	return state.Serial, len(state.Resources)
 }
 
-// mentionsStateLock recognises OpenTofu's lock message.
+// MentionsStateLock recognises OpenTofu's lock message.
 //
 // Matching on the phrase is unavoidable here: OpenTofu returns exit 1 for a held lock exactly as it does
 // for a provider error, and the distinction is only in the text. It is used ONLY to set an advisory flag
 // that lets a caller retry — never to decide whether the apply succeeded, which comes from the exit code.
-func mentionsStateLock(lines []string) bool {
+func MentionsStateLock(lines []string) bool {
 	for _, line := range lines {
 		lowered := strings.ToLower(line)
 		if strings.Contains(lowered, "error acquiring the state lock") ||
@@ -229,4 +230,20 @@ func (r *TofuRunner) StateFacts(ctx context.Context, workdir string) (serial int
 		return 0, 0
 	}
 	return r.stateFacts(ctx, binPath, workdir)
+}
+
+// PullState is the whole state as it is kept, secrets included, for reading what was made. It is never reported.
+func (r *TofuRunner) PullState(ctx context.Context, workdir string) ([]byte, error) {
+	binPath, err := r.resolvedBinary()
+	if err != nil {
+		return nil, err
+	}
+	stdout, stderr, exitCode, err := r.forReading().run(ctx, binPath, []string{"state", "pull"}, workdir)
+	if err != nil {
+		return nil, err
+	}
+	if exitCode != 0 {
+		return nil, fmt.Errorf("the state could not be read: %s", strings.Join(stderr, " "))
+	}
+	return []byte(strings.Join(stdout, "\n")), nil
 }

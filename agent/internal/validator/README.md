@@ -1,8 +1,5 @@
-# `internal/validator` — structural placeholder
+# `internal/validator`
 
-Required by `phases.md` 0.2, unused in Phase 0.
-
-- **Owning future phase:** Phase 1 (agent-side validation of generated artifacts).
-- **Phase 0 rule (design §1.3):** structural artifact only. This directory contains no `.go` files, no `doc.go`, no exported types, and no package behaviour. It is not a Go package.
-
-The Phase 0 validation pipeline and Semantic Plan Analyzer live in the backend (`backend/src/analysis/plan_analyzer/`, design §11.9), not here.
+Checks files with the real tools where they are installed: YAML and Compose, Kubernetes manifests against their schemas, Helm
+charts, OpenTofu modules. Each tool runs with a time limit, in the environment the agent was started with; the values ForgeOps
+keeps for a deployment are not in it. A tool that is missing is reported as missing, never as a success.

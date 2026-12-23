@@ -336,6 +336,35 @@ func TestRealCluster_ConfinementHoldsAgainstARealCluster(t *testing.T) {
 // The failure it guards against is specific and has happened here before: an opt-in suite whose opt-in
 // quietly left CI passes locally as a skip, forever, and its absence is invisible. Reading the workflow
 // is the only way to assert the other half.
+// Building an image takes minutes. Whether there is a cluster to build it for takes a second to find out.
+func TestRealCluster_OneThatDoesNotAnswerIsSaidBeforeAnythingIsBuilt(t *testing.T) {
+	requireRealCluster(t)
+	root := t.TempDir()
+	writeManifest(t, root, "k8s/web.yaml", deploymentManifest("web", "web:1.0"))
+	nowhere := `{apiVersion: v1, kind: Config, current-context: gone, clusters: [{name: gone, cluster: {server: "https://127.0.0.1:1"}}], contexts: [{name: gone, context: {cluster: gone, user: me}}], users: [{name: me, user: {}}]}`
+	for name, config := range map[string]string{"gone": nowhere, "": `{apiVersion: v1, kind: Config}`} {
+		writeManifest(t, root, "kubeconfig", config)
+		t.Setenv("KUBECONFIG", filepath.Join(root, "kubeconfig"))
+		spec := deliverySpec{Kind: "kubernetes", Images: []imageBuild{{Name: "web:1.0", Dockerfile: "there-is-none"}}}
+		x := newDelivery(&dispatcher{root: root}, deploymentArgs{ProjectID: "p"}, spec, SinkFunc(func(int, string, string) {}))
+		result, err := x.kubernetes(context.Background(), []string{filepath.Join(root, "k8s", "web.yaml")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var report DeploymentReport
+		if err := json.Unmarshal([]byte(result.Output), &report); err != nil {
+			t.Fatal(err)
+		}
+		want := "the cluster gone does not answer"
+		if name == "" {
+			want = "kubectl on this computer is not set up for any cluster"
+		}
+		if report.Phase != "cluster" || !strings.Contains(report.Error, want) || strings.TrimSpace(report.Output) == "" {
+			t.Errorf("%q: %+v", name, report)
+		}
+	}
+}
+
 func TestRealCluster_TheOptInIsNamedInCI(t *testing.T) {
 	path := filepath.Join("..", "..", "..", ".github", "workflows", "k8s-ci.yml")
 	body, err := os.ReadFile(path)

@@ -204,7 +204,7 @@ func TestPolicyGate_TheInputCarriesTheOperationAndTheChangeItems(t *testing.T) {
 	}
 	// Both field spellings are accepted, because the backend has used each and a disagreement caused by
 	// a field NAME would be indistinguishable from a policy disagreement.
-	paths := []string{items[0]["path"].(string), items[1]["path"].(string)}
+	paths := []string{items[0]["file_path"].(string), items[1]["file_path"].(string)}
 	if paths[0] != "package.json" || paths[1] != "src/index.ts" {
 		t.Errorf("paths = %v", paths)
 	}

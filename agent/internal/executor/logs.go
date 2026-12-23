@@ -126,7 +126,7 @@ func dockerContainerLogs(ctx context.Context, d *dispatcher, v *envelope.Verifie
 	outcome, runErr := runner.Run(ctx, "docker", vector...)
 	if runErr != nil || !outcome.Passed {
 		return Result{}, fmt.Errorf("executor: docker could not read %s's logs: %w — %s",
-			args.Container, errOrRefused(runErr), firstLine(outcome.Output))
+			args.Container, errOrRefused(runErr), lastLine(outcome.Output))
 	}
 
 	lines := splitLines(outcome.Output)

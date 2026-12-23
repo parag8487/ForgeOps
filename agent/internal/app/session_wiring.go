@@ -211,7 +211,9 @@ func (a *App) buildSessionDeps(store *session.FileStore) (session.Deps, error) {
 		return zero, fmt.Errorf("agent: codebase indexer: %w", err)
 	}
 
-	dispatcher, err := executor.New(executor.Deps{Root: root, Indexer: indexer})
+	dispatcher, err := executor.New(executor.Deps{
+		Root: root, Indexer: indexer, StateDir: a.cfg.Session.StateDir, Policy: newHeldRules(store),
+	})
 	if err != nil {
 		return zero, fmt.Errorf("agent: executor: %w", err)
 	}

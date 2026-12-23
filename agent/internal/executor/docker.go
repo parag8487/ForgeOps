@@ -89,6 +89,11 @@ type DockerContainer struct {
 	State  string `json:"state"`
 	Status string `json:"status"`
 	Ports  string `json:"ports"`
+	// Health is what the container's own check says: healthy, unhealthy or starting. Empty means that it has none.
+	Health string `json:"health"`
+	// ComposeProject and ComposeService say which part of which stack it is.
+	ComposeProject string `json:"compose_project,omitempty"`
+	ComposeService string `json:"compose_service,omitempty"`
 	// CPUPercent and the memory figures are POINTERS, and that is the whole point of this struct.
 	// `nil` means no sample was taken; 0 means a sample was taken and the container is idle. A
 	// dashboard that rendered both as "0%" would show an idle container and an unmeasured one
@@ -171,7 +176,7 @@ func dockerRunner(ctx context.Context, dir string) (*validator.Runner, string, e
 	}
 	outcome, err := runner.Run(ctx, "docker", "version", "--format", "{{.Server.Version}}")
 	if err != nil || !outcome.Passed {
-		return nil, "", fmt.Errorf("%w: %s", ErrDockerUnreachable, firstLine(outcome.Output))
+		return nil, "", fmt.Errorf("%w: %s", ErrDockerUnreachable, lastLine(outcome.Output))
 	}
 	return runner, strings.TrimSpace(outcome.Output), nil
 }
@@ -186,7 +191,7 @@ func decodeJSONLines(output string, each func(json.RawMessage) error) error {
 			continue
 		}
 		if err := each(json.RawMessage(trimmed)); err != nil {
-			return fmt.Errorf("decoding %q: %w", firstLine(trimmed), err)
+			return fmt.Errorf("decoding %q: %w", lastLine(trimmed), err)
 		}
 	}
 	return nil
@@ -248,6 +253,26 @@ func parseByteSize(raw string) *float64 {
 	return nil
 }
 
+// healthIn reads what `docker ps` adds to the status of a container that checks itself: "Up 2 minutes (healthy)".
+func healthIn(status string) string {
+	for _, one := range []string{"unhealthy", "healthy", "starting"} {
+		if strings.Contains(status, one) {
+			return one
+		}
+	}
+	return ""
+}
+
+// labelIn finds one label in the list `docker ps` prints, which is separated by commas.
+func labelIn(labels, name string) string {
+	for _, label := range strings.Split(labels, ",") {
+		if key, value, _ := strings.Cut(label, "="); key == name {
+			return value
+		}
+	}
+	return ""
+}
+
 // dockerInventory is the read-only handler.
 func dockerInventory(ctx context.Context, d *dispatcher, v *envelope.Verified, sink ProgressSink) (Result, error) {
 	var args dockerInventoryArgs
@@ -277,7 +302,7 @@ func dockerInventory(ctx context.Context, d *dispatcher, v *envelope.Verified, s
 	// silence. The state column distinguishes them.
 	containers, err := runner.Run(ctx, "docker", "ps", "--all", "--format", "json")
 	if err != nil || !containers.Passed {
-		return Result{}, fmt.Errorf("executor: docker could not list containers: %s", firstLine(containers.Output))
+		return Result{}, fmt.Errorf("executor: docker could not list containers: %s", lastLine(containers.Output))
 	}
 	if err := decodeJSONLines(containers.Output, func(raw json.RawMessage) error {
 		var row struct {
@@ -287,13 +312,15 @@ func dockerInventory(ctx context.Context, d *dispatcher, v *envelope.Verified, s
 			State  string `json:"State"`
 			Status string `json:"Status"`
 			Ports  string `json:"Ports"`
+			Labels string `json:"Labels"`
 		}
 		if err := json.Unmarshal(raw, &row); err != nil {
 			return err
 		}
 		inventory.Containers = append(inventory.Containers, DockerContainer{
 			ID: row.ID, Name: row.Names, Image: row.Image,
-			State: row.State, Status: row.Status, Ports: row.Ports,
+			State: row.State, Status: row.Status, Ports: row.Ports, Health: healthIn(row.Status),
+			ComposeProject: labelIn(row.Labels, "com.docker.compose.project"), ComposeService: labelIn(row.Labels, "com.docker.compose.service"),
 		})
 		return nil
 	}); err != nil {
@@ -302,7 +329,7 @@ func dockerInventory(ctx context.Context, d *dispatcher, v *envelope.Verified, s
 
 	images, err := runner.Run(ctx, "docker", "images", "--format", "json")
 	if err != nil || !images.Passed {
-		return Result{}, fmt.Errorf("executor: docker could not list images: %s", firstLine(images.Output))
+		return Result{}, fmt.Errorf("executor: docker could not list images: %s", lastLine(images.Output))
 	}
 	if err := decodeJSONLines(images.Output, func(raw json.RawMessage) error {
 		var row struct {
@@ -326,7 +353,7 @@ func dockerInventory(ctx context.Context, d *dispatcher, v *envelope.Verified, s
 
 	volumes, err := runner.Run(ctx, "docker", "volume", "ls", "--format", "json")
 	if err != nil || !volumes.Passed {
-		return Result{}, fmt.Errorf("executor: docker could not list volumes: %s", firstLine(volumes.Output))
+		return Result{}, fmt.Errorf("executor: docker could not list volumes: %s", lastLine(volumes.Output))
 	}
 	if err := decodeJSONLines(volumes.Output, func(raw json.RawMessage) error {
 		var row struct {
@@ -344,7 +371,7 @@ func dockerInventory(ctx context.Context, d *dispatcher, v *envelope.Verified, s
 
 	networks, err := runner.Run(ctx, "docker", "network", "ls", "--format", "json")
 	if err != nil || !networks.Passed {
-		return Result{}, fmt.Errorf("executor: docker could not list networks: %s", firstLine(networks.Output))
+		return Result{}, fmt.Errorf("executor: docker could not list networks: %s", lastLine(networks.Output))
 	}
 	if err := decodeJSONLines(networks.Output, func(raw json.RawMessage) error {
 		var row struct {
@@ -472,7 +499,7 @@ func dockerContainerAction(ctx context.Context, d *dispatcher, v *envelope.Verif
 	outcome, runErr := runner.Run(ctx, "docker", append(subcommand, args.Container)...)
 	if runErr != nil || !outcome.Passed {
 		return Result{}, fmt.Errorf("executor: docker %s refused %s: %w — %s",
-			args.Action, args.Container, errOrRefused(runErr), firstLine(outcome.Output))
+			args.Action, args.Container, errOrRefused(runErr), lastLine(outcome.Output))
 	}
 
 	after := containerState(ctx, runner, args.Container)
@@ -532,7 +559,7 @@ func dockerImageAction(ctx context.Context, d *dispatcher, v *envelope.Verified,
 	outcome, runErr := runner.Run(ctx, "docker", append(subcommand, args.Image)...)
 	if runErr != nil || !outcome.Passed {
 		return Result{}, fmt.Errorf("executor: docker %s refused %s: %w — %s",
-			args.Action, args.Image, errOrRefused(runErr), firstLine(outcome.Output))
+			args.Action, args.Image, errOrRefused(runErr), lastLine(outcome.Output))
 	}
 
 	report := DockerActionReport{

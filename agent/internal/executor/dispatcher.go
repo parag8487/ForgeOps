@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/parag8487/ForgeOps/agent/internal/envelope"
@@ -87,7 +88,9 @@ const (
 	// would surface as `the operation timed out` instead of naming the workload and its replica count.
 	// The first version of this operation reused `timeoutNetwork` (3 minutes) with a 10-minute health
 	// wait, and that assertion is what caught it.
-	timeoutDeploy = 15 * time.Minute
+	timeoutDeploy = 45 * time.Minute
+	// Somebody has to find a browser window and a second factor.
+	timeoutSignIn = 10 * time.Minute
 	// Bookkeeping.
 	timeoutQuick = 30 * time.Second
 	// A project's own test suite is the longest-running thing this agent starts, and the handler clamps
@@ -206,10 +209,33 @@ var handlerTable = map[Operation]entry{
 		run: devToolsRun,
 	},
 	// 2.2. `tofu apply` creates and destroys real infrastructure and bills for it, so there is no
-	// unapproved form of this. `validate.tofu` is the read-only one and already exists.
+	// unapproved form of this, and it only carries out a plan somebody has seen. Working that plan out changes nothing
+	// anywhere, and it is what the approval is about, so it cannot need one itself.
+	OpIacPlan: {timeout: timeoutDeploy, implemented: true, run: iacPlan},
 	OpIacApply: {
 		mutating: true, requiresApproval: true, timeout: timeoutDeploy, implemented: true,
 		run: iacApply,
+	},
+	// The user's AWS account. Looking is a read, like the inventories. Signing in, preparing the account and starting or
+	// stopping something in it change this computer or the account.
+	OpInfrastructureTools: {timeout: timeoutValidate, implemented: true, run: infrastructureTools},
+	OpAwsLook:             {timeout: timeoutValidate, implemented: true, run: awsLook},
+	OpAwsObserve:          {timeout: timeoutValidate, implemented: true, run: awsObserve},
+	OpToolsInstall: {
+		mutating: true, requiresApproval: true, timeout: timeoutScan, implemented: true,
+		run: toolsInstall,
+	},
+	OpAwsSignIn: {
+		mutating: true, requiresApproval: true, timeout: timeoutSignIn, implemented: true,
+		run: awsSignIn,
+	},
+	OpAwsPrepare: {
+		mutating: true, requiresApproval: true, timeout: timeoutValidate, implemented: true,
+		run: awsPrepare,
+	},
+	OpAwsAction: {
+		mutating: true, requiresApproval: true, timeout: timeoutScan, implemented: true,
+		run: awsAction,
 	},
 	// 2.7. A sync applies whatever Git currently holds to a live cluster. That a human wrote it in a
 	// repository earlier is not an approval of applying it now.
@@ -272,10 +298,14 @@ type Deps struct {
 	// advertises `scan.full` and `scan.incremental` as unimplemented and refuses them by name,
 	// which is the honest report for a build that cannot reach a backend to submit to.
 	Indexer CodebaseIndexer
+	// StateDir is a directory of the agent's own, for the tools it installs and for plans that wait for their yes. Empty
+	// means the user's cache directory.
+	StateDir string
 }
 
 type dispatcher struct {
-	root    string
+	root     string
+	stateDir string
 	now     func() time.Time
 	indexer CodebaseIndexer
 	// policy is the agent's own evaluator (FR-38).
@@ -297,8 +327,17 @@ func New(deps Deps) (Dispatcher, error) {
 	if clock == nil {
 		clock = time.Now
 	}
+	stateDir := deps.StateDir
+	if stateDir == "" {
+		cache, err := os.UserCacheDir()
+		if err != nil {
+			cache = os.TempDir()
+		}
+		stateDir = filepath.Join(cache, "forgeops")
+	}
 	return &dispatcher{
 		root:      deps.Root,
+		stateDir:  stateDir,
 		now:       clock,
 		indexer:   deps.Indexer,
 		policy:    deps.Policy,

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 
 	"github.com/parag8487/ForgeOps/agent/internal/scanner/frameworks"
 	"github.com/parag8487/ForgeOps/agent/internal/scanner/langdetect"
@@ -27,7 +28,19 @@ type Inventory struct {
 	// PackageManagers is derived from the lock files present, which is the only reliable evidence: a
 	// `package.json` is compatible with npm, pnpm, yarn and bun, and the lock file names exactly one.
 	PackageManagers []string `json:"package_managers"`
+	// Skipped names the files that exist and were not read: oversized, binary, or secret.
+	Skipped []SkippedFile `json:"skipped"`
 }
+
+// SkippedFile is one file the walk left out, and why. Its content is never opened for the report.
+type SkippedFile struct {
+	Path      string `json:"path"`
+	SizeBytes int64  `json:"size_bytes"`
+	Reason    string `json:"reason"`
+}
+
+// maxSkippedFiles bounds the list. The largest are kept: those are the ones a deployment has to plan for.
+const maxSkippedFiles = 500
 
 type FilteredScanner struct {
 	MaxSizeBytes int64
@@ -66,7 +79,17 @@ type scannedFile struct {
 // files as the inventory. Two independent walks would drift — a file counted in
 // `Inventory.FileCount` but absent from `file_tree` is a discrepancy no test would catch,
 // since neither number is wrong on its own.
-func (s *FilteredScanner) walkFiles(targetDir string, visit func(scannedFile) error) error {
+//
+// `skip` is told about every regular file a filter leaves out. It may be nil.
+func (s *FilteredScanner) walkFiles(targetDir string, visit func(scannedFile) error, skip func(SkippedFile)) error {
+	left := func(path string, size int64, reason string) {
+		if skip == nil {
+			return
+		}
+		if rel, err := filepath.Rel(targetDir, path); err == nil {
+			skip(SkippedFile{Path: filepath.ToSlash(rel), SizeBytes: size, Reason: reason})
+		}
+	}
 	return filepath.WalkDir(targetDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil // Skip unreadable entries
@@ -100,6 +123,7 @@ func (s *FilteredScanner) walkFiles(targetDir string, visit func(scannedFile) er
 
 		// Size filter
 		if info.Size() > s.MaxSizeBytes {
+			left(path, info.Size(), "larger than "+humanLimit(s.MaxSizeBytes))
 			return nil
 		}
 
@@ -109,6 +133,7 @@ func (s *FilteredScanner) walkFiles(targetDir string, visit func(scannedFile) er
 		// downstream redactor to remove whatever it recognised, which is a mitigation rather than a
 		// control: a redactor is a pattern matcher, and the value had already been copied.
 		if blockedForRead(path) {
+			left(path, info.Size(), "secret file, never read")
 			return nil
 		}
 
@@ -119,6 +144,7 @@ func (s *FilteredScanner) walkFiles(targetDir string, visit func(scannedFile) er
 		}
 
 		if IsBinary(content) {
+			left(path, info.Size(), "binary")
 			return nil
 		}
 
@@ -134,6 +160,14 @@ func (s *FilteredScanner) walkFiles(targetDir string, visit func(scannedFile) er
 	})
 }
 
+// humanLimit writes a byte limit the way a person would.
+func humanLimit(limit int64) string {
+	if limit >= 1<<20 {
+		return strconv.FormatInt(limit>>20, 10) + " MB"
+	}
+	return strconv.FormatInt(limit, 10) + " bytes"
+}
+
 // ScanDirectory recursively scans targetDir returning cold-start inventory.
 func (s *FilteredScanner) ScanDirectory(targetDir string) (*Inventory, error) {
 	inv := &Inventory{
@@ -141,6 +175,7 @@ func (s *FilteredScanner) ScanDirectory(targetDir string) (*Inventory, error) {
 		Manifests:   []string{},
 		ConfigFiles: []string{},
 		EntryPoints: []string{},
+		Skipped:     []SkippedFile{},
 	}
 	langSet := make(map[string]bool)
 	entries := newEntryPointClassifier()
@@ -176,7 +211,16 @@ func (s *FilteredScanner) ScanDirectory(targetDir string) (*Inventory, error) {
 		// `app.py` fixture.
 		entries.consider(f.RelPath, f.Content)
 		return nil
+	}, func(left SkippedFile) { inv.Skipped = append(inv.Skipped, left) })
+	sort.Slice(inv.Skipped, func(i, j int) bool {
+		if inv.Skipped[i].SizeBytes != inv.Skipped[j].SizeBytes {
+			return inv.Skipped[i].SizeBytes > inv.Skipped[j].SizeBytes
+		}
+		return inv.Skipped[i].Path < inv.Skipped[j].Path
 	})
+	if len(inv.Skipped) > maxSkippedFiles {
+		inv.Skipped = inv.Skipped[:maxSkippedFiles]
+	}
 
 	for l := range langSet {
 		inv.Languages = append(inv.Languages, l)

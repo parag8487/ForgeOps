@@ -40,6 +40,9 @@ const (
 	backoffCap  = 60 * time.Second
 )
 
+// MaxCommandTime ends a command that nothing else has ended. Every operation has a shorter limit of its own.
+const MaxCommandTime = 50 * time.Minute
+
 // Heartbeat fallbacks, used only when the backend's `session.connect` result omits them.
 // The hub always sends both, so these exist for the case where it one day does not —
 // and they are the §7.4 numbers, not something more forgiving.
@@ -617,8 +620,9 @@ func (s *liveSession) worker(ctx context.Context) {
 
 func (s *liveSession) execute(ctx context.Context, frame commandFrame) {
 	// Command execution is decoupled from transport closure so a network blip or reconnect
-	// does not abort an active container build or deployment.
-	execCtx, cancelExec := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Minute)
+	// does not abort an active container build or deployment. Each operation has a limit of its own, which is what ends it.
+	// This one is longer than all of them, so that the result can still be reported.
+	execCtx, cancelExec := context.WithTimeout(context.WithoutCancel(ctx), MaxCommandTime)
 	defer cancelExec()
 
 	// Clock skew is checked BEFORE verification, and the order is the point. The verifier

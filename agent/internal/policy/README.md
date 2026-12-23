@@ -1,8 +1,7 @@
-# `internal/policy` — structural placeholder
+# `internal/policy`
 
-Required by `phases.md` 0.2, unused in Phase 0.
+Open Policy Agent inside the agent. `evaluator.go` loads the bundle with ForgeOps' own rules, which the agent got when it was
+paired or connected, and answers for each command whether it is allowed. Without a bundle, or with another one than the
+command names, everything is refused.
 
-- **Owning future phase:** Phase 1 (OPA-Wasm policy evaluation inside the agent, Governance Control Plane).
-- **Phase 0 rule (design §1.3):** structural artifact only. This directory contains no `.go` files, no `doc.go`, no exported types, and no package behaviour. It is not a Go package.
-
-Phase 0 enforces policy only at the backend MCP Gateway against the OPA server (`policies/`, design §5.4, §11.4).
+The rules an organisation wrote itself are decided by the server and are not here.

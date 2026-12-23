@@ -181,13 +181,13 @@ func TestTheLockTimeoutIsFormattedAsOpenTofuAcceptsIt(t *testing.T) {
 func TestAHeldStateLockIsDistinguishedFromEveryOtherFailure(t *testing.T) {
 	// OpenTofu returns exit 1 for a held lock exactly as it does for a provider error, so the
 	// distinction is only in the text. It sets an ADVISORY flag and never decides success.
-	if !mentionsStateLock([]string{"Error acquiring the state lock"}) {
+	if !MentionsStateLock([]string{"Error acquiring the state lock"}) {
 		t.Fatal("the lock message was not recognised")
 	}
-	if !mentionsStateLock([]string{"  Lock Info:", "    ID: 1234"}) {
+	if !MentionsStateLock([]string{"  Lock Info:", "    ID: 1234"}) {
 		t.Fatal("the lock info block was not recognised")
 	}
-	if mentionsStateLock([]string{"Error: Invalid provider configuration"}) {
+	if MentionsStateLock([]string{"Error: Invalid provider configuration"}) {
 		t.Fatal("a provider error was reported as a held lock, which tells an operator to wait for ever")
 	}
 }
