@@ -148,7 +148,8 @@ The agent is released through GoReleaser for six `CGO_ENABLED=0` targets, with S
 CycloneDX SBOMs, Cosign keyless signatures, and SLSA provenance. `make sbom`,
 `make release-snapshot`, and `make verify-release` cover generation, unpublished validation,
 and verification of a published artifact. An artifact that cannot be verified is not a
-release. Keyless signing needs network access to Sigstore at release time.
+release. Keyless signing needs network access to Sigstore at release time. `v0.1.1` and `v0.1.3` break this rule: the
+workflow had failed, and they were published by hand with checksums only.
 
 Each artifact is published alongside `.sig` and `.pem` (Cosign keyless signature and Fulcio
 certificate), `.sbom.json` (CycloneDX), `.intoto.jsonl` (the signed DSSE envelope carrying

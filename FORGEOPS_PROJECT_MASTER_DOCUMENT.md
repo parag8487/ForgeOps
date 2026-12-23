@@ -505,7 +505,7 @@ The API has 199 operations on 170 paths, all described in [docs/api.md](docs/api
 - **Fail closed**: No answer from Cerbos or OPA means no.
 - **Roles**: administrator, developer, viewer. Writing rules, revoking agents, deleting projects and secrets, and the keys of AI models are for administrators.
 - **Organisations**: every query is scoped, and a test asks every route for somebody else's data.
-- **Supply chain**: images pinned by digest, dependencies by hash, releases signed with Cosign, with an SBOM and SLSA provenance.
+- **Supply chain**: images pinned by digest, dependencies by hash. The release pipeline signs with Cosign and adds an SBOM and SLSA provenance; `v0.1.1` and `v0.1.3` were published by hand and have checksums only.
 
 Until 2026-12-24 the setup script also created `forgeops-e2e-admin`, an administrator for the browser tests whose password is in the repository. It no longer does, and closes the account where an earlier setup made it.
 

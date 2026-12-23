@@ -30,7 +30,8 @@ cannot tell reliably which one you are on:
 | macOS    | `forgeops-agent_<version>_darwin_amd64.tar.gz` | `forgeops-agent_<version>_darwin_arm64.tar.gz` |
 | Linux    | `forgeops-agent_<version>_linux_amd64.tar.gz`  | `forgeops-agent_<version>_linux_arm64.tar.gz`  |
 
-Every archive is signed keyless with Cosign and published with a CycloneDX SBOM. `make verify-release` in the
+Compare the archive with `checksums.txt` of the release. What the release pipeline builds is also signed keyless with Cosign
+and has a CycloneDX SBOM; `v0.1.3` was published by hand and has neither. `make verify-release` in the
 [README](../README.md#verifying-a-release) checks both without needing a shared secret.
 
 If the page says that this installation offers no download, `AGENT_RELEASE_TAG` is empty. Set it, or build the agent as

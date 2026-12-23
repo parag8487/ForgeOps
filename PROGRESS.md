@@ -41,7 +41,9 @@ The designs are
 
 1. Apply the module that the real model wrote against the simulated AWS (its plan stands: 19 resources), then a service with a
    database and a static site the same way.
-2. A new release of the agent. The pages offer `v0.1.3`, which cannot deliver a plan and knows nothing of AWS.
+2. A new release of the agent. The pages offer `v0.1.3`, which cannot deliver a plan and knows nothing of AWS. The release
+   workflow failed for `v0.1.1`, `v0.1.2` and `v0.1.3`, so it has to be repaired first. `v0.1.1` and `v0.1.3` were published
+   by hand and have no signatures.
 3. A deployment in a real AWS account.
 
 **Found while the documents were written, and still to do:**

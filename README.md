@@ -31,8 +31,8 @@ get least help with. ForgeOps does the whole of it:
 - **The AI proposes and never executes.** Every change passes Cerbos (who may) and Open Policy Agent (what may) and is
   recorded in a hash chain. Whatever happens on your computer or in AWS is done by a small Go agent, which knows a fixed list
   of operations and keeps a backup of every file it touches.
-- **Supply-chain security built in.** Releases are signed keyless with Sigstore Cosign and ship
-  a CycloneDX SBOM and SLSA v1 provenance, so anyone can verify them without a shared secret.
+- **Supply-chain security built in.** The release pipeline signs what it builds, keyless with Sigstore Cosign, and adds
+  a CycloneDX SBOM and SLSA v1 provenance, so anyone can verify it without a shared secret.
 
 **What leaves your computer.** ForgeOps thinks with a hosted model, Google Gemini by default, with your own key. The text of
 your project goes there, with passwords and keys taken out first. With a free Google key, Google may use it to improve its
@@ -60,7 +60,8 @@ On 24 December 2026:
 - **The model is played by a script in the tests**, so that they give the same result every time. With the real Gemini, a
   small Go service was planned for AWS and its files were written, and OpenTofu accepted them. Applying that plan has not been
   repeated since the last corrections.
-- **The published agent `v0.1.3` is older than this code** and cannot deliver a plan. Until there is a new release,
+- **The published agent `v0.1.3` is older than this code**, cannot deliver a plan, and is not signed. Until there is a new
+  release,
   [build the agent from this repository](docs/connecting-an-agent.md).
 - **It is made for one computer or a small team**, not for a server on the internet.
   [What is missing for that](docs/deployment.md#before-any-non-local-deployment).
@@ -332,9 +333,12 @@ itself in another way: an agent with a pairing code, a signed webhook, and GitHu
 
 ## Verifying a release
 
-Every release artifact is signed keyless with Cosign (OIDC → Fulcio → Rekor) and carries a
+What the release pipeline builds is signed keyless with Cosign (OIDC → Fulcio → Rekor) and carries a
 CycloneDX SBOM and an in-toto SLSA v1 provenance attestation. Nothing needs a shared secret
 to check.
+
+**`v0.1.0` and `v0.1.2` have these. `v0.1.1` and `v0.1.3` do not**: the pipeline had failed, and they were published by hand
+with a `checksums.txt` only.
 
 ```sh
 # Signature and SBOM presence (design §13.4 `make verify-release`, criterion 16)
