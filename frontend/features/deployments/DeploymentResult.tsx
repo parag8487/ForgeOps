@@ -1,17 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
-/**
- * §2.2's deployment results: the agent's structured report, and the live `log` stream while it runs.
- */
-
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Badge } from "@/components/ui/badge";
-import { getAccessToken } from "@/lib/session";
-import { AlertTriangle } from "lucide-react";
-import { queryKeys } from "@/lib/api";
-import { DeploymentAiResolver } from "./DeploymentAiResolver";
+import { EngineerFix } from "@/features/engineer/EngineerFix";
+import { api, queryKeys } from "@/lib/api";
+import { readSSEResponse } from "@/lib/sse-reader";
 
 export type WorkloadHealth = {
   kind?: string;
@@ -21,14 +16,18 @@ export type WorkloadHealth = {
   waited_seconds?: number;
 };
 
+/** What the agent reported. `phase`, `error` and `output` are the tools' own words, and a diagnosis is made from them. */
 export type DeploymentReport = {
+  kind?: string;
+  address?: string;
   applied?: string[];
   workloads?: WorkloadHealth[];
   healthy?: boolean;
-  kubectl_version?: string;
-  cluster_context?: string;
-  namespace?: string;
+  phase?: string;
   error?: string;
+  output?: string;
+  /** The last words of the containers that do not work, by service. */
+  logs?: Record<string, string>;
   detail?: string;
   message?: string;
 };
@@ -39,159 +38,149 @@ export function readinessWord(workload: WorkloadHealth): string {
   return workload.ready ? "ready" : "not ready";
 }
 
+/** The exact output, first thing. A diagnosis is worth more to somebody who can check it. */
+export function Failure({ report }: { report: DeploymentReport }) {
+  const logs = Object.entries(report.logs ?? {});
+  const error = report.error ?? report.detail ?? report.message;
+  return (
+    <details
+      open
+      data-testid="deployment-failure"
+      className="rounded-lg border border-destructive/40 bg-destructive/5"
+    >
+      <summary className="cursor-pointer px-3 py-2 text-sm font-medium">
+        {/* What broke later was noticed by the watchman, and no step of a deployment failed. */}
+        {report.phase === "running"
+          ? "It worked, and stopped working"
+          : `It failed${report.phase ? ` in: ${report.phase}` : ""}`}
+      </summary>
+      <div className="space-y-3 px-3 pb-3 text-sm">
+        <p className="whitespace-pre-wrap">
+          {error || (report.output ? "" : "The agent gave no reason.")}
+        </p>
+        {logs.map(([name, said]) => (
+          <figure key={name} className="space-y-1">
+            <figcaption className="text-muted-foreground">
+              What {name === "all services" ? "the services" : name} said
+            </figcaption>
+            <Output text={said} />
+          </figure>
+        ))}
+        {report.output && logs.length > 0 ? (
+          <details>
+            <summary className="cursor-pointer text-muted-foreground">
+              Everything the tool printed
+            </summary>
+            <Output text={report.output} />
+          </details>
+        ) : report.output ? (
+          <Output text={report.output} />
+        ) : null}
+      </div>
+    </details>
+  );
+}
+
+const Output = ({ text }: { text: string }) => (
+  <pre className="max-h-72 overflow-auto whitespace-pre-wrap font-mono text-xs">{text}</pre>
+);
+
 export function DeploymentResult({
   report,
   status,
   projectId,
   deploymentId,
-  manifests,
   onRetryDeploy,
 }: {
   report: DeploymentReport | null;
   status: string;
   projectId?: string;
   deploymentId?: string;
-  manifests?: string[];
   onRetryDeploy?: () => Promise<void> | void;
 }) {
-  const errorMessage =
-    report?.error ||
-    report?.detail ||
-    report?.message ||
-    (status === "failed" ? "The deployment failed during apply on the host machine." : null);
-
-  if (report === null) {
-    return (
-      <div
-        data-testid="deployment-result"
-        className="rounded-md border border-border/60 bg-muted/20 p-3 text-xs text-muted-foreground space-y-2"
-      >
-        <p data-testid="deployment-result-absent">
-          {status === "pending_approval"
-            ? "No result yet: this is waiting for a human to approve it."
-            : "No result has been reported for this deployment yet."}
-        </p>
-
-        {errorMessage && (
-          <div className="rounded-md border border-destructive/40 bg-destructive/10 p-2.5 text-xs text-destructive space-y-1">
-            <div className="flex items-center gap-1.5 font-semibold">
-              <AlertTriangle className="size-3.5" />
-              <span>Deployment Error:</span>
-            </div>
-            <pre className="whitespace-pre-wrap font-mono text-[11px] max-h-32 overflow-y-auto">
-              {errorMessage}
-            </pre>
-          </div>
-        )}
-
-        {errorMessage && projectId && deploymentId && (
-          <DeploymentAiResolver
-            projectId={projectId}
-            deploymentId={deploymentId}
-            manifests={manifests ?? []}
-            errorMessage={errorMessage}
-            onRetryDeploy={onRetryDeploy}
-          />
-        )}
-      </div>
-    );
-  }
-
-  const applied = report.applied ?? [];
-  const workloads = report.workloads ?? [];
-
+  const failed = status === "failed" || status === "degraded";
+  const applied = report?.applied ?? [];
+  const workloads = report?.workloads ?? [];
   return (
-    <div
-      data-testid="deployment-result"
-      className="space-y-2 rounded-md border border-border bg-card p-3 text-xs"
-    >
-      <div className="flex items-center justify-between">
-        <p data-testid="deployment-result-applied" className="font-semibold text-foreground">
-          {applied.length === 0
-            ? "The report names no applied objects."
-            : `${applied.length} object(s) applied`}
+    <div data-testid="deployment-result" className="space-y-3 text-sm">
+      {report === null && !failed ? (
+        <p data-testid="deployment-result-absent" className="text-muted-foreground">
+          {status === "pending_approval"
+            ? "It waits for somebody to confirm it, so there is no result yet."
+            : "The agent has not reported a result yet."}
         </p>
-        {report.kubectl_version && (
-          <p data-testid="deployment-result-client" className="font-mono text-muted-foreground">
-            applied with {report.kubectl_version}
-          </p>
-        )}
-      </div>
-
-      {applied.length > 0 && (
-        <ul
-          data-testid="deployment-result-objects"
-          className="space-y-1 font-mono text-muted-foreground pl-2 border-l border-border"
-        >
-          {applied.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
-      )}
-
-      {workloads.length === 0 ? (
-        <p data-testid="deployment-result-unverified" className="text-muted-foreground italic">
-          No workload was waited on, so nothing here verifies that anything is running.
+      ) : null}
+      {report?.address && !failed ? (
+        <p>
+          It runs at{" "}
+          <a
+            data-testid="deployment-address"
+            href={report.address}
+            target="_blank"
+            rel="noreferrer"
+            className="font-medium underline underline-offset-4"
+          >
+            {report.address}
+          </a>
         </p>
-      ) : (
-        <ul data-testid="deployment-result-workloads" className="space-y-1 pt-1">
+      ) : null}
+      {workloads.length > 0 ? (
+        <ul data-testid="deployment-result-workloads" className="space-y-1">
           {workloads.map((workload, index) => (
             <li
               key={`${workload.kind}/${workload.name}-${index}`}
               data-testid={`workload-${workload.name}`}
-              className="flex items-center gap-2 font-mono"
+              className="flex flex-wrap items-center gap-2 text-xs"
             >
               <Badge variant={workload.ready ? "success" : "destructive"}>
                 {readinessWord(workload)}
               </Badge>
-              <span>
+              <span className="font-mono">
                 {workload.kind}/{workload.name}
-                {workload.waited_seconds !== undefined ? ` after ${workload.waited_seconds}s` : ""}
-                {workload.detail ? ` — ${workload.detail}` : ""}
               </span>
-              {workload.detail && /https?:\/\/[^\s]+/.test(workload.detail) && (
-                <a
-                  href={workload.detail.match(/https?:\/\/[^\s]+/)?.[0]}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground hover:bg-primary/90 ml-2 shadow-xs transition-colors"
-                >
-                  Open App ↗
-                </a>
-              )}
+              {workload.detail ? (
+                <span className="text-muted-foreground">{workload.detail}</span>
+              ) : null}
             </li>
           ))}
         </ul>
-      )}
-
-      {errorMessage && (
-        <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive space-y-1.5 mt-2">
-          <div className="flex items-center gap-1.5 font-semibold text-destructive">
-            <AlertTriangle className="size-4 shrink-0" />
-            <span>Deployment Failure Details:</span>
-          </div>
-          <pre className="whitespace-pre-wrap font-mono text-[11px] max-h-40 overflow-y-auto bg-destructive/5 p-2 rounded border border-destructive/20 text-destructive">
-            {errorMessage}
-          </pre>
-        </div>
-      )}
-
-      {errorMessage && projectId && deploymentId && (
-        <DeploymentAiResolver
-          projectId={projectId}
-          deploymentId={deploymentId}
-          manifests={manifests ?? []}
-          errorMessage={errorMessage}
-          onRetryDeploy={onRetryDeploy}
-        />
-      )}
+      ) : null}
+      {status === "applied" && report && !report.healthy && workloads.length === 0 ? (
+        <p data-testid="deployment-result-unverified" className="text-muted-foreground">
+          Nothing was looked at after it was delivered, so this does not say that it runs.
+        </p>
+      ) : null}
+      {applied.length > 0 ? (
+        <details className="text-xs text-muted-foreground">
+          <summary data-testid="deployment-result-applied" className="cursor-pointer">
+            {applied.length} {applied.length === 1 ? "thing" : "things"} applied
+          </summary>
+          <ul data-testid="deployment-result-objects" className="mt-1 space-y-0.5 pl-4 font-mono">
+            {applied.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+      {failed ? (
+        <>
+          <Failure report={report ?? {}} />
+          {projectId && deploymentId ? (
+            <EngineerFix
+              projectId={projectId}
+              source={{ deployment_id: deploymentId }}
+              onRetry={onRetryDeploy ? () => void onRetryDeploy() : undefined}
+            />
+          ) : null}
+        </>
+      ) : null}
     </div>
   );
 }
 
-/**
- * The live `log` stream for one deployment.
- */
+const RETRY_MS = 2000;
+
+/** What the agent says while it works, from the moment this is opened until the deployment has ended. */
 export function DeploymentLogStream({
   projectId,
   deploymentId,
@@ -199,81 +188,86 @@ export function DeploymentLogStream({
 }: {
   projectId: string;
   deploymentId: string;
+  /** False for one that was never sent to an agent: there is nothing to listen to. */
   deliverable: boolean;
 }) {
   const queryClient = useQueryClient();
   const [lines, setLines] = useState<string[]>([]);
-  const [state, setState] = useState<"idle" | "open" | "closed" | "error">(
-    deliverable ? "open" : "idle",
-  );
-  const sourceRef = useRef<EventSource | null>(null);
+  const [state, setState] = useState<"open" | "closed" | "error">("open");
+  const box = useRef<HTMLPreElement | null>(null);
 
   useEffect(() => {
     if (!deliverable) return;
-    const base = process.env.NEXT_PUBLIC_API_BASE_URL ?? "/api/v1";
-    const token = getAccessToken();
-    const query = token ? `?token=${encodeURIComponent(token)}` : "";
-    const source = new EventSource(
-      `${base}/projects/${projectId}/deployments/${deploymentId}/logs${query}`,
-      {
-        withCredentials: true,
-      },
-    );
-    sourceRef.current = source;
-    source.addEventListener("log", (event) => {
-      const payload = (event as MessageEvent).data;
-      setLines((previous) => [...previous, String(payload)]);
-    });
-    source.addEventListener("complete", () => {
-      setState("closed");
-      source.close();
-      void queryClient.invalidateQueries({ queryKey: queryKeys.deployments.list(projectId) });
-    });
-    source.addEventListener("error", () => {
-      setState("error");
-      void queryClient.invalidateQueries({ queryKey: queryKeys.deployments.list(projectId) });
-    });
+    let gone = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const listening = new AbortController();
+    const settle = () =>
+      queryClient.invalidateQueries({ queryKey: queryKeys.deployments.list(projectId) });
+    const listen = async () => {
+      let ended = false;
+      try {
+        const response = await api.stream(
+          `/projects/${projectId}/deployments/${deploymentId}/logs`,
+          { method: "GET", signal: listening.signal },
+        );
+        if (!gone) setState("open");
+        for await (const { event, data } of readSSEResponse<Record<string, unknown>>(response)) {
+          if (gone) return;
+          if (event === "log") {
+            const line = String(data.message ?? "").trim();
+            if (line) setLines((now) => (now.at(-1) === line ? now : [...now.slice(-2000), line]));
+          } else if (event === "complete") {
+            ended = true;
+          }
+        }
+      } catch {
+        // Said below. The deployment does not depend on anybody listening.
+      }
+      if (gone) return;
+      setState(ended ? "closed" : "error");
+      void settle();
+      if (!ended) timer = setTimeout(() => void listen(), RETRY_MS);
+    };
+    void listen();
     return () => {
-      source.close();
-      sourceRef.current = null;
+      gone = true;
+      clearTimeout(timer);
+      listening.abort();
     };
   }, [projectId, deploymentId, deliverable, queryClient]);
 
+  useEffect(() => {
+    if (box.current) box.current.scrollTop = box.current.scrollHeight;
+  }, [lines]);
+
   if (!deliverable) {
     return (
-      <div className="rounded-md border border-border/40 bg-muted/10 p-2 text-xs text-muted-foreground">
-        <p data-testid="deployment-log-undeliverable">
-          This deployment has not been sent to an agent, so it has no output yet.
-        </p>
-      </div>
+      <p data-testid="deployment-log-undeliverable" className="text-xs text-muted-foreground">
+        This deployment has not been sent to an agent, so it has no output yet.
+      </p>
     );
   }
-
   return (
     <div
       data-testid="deployment-log"
-      className="space-y-1.5 rounded-md border border-zinc-800 bg-zinc-950 p-3 text-xs text-zinc-100"
+      className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-xs text-zinc-200"
     >
-      <div className="flex items-center justify-between border-b border-zinc-800/80 pb-1.5 text-zinc-400">
-        <span className="font-mono text-[10px] uppercase tracking-wider">Deployment Logs</span>
-        <p data-testid="deployment-log-state" className="text-[11px]">
-          {state === "open"
-            ? "streaming"
-            : state === "closed"
-              ? "the deployment settled and the stream closed"
-              : state === "error"
-                ? "the stream failed; this is not the same as the deployment producing no output"
-                : "not started"}
-        </p>
-      </div>
+      <p data-testid="deployment-log-state" className="pb-2 text-zinc-400">
+        {state === "open"
+          ? "Live from the agent"
+          : state === "closed"
+            ? "It has ended"
+            : "The connection was lost and is being restored. The deployment goes on."}
+      </p>
       {lines.length === 0 ? (
-        <p data-testid="deployment-log-empty" className="py-2 text-zinc-500 font-mono">
-          No output yet.
+        <p data-testid="deployment-log-empty" className="font-mono text-zinc-500">
+          Nothing yet.
         </p>
       ) : (
         <pre
+          ref={box}
           data-testid="deployment-log-lines"
-          className="max-h-64 overflow-y-auto whitespace-pre-wrap font-mono text-zinc-300"
+          className="max-h-64 overflow-y-auto whitespace-pre-wrap font-mono leading-relaxed"
         >
           {lines.join("\n")}
         </pre>

@@ -46,14 +46,18 @@ vi.mock("@/lib/api", async () => {
   };
 });
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/vault" }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/vault",
+  useSearchParams: () => new URLSearchParams(),
+}));
 
 import VaultPage from "@/app/(shell)/vault/page";
+import { useCurrentProjectStore } from "@/lib/current-project";
 
 const SECRET = {
   id: "s-1",
   key: "DATABASE_PASSWORD",
-  environment: "production",
+  environment: "prod",
   infisical_path: null,
   is_local: true,
 };
@@ -80,6 +84,7 @@ function serve(secrets: unknown[] = [SECRET]) {
 }
 
 beforeEach(() => {
+  useCurrentProjectStore.setState({ projectId: "" });
   for (const m of [mockGet, mockPost, mockPatch, mockDelete]) m.mockReset();
 });
 afterEach(() => cleanup());
@@ -113,15 +118,15 @@ describe("the value field is structurally write-only", () => {
 
     const input = (await screen.findByLabelText("Value")) as HTMLInputElement;
     await userEvent.type(screen.getByLabelText("Key"), "DATABASE_PASSWORD");
-    await userEvent.clear(screen.getByLabelText("Environment"));
-    await userEvent.type(screen.getByLabelText("Environment"), "production");
+    // A list and not a text box: the server knows four names, and "production" is not one of them.
+    await userEvent.selectOptions(screen.getByLabelText("Environment"), "Production");
     await userEvent.type(input, "s3cr3t-value");
     await userEvent.click(screen.getByTestId("create-secret"));
 
     await waitFor(() =>
       expect(mockPost).toHaveBeenCalledWith("/secrets", {
         project_id: "11111111-1111-1111-1111-111111111111",
-        environment: "production",
+        environment: "prod",
         key: "DATABASE_PASSWORD",
         value: "s3cr3t-value",
       }),
@@ -242,6 +247,6 @@ describe("the page's own preconditions", () => {
     // An empty state that replaced the control which fills it would be a dead end. This is why the
     // page's `AsyncState` has no `isEmpty` branch.
     expect(await screen.findByTestId("create-secret")).toBeInTheDocument();
-    expect(screen.getByText(/none registered/i)).toBeInTheDocument();
+    expect(screen.getByText(/nothing is stored yet/i)).toBeInTheDocument();
   });
 });

@@ -4,16 +4,9 @@
  * What the signed-in identity may do, mirrored from the backend's own route guards.
  *
  * WHY THIS EXISTS
- * Three routes are role-gated in `backend/src/`:
- *
- *   POST   /api/v1/agents/pairing-codes   require_role(ADMIN, DEVELOPER)
- *   DELETE /api/v1/agents/{device_id}     require_role(ADMIN)
- *   GET    /api/v1/audit/verify           require_role(ADMIN)
- *
- * The frontend modelled no roles at all, so a viewer was offered every one of those controls and
- * the first feedback was a 403 — a response that §4.2 makes deliberately uninformative, so the
- * user learns nothing except that something went wrong. A button whose first feedback is a refusal
- * is a broken button.
+ * Every request that changes something is put to Cerbos (`backend/src/auth/permissions.py`): a viewer looks, a
+ * developer works, and an administrator also decides about rules, agents, and the end of a project or a secret.
+ * A refusal is deliberately uninformative (§4.2), so a button whose first feedback is a refusal is a broken button.
  *
  * WHAT THIS IS NOT
  * It is not authorisation. The backend decides, every time, and nothing here can widen anything:
@@ -21,10 +14,8 @@
  * that the UI should not offer an action it can already tell will be refused.
  *
  * The map is DATA, and it names the route beside each capability, so a reader can check the mirror
- * against the original without leaving the file. A third role gate added on the backend without a
- * row here means the control is offered and 403s — which is the old behaviour, not a new failure —
- * and `__tests__/authz.test.ts` asserts the row set against the documented route list so the drift
- * is at least visible.
+ * against the original without leaving the file. One that is missing here is offered and refused, and
+ * `__tests__/authz.test.tsx` asserts the rows so that the drift is at least visible.
  *
  * THE UNKNOWN CASE IS DELIBERATE. `role === null` means the server did not tell us — a user deleted
  * at the IdP mid-session, or a backend that predates the field. Unknown resolves to PERMITTED, not
@@ -38,6 +29,14 @@ import type { Role } from "@/lib/session";
 
 /** Every role-gated action the UI offers, keyed by what it does rather than by which route. */
 export type Capability =
+  /** Everything a developer does: plans, files, deployments, approvals, values. */
+  | "make_changes"
+  /** `POST|PATCH|DELETE /api/v1/policies` — admin. */
+  | "write_rules"
+  /** `DELETE /api/v1/projects/{project_id}` — admin. */
+  | "delete_project"
+  /** `DELETE /api/v1/secrets/{secret_id}` — admin. */
+  | "delete_secret"
   /** `POST /api/v1/agents/pairing-codes` — admin or developer. */
   | "mint_pairing_code"
   /** `DELETE /api/v1/agents/{device_id}` — admin. */
@@ -53,6 +52,10 @@ export type Capability =
  * totally ordered, and would quietly break the first time a role is added that is not.
  */
 export const CAPABILITY_ROLES: Readonly<Record<Capability, readonly Role[]>> = {
+  make_changes: ["admin", "developer"],
+  write_rules: ["admin"],
+  delete_project: ["admin"],
+  delete_secret: ["admin"],
   mint_pairing_code: ["admin", "developer"],
   revoke_device: ["admin"],
   verify_audit_chain: ["admin"],
@@ -60,6 +63,10 @@ export const CAPABILITY_ROLES: Readonly<Record<Capability, readonly Role[]>> = {
 
 /** Human wording for a refusal, used where a control is disabled rather than removed. */
 export const CAPABILITY_REQUIREMENT: Readonly<Record<Capability, string>> = {
+  make_changes: "Changing something requires the admin or developer role.",
+  write_rules: "Writing rules requires the admin role.",
+  delete_project: "Deleting a project requires the admin role.",
+  delete_secret: "Deleting a secret requires the admin role.",
   mint_pairing_code: "Minting a pairing code requires the admin or developer role.",
   revoke_device: "Revoking a device requires the admin role.",
   verify_audit_chain: "Verifying the audit chain requires the admin role.",

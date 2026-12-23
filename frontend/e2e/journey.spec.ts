@@ -38,6 +38,7 @@ import {
   sql,
   sqlScalar,
 } from "./helpers/stack";
+import { planThroughTheApi } from "./helpers/plan";
 import {
   gotoAsOperator,
   mintAccessToken as mintToken,
@@ -445,53 +446,24 @@ test.describe("Criterion 10: the end-to-end journey", () => {
     expect(shown, "the overall score must be on the screen").toContain(String(readiness.score));
   });
 
-  test("step 6 — generate the Dockerfile and Kubernetes manifests", async ({ page }) => {
-    // A REAL MODEL CALL, so a real model's latency.
-    //
-    // This step used to render a template, which returned in milliseconds. It now goes through the
-    // six-tier router to a live `qwen2.5-coder:7b`, and the deterministic gate may ask for up to
-    // three iterations before it accepts the artifacts — so several minutes on CPU is ordinary, not
-    // a symptom. The observed cost of one provider run in the integration suite is 200-340s.
-    //
-    // Raising a TIMEOUT is not weakening an assertion: nothing about what the step checks changes,
-    // and every assertion below still has to hold. The alternative — capping iterations to fit a
-    // 180s budget — would change the product's behaviour to suit the test, which is the wrong way
-    // round.
-    //
-    // 1200s rather than 600s: the observed cost is 528s when the deterministic gate accepts the
-    // first attempt and beyond 600s when it asks for another, so 600 was a coin toss — it passed
-    // once and timed out on the next run with no code change between them. The budget covers three
-    // attempts with margin, because a flaky timeout teaches people to re-run rather than to read.
-    //
-    // RAISED TO 1800s WHEN THE DEFAULT MODEL BECAME `qwen2.5-coder:7b`, and the number is measured rather
-    // than padded. The isolation harness timed the same eight-artifact prompt at 224s, 271s, 418s and 439s
-    // per attempt against a warm 7b; three attempts at the worst observed figure is 1317s, which no longer
-    // fitted the 1200s budget that was correct for 1.5b. A cold start would have added another 45s, which
-    // is why the workflow now warms the model in the step that pulls it -- so this budget covers
-    // generation and not weight loading.
-    //
-    // This was measured BEFORE a CI run rather than discovered during one: the failure mode would have
-    // been a timeout that reads as a flake, and the second run would have been blamed on the runner.
-    test.setTimeout(2_400_000);
+  test("step 6 — plan the deployment, and write the files the plan names", async ({ page }) => {
+    test.setTimeout(300_000);
+    const planId = await planThroughTheApi(page.request, API, authHeaders(), journey.projectId!);
     const response = await page.request.post(`${API}/generation/runs`, {
       headers: authHeaders(),
-      data: {
-        project_id: journey.projectId,
-        prompt: "Generate a Dockerfile and Kubernetes manifests for this Node.js service.",
-      },
+      data: { plan_id: planId },
     });
     // ASSERTION: the HTTP status and the media type, before any event is read.
     expect(response.status()).toBe(200);
     expect(response.headers()["content-type"]).toContain("text/event-stream");
 
-    const body = await response.text();
     // Kept for step 7 to assert the vocabulary on.
-    (journey as { stream?: string }).stream = body;
+    (journey as { stream?: string }).stream = await response.text();
 
     const runId = await eventually("a generation_runs row", () => {
       return sqlScalar(
         `SELECT id FROM generation_runs WHERE project_id = '${journey.projectId}'
-         ORDER BY created_at DESC LIMIT 1`,
+         AND plan_id = '${planId}' ORDER BY created_at DESC LIMIT 1`,
       );
     });
     journey.runId = runId!;
@@ -508,9 +480,8 @@ test.describe("Criterion 10: the end-to-end journey", () => {
     const allowed = new Set(["status", "token", "progress", "validation", "complete", "error"]);
     for (const name of names) expect(allowed).toContain(name);
 
-    // The documented order: status → token(s) → validation → complete.
-    expect(names[0] === "status" || names[0] === "progress").toBe(true);
-    expect(names.find((n) => n === "status")).toBe("status");
+    // The documented order: what it is doing → the files as they are written → what the checks say → complete.
+    expect(names[0]).toBe("progress");
     expect(names).toContain("token");
     expect(names).toContain("validation");
     expect(names[names.length - 1]).toBe("complete");
@@ -754,7 +725,44 @@ test.describe("Criterion 10: the end-to-end journey", () => {
     await expect(page.getByText(actions[0]).first()).toBeVisible({ timeout: 30_000 });
   });
 
-  test("step 13 — revert, and every file returns to its pre-image byte-for-byte", async ({
+  test("step 13 — a rule in the user's own words stops what it is about, until it is switched off", async ({
+    page,
+  }) => {
+    await gotoAsOperator(page, "/policies");
+    await page.getByTestId("new-rule").click();
+    await page.getByTestId("rule-wish").fill("Nobody takes written files back without asking me.");
+    await page.getByTestId("write-rule").click();
+    // What is shown was answered by the OPA that decides, not by the engineer.
+    const answers = page.getByTestId("rule-examples");
+    await expect(answers).toContainText("Refused", { timeout: 60_000 });
+    await expect(answers).toContainText("Ask the owner of the project first.");
+    await expect(answers.getByText("Allowed")).toHaveCount(2);
+    await page.getByTestId("rule-name").fill(`What is written stays (${journey.changeSetId})`);
+    await page.getByTestId("keep-rule").click();
+    await expect(page.getByTestId("rule-editor")).toHaveCount(0, { timeout: 30_000 });
+
+    const refused = await page.request.post(`${API}/approvals/${journey.changeSetId}/revert`, {
+      headers: authHeaders(),
+      data: {},
+    });
+    expect(refused.status(), await refused.text()).toBe(403);
+    expect((await refused.json()).detail).toContain("Ask the owner of the project first.");
+
+    const rule = page
+      .getByTestId("rule-list")
+      .getByRole("listitem")
+      .filter({
+        hasText: String(journey.changeSetId),
+      });
+    await rule.getByRole("switch").click();
+    await expect(rule).toContainText("switched off");
+    const recorded = sql(
+      `SELECT action FROM audit_events WHERE reason LIKE '%${journey.changeSetId}%' AND resource_kind = 'policy' ORDER BY seq`,
+    );
+    expect(recorded.map(([action]) => action)).toEqual(["policy_created", "policy_updated"]);
+  });
+
+  test("step 14 — revert, and every file returns to its pre-image byte-for-byte", async ({
     page,
   }) => {
     const reverted = await page.request.post(`${API}/approvals/${journey.changeSetId}/revert`, {
@@ -777,7 +785,7 @@ test.describe("Criterion 10: the end-to-end journey", () => {
     if (body.status === "pending_approval") {
       const approved = await page.request.post(`${API}/approvals/${reverseId}/approve`, {
         headers: authHeaders(),
-        data: { comment: "journey step 13: authorising the revert" },
+        data: { comment: "journey step 14: authorising the revert" },
       });
       expect(approved.status(), await approved.text()).toBe(200);
     }

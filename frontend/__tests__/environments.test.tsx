@@ -92,14 +92,21 @@ describe("the environment list states the approval consequence", () => {
     expect(screen.getByTestId("environment-gate-prod")).toHaveTextContent(/need human approval/i);
   });
 
-  it("reports an unwired Kubernetes context as unwired rather than as blank", async () => {
-    get.mockResolvedValue({ environments: [PROD] });
+  it("says where an environment runs, and nothing about a cluster it does not use", async () => {
+    get.mockImplementation((path: string) =>
+      Promise.resolve({
+        environments: path.endsWith("/cloud/places")
+          ? [{ id: PROD.id, account_id: "a-1", account_name: "The shop", region: "eu-central-1" }]
+          : [PROD],
+      }),
+    );
 
     renderWithQuery(<EnvironmentManager projectId={PROJECT} />);
 
-    await waitFor(() =>
-      expect(screen.getByTestId("environment-prod")).toHaveTextContent(/no Kubernetes context/i),
+    expect(await screen.findByTestId("environment-place-prod")).toHaveTextContent(
+      "AWS eu-central-1 of The shop",
     );
+    expect(screen.getByTestId("environment-prod")).not.toHaveTextContent(/context/i);
   });
 });
 

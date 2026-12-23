@@ -79,8 +79,11 @@ export interface ReadinessCheck {
   looked_for?: string;
   looked_in?: string;
   found?: string;
+  /** What has to become true, in words. How to do it in this project is the engineer's answer. */
   remedy?: string;
-  remedy_path?: string;
+  /** False when the project's deployment plan has no use for it. It then costs no points, for the reason given. */
+  needed?: boolean;
+  not_needed_because?: string;
   /** The line the failing property sits on. `null` when the failure is an absence. */
   line?: number | null;
 

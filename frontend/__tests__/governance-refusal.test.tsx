@@ -60,7 +60,6 @@ describe("the explanation map", () => {
     "change-set-already-applied",
     "revert-unavailable",
     "device-not-connected",
-    "dryrun-unavailable",
     "generation-unavailable",
     "scan-in-progress",
     "forbidden",
@@ -81,9 +80,7 @@ describe("the explanation map", () => {
   });
 
   it("keys on the type's last path segment, so a full URN resolves", () => {
-    expect(explanationFor(refusal("policy-denied"))?.headline).toMatch(
-      /governance policy refused/i,
-    );
+    expect(explanationFor(refusal("policy-denied"))?.headline).toBe("A rule is against this");
   });
 
   it("returns null for a type it does not know, rather than a generic gloss", () => {
@@ -123,13 +120,13 @@ describe("GovernanceRefusal", () => {
     render(
       <GovernanceRefusal error={refusal("policy-bundle-stale", { status: 409 })} action="submit" />,
     );
-    expect(screen.getByText(/pinned to an older policy bundle/i)).toBeInTheDocument();
+    expect(screen.getByText(/the agent still has older rules/i)).toBeInTheDocument();
     // The "why" — a refusal that reads as a fault is what makes people distrust the product.
     expect(
-      screen.getByText(/double policy evaluation would be judging against different rules/i),
+      screen.getByText(/nothing is sent to it until it has the same ones/i),
     ).toBeInTheDocument();
     // The "what to do", which is the part a generic error page never has.
-    expect(screen.getByText(/publish the policy bundle/i)).toBeInTheDocument();
+    expect(screen.getByText(/restart the agent/i)).toBeInTheDocument();
   });
 
   it("keeps the server's own detail verbatim beside the explanation", () => {

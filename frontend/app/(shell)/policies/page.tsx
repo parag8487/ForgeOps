@@ -3,285 +3,269 @@
 
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Plus } from "lucide-react";
 import { api, queryKeys } from "@/lib/api";
 import { AsyncState } from "@/components/ui/async-state";
-import { GovernanceRefusal } from "@/components/ui/governance-refusal";
-import { PolicyEditor, type Policy, type PolicyTemplate } from "@/features/policies/PolicyEditor";
-
-/** Mirrors `PolicyPage` — the list route that did not exist until this screen needed it. */
-interface PolicyPage {
-  policies: Policy[];
-  next_cursor: string | null;
-}
+import { Button } from "@/components/ui/button";
+import { Problem, Switch } from "@/features/engineer/parts";
+import { problemText } from "@/features/engineer/useEngineerStream";
+import { RuleEditor } from "@/features/policies/RuleEditor";
+import type { Rule } from "@/features/policies/types";
+import { useCapability } from "@/hooks/use-role";
+import { ago } from "@/lib/when";
 
 const PAGE_LIMIT = 100;
 
-/**
- * Policy management — phases.md §1.7 "Frontend: Policy list and editor UI".
- *
- * The screen was a read-only wall of templates, and its own copy explained why: the write path was not
- * wired, and shipping a button that silently discarded an edit would be worse than not shipping the
- * screen. That was the right call. What made it unfixable was the missing list route — publish,
- * templates, create, read, update, delete and test all existed, and every one of them except templates
- * needed an id nothing would give you. `GET /api/v1/policies` closes that, and this is the screen it
- * was added for.
- *
- * PUBLISH IS ON THIS SCREEN, AND IT IS NOT AN ADMIN CURIOSITY. `POST /policies/publish` compiles the
- * enabled policies into a signed bundle and activates it. Nothing downstream works without one: the
- * governance chokepoint refuses every change-set submission from a device that is not pinned to the
- * tenant's current digest, so a freshly created project with unpublished policies fails at the very
- * last step of the onboarding path with a stale-bundle error four layers from its cause. That is
- * exactly what the SSE paint test discovered. So publish sits beside the editor, and says what it is
- * for.
- */
+/** What may be changed, by whom and when: the rules the organisation wrote itself, and what ForgeOps insists on. */
 export default function PoliciesPage() {
-  const queryClient = useQueryClient();
-  // `null` means "no editor open"; `{ policy: null }` means "the editor is open on a new policy".
-  // A plain `Policy | null` cannot express the difference, and conflating them is how a New button
-  // ends up editing whichever policy was selected last.
-  const [editing, setEditing] = useState<{ policy: Policy | null } | null>(null);
-  const [deleting, setDeleting] = useState<Policy | null>(null);
-
-  const policies = useQuery({
+  // `null` means that no editor is open, and `{ rule: null }` that a new rule is being written.
+  const [editing, setEditing] = useState<{ rule: Rule | null } | null>(null);
+  const { allowed: mayWrite, reason } = useCapability("write_rules");
+  const rules = useQuery({
     queryKey: queryKeys.policies.list(PAGE_LIMIT),
-    queryFn: () => api.get<PolicyPage>(`/policies?limit=${PAGE_LIMIT}`),
+    queryFn: () => api.get<{ policies: Rule[] }>(`/policies?limit=${PAGE_LIMIT}`),
     retry: false,
   });
-
-  const templates = useQuery({
-    queryKey: queryKeys.policies.templates(),
-    queryFn: () => api.get<PolicyTemplate[]>("/policies/templates"),
+  const projects = useQuery({
+    queryKey: queryKeys.projects.list(PAGE_LIMIT),
+    queryFn: () =>
+      api.get<{ projects: { id: string; name: string }[] }>(`/projects?limit=${PAGE_LIMIT}`),
     retry: false,
   });
-
-  const invalidate = () => {
-    void queryClient.invalidateQueries({ queryKey: queryKeys.policies.all });
-  };
-
-  const remove = useMutation({
-    mutationFn: (id: string) => api.delete<void>(`/policies/${id}`),
-    onSuccess: () => {
-      setDeleting(null);
-      invalidate();
-    },
-  });
+  const known = projects.data?.projects ?? [];
+  const nameOf = (id: string) => known.find((one) => one.id === id)?.name ?? "one project";
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Policies</h1>
-        <p className="mt-1 text-muted-foreground">
-          The Rego your tenant&apos;s governance chokepoint evaluates. Read from{" "}
-          <code>GET /api/v1/policies</code>; validated by <code>opa check</code> on save and
-          testable against an input document before you publish.
-        </p>
-      </div>
-
-      <PublishPanel />
-
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">Stored policies</h2>
-        <button
-          type="button"
-          onClick={() => setEditing({ policy: null })}
-          data-testid="new-policy"
-          className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          New policy
-        </button>
+    <div className="max-w-4xl space-y-8">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="max-w-2xl">
+          <h1 className="text-2xl font-bold tracking-tight">Policies</h1>
+          <p className="mt-1 text-muted-foreground">
+            What may be changed, by whom and when. Every change and every deployment is checked
+            against these rules before it starts, whoever asks for it and also in automatic mode.
+          </p>
+        </div>
+        {editing === null && mayWrite ? (
+          <Button data-testid="new-rule" onClick={() => setEditing({ rule: null })}>
+            <Plus /> New rule
+          </Button>
+        ) : null}
       </div>
 
       {editing ? (
-        <PolicyEditor
-          // The remount key. Switching which policy is being edited discards the editor and builds a
-          // fresh one, so its state cannot be left holding the previous policy's Rego under the new
-          // policy's name. See the editor's own note for why this is not an effect.
-          key={editing.policy?.id ?? "new"}
-          policy={editing.policy}
-          templates={templates.data ?? []}
-          onSaved={(saved) => setEditing({ policy: saved })}
-          onCancel={() => setEditing(null)}
+        <RuleEditor
+          // Another rule is another editor. Otherwise the text of one would stay under the name of the other.
+          key={editing.rule?.id ?? "new"}
+          rule={editing.rule}
+          projects={known}
+          onDone={() => setEditing(null)}
         />
       ) : null}
 
-      <AsyncState
-        isPending={policies.isPending}
-        error={policies.error}
-        isEmpty={policies.data?.policies.length === 0}
-        emptyMessage="No policies are stored for this tenant. Until one is, the chokepoint has nothing to evaluate — and an absent policy is a deny, not permission. Create one above; the templates give you a starting point."
-        label="policies"
-      >
-        <ul className="space-y-3" data-testid="policy-list">
-          {policies.data?.policies.map((policy) => (
-            <li
-              key={policy.id}
-              className="rounded-lg border border-border bg-background p-4"
-              data-testid={`policy-${policy.id}`}
-            >
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className="text-sm font-semibold">{policy.name}</h3>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    <span data-testid={`policy-enabled-${policy.id}`}>
-                      {policy.enabled ? "enabled" : "disabled"}
-                    </span>
-                    {" · "}
-                    {policy.project_id === null
-                      ? "applies to every project in this tenant"
-                      : "scoped to one project"}
-                    {policy.template_id ? ` · from the ${policy.template_id} template` : ""}
-                    {policy.updated_at ? ` · updated ${policy.updated_at}` : ""}
-                  </p>
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setEditing({ policy })}
-                    data-testid={`edit-${policy.id}`}
-                    className="rounded-md border border-border px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    Edit and test
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDeleting(policy)}
-                    data-testid={`delete-policy-${policy.id}`}
-                    className="rounded-md border border-destructive/50 px-2 py-1 text-xs text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </div>
-              <pre className="mt-3 max-h-40 overflow-auto rounded bg-muted p-3 text-xs">
-                <code>{policy.rego_rules}</code>
-              </pre>
-            </li>
-          ))}
-        </ul>
-      </AsyncState>
-
-      {deleting ? (
-        <div
-          role="alertdialog"
-          aria-labelledby="delete-policy-heading"
-          className="space-y-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
-        >
-          <h2 id="delete-policy-heading" className="font-semibold">
-            Delete {deleting.name}?
-          </h2>
-          <p className="text-xs text-muted-foreground">
-            The policy row goes. Any bundle already published keeps the rule it compiled, so devices
-            pinned to that digest are unaffected until a new bundle is published — which is the
-            point of superseded bundles being kept rather than deleted. Publish after deleting if
-            you want the rule to stop applying.
-          </p>
-          <div className="flex gap-3">
-            <button
-              type="button"
-              onClick={() => remove.mutate(deleting.id)}
-              disabled={remove.isPending}
-              data-testid="confirm-delete-policy"
-              className="rounded-md bg-destructive px-3 py-1.5 text-xs font-medium text-destructive-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {remove.isPending ? "Deleting…" : "Delete policy"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setDeleting(null)}
-              className="rounded-md border border-border px-3 py-1.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              Cancel
-            </button>
-          </div>
-          <GovernanceRefusal error={remove.error} action="delete this policy" />
-        </div>
-      ) : null}
-
-      <section aria-labelledby="templates-heading" className="space-y-3">
-        <h2 id="templates-heading" className="text-lg font-semibold">
-          Templates
+      <section className="space-y-3" aria-labelledby="own-rules">
+        <h2 id="own-rules" className="text-lg font-semibold">
+          Your rules
         </h2>
-        <p className="text-sm text-muted-foreground">
-          Read-only starting points from <code>GET /api/v1/policies/templates</code>. Choosing one
-          in the editor copies its Rego; it does not link to it, so editing your copy cannot change
-          the template.
-        </p>
+        {reason ? <p className="text-sm text-muted-foreground">{reason}</p> : null}
         <AsyncState
-          isPending={templates.isPending}
-          error={templates.error}
-          isEmpty={templates.data?.length === 0}
-          emptyMessage="No policy templates are registered."
-          label="policy templates"
+          isPending={rules.isPending}
+          error={rules.error}
+          isEmpty={rules.data?.policies.length === 0}
+          emptyMessage="You have not written any. Say what a rule should do, in your own words, and the engineer writes it."
+          label="policies"
         >
-          <ul className="space-y-4">
-            {templates.data?.map((t) => (
-              <li key={t.id} className="rounded-lg border border-border bg-background p-4">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h3 className="text-sm font-semibold">{t.name}</h3>
-                  <code className="text-xs text-muted-foreground">{t.id}</code>
-                </div>
-                <p className="mt-1 text-sm text-muted-foreground">{t.description}</p>
-                <pre className="mt-3 max-h-40 overflow-auto rounded bg-muted p-3 text-xs">
-                  <code>{t.rego_rules}</code>
-                </pre>
-              </li>
+          <ul className="space-y-3" data-testid="rule-list">
+            {rules.data?.policies.map((rule) => (
+              <RuleCard
+                key={rule.id}
+                rule={rule}
+                where={
+                  rule.project_id === null
+                    ? "In all projects"
+                    : `Only in ${nameOf(rule.project_id)}`
+                }
+                onEdit={mayWrite ? () => setEditing({ rule }) : undefined}
+              />
             ))}
           </ul>
         </AsyncState>
       </section>
+
+      <OwnRules />
     </div>
   );
 }
 
-/**
- * Publish the bundle — the step whose absence breaks everything downstream.
- *
- * `POST /policies/publish` returns `202` with the digest it is publishing. 202 rather than 200 because
- * the activation is dispatched as a task, so the response means "accepted", and the panel says that
- * rather than claiming the bundle is live.
- */
-function PublishPanel() {
-  const publish = useMutation({
-    mutationFn: () => api.post<{ digest: string; status: string }>("/policies/publish"),
+function RuleCard({
+  rule,
+  where,
+  onEdit,
+}: {
+  rule: Rule;
+  where: string;
+  /** Absent for somebody who may only read it. */
+  onEdit?: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const [removing, setRemoving] = useState(false);
+  const settled = () => queryClient.invalidateQueries({ queryKey: queryKeys.policies.all });
+  const turn = useMutation({
+    mutationFn: (enabled: boolean) => api.patch<Rule>(`/policies/${rule.id}`, { enabled }),
+    onSettled: settled,
   });
-
+  const remove = useMutation({
+    mutationFn: () => api.delete<void>(`/policies/${rule.id}`),
+    onSuccess: settled,
+  });
+  const values = Object.keys(rule.parameters ?? {}).length > 0;
   return (
-    <section
-      aria-labelledby="publish-heading"
-      className="space-y-3 rounded-lg border border-border bg-background p-4"
+    <li
+      className="space-y-3 rounded-xl border border-border bg-card p-4"
+      data-testid={`rule-${rule.id}`}
     >
-      <h2 id="publish-heading" className="text-sm font-semibold">
-        Publish the policy bundle
-      </h2>
-      <p className="text-xs text-muted-foreground">
-        Compiles every enabled policy into a signed bundle and makes it the tenant&apos;s active
-        one.
-        <strong> Nothing downstream works until you have done this at least once.</strong> The
-        chokepoint refuses a change-set submission from any agent that is not pinned to the current
-        digest, so an unpublished tenant fails at the last step of a generation run with a
-        stale-bundle error four layers from its cause. Publish again after every policy change you
-        want agents to enforce.
-      </p>
-      <button
-        type="button"
-        onClick={() => publish.mutate()}
-        disabled={publish.isPending}
-        data-testid="publish-bundle"
-        className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        {publish.isPending ? "Publishing…" : "Publish bundle"}
-      </button>
-
-      {publish.data ? (
-        <p role="status" data-testid="publish-result" className="text-sm">
-          Accepted. Digest <code className="break-all">{publish.data.digest}</code> — status{" "}
-          <strong>{publish.data.status}</strong>. Activation is dispatched as a task, so this says
-          the publish was accepted rather than that every agent has picked it up; a paired agent
-          takes the new digest on its next connection.
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 gap-3">
+          <span className="pt-0.5">
+            <Switch
+              checked={rule.enabled}
+              disabled={turn.isPending || !onEdit}
+              label={`${rule.name} is in force`}
+              onChange={(next) => turn.mutate(next)}
+            />
+          </span>
+          <div className="min-w-0 space-y-1">
+            <h3 className="text-sm font-semibold">{rule.name}</h3>
+            {rule.description ? (
+              <p className="text-sm text-muted-foreground">{rule.description}</p>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Nobody has said yet what it does. Its text is below.
+              </p>
+            )}
+            <p className="text-xs text-muted-foreground">
+              {where}
+              {rule.enabled ? "" : ", switched off"}
+              {rule.updated_at ? `, changed ${ago(rule.updated_at)}` : ""}
+            </p>
+          </div>
+        </div>
+        {onEdit ? (
+          <div className="flex gap-1">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              data-testid={`edit-${rule.id}`}
+              onClick={onEdit}
+            >
+              Change
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              data-testid={`delete-${rule.id}`}
+              onClick={() => setRemoving(true)}
+            >
+              Delete
+            </Button>
+          </div>
+        ) : null}
+      </div>
+      {turn.error ? <Problem text={problemText(turn.error)} /> : null}
+      {removing ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
+          <span className="min-w-0 flex-1">
+            Delete it? What it stops now is possible again. That it was there stays in the audit
+            log.
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            data-testid="confirm-delete"
+            disabled={remove.isPending}
+            onClick={() => remove.mutate()}
+          >
+            {remove.isPending ? "Deleting…" : "Delete"}
+          </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setRemoving(false)}>
+            Keep it
+          </Button>
+        </div>
+      ) : null}
+      {remove.error ? <Problem text={problemText(remove.error)} /> : null}
+      {rule.rego_rules.trim() ? (
+        <details open={!rule.description}>
+          <summary className="cursor-pointer text-xs text-muted-foreground">
+            The rule itself, in Rego
+          </summary>
+          <pre className="mt-2 max-h-56 overflow-auto rounded-lg bg-muted p-3 text-xs">
+            <code>{rule.rego_rules}</code>
+          </pre>
+        </details>
+      ) : null}
+      {values ? (
+        <p className="text-xs text-muted-foreground">
+          It gives ForgeOps&apos; own rules these values:{" "}
+          <code className="break-words">{JSON.stringify(rule.parameters)}</code>
         </p>
       ) : null}
+    </li>
+  );
+}
 
-      <GovernanceRefusal error={publish.error} action="publish the policy bundle" />
+/** What holds everywhere, whatever anybody writes. */
+function OwnRules() {
+  const publish = useMutation({
+    mutationFn: () => api.post<{ digest: string }>("/policies/publish"),
+  });
+  return (
+    <section className="space-y-3" aria-labelledby="forgeops-rules">
+      <h2 id="forgeops-rules" className="text-lg font-semibold">
+        What ForgeOps insists on
+      </h2>
+      <p className="text-sm text-muted-foreground">None of your rules can loosen these.</p>
+      <ul className="list-disc space-y-1.5 pl-5 text-sm">
+        <li>An environment that asks for a confirmation always gets one.</li>
+        <li>
+          Files are written into your project only after a yes. Starting an automatic run is that
+          yes for the files of its plan, and for no others.
+        </li>
+        <li>A change that deletes many files at once is stopped, however it was asked for.</li>
+        <li>
+          Infrastructure is created only after somebody has seen what it is and what it costs.
+        </li>
+        <li>Your agent checks every command against these a second time, on your own computer.</li>
+      </ul>
+      <details className="text-sm">
+        <summary className="cursor-pointer text-muted-foreground">
+          You run ForgeOps yourself and changed the files of its own rules?
+        </summary>
+        <div className="mt-3 space-y-3 rounded-lg border border-border p-3">
+          <p className="text-muted-foreground">
+            They are in <code>policies/agent</code>. ForgeOps gives them to your agents when it
+            starts. To do that now, publish them. An agent takes them when it connects the next
+            time, and until then nothing is sent to it.
+          </p>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-testid="publish-bundle"
+            disabled={publish.isPending}
+            onClick={() => publish.mutate()}
+          >
+            {publish.isPending ? "Publishing…" : "Publish them now"}
+          </Button>
+          {publish.data ? (
+            <p role="status" data-testid="publish-result">
+              Published as <code className="break-all">{publish.data.digest}</code>.
+            </p>
+          ) : null}
+          {publish.error ? <Problem text={problemText(publish.error)} /> : null}
+        </div>
+      </details>
     </section>
   );
 }

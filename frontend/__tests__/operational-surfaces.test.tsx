@@ -537,6 +537,7 @@ describe("model tier health", () => {
       const path = String(raw ?? "");
       if (path.startsWith("/ai/credentials")) return Promise.resolve(credentials);
       if (path.startsWith("/ai/endpoints/custom")) return Promise.resolve([]);
+      if (path.startsWith("/generation/models")) return Promise.resolve([]);
       return Promise.resolve(payload);
     });
   }
@@ -684,14 +685,6 @@ describe("model tier health", () => {
     renderPage(<ModelTiersPage />);
     expect(await screen.findByTestId("breaker-self_hosted")).toHaveTextContent("quarantined");
     expect(screen.getByText(/no description here/i)).toBeInTheDocument();
-  });
-
-  it("says loading the page tests nothing", async () => {
-    mockTiers();
-    renderPage(<ModelTiersPage />);
-    // A page that probed every configured model on load would put load on every vendor every time
-    // somebody glanced at a dashboard.
-    expect(await screen.findByText(/Loading this page tests nothing/i)).toBeInTheDocument();
   });
 
   it("says an empty registry means generation has nothing to route to", async () => {
@@ -845,17 +838,16 @@ describe("the onboarding path", () => {
     });
   }
 
-  it("lists the eight steps in the order their preconditions require", async () => {
+  it("lists the steps in the order their preconditions require", async () => {
     serve();
     renderPage(<OnboardingPage />);
     const steps = await screen.findByTestId("onboarding-steps");
-    const items = steps.querySelectorAll("li");
-    expect(items).toHaveLength(8);
-    // Publishing the bundle is step 5, BEFORE generation — which is the ordering the SSE paint test
-    // discovered the hard way: a freshly created project fails at submission with a stale-bundle error
-    // four layers from its cause.
-    expect(items[4]).toHaveTextContent(/publish the policy bundle/i);
-    expect(items[5]).toHaveTextContent(/generate an artifact/i);
+    const items = [...steps.querySelectorAll("li")];
+    expect(items).toHaveLength(7);
+    // There have to be rules before anything is changed: without any, the agent refuses all of it.
+    expect(items[4]).toHaveTextContent(/rules for what may be changed/i);
+    expect(items[5]).toHaveTextContent(/plan the deployment with the engineer/i);
+    expect(items[6]).toHaveTextContent(/deliver it/i);
   });
 
   it("marks step one done when a project exists, and not before", async () => {
@@ -889,43 +881,31 @@ describe("the onboarding path", () => {
     serve({ devices: [DEVICE], indexedFiles: 141 });
     renderPage(<OnboardingPage />);
     await waitFor(() => expect(screen.getByTestId("step-4-state")).toHaveTextContent("Done"));
-    expect(screen.getByTestId("onboarding-step-4")).toHaveTextContent("141 file(s)");
+    expect(screen.getByTestId("onboarding-step-4")).toHaveTextContent("141 files were read");
   });
 
-  it("TICKS the bundle step from a real read route rather than disclaiming it", async () => {
-    // THE CHANGE. This step was permanently "Not checked" for want of an endpoint, and it is the one
-    // easiest to skip and hardest to diagnose: the chokepoint refuses every submission from a device
-    // pinned to a different digest. So it got the endpoint the chokepoint's own query already implied.
+  it("ticks the rules step from what is published, and only then", async () => {
+    // The easiest step to miss and the hardest to diagnose: without rules the agent refuses everything.
     serve({ devices: [DEVICE], indexedFiles: 141, activeDigest: "sha256:abc123def456abc7890" });
     renderPage(<OnboardingPage />);
-    // Waited for, not read once: the badge starts at "Checking…" by design, and asserting before the
-    // query settles would test the loading state while claiming to test the result.
     await waitFor(() => expect(screen.getByTestId("step-5-state")).toHaveTextContent("Done"));
-    expect(screen.getByTestId("onboarding-step-5")).toHaveTextContent(/re-pins to this digest/i);
-  });
 
-  it("says Not yet on the bundle step when nothing is published", async () => {
-    // A REAL NEGATIVE, not a shrug, and distinguishable from "nothing here reports this" — which is
-    // the whole point of separating the two.
+    cleanup();
     serve({ devices: [DEVICE], indexedFiles: 141, activeDigest: null });
     renderPage(<OnboardingPage />);
     await waitFor(() => expect(screen.getByTestId("step-5-state")).toHaveTextContent("Not yet"));
+    expect(screen.getByTestId("onboarding-step-5")).toHaveTextContent(/refuses every change/i);
   });
 
-  it("distinguishes an action from something it has no read route for", async () => {
-    // "Not checked" used to cover both, and read as "not working" in both. A user who had done
-    // everything right saw four grey labels and concluded the product was broken.
-    serve({ devices: [DEVICE], activeDigest: "sha256:abc123def456abc7890" });
+  it("never ticks what only the user can do", async () => {
+    serve({ devices: [DEVICE], indexedFiles: 141, activeDigest: "sha256:abc123def456abc7890" });
     renderPage(<OnboardingPage />);
-    // Five steps are now checked against an endpoint, the bundle step among them.
-    const checked = await screen.findAllByText(/^Checked against/i);
-    expect(checked).toHaveLength(5);
-    // Generate and approve are things you DO; no resting state would mean "done".
+    await waitFor(() => expect(screen.getByTestId("step-5-state")).toHaveTextContent("Done"));
     expect(screen.getAllByText("Your move")).toHaveLength(2);
-    // The applied queue is observable, just not from here. A different statement, said differently.
-    expect(screen.getAllByText("Not reported here")).toHaveLength(1);
-    // And the retired wording is gone, so neither meaning can quietly come back.
-    expect(screen.queryByText("Not checked")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /plan it/i })).toHaveAttribute(
+      "href",
+      `/projects/${PROJECTS.projects[0].id}/deploy`,
+    );
   });
 
   it("carries the state as a word rather than only as a colour", async () => {
@@ -934,16 +914,8 @@ describe("the onboarding path", () => {
     // A tick a screen reader cannot read is not a status.
     for (const n of [1, 2, 3, 4]) {
       expect((await screen.findByTestId(`step-${n}-state`)).textContent).toMatch(
-        /Done|Not yet|Checking|Your move|Not reported here/,
+        /Done|Not yet|Checking|Your move/,
       );
     }
-  });
-
-  it("explains why a missing step is reported as a step", async () => {
-    serve();
-    renderPage(<OnboardingPage />);
-    expect(
-      await screen.findByText(/having no way to learn that the missing thing was step/i),
-    ).toBeInTheDocument();
   });
 });

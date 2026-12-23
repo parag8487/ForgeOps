@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Incidents, root-cause analysis and fix previews. Phase 2 §2.11.
+ * Incidents, their evidence and root-cause analysis, and the engineer to put them right. Phase 2 §2.11.
  *
  * THE PANEL MUST NOT PRESENT A CONCLUSION MORE CONFIDENTLY THAN THE PIPELINE REACHED IT. An RCA is something
  * an operator acts on -- they restart a service, roll back a release, spend an outage reading one set of
@@ -17,9 +17,13 @@
  * trustworthy, and hiding the three would make the two look like the whole picture.
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { Button } from "@/components/ui/button";
+import { EngineerFix } from "@/features/engineer/EngineerFix";
+import { problemText } from "@/features/engineer/useEngineerStream";
 import { api } from "@/lib/api/client";
 
 export type AnalysisState =
@@ -62,41 +66,21 @@ export interface AnalysisRow {
   created_at: string;
 }
 
-export interface SuggestionRow {
-  id: string;
-  analysis_id: string;
-  path: string;
-  rationale: string;
-  change_set_id: string | null;
-  created_at: string;
-  proposed_bytes: number;
-}
-
-/**
- * One sentence per state. THE WHOLE CONTRACT OF THIS FILE.
- *
- * Note that none of the four non-`analysed` sentences contains a cause, a component, or anything an operator
- * could mistake for a diagnosis. `not_analysed` is deliberately not phrased as a failure: an incident with no
- * analysis is the normal state on a deployment with no model configured.
- */
+/** One sentence per state. Only `analysed` may sound like a cause, because only then there is one. */
 const STATE_SENTENCE: Record<AnalysisState, string> = {
-  not_analysed:
-    "This incident has not been analysed. Nothing has been concluded about it, which is different from nothing being wrong.",
-  unavailable:
-    "Analysis was attempted and no model could be reached, so the evidence below was collected but not interpreted. What is missing is the inference, not the data.",
-  insufficient_evidence:
-    "Too few evidence sources could be read to identify a cause. One source can show that something broke but not what broke it, so no cause has been inferred.",
-  inconclusive:
-    "The evidence was read and does not support identifying a cause. This is a real answer rather than a failure: read the evidence below directly.",
-  analysed: "A cause was identified from the evidence below.",
+  not_analysed: "Nobody has looked into this yet, which does not mean that nothing is wrong.",
+  unavailable: "No AI model could be reached when this was looked into, so nothing was concluded.",
+  insufficient_evidence: "Too little could be read to say what caused it.",
+  inconclusive: "What could be read does not prove a cause.",
+  analysed: "This is what caused it.",
 };
 
 const STATE_LABEL: Record<AnalysisState, string> = {
-  not_analysed: "Not analysed",
+  not_analysed: "Not looked into yet",
   unavailable: "No model available",
   insufficient_evidence: "Not enough evidence",
-  inconclusive: "Inconclusive",
-  analysed: "Cause identified",
+  inconclusive: "No proven cause",
+  analysed: "Cause found",
 };
 
 export function IncidentList({
@@ -115,10 +99,12 @@ export function IncidentList({
   });
 
   return (
-    <section aria-labelledby="incidents-heading" data-testid="incident-list">
-      <h2 id="incidents-heading">Incidents</h2>
+    <section aria-labelledby="incidents-heading" data-testid="incident-list" className="space-y-4">
+      <h2 id="incidents-heading" className="text-lg font-semibold">
+        What happened
+      </h2>
 
-      <label>
+      <label className="flex items-center gap-2 text-sm">
         <input
           type="checkbox"
           checked={includeResolved}
@@ -135,17 +121,14 @@ export function IncidentList({
           empty list is not being shown in its place.
         </p>
       ) : query.data && query.data.incidents.length > 0 ? (
-        <table>
-          <caption>
-            Most recently seen first. The analysis column says how far diagnosis got, so a row does
-            not have to be opened to find out.
-          </caption>
+        <table className="w-full text-left text-sm [&_caption]:pb-2 [&_caption]:text-left [&_caption]:text-xs [&_caption]:text-muted-foreground [&_td]:border-t [&_td]:border-border [&_td]:py-2 [&_td]:pr-4 [&_td]:align-top [&_th]:py-2 [&_th]:pr-4 [&_th]:font-medium">
+          <caption>Most recently seen first.</caption>
           <thead>
             <tr>
               <th scope="col">Severity</th>
               <th scope="col">What happened</th>
               <th scope="col">Seen</th>
-              <th scope="col">Analysis</th>
+              <th scope="col">Cause</th>
             </tr>
           </thead>
           <tbody>
@@ -154,13 +137,18 @@ export function IncidentList({
                 <td>{incident.severity}</td>
                 <td>
                   {onSelect ? (
-                    <button type="button" onClick={() => onSelect(incident.id)}>
+                    <button
+                      type="button"
+                      className="text-left font-medium underline underline-offset-4"
+                      onClick={() => onSelect(incident.id)}
+                    >
                       {incident.title}
                     </button>
                   ) : (
                     incident.title
                   )}
                   <span> ({incident.source.replace(/_/g, " ")})</span>
+                  {incident.resolved_at ? <span> &middot; over</span> : null}
                 </td>
                 <td data-testid={`incident-occurrences-${incident.id}`}>
                   {/* "47 times" rather than 47 rows. A count of one is stated as once, so the column never
@@ -189,12 +177,18 @@ export function IncidentList({
   );
 }
 
-export function IncidentDetail({ incidentId }: { incidentId: string }) {
+export function IncidentDetail({
+  incidentId,
+  projectId,
+}: {
+  incidentId: string;
+  projectId: string;
+}) {
+  const router = useRouter();
   const query = useQuery<{
     incident: IncidentListRow & { detail: Record<string, unknown>; fingerprint: string };
     evidence: EvidenceRow[];
     analyses: AnalysisRow[];
-    suggestions: SuggestionRow[];
     evidence_caveat: string;
   }>({
     queryKey: ["incident", incidentId],
@@ -210,13 +204,19 @@ export function IncidentDetail({ incidentId }: { incidentId: string }) {
     );
   if (!query.data) return null;
 
-  const { incident, evidence, analyses, suggestions, evidence_caveat } = query.data;
+  const { incident, evidence, analyses, evidence_caveat } = query.data;
   const latest = analyses[0];
 
   return (
-    <article aria-labelledby="incident-detail-heading" data-testid="incident-detail">
-      <h2 id="incident-detail-heading">{incident.title}</h2>
-      <p>
+    <article
+      aria-labelledby="incident-detail-heading"
+      data-testid="incident-detail"
+      className="space-y-5 rounded-xl border border-border bg-card p-6"
+    >
+      <h2 id="incident-detail-heading" className="text-lg font-semibold">
+        {incident.title}
+      </h2>
+      <p className="text-sm text-muted-foreground">
         {incident.severity} &middot; observed by {incident.source.replace(/_/g, " ")} &middot;{" "}
         {incident.occurrences === 1 ? "seen once" : `seen ${incident.occurrences} times`}
       </p>
@@ -230,61 +230,52 @@ export function IncidentDetail({ incidentId }: { incidentId: string }) {
         {evidence_caveat}
       </p>
 
-      <section aria-labelledby="rca-heading" data-testid="incident-rca">
-        <h3 id="rca-heading">Root-cause analysis</h3>
-        {latest === undefined ? (
-          <p data-testid="incident-rca-none">{STATE_SENTENCE.not_analysed}</p>
-        ) : (
-          <>
-            <p data-testid="incident-rca-state">
-              <strong>{STATE_LABEL[latest.state]}.</strong> {STATE_SENTENCE[latest.state]}
-            </p>
-            {latest.state === "analysed" ? (
-              // The three parts §2.11 asks for, rendered ONLY in this state. In any other state these
-              // fields are empty, and three empty rows under "Root cause" read as "analysed, nothing found".
-              <dl data-testid="incident-rca-content">
-                <dt>Problem</dt>
-                <dd>{latest.problem}</dd>
-                <dt>Location</dt>
-                <dd>{latest.location}</dd>
-                <dt>Suggested direction</dt>
-                <dd>
-                  {latest.fix ? (
-                    latest.fix
-                  ) : (
-                    // A cause can be identified without a remedy being obvious, and saying so is better
-                    // than a blank that reads as "no fix needed".
-                    <span data-testid="incident-rca-no-fix">
-                      No remedy was proposed. The cause above was identified; what to do about it
-                      was not.
-                    </span>
-                  )}
-                </dd>
-              </dl>
-            ) : null}
-            <p data-testid="incident-rca-provenance">
-              {latest.evidence_reachable} of {latest.evidence_consulted} evidence sources were
-              readable.{" "}
-              {latest.model
-                ? `Answered by ${latest.model}${latest.served_from ? ` (${latest.served_from})` : ""}.`
-                : "No model answered, so nothing here was inferred by one."}
-            </p>
-          </>
-        )}
+      <section
+        aria-labelledby="fix-heading"
+        data-testid="incident-rca"
+        className="space-y-3 border-t border-border pt-5"
+      >
+        <h3 id="fix-heading" className="text-base font-semibold">
+          What caused it
+        </h3>
+        <EngineerFix
+          projectId={projectId}
+          source={{ incident_id: incident.id }}
+          retryLabel="Deploy the correction"
+          onRetry={() => router.push(`/projects/${projectId}/deploy`)}
+          before={
+            latest ? (
+              <Earlier analysis={latest} />
+            ) : (
+              <p
+                className="max-w-prose text-sm text-muted-foreground"
+                data-testid="incident-rca-none"
+              >
+                {STATE_SENTENCE.not_analysed} The engineer reads the exact error next to your
+                project&apos;s own code, says what caused it, and corrects the files that did.
+                Nothing changes in your project until you say so.
+              </p>
+            )
+          }
+        />
       </section>
 
-      <section aria-labelledby="evidence-heading" data-testid="incident-evidence">
-        <h3 id="evidence-heading">Evidence consulted</h3>
+      <section
+        aria-labelledby="evidence-heading"
+        data-testid="incident-evidence"
+        className="space-y-2 text-sm"
+      >
+        <h3 id="evidence-heading" className="text-base font-semibold">
+          What was looked at
+        </h3>
         {evidence.length === 0 ? (
           <p data-testid="incident-evidence-none">
-            No evidence has been collected. The incident itself was observed and recorded.
+            Nothing yet. The incident itself was observed and recorded.
           </p>
         ) : (
-          <table>
+          <table className="w-full text-left text-sm [&_caption]:pb-2 [&_caption]:text-left [&_caption]:text-xs [&_caption]:text-muted-foreground [&_td]:border-t [&_td]:border-border [&_td]:py-2 [&_td]:pr-4 [&_td]:align-top [&_th]:py-2 [&_th]:pr-4 [&_th]:font-medium">
             <caption>
-              Every source consulted, including the ones that could not be read. A source that did
-              not answer is listed rather than omitted, because an omitted source is
-              indistinguishable from one nobody thought to check.
+              With the sources that did not answer, because a conclusion was drawn without them.
             </caption>
             <thead>
               <tr>
@@ -309,82 +300,81 @@ export function IncidentDetail({ incidentId }: { incidentId: string }) {
         )}
       </section>
 
-      <section aria-labelledby="suggestions-heading" data-testid="incident-suggestions">
-        <h3 id="suggestions-heading">Suggested fixes</h3>
-        {suggestions.length === 0 ? (
-          <p data-testid="incident-suggestions-none">
-            No fix has been suggested for this incident.
-          </p>
-        ) : (
-          <ul>
-            {suggestions.map((suggestion) => (
-              <li key={suggestion.id} data-testid={`suggestion-${suggestion.id}`}>
-                <code>{suggestion.path}</code>
-                {suggestion.change_set_id ? (
-                  <span data-testid={`suggestion-submitted-${suggestion.id}`}>
-                    {" "}
-                    &mdash; already a change set, awaiting the same approval as any other mutation
-                  </span>
-                ) : (
-                  <span> &mdash; proposed, not applied</span>
-                )}
-                <SuggestionDiff incidentId={incidentId} suggestionId={suggestion.id} />
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      {incident.resolved_at ? (
+        <p role="status" className="text-sm text-muted-foreground" data-testid="incident-over">
+          This is over. If it happens again, it is a new incident.
+        </p>
+      ) : (
+        <Close incidentId={incidentId} />
+      )}
     </article>
   );
 }
 
-export function SuggestionDiff({
-  incidentId,
-  suggestionId,
-}: {
-  incidentId: string;
-  suggestionId: string;
-}) {
-  const query = useQuery<{
-    path: string;
-    rationale: string;
-    diff: string[];
-    already_submitted: boolean;
-    change_set_id: string | null;
-    caveat: string;
-  }>({
-    queryKey: ["incident", incidentId, "suggestion", suggestionId],
-    queryFn: async () => api.get(`/incidents/${incidentId}/suggestions/${suggestionId}/preview`),
-  });
-
-  if (query.isLoading) return <p role="status">Rendering the diff.</p>;
-  if (query.error)
-    return (
-      <p role="alert" data-testid={`diff-error-${suggestionId}`}>
-        This diff could not be rendered, so what the suggestion would change is not being shown. It
-        has not been applied.
-      </p>
-    );
-  if (!query.data) return null;
-
+/** What was concluded the last time somebody looked. A cause is shown only when one was found. */
+function Earlier({ analysis }: { analysis: AnalysisRow }) {
   return (
-    <div data-testid={`diff-${suggestionId}`}>
-      {query.data.rationale ? <p>{query.data.rationale}</p> : null}
+    <div className="space-y-2 text-sm">
+      <p data-testid="incident-rca-state">
+        <strong>{STATE_LABEL[analysis.state]}.</strong> {STATE_SENTENCE[analysis.state]}
+      </p>
+      {analysis.state === "analysed" ? (
+        <dl
+          data-testid="incident-rca-content"
+          className="grid gap-x-4 gap-y-1 sm:grid-cols-[auto_1fr] [&_dt]:font-medium"
+        >
+          <dt>Problem</dt>
+          <dd>{analysis.problem}</dd>
+          <dt>Where</dt>
+          <dd>{analysis.location}</dd>
+          <dt>What puts it right</dt>
+          <dd className="whitespace-pre-line">
+            {analysis.fix || (
+              <span data-testid="incident-rca-no-fix">
+                The cause was found, and what to do about it was not.
+              </span>
+            )}
+          </dd>
+        </dl>
+      ) : null}
+      <p className="text-xs text-muted-foreground" data-testid="incident-rca-provenance">
+        {analysis.evidence_reachable} of {analysis.evidence_consulted} sources could be read.{" "}
+        {analysis.model
+          ? `Answered by ${analysis.model}.`
+          : "No model answered, so nothing here was inferred by one."}
+      </p>
+    </div>
+  );
+}
 
-      {/* THE CAVEAT IS ABOVE THE DIFF, not below it. It says the comparison is against what the file held
-          when the analysis ran, which is the one thing a reader would otherwise assume wrongly. */}
-      <p data-testid={`diff-caveat-${suggestionId}`}>{query.data.caveat}</p>
-
-      {query.data.diff.length === 0 ? (
-        <p data-testid={`diff-empty-${suggestionId}`}>
-          The proposal is identical to what the file held when the analysis ran, so there is nothing
-          to change. This is not an empty diff to approve: there is no difference.
+/** A deployment that works closes its own failures. Everything else is over when somebody says so. */
+function Close({ incidentId }: { incidentId: string }) {
+  const queryClient = useQueryClient();
+  const close = useMutation({
+    mutationFn: () => api.post(`/incidents/${incidentId}/resolve`),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["incident", incidentId] });
+      await queryClient.invalidateQueries({ queryKey: ["incidents"] });
+    },
+  });
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-t border-border pt-5">
+      <Button
+        variant="outline"
+        data-testid="close-incident"
+        disabled={close.isPending}
+        onClick={() => close.mutate()}
+      >
+        This is over
+      </Button>
+      <p className="text-sm text-muted-foreground">
+        A deployment that works closes its own failures. Use this for anything else.
+      </p>
+      {close.error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {problemText(close.error)}
         </p>
-      ) : (
-        <pre>
-          <code>{query.data.diff.join("\n")}</code>
-        </pre>
-      )}
+      ) : null}
     </div>
   );
 }

@@ -1,20 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiProblemError, queryKeys } from "@/lib/api";
 import { AsyncState } from "@/components/ui/async-state";
 import { Button } from "@/components/ui/button";
-import { GenerationPromptSuggestion } from "@/features/projects/GenerationPromptSuggestion";
 import { ProjectPicker } from "@/components/ui/project-picker";
 import { ReadinessRadarChart } from "@/features/readiness/RadarChart";
 import { ReadinessBreakdown } from "@/features/readiness/ReadinessBreakdown";
 import { categoryLabel, type ReadinessReport } from "@/features/projects/types";
+import { useProjectSelection } from "@/lib/current-project";
 
 export default function ReadinessPage() {
+  return (
+    <Suspense>
+      <Readiness />
+    </Suspense>
+  );
+}
+
+function Readiness() {
   const queryClient = useQueryClient();
-  const [projectId, setProjectId] = useState("");
+  const [projectId, setProjectId] = useProjectSelection();
   const [scanMessage, setScanMessage] = useState<string | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
 
@@ -36,7 +45,7 @@ export default function ReadinessPage() {
       }),
     onSuccess: async () => {
       setScanError(null);
-      setScanMessage("Codebase scanned and indexed successfully!");
+      setScanMessage("The project was read again, and this is its score now.");
       await queryClient.invalidateQueries({ queryKey: queryKeys.projects.readiness(projectId) });
     },
     onError: (error: unknown) => {
@@ -44,7 +53,7 @@ export default function ReadinessPage() {
       const problem = error instanceof ApiProblemError ? error.problem : null;
       if (problem?.type?.endsWith("device-not-connected")) {
         setScanError(
-          "No agent is connected for this project. Start the agent with forgeops-agent.exe run, then try again.",
+          "No agent is connected for this project. Start the ForgeOps agent on the computer where the project is, then try again.",
         );
         return;
       }
@@ -61,9 +70,9 @@ export default function ReadinessPage() {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Deployment readiness</h1>
-          <p className="mt-1 text-muted-foreground">
-            Scored by the backend&apos;s <code>ReadinessEngine</code> from the project&apos;s
-            codebase index, read from <code>GET /api/v1/projects/{"{id}"}/readiness</code>.
+          <p className="mt-1 max-w-prose text-muted-foreground">
+            How ready this project is to be deployed, measured from its own files. A deployment plan
+            starts from here.
           </p>
         </div>
         {projectId ? (
@@ -72,7 +81,7 @@ export default function ReadinessPage() {
             onClick={() => scan.mutate()}
             variant={readiness.data?.indexed ? "outline" : "default"}
           >
-            {scan.isPending ? "Scanning workspace…" : "Trigger codebase scan"}
+            {scan.isPending ? "Reading the project…" : "Read the project again"}
           </Button>
         ) : null}
       </div>
@@ -178,65 +187,28 @@ export default function ReadinessPage() {
               <p className="mt-2 text-sm text-muted-foreground">{readiness.data.summary_report}</p>
             </div>
 
-            {readiness.data.recommendations.length > 0 ? (
-              <div className="rounded-lg border border-border bg-background p-4">
-                <h2 className="text-sm font-semibold">Recommendations</h2>
-                <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-                  {readiness.data.recommendations.map((r) => (
-                    <li key={r}>{r}</li>
-                  ))}
-                </ul>
+            {readiness.data.indexed ? (
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card p-5">
+                <p className="max-w-prose text-sm">
+                  The engineer turns this score into a plan: it asks where you want to run it and
+                  how, and writes only the files that needs. Not every finding has to be fixed.
+                </p>
+                <Button asChild data-testid="plan-from-readiness">
+                  <Link href={`/projects/${projectId}/deploy`}>Plan the deployment</Link>
+                </Button>
               </div>
             ) : null}
-
-            {/*
-              WHAT GENERATION CAN ACTUALLY DO ABOUT THE SCORE.
-
-              Recommendations are advice for a person; generation emits four files. Offering the
-              recommendation list as a prompt would run a model for minutes and return a Dockerfile
-              addressing none of it, leaving the score unchanged and no way to tell why. So the
-              suggestion is built from the failing CHECK IDS, filtered to the ones generation can
-              satisfy — and when none of them are, it says so instead of offering a prompt.
-            */}
-            <GenerationPromptSuggestion checks={readiness.data.checks} />
           </div>
         ) : null}
       </AsyncState>
 
-      {/*
-        THIS PANEL WAS STALE, AND THAT IS WHY IT IS WORTH A NOTE RATHER THAN A QUIET EDIT.
-
-        It read: "What the engine scores is derived from the project's STORED SETTINGS and repository
-        reference, not from a walk of its working tree... it is not yet an analysis of your source",
-        and it described a FIVE-category breakdown. Both statements had been false since the engine
-        moved to index-derived scoring: there are six categories, they are phases.md §1.4's, and they
-        are computed from `file_tree` and `file_contents` — the rows an agent scan persists. The
-        behaviour changed and the copy did not, which is a worse failure than the copy never having
-        existed: a reader who trusts it concludes the score is meaningless and stops looking at it.
-      */}
-      <aside className="rounded-lg border border-border bg-muted/30 p-4 text-xs text-muted-foreground">
-        <p className="font-medium text-foreground">What this score is measured from.</p>
-        <p className="mt-2">
-          The six categories above are phases.md §1.4&apos;s — Containerization, CI/CD,
-          Orchestration, Env Config, Security and IaC — and every one is computed from this
-          project&apos;s <strong>codebase index</strong>: the file tree and redacted file contents
-          an agent scan persisted through <code>POST /api/v1/analysis/codebase/{"{id}"}/index</code>
-          . Each check names the indexed path that satisfied it, so a score is traceable to the
-          evidence behind it rather than being a number you have to take on trust.
-        </p>
-        <p className="mt-2">
-          <code>projects.settings</code> participates only as a <em>refinement</em>:{" "}
-          <code>ignore_globs</code> removes paths from the evidence, because a path you have
-          declared out of scope is not evidence about your deployment. It cannot add points. An
-          earlier version of the engine scored the settings themselves — <code>config_files</code>{" "}
-          was literally the list of settings keys — so a project earned documentation points for
-          having been configured. That is gone.
-        </p>
-        <p className="mt-2">
-          <strong>A project with no indexed files scores zero and says so.</strong> The panel above
-          reports what the score was measured from, and an unscanned project reads &ldquo;never
-          scanned&rdquo; rather than showing a zero that looks like a measurement. Run a scan — the
-          exact command is on the project&apos;s own page.
+      <aside className="rounded-lg border border-border bg-muted/30 p-4 text-xs leading-relaxed text-muted-foreground">
+        <p className="font-medium text-foreground">Where the score comes from</p>
+        <p className="mt-1.5 max-w-prose">
+          From the files the agent read, and from nothing else. Each check names the file it was
+          answered by. Once a deployment is planned, what that plan does not need stops costing
+          points, and says why. Paths you ignore in the project&apos;s settings are left out, and a
+          setting can never add a point.
         </p>
       </aside>
     </div>

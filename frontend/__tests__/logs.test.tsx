@@ -8,7 +8,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -150,14 +150,16 @@ describe("the failed-read wording", () => {
 describe("the deployment result", () => {
   it("distinguishes waiting for approval from having no result", () => {
     render(<DeploymentResult report={null} status="pending_approval" />);
-    expect(screen.getByTestId("deployment-result-absent")).toHaveTextContent("waiting for a human");
+    expect(screen.getByTestId("deployment-result-absent")).toHaveTextContent(
+      "waits for somebody to confirm it",
+    );
   });
 
   it("says plainly when nothing verified the deployment", () => {
     render(<DeploymentResult report={{ applied: ["service/api created"] }} status="applied" />);
     // Applied with nothing waited on is the case `degraded` exists for, and it must not read as success.
     expect(screen.getByTestId("deployment-result-unverified")).toHaveTextContent(
-      "nothing here verifies that anything is running",
+      "does not say that it runs",
     );
   });
 
@@ -170,38 +172,64 @@ describe("the deployment result", () => {
   it("renders each workload with its detail", () => {
     const full: DeploymentReport = {
       applied: ["deployment.apps/api created", "service/api created"],
-      workloads: [
-        { kind: "deployment", name: "api", ready: false, detail: "timed out", waited_seconds: 45 },
-      ],
-      kubectl_version: "v1.28.0",
+      workloads: [{ kind: "deployment", name: "api", ready: false, detail: "timed out" }],
+      phase: "rollout",
+      error: "a workload did not become ready",
     };
     render(<DeploymentResult report={full} status="degraded" />);
-    expect(screen.getByTestId("deployment-result-applied")).toHaveTextContent(
-      "2 object(s) applied",
-    );
+    expect(screen.getByTestId("deployment-result-applied")).toHaveTextContent("2 things applied");
     expect(screen.getByTestId("workload-api")).toHaveTextContent("not ready");
-    expect(screen.getByTestId("workload-api")).toHaveTextContent("after 45s");
     expect(screen.getByTestId("workload-api")).toHaveTextContent("timed out");
-    expect(screen.getByTestId("deployment-result-client")).toHaveTextContent("v1.28.0");
   });
 
-  it("renders deployment failure error details and AI resolver button on failure", () => {
-    const failedReport: DeploymentReport = {
-      applied: [],
-      error: "docker compose up failed: ERROR: Could not open requirements file",
-    };
-    render(
+  it("shows the tools' own words first, and then offers the engineer", () => {
+    mount(
       <DeploymentResult
-        report={failedReport}
+        report={{
+          phase: "image build",
+          error: "the image could not be built from Dockerfile",
+          output: "ERROR: Could not open requirements file",
+        }}
         status="failed"
         projectId="proj-1"
         deploymentId="dep-1"
-        manifests={["docker-compose.yml"]}
       />,
     );
-    expect(screen.getByText(/Deployment Failure Details/i)).toBeInTheDocument();
-    expect(screen.getByText(/Could not open requirements file/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Resolve Errors with AI/i })).toBeInTheDocument();
+    const failure = screen.getByTestId("deployment-failure");
+    expect(failure).toHaveTextContent("It failed in: image build");
+    expect(failure).toHaveTextContent("Could not open requirements file");
+    expect(screen.getByTestId("diagnose")).toBeInTheDocument();
+  });
+
+  it("shows what the container said, before everything the tool printed around it", () => {
+    mount(
+      <DeploymentResult
+        report={{
+          phase: "container start",
+          error: "the stack could not be started: migrate stopped with exit code 1",
+          output: " Container shop-migrate-1 Creating \n Container shop-migrate-1 Created ",
+          logs: { migrate: "Error: connect ECONNREFUSED 172.24.0.3:5432" },
+        }}
+        status="failed"
+      />,
+    );
+    const failure = screen.getByTestId("deployment-failure");
+    expect(within(failure).getByText(/migrate stopped with exit code 1/)).toBeInTheDocument();
+    expect(within(failure).getByText("What migrate said")).toBeInTheDocument();
+    expect(within(failure).getByText(/ECONNREFUSED/)).toBeVisible();
+    const everything = within(failure).getByText("Everything the tool printed").closest("details");
+    expect(everything).not.toHaveAttribute("open");
+    expect(everything).toHaveTextContent("shop-migrate-1 Creating");
+  });
+
+  it("links to what runs, and never for something that failed", () => {
+    const address = "http://localhost:4100";
+    const { rerender } = render(
+      <DeploymentResult report={{ address, healthy: true }} status="applied" />,
+    );
+    expect(screen.getByTestId("deployment-address")).toHaveAttribute("href", address);
+    rerender(<DeploymentResult report={{ address, error: "x" }} status="failed" />);
+    expect(screen.queryByTestId("deployment-address")).toBeNull();
   });
 });
 

@@ -22,7 +22,7 @@
 
 import React from "react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, waitFor, cleanup, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
@@ -68,7 +68,14 @@ vi.mock("@/lib/api/client", () => ({
 }));
 
 let mockPathname = "/";
-vi.mock("next/navigation", () => ({ usePathname: () => mockPathname }));
+let mockSearch = "";
+const { redirected } = vi.hoisted(() => ({ redirected: vi.fn() }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => mockPathname,
+  useSearchParams: () => new URLSearchParams(mockSearch),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  redirect: redirected,
+}));
 
 vi.mock("next/link", () => ({
   default: ({
@@ -87,6 +94,7 @@ vi.mock("next/link", () => ({
 
 import { ApiProblemError } from "@/lib/api";
 import { AppSidebar } from "@/components/layout/app-sidebar";
+import { useCurrentProjectStore } from "@/lib/current-project";
 import HomePage from "@/app/(shell)/page";
 import ProjectsPage from "@/app/(shell)/projects/page";
 import ReadinessPage from "@/app/(shell)/readiness/page";
@@ -95,6 +103,7 @@ import PoliciesPage from "@/app/(shell)/policies/page";
 import VaultPage from "@/app/(shell)/vault/page";
 import ApprovalsPage from "@/app/(shell)/approvals/page";
 import GenerationPage from "@/app/(shell)/generation/page";
+import AutomaticPage from "@/app/(shell)/projects/[projectId]/autonomous-deploy/page";
 import PairingPage from "@/app/(shell)/pairing/page";
 import MonitoringPage from "@/app/(shell)/monitoring/page";
 import IncidentsPage from "@/app/(shell)/incidents/page";
@@ -131,6 +140,9 @@ beforeEach(() => {
   mockDelete.mockReset();
   mockDeleteWith.mockReset();
   mockPathname = "/";
+  mockSearch = "";
+  // The chosen project is kept between pages and visits, and must not be kept between tests.
+  useCurrentProjectStore.setState({ projectId: "" });
 });
 afterEach(() => cleanup());
 
@@ -147,17 +159,6 @@ afterEach(() => cleanup());
  * `shows` is text the page can only display if it actually rendered the payload.
  */
 const LIVE_PAGES = [
-  {
-    name: "Home",
-    usesPicker: false,
-    Page: HomePage,
-    heading: "ForgeOps Dashboard",
-    label: "platform health",
-    respond: () => ({ status: "ok", version: "1.4.2", commit: "abc1234" }),
-    shows: ["ok", "1.4.2", "abc1234"],
-    empty: null,
-    emptyText: undefined,
-  },
   {
     name: "Projects",
     usesPicker: false,
@@ -229,7 +230,7 @@ const LIVE_PAGES = [
         },
       ],
     }),
-    shows: ["Adequate", "Add a health check"],
+    shows: ["Adequate", "Scored seventy-three of one hundred."],
     empty: null,
     emptyText: undefined,
   },
@@ -263,40 +264,29 @@ const LIVE_PAGES = [
     usesPicker: false,
     Page: PoliciesPage,
     heading: "Policies",
-    // The primary collection is now STORED POLICIES rather than templates. `GET /api/v1/policies`
-    // did not exist, which is why this screen was a read-only wall of templates.
     label: "policies",
     respond: (path: string) =>
-      path.startsWith("/policies/templates")
-        ? [
-            {
-              id: "tpl-1",
-              name: "Require staging first",
-              description: "Blocks a production apply with no staging predecessor.",
-              rego_rules: "package forgeops\ndefault allow = false",
-              parameters: {},
-            },
-          ]
+      path.startsWith("/projects")
+        ? { projects: [], next_cursor: null }
         : {
             policies: [
               {
                 id: "pol-1",
                 project_id: null,
-                tenant_id: null,
-                name: "No Friday deploys",
-                engine: "rego",
-                rego_rules: 'package forgeops.governance\ndefault decision = "deny"',
+                name: "Quiet Fridays",
+                description: "Nothing goes to production on a Friday.",
+                rego_rules: 'default decision := "allow"',
                 enabled: true,
-                template_id: "scheduling",
+                parameters: {},
                 created_at: "2026-08-20T00:00:00Z",
                 updated_at: "2026-08-21T00:00:00Z",
               },
             ],
             next_cursor: null,
           },
-    shows: ["No Friday deploys", "Require staging first"],
+    shows: ["Quiet Fridays", "Nothing goes to production on a Friday."],
     empty: { policies: [], next_cursor: null },
-    emptyText: /the chokepoint has nothing to evaluate/i,
+    emptyText: /say what a rule should do, in your own words/i,
   },
   {
     name: "Vault",
@@ -304,7 +294,7 @@ const LIVE_PAGES = [
     usesPicker: true,
     Page: VaultPage,
     heading: "Vault",
-    label: "secret references",
+    label: "secrets",
     respond: () => [
       {
         id: "s-1",
@@ -319,7 +309,7 @@ const LIVE_PAGES = [
     // form has to render even when there is nothing to list — a screen whose empty state replaces the
     // control that fills it is a dead end.
     empty: [],
-    emptyText: /none registered/i,
+    emptyText: /nothing is stored yet/i,
   },
   {
     name: "Pairing",
@@ -494,13 +484,7 @@ describe.each(LIVE_PAGES)(
 
     if (empty !== null) {
       it("renders a specific empty message rather than an error when the collection is empty", async () => {
-        // Path-aware, because a page that reads two collections has two shapes to empty. The Policies
-        // screen reads the stored policies AND the templates, and answering both with `{policies: []}`
-        // handed the template list an object to `.map` over — a crash in the test harness that looked
-        // like a defect in the page.
-        mockGet.mockImplementation(
-          serving((path: string) => Promise.resolve(emptyFor(name, path, empty)), usesPicker),
-        );
+        mockGet.mockImplementation(serving(() => Promise.resolve(empty), usesPicker));
         renderPage(<Page />);
         expect(await screen.findByText(emptyText!)).toBeInTheDocument();
         expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -521,32 +505,18 @@ describe.each(LIVE_PAGES)(
 );
 
 const ROUTE_HREFS: Record<string, string> = {
-  Home: "/",
   Projects: "/projects",
   Readiness: "/readiness",
   Audit: "/audit",
   Policies: "/policies",
   Vault: "/vault",
   Approvals: "/approvals",
-  Generation: "/generation",
+  Deploy: "/deploy",
   Pairing: "/pairing",
 };
 
 function escapeRe(s: string) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/**
- * The empty response for one request of a page that makes several.
- *
- * Only the Policies screen needs the distinction today: its subject is the stored-policy list, and it
- * also reads the immutable template list, which is an ARRAY. Emptying both with the page shape gave
- * the template list an object, and `.map` on an object throws during render — so the harness crashed
- * the page it was testing and the failure read as a defect in the page.
- */
-function emptyFor(name: string, path: string, empty: unknown): unknown {
-  if (name === "Policies" && path.startsWith("/policies/templates")) return [];
-  return empty;
 }
 
 /**
@@ -638,6 +608,33 @@ describe("Approvals renders a real diff and submits a real decision", () => {
     // Nothing selected by default, so one change set's diff is never shown under another's heading.
     expect(screen.queryByRole("region", { name: /diff for/i })).not.toBeInTheDocument();
     expect(screen.getByText(/select a change set to review/i)).toBeInTheDocument();
+  });
+
+  it("tells whoever decides who asked, where it goes, which rule waits for them, and where the price is", async () => {
+    serve({
+      origin: "manual",
+      operation: "iac.apply",
+      items: [],
+      asked_by: "Sam",
+      environment: "production",
+      because: "Two people: it is production",
+      target: null,
+      deployment_id: "d-1",
+    });
+    renderPage(<ApprovalsPage />);
+    await userEvent.click(await screen.findByRole("button", { name: /cs-1/ }));
+    const about = await screen.findByTestId("about");
+    expect(about).toHaveTextContent(
+      "Asked for bySamEnvironmentproductionIt waits becauseTwo people: it is production",
+    );
+    expect(about).not.toHaveTextContent("Goes to");
+    expect(within(about).getByRole("link", { name: /what it costs/i })).toHaveAttribute(
+      "href",
+      "/projects/p-1/deployments/d-1",
+    );
+    expect(screen.getByRole("heading", { name: "Create or change infrastructure" })).toBeVisible();
+    // There are no files, so there is nothing to look at side by side.
+    expect(screen.queryByRole("group", { name: /diff view/i })).toBeNull();
   });
 
   it("renders the diff of the change items, not a pre-flattened string", async () => {
@@ -913,54 +910,25 @@ describe("Approvals renders a real diff and submits a real decision", () => {
   });
 });
 
-describe("Generation gates the wizard on a usable project id", () => {
-  it("renders exactly one h1", () => {
-    renderPage(<GenerationPage />);
-    const h1s = screen.getAllByRole("heading", { level: 1 });
-    expect(h1s).toHaveLength(1);
-    expect(h1s[0]).toHaveTextContent("Generation");
-  });
-
-  it("does not offer the generator when the tenant has no projects", async () => {
-    mockGet.mockImplementation(() => Promise.resolve({ projects: [], next_cursor: null }));
-    renderPage(<GenerationPage />);
-    await waitFor(() => expect(mockGet).toHaveBeenCalled());
-    // A button that cannot succeed is worse than one that is not there: the run has to be
-    // attributed to a project to be submitted as a change set.
-    expect(screen.queryByRole("button", { name: /generate artifacts/i })).not.toBeInTheDocument();
-    expect(await screen.findByText(/no projects yet/i)).toBeInTheDocument();
-  });
-
-  it("offers the generator once a real project is selected", async () => {
-    // Chosen from `GET /projects`, not typed. The field used to be a free-text UUID box defaulting
-    // to an invented id, which is why `/readiness` opened on a 403 every time.
-    mockGet.mockImplementation((path: string) =>
-      path.startsWith("/projects?limit=")
-        ? Promise.resolve({
-            projects: [{ id: "11111111-1111-1111-1111-111111111111", name: "picker-fixture" }],
-            next_cursor: null,
-          })
-        : Promise.reject(new Error(`unexpected GET ${path}`)),
-    );
-    renderPage(<GenerationPage />);
-    expect(await screen.findByRole("button", { name: /generate artifacts/i })).toBeInTheDocument();
-  });
-
-  it("submits nothing merely from being rendered", async () => {
-    mockGet.mockImplementation(() => Promise.resolve({ projects: [], next_cursor: null }));
-    renderPage(<GenerationPage />);
-    await waitFor(() => expect(mockGet).toHaveBeenCalled());
-    // Reading the project list is expected; POSTing a run is not.
-    expect(mockPost).not.toHaveBeenCalled();
+describe("addresses from before deployments were planned", () => {
+  it("lead to where files are written now", async () => {
+    GenerationPage();
+    expect(redirected).toHaveBeenCalledWith("/deploy");
+    await AutomaticPage({ params: Promise.resolve({ projectId: "p-1" }) });
+    expect(redirected).toHaveBeenLastCalledWith("/projects/p-1/deploy?mode=automatic");
   });
 });
 
 describe("every route marks its own nav item current", () => {
   it.each([
-    ["Approvals", "/approvals"],
-    ["Generation", "/generation"],
-  ])("%s", (_name, href) => {
-    mockPathname = href;
+    ["Home", "/", "/"],
+    ["Approvals", "/approvals", "/approvals"],
+    ["Deploy", "/deploy", "/deploy"],
+    ["a project's own page", "/projects/p-1", "/projects"],
+    ["a project's plan", "/projects/p-1/deploy", "/deploy"],
+    ["an automatic run", "/projects/p-1/autonomous-deploy/r-1", "/deploy"],
+  ])("%s", (_name, pathname, href) => {
+    mockPathname = pathname;
     render(<AppSidebar />);
     const current = screen
       .getAllByRole("link")
@@ -1245,9 +1213,9 @@ describe("Readiness category breakdown", () => {
     expect(failing).toHaveTextContent("Dockerfile declares no USER, so the image runs as root");
     // Where it looked, so "not found" is a falsifiable claim rather than an assertion.
     expect(failing).toHaveTextContent("the USER instructions of the Dockerfile");
-    // The concrete change, and the file to put it in.
+    // What has to become true, in words. How to do it in this project is the engineer's answer.
     expect(failing).toHaveTextContent("Create an unprivileged account");
-    expect(failing).toHaveTextContent("Fix in Dockerfile");
+    expect(screen.getByTestId("explain-dockerfile_non_root")).toBeInTheDocument();
     // The line, because a property that has one must say so.
     expect(failing).toHaveTextContent("line 4");
     expect(failing).toHaveTextContent(/turns a process compromise into a host one/i);
@@ -1284,29 +1252,79 @@ describe("Readiness category breakdown", () => {
  * being wrong again, so what the page states instead is the part a reader cannot check from the
  * navigation: which facts the app can observe and which it cannot.
  */
-describe("Home states what the app cannot observe", () => {
-  it("names the facts no endpoint reports, rather than claiming completeness", async () => {
-    mockGet.mockResolvedValue({ status: "ok", version: "1", commit: "c" });
+describe("Home says what is missing, from what was asked for", () => {
+  function serve(answers: Record<string, unknown>) {
+    mockGet.mockImplementation((path: string) => {
+      const key = Object.keys(answers).find((prefix) => path.startsWith(prefix));
+      return key ? Promise.resolve(answers[key]) : Promise.reject(problem(503, "Not there"));
+    });
+  }
+  const shop = {
+    id: "11111111-1111-1111-1111-111111111111",
+    name: "shop",
+    path: "/srv/shop",
+    repo_url: null,
+    settings: {},
+    created_at: null,
+    updated_at: "2026-12-01T00:00:00Z",
+    archived_at: null,
+    tags: [],
+    favourite: false,
+    indexed_file_count: 12,
+  };
+  const everything = {
+    "/health": { status: "ok", version: "1.4.2", commit: "abc1234" },
+    "/projects": { projects: [shop], next_cursor: null },
+    "/agents/devices": { devices: [{ status: "active", heartbeat_fresh: true }] },
+    "/generation/models": [{ available: true }],
+    "/approvals": { change_sets: [] },
+  };
+
+  it("offers the first thing that is missing, and nothing after it", async () => {
+    serve({
+      ...everything,
+      "/generation/models": [{ available: false }],
+      "/agents/devices": { devices: [] },
+    });
     renderPage(<HomePage />);
-    expect(await screen.findByText(/what this app can and cannot observe/i)).toBeInTheDocument();
-    // The four honest gaps, each of which a screen elsewhere declines to fill in.
-    expect(screen.getByText(/whether a policy bundle is published/i)).toBeInTheDocument();
-    expect(screen.getByText(/whether an agent is attested/i)).toBeInTheDocument();
-    expect(screen.getByText(/a readiness score on the project list/i)).toBeInTheDocument();
-    expect(screen.getByText(/whether a model endpoint is up right now/i)).toBeInTheDocument();
+    expect(await screen.findByTestId("next-step")).toHaveAttribute("href", "/models");
+    expect(screen.getByTestId("need-model")).toHaveAttribute("data-done", "false");
+    expect(screen.getByTestId("need-project")).toHaveAttribute("data-done", "true");
+    expect(screen.getByTestId("need-agent")).toHaveAttribute("data-done", "false");
   });
 
-  it("points a new installation at the ordered path rather than at a feature list", async () => {
-    mockGet.mockResolvedValue({ status: "ok", version: "1", commit: "c" });
+  it("goes straight to the deployment when everything is connected", async () => {
+    serve(everything);
     renderPage(<HomePage />);
-    const link = await screen.findByRole("link", { name: /eight-step path/i });
-    expect(link).toHaveAttribute("href", "/onboarding");
+    expect(await screen.findByTestId("next-step")).toHaveAttribute(
+      "href",
+      `/projects/${shop.id}/deploy`,
+    );
+    expect(screen.getByTestId("health-panel")).toHaveTextContent("1.4.2");
+    expect(screen.queryByTestId("waiting-for-you")).toBeNull();
   });
 
-  it("falls back to a visible placeholder when the commit is not stamped", async () => {
-    mockGet.mockResolvedValue({ status: "ok", version: "1.0.0", commit: "" });
+  it("calls an agent that stopped reporting not connected", async () => {
+    serve({
+      ...everything,
+      "/agents/devices": { devices: [{ status: "active", heartbeat_fresh: false }] },
+    });
     renderPage(<HomePage />);
-    expect(await screen.findByText("not stamped")).toBeInTheDocument();
+    expect(await screen.findByTestId("next-step")).toHaveAttribute("href", "/pairing");
+  });
+
+  it("claims nothing about what it could not ask", async () => {
+    serve({ "/projects": everything["/projects"] });
+    renderPage(<HomePage />);
+    expect(await screen.findByText("The ForgeOps server does not answer.")).toBeInTheDocument();
+    expect(screen.getByTestId("need-agent")).toHaveAttribute("data-done", "unknown");
+    expect(screen.queryByTestId("next-step")).toBeNull();
+  });
+
+  it("points at decisions that wait", async () => {
+    serve({ ...everything, "/approvals": { change_sets: [{ id: "a" }, { id: "b" }] } });
+    renderPage(<HomePage />);
+    expect(await screen.findByTestId("waiting-for-you")).toHaveTextContent("2 changes wait");
   });
 });
 
@@ -1434,13 +1452,18 @@ describe("Supplementary shell route pages", () => {
   });
 
   it("renders IncidentsPage across project presence states and handles incident selection", async () => {
+    mockGet.mockResolvedValue({ projects: [], next_cursor: null });
     const { unmount } = renderPage(<IncidentsPage />);
-    expect(screen.getByRole("heading", { name: "Troubleshooting" })).toBeInTheDocument();
-    expect(screen.getByText(/No project is selected/i)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Incidents" })).toBeInTheDocument();
+    expect(await screen.findByText(/no projects yet/i)).toBeInTheDocument();
     unmount();
 
-    window.history.pushState({}, "", "/incidents?project=proj-123");
+    mockSearch = "project=proj-123";
     mockGet.mockImplementation((p: string) => {
+      if (p.startsWith("/projects?")) {
+        return Promise.resolve({ projects: [{ id: "proj-123", name: "shop" }], next_cursor: null });
+      }
+      if (p.includes("/plans")) return Promise.resolve({ plans: [] });
       if (p.startsWith("/incidents/inc-1")) {
         return Promise.resolve({
           incident: {
@@ -1500,8 +1523,6 @@ describe("Supplementary shell route pages", () => {
     });
 
     renderPage(<IncidentsPage />);
-    expect(screen.getByRole("heading", { name: "Troubleshooting" })).toBeInTheDocument();
-
     const row = await screen.findByText(/Worker crash/i);
     await userEvent.click(row);
     expect(await screen.findByText(/Out of memory/i)).toBeInTheDocument();

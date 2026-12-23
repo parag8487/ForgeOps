@@ -1,376 +1,196 @@
 // SPDX-License-Identifier: Apache-2.0
+/**
+ * Sending a project as it is. It starts the same run as every automatic deployment, so what matters here is that the
+ * run is asked for exactly what was chosen, that nothing can be sent where no account is connected, and that the
+ * Vercel token an earlier version kept in the browser is gone.
+ */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FakeServer, Refusal } from "./support/fake-server";
+
+const push = vi.fn();
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 
 import { CloudDeployModal } from "@/features/integrations/CloudDeployModal";
-import { ApiProblemError } from "@/lib/api";
+import { repositoryOf, slugOf } from "@/features/integrations/Destinations";
 
-const get = vi.fn();
-const post = vi.fn();
-const put = vi.fn();
+let server: FakeServer;
 
-vi.mock("@/lib/api", async () => {
-  const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
-  return {
-    ...actual,
-    api: {
-      get: (...args: unknown[]) => get(...args),
-      post: (...args: unknown[]) => post(...args),
-      put: (...args: unknown[]) => put(...args),
-      delete: vi.fn(),
-    },
-  };
+beforeEach(() => {
+  push.mockReset();
+  server = new FakeServer()
+    .on("GET /integrations/github", { connected: true, login: "octo" })
+    .on("GET /integrations/vercel", { connected: true })
+    .on("GET /integrations/github/repositories", {
+      items: [
+        {
+          full_name: "octo/shop",
+          owner: "octo",
+          name: "shop",
+          private: false,
+          default_branch: "main",
+          language: "TypeScript",
+          pushed_at: "2026-10-01T00:00:00Z",
+          clone_url: "https://github.com/octo/shop.git",
+          html_url: "https://github.com/octo/shop",
+          size_kb: 100,
+          archived: false,
+        },
+      ],
+      total: 1,
+      page: 1,
+      per_page: 10,
+      truncated: false,
+    })
+    .on("GET /projects/:p/environments", {
+      environments: [
+        {
+          id: "env-1",
+          name: "staging",
+          kind: "staging",
+          requires_approval: false,
+          k8s_context: null,
+          position: 0,
+        },
+      ],
+    })
+    .on("POST /projects/:p/autonomous-deploy", { id: "run-1" })
+    .on("POST /projects/:p/autonomous-deploy/:r/start", {})
+    .install();
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  localStorage.clear();
 });
 
-describe("CloudDeployModal", () => {
-  const projectId = "11111111-1111-4111-8111-111111111111";
-  const projectName = "My Awesome App";
+function open(repoUrl: string | null = null) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <CloudDeployModal
+        projectId="p-1"
+        projectName="My Shop"
+        repoUrl={repoUrl}
+        isOpen
+        onClose={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  return userEvent.setup();
+}
 
-  function renderWithClient(ui: React.ReactElement) {
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    });
-    return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
-  }
+async function sent() {
+  await waitFor(() => expect(push).toHaveBeenCalledWith("/projects/p-1/autonomous-deploy/run-1"));
+  return server.made("POST", "/autonomous-deploy")[0].body;
+}
 
-  beforeEach(() => {
-    vi.clearAllMocks();
-    get.mockImplementation((url: string) => {
-      if (url === "/integrations/github") {
-        return Promise.resolve({ connected: true, login: "test-user" });
-      }
-      if (url.includes("/integrations/github/repositories")) {
-        return Promise.resolve({
-          items: [
-            {
-              full_name: "test-user/my-existing-repo",
-              owner: "test-user",
-              name: "my-existing-repo",
-              private: false,
-              default_branch: "main",
-              language: "TypeScript",
-              pushed_at: "2026-10-01T00:00:00Z",
-              clone_url: "https://github.com/test-user/my-existing-repo.git",
-              html_url: "https://github.com/test-user/my-existing-repo",
-              size_kb: 100,
-              archived: false,
-            },
-          ],
-          total: 1,
-          page: 1,
-          per_page: 10,
-          truncated: false,
-        });
-      }
-      if (url.includes("/vercel/config-check")) {
-        return Promise.resolve({
-          framework: "vite",
-          framework_display: "Vite (SPA)",
-          has_vercel_json: false,
-          needs_vercel_json: true,
-          reason: "SPA requires client-side routing rewrites",
-          suggested_vercel_json: { rewrites: [{ source: "/(.*)", destination: "/index.html" }] },
-        });
-      }
-      return Promise.resolve({});
+describe("sending a project to GitHub", () => {
+  it("proposes a new private repository for a project that lives nowhere yet", async () => {
+    const user = open();
+    const send = await screen.findByTestId("send-project");
+    await waitFor(() => expect(send).toBeEnabled());
+    await user.click(send);
+    expect(await sent()).toMatchObject({
+      strategy: "github_only",
+      github_config: {
+        repository_mode: "new",
+        repository_name: "my-shop",
+        repository_visibility: "private",
+        publishing_mode: "direct_push",
+        target_branch: "main",
+      },
     });
   });
 
-  it("does not render when closed", () => {
-    renderWithClient(
-      <CloudDeployModal
-        projectId={projectId}
-        projectName={projectName}
-        isOpen={false}
-        onClose={vi.fn()}
-      />,
-    );
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-  });
-
-  it("renders when open and displays GitHub tab by default", async () => {
-    renderWithClient(
-      <CloudDeployModal
-        projectId={projectId}
-        projectName={projectName}
-        isOpen={true}
-        onClose={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(
-      screen.getByRole("heading", { name: /export and deploy codebase/i }),
-    ).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByText(/@test-user/i)).toBeInTheDocument();
-      expect(screen.getByText(/ready to push/i)).toBeInTheDocument();
+  it("proposes a pull request where the project already lives", async () => {
+    const user = open("https://github.com/octo/shop.git");
+    const send = await screen.findByTestId("send-project");
+    await waitFor(() => expect(send).toBeEnabled());
+    expect(send).toHaveTextContent("Open the pull request");
+    await user.click(send);
+    expect(await sent()).toMatchObject({
+      github_config: {
+        repository_mode: "existing",
+        repository_name: "octo/shop",
+        publishing_mode: "pull_request",
+        target_branch: null,
+      },
     });
   });
 
-  it("handles unlinked GitHub token quick-connect", async () => {
-    const user = userEvent.setup();
-    get.mockImplementation((url: string) => {
-      if (url === "/integrations/github") {
-        return Promise.resolve({ connected: false });
-      }
-      return Promise.resolve({});
-    });
-    put.mockResolvedValue({});
+  it("sends nothing to a repository nobody chose, or to a branch that cannot exist", async () => {
+    const user = open();
+    await user.click(await screen.findByRole("radio", { name: /a repository i have/i }));
+    expect(screen.getByTestId("send-project")).toBeDisabled();
+    await user.click(await screen.findByText("octo/shop"));
+    await waitFor(() => expect(screen.getByTestId("send-project")).toBeEnabled());
+    await user.type(screen.getByLabelText("Branch"), "bad..name");
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.getByTestId("send-project")).toBeDisabled();
+  });
 
-    renderWithClient(
-      <CloudDeployModal
-        projectId={projectId}
-        projectName={projectName}
-        isOpen={true}
-        onClose={vi.fn()}
-      />,
+  it("says where to connect an account when there is none", async () => {
+    server.on("GET /integrations/github", { connected: false });
+    open();
+    expect(await screen.findByRole("link", { name: "Connect GitHub" })).toHaveAttribute(
+      "href",
+      "/settings/integrations",
     );
+    expect(screen.getByTestId("send-project")).toBeDisabled();
+  });
 
-    await waitFor(() => {
-      expect(screen.getByText(/github not linked/i)).toBeInTheDocument();
-    });
+  it("stays open with the server's reason when it refuses", async () => {
+    server.on(
+      "POST /projects/:p/autonomous-deploy",
+      new Refusal(409, "A deployment is already running."),
+    );
+    const user = open();
+    const send = await screen.findByTestId("send-project");
+    await waitFor(() => expect(send).toBeEnabled());
+    await user.click(send);
+    expect(await screen.findByText("A deployment is already running.")).toBeInTheDocument();
+    expect(push).not.toHaveBeenCalled();
+  });
+});
 
-    const tokenPrefix = ["gh", "p_"].join("");
-    const sampleToken = `${tokenPrefix}1234567890abcdef`;
-    const tokenInput = screen.getByPlaceholderText(new RegExp(tokenPrefix, "i"));
-    await user.type(tokenInput, sampleToken);
-    await user.click(screen.getByRole("button", { name: /link github/i }));
-
-    expect(put).toHaveBeenCalledWith("/integrations/github/token", {
-      token: sampleToken,
+describe("sending a project to Vercel", () => {
+  it("deploys a preview unless production was chosen, with the environment's own values", async () => {
+    const user = open();
+    await user.click(screen.getByRole("radio", { name: "Vercel" }));
+    await screen.findByTestId("deploy-environment");
+    expect(screen.getByLabelText("Deploy as")).toHaveValue("preview");
+    await user.selectOptions(screen.getByLabelText("Deploy as"), "production");
+    await user.click(screen.getByTestId("send-project"));
+    expect(await sent()).toEqual({
+      strategy: "vercel_only",
+      environment_id: "env-1",
+      vercel_config: { project_name: "my-shop", production_deploy: true },
     });
   });
 
-  it("pushes a new GitHub repository with custom parameters and visibility", async () => {
-    const user = userEvent.setup();
-    post.mockResolvedValue({
-      status: "pushed",
-      repo_full_name: "test-user/custom-app",
-      repo_url: "https://github.com/test-user/custom-app",
-      branch: "release",
-      commit_sha: "abcdef1234567890",
-      files_count: 5,
-    });
+  it("removes the token an earlier version kept in this browser", async () => {
+    localStorage.setItem("forgeops_vercel_token", "left-behind");
+    open();
+    await waitFor(() => expect(localStorage.getItem("forgeops_vercel_token")).toBeNull());
+  });
+});
 
-    renderWithClient(
-      <CloudDeployModal
-        projectId={projectId}
-        projectName={projectName}
-        isOpen={true}
-        onClose={vi.fn()}
-      />,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText(/@test-user/i)).toBeInTheDocument();
-    });
-
-    // Toggle to public
-    await user.click(screen.getByRole("button", { name: /^public$/i }));
-
-    // Modify name, description, branch, commit message
-    const repoInput = screen.getByPlaceholderText(/e\.g\. portfolio/i);
-    await user.clear(repoInput);
-    await user.type(repoInput, "custom-app");
-
-    const descInput = screen.getByPlaceholderText(/repository description/i);
-    await user.clear(descInput);
-    await user.type(descInput, "Custom description");
-
-    const branchInput = screen.getByPlaceholderText(/main/i);
-    await user.clear(branchInput);
-    await user.type(branchInput, "release");
-
-    const commitInput = screen.getByPlaceholderText(/deploy commit message/i);
-    await user.clear(commitInput);
-    await user.type(commitInput, "Initial push");
-
-    const pushButton = screen.getByRole("button", { name: /push to github/i });
-    await user.click(pushButton);
-
-    expect(post).toHaveBeenCalledWith(
-      `/projects/${projectId}/github/push`,
-      expect.objectContaining({
-        mode: "new",
-        new_repo_name: "custom-app",
-        new_repo_description: "Custom description",
-        new_repo_private: false,
-        branch: "release",
-        commit_message: "Initial push",
-      }),
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText(/successfully pushed to github/i)).toBeInTheDocument();
-      expect(screen.getByText(/open repository on github/i)).toBeInTheDocument();
-    });
+describe("names", () => {
+  it.each([
+    ["https://github.com/octo/shop.git", "octo/shop"],
+    ["git@github.com:octo/shop.git", "octo/shop"],
+    ["https://github.com/octo/shop/", "octo/shop"],
+    ["https://gitlab.com/octo/shop", ""],
+    [null, ""],
+  ])("reads the repository from %s", (url, repository) => {
+    expect(repositoryOf(url)).toBe(repository);
   });
 
-  it("pushes to an existing GitHub repository", async () => {
-    const user = userEvent.setup();
-    post.mockResolvedValue({
-      status: "pushed",
-      repo_full_name: "test-user/my-existing-repo",
-      repo_url: "https://github.com/test-user/my-existing-repo",
-      branch: "main",
-      commit_sha: "abcdef1234567890",
-      files_count: 3,
-    });
-
-    renderWithClient(
-      <CloudDeployModal
-        projectId={projectId}
-        projectName={projectName}
-        isOpen={true}
-        onClose={vi.fn()}
-      />,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText(/@test-user/i)).toBeInTheDocument();
-    });
-
-    // Select existing repo mode
-    await user.click(screen.getByRole("button", { name: /push to existing repository/i }));
-
-    // Click repository from picker
-    await waitFor(() => {
-      expect(screen.getByText(/my-existing-repo/i)).toBeInTheDocument();
-    });
-    await user.click(screen.getByText(/my-existing-repo/i));
-
-    const pushButton = screen.getByRole("button", { name: /push to github/i });
-    await user.click(pushButton);
-
-    expect(post).toHaveBeenCalledWith(
-      `/projects/${projectId}/github/push`,
-      expect.objectContaining({
-        mode: "existing",
-        repo_full_name: "test-user/my-existing-repo",
-      }),
-    );
-  });
-
-  it("handles GitHub push errors", async () => {
-    const user = userEvent.setup();
-    post.mockRejectedValue(
-      new ApiProblemError({
-        type: "https://forgeops.dev/problems/push-error",
-        title: "Push Error",
-        detail: "Repository already exists",
-        status: 409,
-      }),
-    );
-
-    renderWithClient(
-      <CloudDeployModal
-        projectId={projectId}
-        projectName={projectName}
-        isOpen={true}
-        onClose={vi.fn()}
-      />,
-    );
-
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: /push to github/i })).toBeInTheDocument();
-    });
-
-    await user.click(screen.getByRole("button", { name: /push to github/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/repository already exists/i)).toBeInTheDocument();
-    });
-  });
-
-  it("switches to Vercel tab and deploys with autoConfigSpa toggle", async () => {
-    const user = userEvent.setup();
-    post.mockResolvedValue({
-      status: "deployed",
-      deployment_id: "dpl_123",
-      url: "https://my-app.vercel.app",
-      inspector_url: "https://vercel.com/inspect",
-      ready_state: "READY",
-      framework: "vite",
-      configured_vercel_json: true,
-    });
-
-    renderWithClient(
-      <CloudDeployModal
-        projectId={projectId}
-        projectName={projectName}
-        isOpen={true}
-        onClose={vi.fn()}
-      />,
-    );
-
-    await user.click(screen.getByRole("button", { name: /vercel deployment/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/auto-generate spa rewrite rules/i)).toBeInTheDocument();
-    });
-
-    // Check SPA checkbox toggle
-    const spaCheckbox = screen.getByRole("checkbox");
-    expect(spaCheckbox).toBeChecked();
-    await user.click(spaCheckbox);
-    expect(spaCheckbox).not.toBeChecked();
-
-    const tokenInput = screen.getByPlaceholderText(/paste vercel token/i);
-    await user.type(tokenInput, "vck_token123");
-
-    const projectNameInput = screen.getByPlaceholderText(/e\.g\. my-project/i);
-    await user.clear(projectNameInput);
-    await user.type(projectNameInput, "custom-vercel-app");
-
-    const deployButton = screen.getByRole("button", { name: /deploy to vercel/i });
-    await user.click(deployButton);
-
-    expect(post).toHaveBeenCalledWith(
-      `/projects/${projectId}/vercel/deploy`,
-      expect.objectContaining({
-        vercel_token: "vck_token123",
-        project_name: "custom-vercel-app",
-        auto_configure_spa: false,
-      }),
-    );
-
-    await waitFor(() => {
-      expect(screen.getByText(/live deployment created!/i)).toBeInTheDocument();
-      expect(screen.getByText(/open live deployment/i)).toBeInTheDocument();
-    });
-  });
-
-  it("handles Vercel deploy errors", async () => {
-    const user = userEvent.setup();
-    post.mockRejectedValue(
-      new ApiProblemError({
-        type: "https://forgeops.dev/problems/unauthorized",
-        title: "Unauthorized",
-        detail: "Invalid Vercel token",
-        status: 401,
-      }),
-    );
-
-    renderWithClient(
-      <CloudDeployModal
-        projectId={projectId}
-        projectName={projectName}
-        isOpen={true}
-        onClose={vi.fn()}
-      />,
-    );
-
-    await user.click(screen.getByRole("button", { name: /vercel deployment/i }));
-    const tokenInput = screen.getByPlaceholderText(/paste vercel token/i);
-    await user.type(tokenInput, "bad_token");
-
-    await user.click(screen.getByRole("button", { name: /deploy to vercel/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText(/invalid vercel token/i)).toBeInTheDocument();
-    });
+  it("makes a name every host accepts", () => {
+    expect(slugOf("  Ünser Laden! ")).toBe("nser-laden");
+    expect(slugOf("!!!")).toBe("project");
   });
 });

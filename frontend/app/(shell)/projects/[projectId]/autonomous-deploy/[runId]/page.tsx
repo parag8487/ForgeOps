@@ -8,11 +8,8 @@ import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AlertCircle, ArrowLeft } from "lucide-react";
-import {
-  JenkinsPipelineDashboard,
-  type AutonomousRunPublicResponse,
-} from "@/features/deployments/JenkinsPipelineDashboard";
-import type { AutonomousLogEntry } from "@/features/deployments/useAutonomousDeployStream";
+import { RunView } from "@/features/deployments/RunView";
+import { useRun } from "@/features/deployments/useRun";
 
 interface ProjectBrief {
   id: string;
@@ -32,29 +29,7 @@ export default function AutonomousDeployRunPage() {
     retry: false,
   });
 
-  // Query autonomous run snapshot and active stages
-  const runQuery = useQuery({
-    queryKey: ["projects", projectId, "autonomous-deploy", runId],
-    queryFn: () =>
-      api.get<AutonomousRunPublicResponse>(`/projects/${projectId}/autonomous-deploy/${runId}`),
-    enabled: Boolean(projectId && runId),
-    refetchInterval: (query) => {
-      const status = query.state.data?.status;
-      return status === "running" || status === "cancelling" ? 2500 : false;
-    },
-    retry: false,
-  });
-
-  // Query initial logs for run hydration
-  const logsQuery = useQuery({
-    queryKey: ["projects", projectId, "autonomous-deploy", runId, "logs"],
-    queryFn: () =>
-      api.get<{ logs: AutonomousLogEntry[]; total_lines?: number }>(
-        `/projects/${projectId}/autonomous-deploy/${runId}/logs?since_log_seq=0&limit=1000`,
-      ),
-    enabled: Boolean(projectId && runId),
-    retry: false,
-  });
+  const { run: runQuery, log, lost } = useRun(projectId, runId);
 
   // Loading skeleton state
   if (runQuery.isLoading) {
@@ -115,7 +90,7 @@ export default function AutonomousDeployRunPage() {
           <div className="flex items-center gap-3 text-destructive">
             <AlertCircle className="size-6 shrink-0" />
             <div>
-              <h2 className="text-base font-semibold">Failed to Load Deployment Pipeline</h2>
+              <h2 className="text-base font-semibold">This deployment could not be loaded</h2>
               <p className="text-xs mt-1 text-destructive/90">{errorMsg}</p>
             </div>
           </div>
@@ -124,7 +99,7 @@ export default function AutonomousDeployRunPage() {
             <Button variant="outline" size="sm" asChild>
               <Link href={`/projects/${projectId}`}>
                 <ArrowLeft className="mr-1.5 size-4" />
-                Return to Project Overview
+                Back to the project
               </Link>
             </Button>
           </div>
@@ -133,19 +108,14 @@ export default function AutonomousDeployRunPage() {
     );
   }
 
-  const projectName = projectQuery.data?.name || "Project";
-
   return (
-    <JenkinsPipelineDashboard
+    <RunView
+      key={runId}
       projectId={projectId}
-      runId={runId}
-      projectName={projectName}
+      projectName={projectQuery.data?.name || "your project"}
       run={runQuery.data}
-      logs={logsQuery.data?.logs}
-      onRefresh={() => {
-        runQuery.refetch();
-        logsQuery.refetch();
-      }}
+      log={log}
+      lost={lost}
     />
   );
 }

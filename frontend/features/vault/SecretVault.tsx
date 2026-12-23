@@ -7,12 +7,21 @@ import { api, queryKeys } from "@/lib/api";
 import { GovernanceRefusal } from "@/components/ui/governance-refusal";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { useCapability } from "@/hooks/use-role";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 /**
  * A secret REFERENCE. Deliberately no value field: `SecretResponse` on the backend returns the
  * key, the environment and where the material lives, never the material.
  */
+/** The names the server knows, with the words people use. The kind of a project's environment decides which one it gets. */
+const ENVIRONMENTS = [
+  { value: "dev", label: "Development" },
+  { value: "test", label: "Test" },
+  { value: "staging", label: "Staging" },
+  { value: "prod", label: "Production" },
+] as const;
+
 export interface SecretRefUI {
   id: string;
   key: string;
@@ -38,6 +47,7 @@ export function SecretVault({
   const queryClient = useQueryClient();
   const [rotating, setRotating] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<SecretRefUI | null>(null);
+  const { allowed: mayDelete } = useCapability("delete_secret");
 
   const invalidate = () => {
     if (projectId) {
@@ -58,20 +68,20 @@ export function SecretVault({
       <Card className="border border-border">
         <CardHeader>
           <div className="flex items-center justify-between">
-            <CardTitle className="text-base font-semibold">Secret references</CardTitle>
-            <Badge variant="outline">{secrets.length} references</Badge>
+            <CardTitle className="text-base font-semibold">Stored secrets</CardTitle>
+            <Badge variant="outline">{secrets.length} stored</Badge>
           </div>
           <CardDescription>
-            References link credentials (API keys, tokens, passwords) to deployment manifests
-            without exposing raw values.
+            Every deployment to an environment gets the secrets stored for it, as environment
+            variables or as one Kubernetes Secret.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           {secrets.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
               <p>
-                None registered yet. Add a secret reference below to inject credentials into your
-                deployment manifests.
+                Nothing is stored yet. Add what your project needs below, and the next deployment
+                gets it.
               </p>
             </div>
           ) : (
@@ -85,8 +95,11 @@ export function SecretVault({
                   <div className="min-w-0">
                     <p className="font-mono text-sm font-semibold text-foreground">{secret.key}</p>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      Target Environment:{" "}
-                      <span className="font-medium text-foreground">{secret.environment}</span>
+                      For{" "}
+                      <span className="font-medium text-foreground">
+                        {ENVIRONMENTS.find((e) => e.value === secret.environment)?.label ??
+                          secret.environment}
+                      </span>
                       {secret.infisical_path ? ` · ${secret.infisical_path}` : ""}
                     </p>
                   </div>
@@ -106,15 +119,17 @@ export function SecretVault({
                         >
                           Rotate
                         </Button>
-                        <Button
-                          type="button"
-                          variant="destructive"
-                          size="sm"
-                          onClick={() => setDeleting(secret)}
-                          data-testid={`delete-secret-${secret.id}`}
-                        >
-                          Delete
-                        </Button>
+                        {mayDelete ? (
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            size="sm"
+                            onClick={() => setDeleting(secret)}
+                            data-testid={`delete-secret-${secret.id}`}
+                          >
+                            Delete
+                          </Button>
+                        ) : null}
                       </>
                     )}
                   </div>
@@ -135,9 +150,7 @@ export function SecretVault({
             </ul>
           )}
           <p className="text-xs text-muted-foreground pt-1">
-            References only. The API returns the key, the environment and the storage path — never
-            the secret material — so there is nothing here to reveal, including for secrets created
-            on this screen. A value can be written and rotated; it can never be read back.
+            Only names are shown. A value can be stored and replaced, and it can never be read back.
           </p>
         </CardContent>
       </Card>
@@ -221,7 +234,7 @@ function SecretValueField({
 
 function CreateSecretForm({ projectId, onDone }: { projectId: string; onDone: () => void }) {
   const [key, setKey] = useState("");
-  const [environment, setEnvironment] = useState("development");
+  const [environment, setEnvironment] = useState<string>("dev");
   const valueRef = useRef<HTMLInputElement | null>(null);
 
   const create = useMutation({
@@ -275,14 +288,18 @@ function CreateSecretForm({ projectId, onDone }: { projectId: string; onDone: ()
               <label htmlFor="secret-environment" className="block text-sm font-medium">
                 Environment
               </label>
-              <input
+              <select
                 id="secret-environment"
                 value={environment}
                 onChange={(event) => setEnvironment(event.target.value)}
-                required
-                placeholder="development"
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              />
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {ENVIRONMENTS.map((one) => (
+                  <option key={one.value} value={one.value}>
+                    {one.label}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 

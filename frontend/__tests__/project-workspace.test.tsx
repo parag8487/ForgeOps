@@ -187,9 +187,9 @@ describe("creating a project", () => {
     mockPost.mockResolvedValue(project());
     renderPage(<ProjectsPage />);
 
-    await userEvent.click(screen.getByLabelText(/directory on the machine/i));
+    await userEvent.click(screen.getByLabelText(/in a folder on my computer/i));
     await userEvent.type(screen.getByLabelText("Name"), "Checkout Service");
-    await userEvent.type(screen.getByLabelText(/working-tree path/i), "/srv/checkout");
+    await userEvent.type(screen.getByLabelText(/^folder$/i), "/srv/checkout");
     await userEvent.click(screen.getByRole("button", { name: /create project/i }));
 
     await waitFor(() =>
@@ -304,7 +304,7 @@ describe("creating a project", () => {
     );
     renderPage(<ProjectsPage />);
     await screen.findByTestId("project-github-connect");
-    expect(screen.queryByLabelText(/working-tree path/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^folder$/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Name")).not.toBeInTheDocument();
   });
 
@@ -312,26 +312,22 @@ describe("creating a project", () => {
     serve([]);
     renderPage(<ProjectsPage />);
     // Only on the local branch now, which is the only branch that has a path at all.
-    await userEvent.click(screen.getByLabelText(/directory on the machine/i));
-    // The constraint is real and stated: a browser cannot report a directory's absolute path, so
-    // there is no control that could fill this in. Leaving it unexplained makes the form look lazy.
-    expect(screen.getByText(/a browser cannot report a directory/i)).toBeInTheDocument();
-    expect(
-      screen.getByText(/the backend records it as a reference and never opens it/i),
-    ).toBeInTheDocument();
+    await userEvent.click(screen.getByLabelText(/in a folder on my computer/i));
+    // Without the reason the form looks lazy: no control in a browser could fill this in.
+    expect(screen.getByText(/a browser cannot look it up for you/i)).toBeInTheDocument();
   });
 
   it("will not submit without both required fields", async () => {
     serve([]);
     renderPage(<ProjectsPage />);
-    await userEvent.click(screen.getByLabelText(/directory on the machine/i));
+    await userEvent.click(screen.getByLabelText(/in a folder on my computer/i));
     const submit = screen.getByRole("button", { name: /create project/i });
     expect(submit).toBeDisabled();
 
     await userEvent.type(screen.getByLabelText("Name"), "Only a name");
     expect(submit).toBeDisabled();
 
-    await userEvent.type(screen.getByLabelText(/working-tree path/i), "/srv/x");
+    await userEvent.type(screen.getByLabelText(/^folder$/i), "/srv/x");
     expect(submit).toBeEnabled();
   });
 
@@ -374,9 +370,9 @@ describe("creating a project", () => {
     );
     renderPage(<ProjectsPage />);
 
-    await userEvent.click(screen.getByLabelText(/directory on the machine/i));
+    await userEvent.click(screen.getByLabelText(/in a folder on my computer/i));
     await userEvent.type(screen.getByLabelText("Name"), "X");
-    await userEvent.type(screen.getByLabelText(/working-tree path/i), "/x");
+    await userEvent.type(screen.getByLabelText(/^folder$/i), "/x");
     await userEvent.click(screen.getByRole("button", { name: /create project/i }));
 
     expect(await screen.findByTestId("governance-refusal")).toHaveTextContent(
@@ -707,7 +703,7 @@ describe("the project detail page", () => {
       "Codebase index",
       "Readiness",
       "Change history",
-      "Secret references",
+      "Secrets",
       "Activity",
       "Tags",
     ]) {

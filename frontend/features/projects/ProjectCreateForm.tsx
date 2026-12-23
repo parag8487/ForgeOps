@@ -2,6 +2,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, queryKeys } from "@/lib/api";
 import { GovernanceRefusal } from "@/components/ui/governance-refusal";
@@ -75,14 +76,14 @@ export function ProjectCreateForm({
       <CardHeader>
         <CardTitle className="text-lg font-semibold">Create a project</CardTitle>
         <CardDescription>
-          A project is the scope everything else hangs off: an agent pairs to one, a policy bundle
-          is published for one, and a change set belongs to one.
+          Say where its code is. ForgeOps reads it from there and writes the deployment files into
+          it.
         </CardDescription>
       </CardHeader>
       <CardContent>
         <div className="space-y-6">
           <fieldset>
-            <legend className="text-sm font-semibold mb-3">Choose Source</legend>
+            <legend className="text-sm font-semibold mb-3">Where is it?</legend>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <label
                 className={`relative flex cursor-pointer rounded-lg border p-4 transition-all focus-within:ring-2 focus-within:ring-ring ${
@@ -101,11 +102,9 @@ export function ProjectCreateForm({
                     className="mt-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   />
                   <div>
-                    <span className="block text-sm font-medium text-foreground">
-                      A Git repository
-                    </span>
+                    <span className="block text-sm font-medium text-foreground">On GitHub</span>
                     <span className="mt-1 block text-xs text-muted-foreground">
-                      Clone from GitHub into your agent&apos;s workspace and track branches.
+                      The agent fetches it to your computer first.
                     </span>
                   </div>
                 </div>
@@ -129,10 +128,10 @@ export function ProjectCreateForm({
                   />
                   <div>
                     <span className="block text-sm font-medium text-foreground">
-                      A directory on the machine the agent runs on
+                      In a folder on my computer
                     </span>
                     <span className="mt-1 block text-xs text-muted-foreground">
-                      Point to an existing directory that a local agent already owns.
+                      It stays where it is.
                     </span>
                   </div>
                 </div>
@@ -162,7 +161,7 @@ export function ProjectCreateForm({
 
               <div className="space-y-1.5">
                 <label htmlFor="project-path" className="block text-sm font-medium">
-                  Working-tree path
+                  Folder
                 </label>
                 <input
                   id="project-path"
@@ -173,16 +172,12 @@ export function ProjectCreateForm({
                   }}
                   required
                   maxLength={1024}
-                  placeholder="/srv/projects/checkout"
+                  placeholder="C:\\Users\\you\\projects\\shop or /home/you/projects/shop"
                   aria-describedby="project-path-help"
                   className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 />
                 <p id="project-path-help" className="mt-1.5 text-xs text-muted-foreground">
-                  Typed, not chosen with a file picker — a browser cannot report a directory&apos;s
-                  absolute path, so there is no control that could fill this in for you. The backend
-                  records it as a reference and never opens it; the agent running on that machine is
-                  what reads the tree. If the path is wrong, scans will find nothing, and the
-                  project&apos;s index status says so.
+                  The full path. A browser cannot look it up for you, so it is typed or pasted.
                 </p>
               </div>
             </div>
@@ -197,8 +192,7 @@ export function ProjectCreateForm({
               ) : link.data?.connected !== true ? (
                 <div data-testid="project-github-connect" className="space-y-4">
                   <div className="rounded-md border border-border/80 bg-muted/30 p-3 text-sm text-muted-foreground">
-                    Connect a GitHub account to choose a repository. It takes one step and stays on
-                    this page — no GitHub sign-in or account-selection screen.
+                    Connect a GitHub account to choose a repository.
                   </div>
                   <GitHubConnection />
                 </div>
@@ -270,7 +264,11 @@ export function ProjectCreateForm({
                 role="status"
                 className="text-sm text-emerald-600 dark:text-emerald-400 font-medium"
               >
-                Created. Next: mint a pairing code so an agent can scan it.
+                Added.{" "}
+                <Link href="/pairing" className="underline underline-offset-4">
+                  Connect your computer to it
+                </Link>{" "}
+                next, so that I can read it.
               </p>
             ) : null}
           </div>
@@ -285,8 +283,7 @@ export function ProjectCreateForm({
                 Set <code>GITHUB_APP_ID</code> and <code>GITHUB_APP_PRIVATE_KEY</code> in the
                 backend&apos;s environment and restart it. Both ship unset, so this is the state of
                 a fresh install rather than a fault. Until then, choose{" "}
-                <strong>A directory on the machine the agent runs on</strong> — that path needs no
-                credentials at all.
+                <strong>In a folder on my computer</strong> — that path needs no credentials at all.
               </p>
             </div>
           ) : (

@@ -179,7 +179,7 @@ describe("api client (request function)", () => {
       expect(e).toBeInstanceOf(ApiTransportError);
       expect(e).toBeInstanceOf(ApiProblemError);
       expect((e as ApiTransportError).problem.status).toBe(0);
-      expect((e as ApiTransportError).problem.detail).toBe("Failed to fetch");
+      expect((e as ApiTransportError).problem.detail).toMatch(/does not answer/);
     }
   });
 

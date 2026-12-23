@@ -18,13 +18,15 @@ import path from "node:path";
 
 const REPO_ROOT = path.resolve(process.cwd(), "..");
 
-/** Both files, in the order `docker compose` must see them. */
+/** The files the test stack is started from, in the order `docker compose` must see them. */
 const COMPOSE_ARGS = [
   "compose",
   "-f",
   path.join(REPO_ROOT, "docker-compose.yml"),
   "-f",
   path.join(REPO_ROOT, "docker-compose.e2e.yml"),
+  "-f",
+  path.join(REPO_ROOT, "docker-compose.scripted-ai.yml"),
 ];
 
 export class StackCommandError extends Error {

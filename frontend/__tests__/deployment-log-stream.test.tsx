@@ -1,131 +1,108 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * §2.2's live log stream.
- *
- * `EventSource` is stubbed rather than mocked away: the component's whole behaviour is which listener it
- * registers and what it does with each event, so a stub that records listeners and lets the test fire them
- * exercises exactly that. What is asserted is the three states staying apart — streaming, settled, and
- * failed — because a stream that failed and one that ended look identical without that distinction.
+ * What the agent says while it deploys, as it says it. A lost connection must not read as a finished deployment, and
+ * the address must not carry the access token, because addresses end up in logs.
  */
-
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
-import type { ReactElement } from "react";
-import { act } from "react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
 import { DeploymentLogStream } from "@/features/deployments/DeploymentResult";
+import { FakeServer, LiveFrames } from "./support/fake-server";
 
-// The component invalidates the deployment list when its stream settles, so it reads the query client
-// and therefore needs a provider — the same setup the other dashboard suites use.
-function renderStream(element: ReactElement) {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  return render(<QueryClientProvider client={client}>{element}</QueryClientProvider>);
+let connections: LiveFrames[];
+let server: FakeServer;
+
+function open(deliverable = true) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <DeploymentLogStream projectId="p1" deploymentId="d1" deliverable={deliverable} />
+    </QueryClientProvider>,
+  );
 }
-
-type Listener = (event: unknown) => void;
-
-class StubEventSource {
-  static last: StubEventSource | null = null;
-
-  url: string;
-  closed = false;
-  private listeners: Record<string, Listener[]> = {};
-
-  constructor(url: string) {
-    this.url = url;
-    StubEventSource.last = this;
-  }
-
-  addEventListener(name: string, listener: Listener): void {
-    this.listeners[name] = [...(this.listeners[name] ?? []), listener];
-  }
-
-  close(): void {
-    this.closed = true;
-  }
-
-  /** Fire one event, as the server would. */
-  emit(name: string, data: unknown): void {
-    for (const listener of this.listeners[name] ?? []) listener({ data });
-  }
-}
-
-const original = globalThis.EventSource;
 
 beforeEach(() => {
-  StubEventSource.last = null;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a stub stands in for a browser global
-  (globalThis as any).EventSource = StubEventSource;
+  connections = [];
+  server = new FakeServer()
+    .on("GET /projects/:p/deployments/:d/logs", () => {
+      const opened = new LiveFrames();
+      connections = [...connections, opened];
+      return opened;
+    })
+    .install();
 });
-
 afterEach(() => {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- restore the browser global
-  (globalThis as any).EventSource = original;
-  vi.restoreAllMocks();
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
 });
 
-describe("the deployment log stream", () => {
-  it("opens no stream for a deployment that was never delivered", () => {
-    renderStream(<DeploymentLogStream projectId="p1" deploymentId="d1" deliverable={false} />);
-    // An EventSource on a pending_approval deployment would show an empty log, and an operator would read
-    // that as "nothing is happening" rather than "a human has not approved it".
-    expect(StubEventSource.last).toBeNull();
+describe("the live output of a deployment", () => {
+  it("is not opened for one that was never sent", () => {
+    open(false);
+    expect(connections).toHaveLength(0);
     expect(screen.getByTestId("deployment-log-undeliverable")).toHaveTextContent(
       "has not been sent",
     );
   });
 
-  it("subscribes to the deployment's own stream", () => {
-    renderStream(<DeploymentLogStream projectId="p1" deploymentId="d1" deliverable />);
-    expect(StubEventSource.last?.url).toContain("/projects/p1/deployments/d1/logs");
-    expect(screen.getByTestId("deployment-log-state")).toHaveTextContent("streaming");
-    // Nothing yet is stated, not left blank.
+  it("asks for this deployment's own output, with nothing secret in the address", async () => {
+    open();
+    await waitFor(() => expect(connections).toHaveLength(1));
+    expect(server.calls[0].path).toBe("/projects/p1/deployments/d1/logs");
     expect(screen.getByTestId("deployment-log-empty")).toBeInTheDocument();
   });
 
-  it("appends each log frame in order", () => {
-    renderStream(<DeploymentLogStream projectId="p1" deploymentId="d1" deliverable />);
+  it("shows each line in the order it came, and a line sent twice only once", async () => {
+    open();
+    await waitFor(() => expect(connections).toHaveLength(1));
     act(() => {
-      StubEventSource.last?.emit("log", "applying 2 manifest(s)");
-      StubEventSource.last?.emit("log", "waiting for deployment/api");
+      connections[0].say("log", { message: "building the image" });
+      connections[0].say("log", { message: "starting it" });
+      connections[0].say("log", { message: "starting it" });
     });
-    const lines = screen.getByTestId("deployment-log-lines");
-    expect(lines).toHaveTextContent("applying 2 manifest(s)");
-    expect(lines).toHaveTextContent("waiting for deployment/api");
-    // Order matters in a log: the second line must follow the first.
-    expect(lines.textContent?.indexOf("applying")).toBeLessThan(
-      lines.textContent?.indexOf("waiting") ?? -1,
+    await waitFor(() =>
+      expect(screen.getByTestId("deployment-log-lines").textContent).toBe(
+        "building the image\nstarting it",
+      ),
     );
   });
 
-  it("closes the stream when the deployment settles, and says so", () => {
-    renderStream(<DeploymentLogStream projectId="p1" deploymentId="d1" deliverable />);
-    act(() => {
-      StubEventSource.last?.emit("complete", '{"status":"applied"}');
+  it("says when the deployment ended, and does not ask again", async () => {
+    open();
+    await waitFor(() => expect(connections).toHaveLength(1));
+    vi.useFakeTimers();
+    await act(async () => {
+      connections[0].say("complete", { status: "applied" });
+      connections[0].end();
+      await vi.advanceTimersByTimeAsync(60_000);
     });
-    expect(screen.getByTestId("deployment-log-state")).toHaveTextContent("settled");
-    // The socket is actually closed, not merely relabelled — a stream left open outlives the page.
-    expect(StubEventSource.last?.closed).toBe(true);
+    expect(screen.getByTestId("deployment-log-state")).toHaveTextContent("It has ended");
+    expect(connections).toHaveLength(1);
   });
 
-  it("keeps a failed stream apart from a finished one", () => {
-    renderStream(<DeploymentLogStream projectId="p1" deploymentId="d1" deliverable />);
-    act(() => {
-      StubEventSource.last?.emit("error", null);
+  it("says that the connection was lost, not that the deployment ended, and comes back", async () => {
+    open();
+    await waitFor(() => expect(connections).toHaveLength(1));
+    vi.useFakeTimers();
+    await act(async () => {
+      connections[0].say("log", { message: "building the image" });
+      connections[0].end();
+      await vi.advanceTimersByTimeAsync(100);
     });
-    const state = screen.getByTestId("deployment-log-state");
-    expect(state).toHaveTextContent("the stream failed");
-    // THE DISTINCTION: a failure must not read as "the deployment produced no output".
-    expect(state).toHaveTextContent("not the same as the deployment producing no output");
+    expect(screen.getByTestId("deployment-log-state")).toHaveTextContent("The deployment goes on");
+    expect(screen.getByTestId("deployment-log-lines")).toHaveTextContent("building the image");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(connections.length).toBeGreaterThan(1);
+    expect(screen.getByTestId("deployment-log-state")).toHaveTextContent("Live from the agent");
   });
 
-  it("closes the stream when the component goes away", () => {
-    const view = renderStream(<DeploymentLogStream projectId="p1" deploymentId="d1" deliverable />);
-    const source = StubEventSource.last;
+  it("stops listening when the page is left", async () => {
+    const view = open();
+    await waitFor(() => expect(connections).toHaveLength(1));
     view.unmount();
-    expect(source?.closed).toBe(true);
+    expect(server.calls[0].init.signal?.aborted).toBe(true);
   });
 });

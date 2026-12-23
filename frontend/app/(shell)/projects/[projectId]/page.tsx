@@ -68,22 +68,25 @@ export default function ProjectDetailPage() {
               asChild
               className="font-medium text-sm shadow-sm bg-primary text-primary-foreground hover:bg-primary/90"
             >
-              <Link href={`/projects/${projectId}/autonomous-deploy`}>Autonomous Deploy</Link>
+              <Link href={`/projects/${projectId}/deploy`}>Deploy</Link>
             </Button>
             <Button
               variant="outline"
               onClick={() => setCloudDeployOpen(true)}
               className="font-medium text-sm shadow-sm"
             >
-              Push to GitHub / Deploy to Vercel
+              Send to GitHub or Vercel
             </Button>
           </div>
         </div>
       </div>
 
       <CloudDeployModal
+        // Its suggestions are made from the project, so it starts over once that is known.
+        key={project.data?.id ?? "loading"}
         projectId={projectId}
         projectName={project.data?.name ?? "project"}
+        repoUrl={project.data?.repo_url}
         isOpen={cloudDeployOpen}
         onClose={() => setCloudDeployOpen(false)}
       />
@@ -108,7 +111,6 @@ export default function ProjectDetailPage() {
                 <h2 id="index-heading" className="text-lg font-semibold tracking-tight">
                   Codebase index
                 </h2>
-                <Badge variant="outline">§1.3</Badge>
               </div>
               <CodebaseIndexPanel projectId={projectId} projectPath={project.data.path} />
             </section>
@@ -121,7 +123,6 @@ export default function ProjectDetailPage() {
                 <h2 id="readiness-heading" className="text-lg font-semibold tracking-tight">
                   Readiness
                 </h2>
-                <Badge variant="outline">§1.4</Badge>
               </div>
               <ReadinessSummary projectId={projectId} />
             </section>
@@ -136,11 +137,10 @@ export default function ProjectDetailPage() {
                     Change history
                   </h2>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    Every change set submitted for this project, newest first, with what each status
-                    means. Read from <code>GET /api/v1/approvals?project_id=…</code>.
+                    Every set of files that was proposed for this project, newest first, and what
+                    became of it.
                   </p>
                 </div>
-                <Badge variant="outline">§1.7</Badge>
               </div>
               <ChangeHistoryTimeline projectId={projectId} />
             </section>
@@ -155,12 +155,10 @@ export default function ProjectDetailPage() {
                     Environments
                   </h2>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    §2.1. The deployment targets of this project, in promotion order. Whether a
-                    deployment here waits for a human is a property of the environment, and it is
-                    stated in words on every row rather than left to a checkbox.
+                    Where this project is deployed to, in the order a release goes through them, and
+                    whether somebody has to confirm a deployment there.
                   </p>
                 </div>
-                <Badge variant="outline">§2.1</Badge>
               </div>
               <EnvironmentManager projectId={projectId} />
             </section>
@@ -175,16 +173,8 @@ export default function ProjectDetailPage() {
                     Deployments
                   </h2>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    §2.2. A deployment is a mutation, so it goes through the same governance
-                    chokepoint as every other: policy, approval, blast radius, audit, rollback
-                    handle.
+                    What was delivered, whether it runs, and what went wrong when it did not.
                   </p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button size="sm" variant="outline" onClick={() => setCloudDeployOpen(true)}>
-                    Export to GitHub / Vercel
-                  </Button>
-                  <Badge variant="outline">§2.2</Badge>
                 </div>
               </div>
               <DeploymentDashboard projectId={projectId} />
@@ -200,11 +190,9 @@ export default function ProjectDetailPage() {
                     Releases
                   </h2>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    2.3. Promotion and rollback are deployments: both travel the chokepoint, and the
-                    target environment&apos;s approval requirement governs.
+                    Take what runs in one environment to the next, or go back to what ran before.
                   </p>
                 </div>
-                <Badge variant="outline">§2.3</Badge>
               </div>
               <ReleaseTimeline projectId={projectId} />
             </section>
@@ -219,11 +207,10 @@ export default function ProjectDetailPage() {
                     Notifications
                   </h2>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    2.6. Every notification records what reached each channel. A webhook URL is a
-                    credential and is never shown again.
+                    Who is told about what, and whether it reached them. A webhook address is a
+                    secret and is not shown again.
                   </p>
                 </div>
-                <Badge variant="outline">§2.6</Badge>
               </div>
               <div className="space-y-4">
                 <NotificationBell projectId={projectId} />
@@ -241,11 +228,9 @@ export default function ProjectDetailPage() {
                     Developer tools
                   </h2>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    2.8. Five named kinds, no command field. The agent chooses the argument vector
-                    from the workspace&apos;s own manifests.
+                    Tests, linters and builds of this project, run by the agent on your computer.
                   </p>
                 </div>
-                <Badge variant="outline">§2.8</Badge>
               </div>
               <DevToolsPanel projectId={projectId} />
             </section>
@@ -260,11 +245,9 @@ export default function ProjectDetailPage() {
                     Docker
                   </h2>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    2.4. Read from the operator&apos;s own daemon through the agent. Every measured
-                    figure distinguishes &ldquo;not measured&rdquo; from zero.
+                    The containers and images on your computer, read through the agent.
                   </p>
                 </div>
-                <Badge variant="outline">§2.4</Badge>
               </div>
               <DockerDashboard projectId={projectId} />
             </section>
@@ -279,10 +262,9 @@ export default function ProjectDetailPage() {
                     Kubernetes
                   </h2>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    2.9. Scale, restart and roll back are mutations and go through the chokepoint.
+                    What runs in your cluster. Scale, restart or roll back from here.
                   </p>
                 </div>
-                <Badge variant="outline">§2.9</Badge>
               </div>
               <KubernetesDashboard projectId={projectId} />
             </section>
@@ -294,14 +276,13 @@ export default function ProjectDetailPage() {
               <div className="flex items-center justify-between border-b border-border/60 pb-3">
                 <div>
                   <h2 id="secrets-heading" className="text-lg font-semibold tracking-tight">
-                    Secret references
+                    Secrets
                   </h2>
                   <p className="mt-0.5 text-xs text-muted-foreground">
-                    Map secret keys and vault references to this project for injection into
-                    deployment workloads.
+                    What this project needs when it runs, handed to every deployment to its
+                    environment.
                   </p>
                 </div>
-                <Badge variant="outline">§1.8</Badge>
               </div>
               <ProjectSecrets projectId={projectId} />
             </section>
@@ -314,7 +295,6 @@ export default function ProjectDetailPage() {
                 <h2 id="activity-heading" className="text-lg font-semibold tracking-tight">
                   Activity
                 </h2>
-                <Badge variant="outline">Audit</Badge>
               </div>
               <ProjectActivity projectId={projectId} />
             </section>
@@ -489,7 +469,7 @@ function ReadinessSummary({ projectId }: { projectId: string }) {
                     Overall readiness score ({readiness.data.score}/100 — {readiness.data.level})
                   </span>
                   <p className="text-xs text-muted-foreground">
-                    Based on Dockerfiles, K8s manifests, and deployment configuration
+                    Measured from the files the agent read
                   </p>
                 </div>
               </div>
@@ -511,7 +491,7 @@ function ReadinessSummary({ projectId }: { projectId: string }) {
           )}
           <p className="text-xs pt-1">
             <Link
-              href="/readiness"
+              href={`/readiness?project=${projectId}`}
               className="font-medium text-primary underline underline-offset-4 hover:opacity-80"
             >
               Open the full breakdown, with each check and why it matters →
@@ -533,24 +513,6 @@ function ProjectSecrets({ projectId }: { projectId: string }) {
   return (
     <AsyncState isPending={secrets.isPending} error={secrets.error} label="secret references">
       <div className="space-y-4">
-        <div className="rounded-lg border border-border/80 bg-muted/20 p-4 text-xs space-y-2">
-          <p className="font-semibold text-foreground text-sm">Managing Secrets for this Project</p>
-          <p className="text-muted-foreground leading-relaxed">
-            Secret references map sensitive credentials (such as database passwords, API tokens, or
-            private keys) to your deployment manifests without ever hardcoding secrets in Git.
-            Whenever your deployment manifests or developer tools reference an environment variable,
-            register its key and target environment below.
-          </p>
-          <div className="pt-1">
-            <Link
-              href="/vault"
-              className="inline-flex items-center text-xs font-medium text-primary underline underline-offset-4 hover:opacity-80"
-            >
-              Open global Vault dashboard →
-            </Link>
-          </div>
-        </div>
-
         <SecretVault secrets={secrets.data ?? []} projectId={projectId} />
       </div>
     </AsyncState>

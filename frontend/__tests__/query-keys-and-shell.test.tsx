@@ -47,7 +47,7 @@ describe("queryKeys", () => {
       [
         queryKeys.policies.all,
         [
-          queryKeys.policies.templates(),
+          queryKeys.policies.changes(),
           queryKeys.policies.list(10),
           queryKeys.policies.detail("pol-1"),
         ],

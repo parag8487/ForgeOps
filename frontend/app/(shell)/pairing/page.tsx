@@ -90,8 +90,8 @@ export default function PairingPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Agent pairing</h1>
         <p className="mt-1 text-muted-foreground">
-          Read from <code>GET /api/v1/agents/devices</code>. Every field below is an observation
-          recorded in <code>agent_devices</code>, not a claim about the agent.
+          The ForgeOps agent runs on the computer where your project is. Connect it once, and see
+          here when it was last heard from.
         </p>
       </div>
 

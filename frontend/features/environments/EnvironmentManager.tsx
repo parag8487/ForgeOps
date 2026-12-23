@@ -13,6 +13,7 @@ import { api, queryKeys } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { usePlaces } from "@/features/cloud/useCloud";
 
 /** One environment as `GET /projects/{id}/environments` reports it. */
 export type Environment = {
@@ -124,6 +125,8 @@ export function EnvironmentManager({ projectId }: { projectId: string }) {
     queryKey: queryKeys.environments.list(projectId),
     queryFn: () => api.get<EnvironmentList>(`/projects/${projectId}/environments`),
   });
+  const places = usePlaces(projectId);
+  const placeOf = (id: string) => places.data?.environments.find((one) => one.id === id);
 
   const create = useMutation({
     mutationFn: () =>
@@ -209,11 +212,19 @@ export function EnvironmentManager({ projectId }: { projectId: string }) {
                     ? "Deployments here need human approval"
                     : "Deployments here run unattended"}
                 </Badge>
-                <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground">
-                  {environment.k8s_context
-                    ? `context ${environment.k8s_context}`
-                    : "no Kubernetes context wired yet"}
-                </span>
+                {environment.k8s_context ? (
+                  <span className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground">
+                    context {environment.k8s_context}
+                  </span>
+                ) : null}
+                {placeOf(environment.id)?.account_id ? (
+                  <span
+                    data-testid={`environment-place-${environment.name}`}
+                    className="rounded bg-muted px-2 py-0.5 text-xs text-muted-foreground"
+                  >
+                    AWS {placeOf(environment.id)?.region} of {placeOf(environment.id)?.account_name}
+                  </span>
+                ) : null}
               </div>
               <Button
                 type="button"

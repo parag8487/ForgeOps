@@ -1,26 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
- * Criterion: deploy → inject failure → AI detects → AI suggests fix → human approves.
+ * Criterion: deploy → it fails → the engineer says why → it corrects the file → a human approves.
  *
- * WHAT MAKES THE FAILURE REAL
- * The incident is not inserted. `DeploymentService.fail` is the ONLY site that files one, and reaching it
- * means the agent RAN the command and the command failed — a policy deny, a held approval and an agent
- * timeout all return earlier and deliberately produce no incident. This stack has no Kubernetes cluster,
- * so an apply genuinely cannot succeed: the deployment is requested through the ordinary route, the agent
- * tries it, it fails, and the incident is filed by the production path. Nothing here fabricates evidence.
+ * WHAT MAKES THE FAILURE REAL. The incident is not inserted. It is filed where the agent's report arrives, and only
+ * when the agent RAN the command and it did not work; a policy deny, a held approval and a timeout produce none. This
+ * stack has no Kubernetes cluster, so an apply cannot succeed.
  *
- * WHAT IS ASSERTED IN THE BROWSER AND WHY THE REST IS NOT
- * The AI half is asserted through the UI, because "AI detects" and "AI suggests" are claims about what an
- * operator can SEE: the incident on the list, the root cause with its evidence provenance, and the
- * suggested fix rendered as a diff. The approval is a real click on `/approvals`, because that is where
- * the human gate lives and the approver is taken from the verified session rather than from the screen.
- *
- * `POST /incidents/{id}/suggestions/{id}/submit` is driven through `page.request`, and that is a stated
- * gap rather than a shortcut: the endpoint has no button in the UI. The journey drives most of its own
- * steps the same way for the same reason.
- *
- * EVERY STEP ASSERTS A STATUS, A ROW OR RENDERED TEXT BACKED BY A ROW. Never rendered text alone — a
- * hardcoded panel satisfies that and proves nothing.
+ * Every step asserts a row, or text on the page that is backed by one. The words of the diagnosis come from
+ * `scripts/ci/scripted_gemini.py`; that they are kept, shown, written and held for approval is the product's doing.
  */
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { composeExec, composeExecDetached, eventually, sql, sqlScalar } from "./helpers/stack";
@@ -43,7 +30,6 @@ const healing: {
   environmentId?: string;
   deploymentId?: string;
   incidentId?: string;
-  suggestionId?: string;
   changeSetId?: string;
   deviceId?: string;
   accessToken?: string;
@@ -102,6 +88,13 @@ async function authHeaders(page: Page): Promise<Record<string, string>> {
     [AUTH_HEADER]: [BEARER_SCHEME, healing.accessToken].join(" "),
     "Content-Type": "application/json",
   };
+}
+
+/** The incident of this walk, opened the way a person opens it. */
+async function openIncident(page: Page): Promise<void> {
+  await gotoAsOperator(page, `/incidents?project=${healing.projectId}`);
+  await page.getByTestId(`incident-row-${healing.incidentId}`).getByRole("button").click();
+  await expect(page.getByTestId("incident-detail")).toBeVisible({ timeout: 30_000 });
 }
 
 test.describe("Criterion: a failed deploy is detected, explained, and its fix approved by a human", () => {
@@ -204,6 +197,10 @@ test.describe("Criterion: a failed deploy is detected, explained, and its fix ap
       { timeoutMs: 120_000 },
     );
     expect(status).toBe("active");
+
+    // The engineer reads the project next to the error, so the project has to have been read.
+    const scan = composeExec("agent", ["forgeops-agent", "scan", "--project", healing.projectId!]);
+    expect(scan).toMatch(/indexed [1-9]\d* file/);
   });
 
   test("step 3 — a deployment is requested and genuinely fails", async ({ page }) => {
@@ -307,110 +304,54 @@ test.describe("Criterion: a failed deploy is detected, explained, and its fix ap
     await expect(row).toContainText(title!.slice(0, 40));
   });
 
-  test("step 6 — the AI explains it: a root cause with evidence provenance", async ({ page }) => {
-    const headers = await authHeaders(page);
+  test("step 6 — the engineer says what caused it, and the incident keeps that", async ({
+    page,
+  }) => {
+    await openIncident(page);
+    // Nobody has looked yet, and the page says so instead of showing an empty cause.
+    await expect(page.getByTestId("incident-rca-none")).toBeVisible();
+    await page.getByTestId("diagnose").click();
+    await expect(page.getByTestId("correct-files")).toBeVisible({ timeout: 120_000 });
 
-    // THE PRODUCTION CALLER of the RCA pipeline. A real model answers, or the route records honestly
-    // that none did; either way the analysis row is what the screen then renders.
-    const analysed = await page.request.post(`${API}/incidents/${healing.incidentId}/analysis`, {
-      headers,
-      timeout: 900_000,
-    });
-    expect(analysed.status(), await analysed.text()).toBe(200);
-
-    // ASSERTION: an analysis row with the evidence counters the UI reports.
+    // ASSERTION: a row of this incident, with what was looked at, and the page shows that row's words.
     const analysis = await eventually("an analysis row", () => {
       const rows = sql(
-        `SELECT state, evidence_consulted, evidence_reachable FROM incident_analyses
+        `SELECT state, problem, evidence_consulted FROM incident_analyses
          WHERE incident_id = '${healing.incidentId}' ORDER BY created_at DESC LIMIT 1`,
       );
       return rows.length > 0 ? rows[0] : null;
     });
-    // Every source consulted is counted, including the ones that did not answer: an omitted source is
-    // indistinguishable from one nobody thought to check.
-    expect(Number(analysis[1])).toBeGreaterThan(0);
-
-    await gotoAsOperator(page, `/incidents?project=${healing.projectId}`);
-    await page.getByTestId(`incident-row-${healing.incidentId}`).click();
-    await expect(page.getByTestId("incident-detail")).toBeVisible({ timeout: 30_000 });
-
-    // THE CAVEAT IS RENDERED, and it is above the conclusion by construction. An operator must not be
-    // able to reach the cause without passing how much of the picture was available.
-    await expect(page.getByTestId("incident-evidence-caveat")).toBeVisible();
-    await expect(page.getByTestId("incident-rca-state")).toBeVisible({ timeout: 30_000 });
-    // The provenance line states how many sources were readable and whether a model answered.
-    const provenance = page.getByTestId("incident-rca-provenance");
-    await expect(provenance).toBeVisible();
-    await expect(provenance).toContainText(`${analysis[1]}`);
+    expect(analysis[0]).toBe("analysed");
+    expect(Number(analysis[2])).toBeGreaterThan(0);
+    await expect(page.getByTestId("engineer-fix")).toContainText(analysis[1]);
   });
 
-  test("step 7 — the AI suggests a fix, and its diff is rendered", async ({ page }) => {
-    const suggestion = await eventually(
-      "a suggestion for this incident",
-      () => {
-        const rows = sql(
-          `SELECT s.id, s.path FROM incident_fix_suggestions s
-           JOIN incident_analyses a ON s.analysis_id = a.id
-           WHERE a.incident_id = '${healing.incidentId}' ORDER BY s.created_at DESC LIMIT 1`,
-        );
-        return rows.length > 0 ? rows[0] : null;
-      },
-      { timeoutMs: 60_000 },
-    );
-    healing.suggestionId = suggestion[0];
+  test("step 7 — it corrects the file, and nothing changes without a person", async ({ page }) => {
+    // On a fresh page: what was found out is kept, so nobody has to ask twice.
+    await openIncident(page);
+    await page.getByTestId("correct-files").click();
+    await expect(page.getByTestId("place-files")).toBeVisible({ timeout: 120_000 });
 
-    await gotoAsOperator(page, `/incidents?project=${healing.projectId}`);
-    await page.getByTestId(`incident-row-${healing.incidentId}`).click();
-    await expect(page.getByTestId(`suggestion-${healing.suggestionId}`)).toBeVisible({
-      timeout: 30_000,
+    // ASSERTION: a change set with the one file the diagnosis named, waiting for a decision.
+    const changeSet = await eventually("a change set with the correction", () => {
+      const rows = sql(
+        `SELECT cs.id, cs.status, string_agg(ci.file_path, ',') FROM change_sets cs
+         JOIN change_items ci ON ci.change_set_id = cs.id WHERE cs.project_id = '${healing.projectId}'
+         GROUP BY cs.id ORDER BY cs.created_at DESC LIMIT 1`,
+      );
+      return rows.length > 0 ? rows[0] : null;
     });
-    // The diff, with its caveat: the comparison is against what the file held when the analysis ran,
-    // which is the one thing a reader would otherwise assume wrongly.
-    await expect(page.getByTestId(`diff-${healing.suggestionId}`)).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByTestId(`diff-caveat-${healing.suggestionId}`)).toBeVisible();
+    expect(changeSet.slice(1)).toEqual(["pending_approval", "Dockerfile"]);
+    healing.changeSetId = changeSet[0];
   });
 
-  test("step 8 — submitting the fix produces a governed change set, not an applied change", async ({
-    page,
-  }) => {
-    const headers = await authHeaders(page);
-
-    // DRIVEN THROUGH `page.request` BECAUSE THERE IS NO BUTTON. Stated rather than hidden: the UI
-    // renders the diff and says the suggestion is "proposed, not applied", and the submit endpoint has
-    // no control bound to it yet.
-    const submitted = await page.request.post(
-      `${API}/incidents/${healing.incidentId}/suggestions/${healing.suggestionId}/submit`,
-      { headers },
-    );
-    expect(submitted.status(), await submitted.text()).toBe(201);
-    healing.changeSetId = (await submitted.json()).change_set_id;
-
-    // ASSERTION: a change set awaiting approval. NOT applied — an AI-proposed fix crosses the same gate
-    // as any other mutation, which is the whole point of the criterion's last clause.
-    const changeSet = sql(
-      `SELECT status, origin FROM change_sets WHERE id = '${healing.changeSetId}'`,
-    )[0];
-    expect(changeSet[0]).not.toBe("applied");
-    // `manual`: a human read the diff. The AI's provenance is the suggestion's own row, not a fourth
-    // origin value that `approve()` has no branch for.
-    expect(changeSet[1]).toBe("manual");
-
-    // And the suggestion now points at it, so the link between the AI's proposal and the governed
-    // artefact is a row rather than an inference.
-    expect(
-      sqlScalar(
-        `SELECT change_set_id FROM incident_fix_suggestions WHERE id = '${healing.suggestionId}'`,
-      ),
-    ).toBe(healing.changeSetId);
-  });
-
-  test("step 9 — a human approves it in the browser, and the decision is attributed", async ({
+  test("step 8 — a human approves it in the browser, and the decision is attributed", async ({
     page,
   }) => {
     await gotoAsOperator(page, "/approvals");
     await page.getByRole("button", { name: new RegExp(healing.changeSetId!) }).click();
 
-    await page.getByLabel(/reason/i).fill("approved after reading the AI's suggested fix");
+    await page.getByLabel(/reason/i).fill("approved after reading the correction");
     await page.getByRole("button", { name: "Approve" }).click();
 
     // ASSERTION: the approvals row, with the comment, attributed to a real user id.
@@ -422,7 +363,7 @@ test.describe("Criterion: a failed deploy is detected, explained, and its fix ap
       return rows.length > 0 ? rows[0] : null;
     });
     expect(approval[0]).toBe("approved");
-    expect(approval[1]).toBe("approved after reading the AI's suggested fix");
+    expect(approval[1]).toBe("approved after reading the correction");
 
     // THE APPROVER IS A REAL USER, taken from the verified session. There is no field for it on the
     // screen, and this is the assertion that keeps it that way.

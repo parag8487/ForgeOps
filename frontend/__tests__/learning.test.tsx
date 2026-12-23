@@ -1,37 +1,26 @@
 /**
- * Learning history and preference panels. Phase 2 §2.13.
+ * What reaches the model of a project's preferences, and what was asked and answered. Phase 2 §2.13.
  *
- * THE ASSERTIONS THAT MATTER ARE ABOUT CORRECTABILITY. A preference store that cannot be corrected makes the
- * system quietly worse with every wrong inference, and a screen that shows preferences without offering a
- * change is only marginally better than one that hides them: the user learns the system is wrong and can do
- * nothing. So these tests check that the three actions exist, that they are described as doing different
- * things, and above all that an EXCLUDED preference is visible -- because that is the answer to "why did it
- * ignore what I told it", and it is invisible from output alone.
+ * An EXCLUDED preference has to be visible: it is the answer to "why did it ignore what I told it", and nothing in the
+ * output shows it.
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   LearningHistoryViewer,
-  PreferenceDisplay,
   SkillFilePanel,
   type FeedbackRow,
-  type PreferenceRow,
 } from "@/features/learning/LearningPanels";
 
 const get = vi.fn();
-const patch = vi.fn();
-const del = vi.fn();
 
 vi.mock("@/lib/api/client", () => ({
   api: {
     get: (...args: unknown[]) => get(...args),
-    patch: (...args: unknown[]) => patch(...args),
-    delete: (...args: unknown[]) => del(...args),
   },
 }));
 
@@ -40,20 +29,6 @@ function mount(element: ReactElement) {
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(<QueryClientProvider client={client}>{element}</QueryClientProvider>);
-}
-
-function preference(overrides: Partial<PreferenceRow> = {}): PreferenceRow {
-  return {
-    id: "p1",
-    scope: "dockerfile",
-    statement: "Pin every base image to an exact version.",
-    source: "reflected",
-    evidence_count: 4,
-    active: true,
-    created_at: "2026-09-23T00:00:00Z",
-    updated_at: "2026-09-23T00:00:00Z",
-    ...overrides,
-  };
 }
 
 function feedback(overrides: Partial<FeedbackRow> = {}): FeedbackRow {
@@ -71,117 +46,6 @@ function feedback(overrides: Partial<FeedbackRow> = {}): FeedbackRow {
 
 beforeEach(() => {
   get.mockReset();
-  patch.mockReset();
-  del.mockReset();
-  patch.mockResolvedValue({ explanation: "ok" });
-  del.mockResolvedValue({ explanation: "ok" });
-});
-
-describe("the preference display is the correction mechanism", () => {
-  it("offers correct, switch off and forget as three different things", async () => {
-    get.mockResolvedValue({
-      preferences: [preference()],
-      scopes: ["dockerfile"],
-      explanation: "1 active preference(s) of 1 recorded.",
-    });
-    mount(<PreferenceDisplay projectId="proj" />);
-    await waitFor(() => expect(screen.getByTestId("preference-p1")).toBeInTheDocument());
-    expect(screen.getByText("Correct")).toBeInTheDocument();
-    expect(screen.getByTestId("preference-toggle-p1").textContent).toBe("Stop using this");
-    expect(screen.getByTestId("preference-forget-p1").textContent).toBe("Forget entirely");
-  });
-
-  it("says a correction will not be undone by the next reflection", async () => {
-    get.mockResolvedValue({
-      preferences: [preference()],
-      scopes: ["dockerfile"],
-      explanation: "1 of 1.",
-    });
-    mount(<PreferenceDisplay projectId="proj" />);
-    await waitFor(() => expect(screen.getByText("Correct")).toBeInTheDocument());
-    await userEvent.click(screen.getByText("Correct"));
-    expect(screen.getByText(/cannot overwrite the correction/)).toBeInTheDocument();
-  });
-
-  it("sends the corrected statement", async () => {
-    get.mockResolvedValue({
-      preferences: [preference()],
-      scopes: ["dockerfile"],
-      explanation: "1 of 1.",
-    });
-    mount(<PreferenceDisplay projectId="proj" />);
-    await waitFor(() => expect(screen.getByText("Correct")).toBeInTheDocument());
-    await userEvent.click(screen.getByText("Correct"));
-    const box = screen.getByTestId("preference-draft-p1");
-    await userEvent.clear(box);
-    await userEvent.type(box, "Use a digest, not a tag.");
-    await userEvent.click(screen.getByText("Save"));
-    await waitFor(() => expect(patch).toHaveBeenCalled());
-    expect(patch.mock.calls[0][1]).toEqual({ statement: "Use a digest, not a tag." });
-  });
-
-  it("switches a preference off without deleting it", async () => {
-    get.mockResolvedValue({
-      preferences: [preference()],
-      scopes: ["dockerfile"],
-      explanation: "1 of 1.",
-    });
-    mount(<PreferenceDisplay projectId="proj" />);
-    await waitFor(() => expect(screen.getByTestId("preference-toggle-p1")).toBeInTheDocument());
-    await userEvent.click(screen.getByTestId("preference-toggle-p1"));
-    await waitFor(() => expect(patch).toHaveBeenCalled());
-    expect(patch.mock.calls[0][1]).toEqual({ active: false });
-    expect(del).not.toHaveBeenCalled();
-  });
-
-  it("lists an inactive preference rather than hiding it", async () => {
-    get.mockResolvedValue({
-      preferences: [preference({ active: false })],
-      scopes: ["dockerfile"],
-      explanation: "0 active preference(s) of 1 recorded.",
-    });
-    mount(<PreferenceDisplay projectId="proj" />);
-    const state = await screen.findByTestId("preference-active-p1");
-    expect(state.textContent).toContain("Switched off");
-    expect(state.textContent).toContain("Kept so you can see it was inferred");
-    expect(screen.getByTestId("preference-toggle-p1").textContent).toBe("Start using this again");
-  });
-
-  it("warns that a single-event inference is a guess", async () => {
-    get.mockResolvedValue({
-      preferences: [preference({ evidence_count: 1 })],
-      scopes: ["dockerfile"],
-      explanation: "1 of 1.",
-    });
-    mount(<PreferenceDisplay projectId="proj" />);
-    const provenance = await screen.findByTestId("preference-provenance-p1");
-    expect(provenance.textContent).toContain("treat it as a guess");
-  });
-
-  it("distinguishes a stated preference from an inferred one", async () => {
-    get.mockResolvedValue({
-      preferences: [preference({ source: "stated", evidence_count: 0 })],
-      scopes: ["dockerfile"],
-      explanation: "1 of 1.",
-    });
-    mount(<PreferenceDisplay projectId="proj" />);
-    const provenance = await screen.findByTestId("preference-provenance-p1");
-    expect(provenance.textContent).toContain("You stated this");
-    expect(provenance.textContent).toContain("will not rewrite it");
-  });
-
-  it("says nothing has been learned rather than showing an empty list", async () => {
-    get.mockResolvedValue({
-      preferences: [],
-      scopes: [],
-      explanation:
-        "Nothing has been learned about this project yet. Prompts for it are identical to those for a project with no history -- which is the honest state before any feedback exists.",
-    });
-    mount(<PreferenceDisplay projectId="proj" />);
-    const explanation = await screen.findByTestId("preferences-explanation");
-    expect(explanation.textContent).toContain("honest state before any feedback exists");
-    expect(screen.queryByRole("list")).toBeNull();
-  });
 });
 
 describe("the skill-file panel answers 'why did it ignore my preference'", () => {
@@ -267,30 +131,6 @@ describe("the history viewer", () => {
     mount(<LearningHistoryViewer projectId="proj" />);
     const explanation = await screen.findByTestId("history-explanation");
     expect(explanation.textContent).toContain("different from having been told and ignoring it");
-  });
-
-  it("cancels preference editing and sends forget mutation", async () => {
-    get.mockResolvedValue({
-      preferences: [preference({ id: "p1" })],
-      excluded: [],
-      explanation: "Learned preferences",
-    });
-    del.mockResolvedValue({});
-    mount(<PreferenceDisplay projectId="proj-1" />);
-
-    // Test Cancel during edit
-    const correctBtn = await screen.findByRole("button", { name: "Correct" });
-    await userEvent.click(correctBtn);
-    const cancelBtn = screen.getByRole("button", { name: "Cancel" });
-    await userEvent.click(cancelBtn);
-    expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
-
-    // Test Forget entirely
-    const forgetBtn = screen.getByTestId("preference-forget-p1");
-    await userEvent.click(forgetBtn);
-    await waitFor(() => {
-      expect(del).toHaveBeenCalledWith("/learning/preferences/p1");
-    });
   });
 
   it("renders error alert when compiling skill file fails", async () => {

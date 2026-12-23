@@ -96,8 +96,8 @@ export default function PlanAnalysisPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Plan analysis</h1>
         <p className="mt-1 text-muted-foreground">
-          Runs the same Semantic Plan Analyzer the governance chokepoint uses as its blast-radius
-          stage, against a plan you paste. Read from <code>POST /api/v1/analysis/plan</code>.
+          Paste the plan of an OpenTofu or Terraform run, and see how much it would touch and what
+          of it is dangerous.
         </p>
       </div>
 

@@ -9,6 +9,7 @@ import { GovernanceRefusal } from "@/components/ui/governance-refusal";
 import { ProjectList } from "@/features/projects/ProjectList";
 import { ProjectCreateForm } from "@/features/projects/ProjectCreateForm";
 import type { DeletionReport, ProjectPage, ProjectResponse } from "@/features/projects/types";
+import { useCapability } from "@/hooks/use-role";
 
 const PAGE_LIMIT = 25;
 
@@ -39,6 +40,7 @@ export default function ProjectsPage() {
 
   const [archiving, setArchiving] = useState<ProjectResponse | null>(null);
   const [deleting, setDeleting] = useState<ProjectResponse | null>(null);
+  const { allowed: mayDelete } = useCapability("delete_project");
 
   const filters = {
     limit: PAGE_LIMIT,
@@ -80,8 +82,8 @@ export default function ProjectsPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Projects</h1>
         <p className="mt-1 text-muted-foreground">
-          Read from <code>GET /api/v1/projects</code>. Search, tags and favourites are applied by
-          the endpoint, so paging a filtered list pages the matches rather than the whole tenant.
+          Everything you deploy with ForgeOps. A project is a folder on your computer or a
+          repository on GitHub.
         </p>
       </div>
 
@@ -191,7 +193,7 @@ export default function ProjectsPage() {
         <ProjectList
           projects={projects.data?.projects ?? []}
           onArchive={setArchiving}
-          onDelete={setDeleting}
+          onDelete={mayDelete ? setDeleting : undefined}
         />
       </AsyncState>
 

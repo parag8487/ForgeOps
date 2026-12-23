@@ -2,6 +2,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiProblemError, queryKeys } from "@/lib/api";
 import { AsyncState } from "@/components/ui/async-state";
@@ -60,6 +61,12 @@ interface ChangeSetSummary {
 interface ChangeSetDetail extends ChangeSetSummary {
   items: ChangeItemRead[];
   approvals: ApprovalRead[];
+  asked_by?: string | null;
+  environment?: string | null;
+  target?: string | null;
+  /** The rule that wants somebody to look, with its reason. */
+  because?: string | null;
+  deployment_id?: string | null;
 }
 
 interface ChangeSetPage {
@@ -145,16 +152,60 @@ function isProblemShaped(body: unknown): body is { type: string; title: string; 
 
 /** Formats the operation and origin into a clear human-readable description of what is requested. */
 export function formatOperation(op?: string, origin?: string): string {
-  if (op === "repository.clone") return "Clone repository to agent";
-  if (op === "deployment.apply_manifests") return "Deploy Kubernetes manifests";
-  if (op === "changeset.apply") return "Apply code changes";
-  if (op === "docker.container_action") return "Docker container action";
-  if (op === "docker.image_action") return "Docker image action";
-  if (op === "kubernetes.workload_action") return "Kubernetes workload mutation";
-  if (op === "iac.apply") return "OpenTofu / Terraform apply";
-  if (op === "devtools.run") return "Developer tool execution";
-  if (origin === "generation") return "Apply generated DevOps artifacts";
-  return op || origin || "Change request";
+  if (op === "changeset.apply" && origin === "generation") return "Write the deployment files";
+  return (op && OPERATIONS[op]) || op || origin || "Change request";
+}
+
+const OPERATIONS: Record<string, string> = {
+  "changeset.apply": "Write files into the project",
+  "changeset.revert": "Take written files back",
+  "repository.clone": "Copy a repository to the agent's computer",
+  "deployment.apply_manifests": "Deploy",
+  "iac.apply": "Create or change infrastructure",
+  "github.publish": "Commit to GitHub",
+  "vercel.deploy": "Deploy to Vercel",
+  "aws.action": "Restart, pause or go back in AWS",
+  "aws.prepare": "Make the bucket for OpenTofu's state",
+  "aws.sign_in": "Sign in to AWS on the agent's computer",
+  "tools.install": "Install OpenTofu for ForgeOps",
+  "docker.container_action": "Start, stop or remove a container",
+  "docker.image_action": "Build, push or remove an image",
+  "kubernetes.workload_action": "Change a workload in the cluster",
+  "argocd.app_action": "Tell Argo CD what to do",
+  "devtools.run": "Run the project's own tools",
+};
+
+/** What somebody who was not there needs to decide. Nothing is shown that the server does not know. */
+function About({ changeSet }: { changeSet: ChangeSetDetail }) {
+  const facts = [
+    ["Asked for by", changeSet.asked_by],
+    ["Environment", changeSet.environment],
+    ["Goes to", changeSet.target],
+    ["It waits because", changeSet.because],
+  ].filter((one): one is [string, string] => Boolean(one[1]));
+  if (facts.length === 0 && !changeSet.deployment_id) return null;
+  return (
+    <div className="space-y-3 rounded-lg border border-border p-4 text-sm" data-testid="about">
+      <dl className="grid gap-x-6 gap-y-1.5 sm:grid-cols-[auto_1fr]">
+        {facts.map(([name, value]) => (
+          <div key={name} className="contents">
+            <dt className="text-muted-foreground">{name}</dt>
+            <dd className="font-medium">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {changeSet.deployment_id ? (
+        <Link
+          className="font-medium underline underline-offset-4"
+          href={`/projects/${changeSet.project_id}/deployments/${changeSet.deployment_id}`}
+        >
+          {changeSet.operation === "iac.apply"
+            ? "See everything it creates or changes, and what it costs"
+            : "See the deployment"}
+        </Link>
+      ) : null}
+    </div>
+  );
 }
 
 // ── diffing ─────────────────────────────────────────────────────────────────
@@ -739,20 +790,23 @@ export function ApprovalCenter() {
                     <code className="text-xs">{current.id}</code>
                   </p>
                 </div>
-                <div role="group" aria-label="Diff view mode" className="flex gap-1">
-                  {(["unified", "split"] as const).map((option) => (
-                    <Button
-                      key={option}
-                      variant={mode === option ? "default" : "outline"}
-                      size="sm"
-                      aria-pressed={mode === option}
-                      onClick={() => setMode(option)}
-                    >
-                      {option === "unified" ? "Unified" : "Side by side"}
-                    </Button>
-                  ))}
-                </div>
+                {current.items.length > 0 ? (
+                  <div role="group" aria-label="Diff view mode" className="flex gap-1">
+                    {(["unified", "split"] as const).map((option) => (
+                      <Button
+                        key={option}
+                        variant={mode === option ? "default" : "outline"}
+                        size="sm"
+                        aria-pressed={mode === option}
+                        onClick={() => setMode(option)}
+                      >
+                        {option === "unified" ? "Unified" : "Side by side"}
+                      </Button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
+              <About changeSet={current} />
 
               <div className="space-y-4">
                 {current.items

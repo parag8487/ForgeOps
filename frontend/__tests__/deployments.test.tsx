@@ -82,28 +82,18 @@ beforeEach(() => {
 });
 
 describe("the three health states are three different sentences", () => {
-  it("names a converged deployment", () => {
-    expect(healthSentence(deployment({ healthy: true }))).toMatch(/every workload converged/i);
-  });
-
-  it("names a degraded one as applied but not converged, not as failed", () => {
-    const sentence = healthSentence(deployment({ status: "degraded", healthy: false }));
-    expect(sentence).toMatch(/applied/i);
-    expect(sentence).toMatch(/did not converge/i);
-    expect(sentence).not.toMatch(/refused/i);
-  });
-
-  it("distinguishes not-yet-verified from checked-and-unready", () => {
-    const inFlight = healthSentence(deployment({ status: "applying", healthy: null }));
-    const unready = healthSentence(deployment({ status: "degraded", healthy: false }));
-    expect(inFlight).toMatch(/no workload has been verified/i);
-    expect(inFlight).not.toEqual(unready);
-  });
-
-  it("says a failed apply checked nothing", () => {
-    const sentence = healthSentence(deployment({ status: "failed", healthy: null }));
-    expect(sentence).toMatch(/refused/i);
-    expect(sentence).toMatch(/no workload was checked/i);
+  it("tells what runs, what does not, and what nobody looked at apart", () => {
+    const said = {
+      runs: healthSentence(deployment({ healthy: true })),
+      partly: healthSentence(deployment({ status: "degraded", healthy: false })),
+      unknown: healthSentence(deployment({ status: "applying", healthy: null })),
+      failed: healthSentence(deployment({ status: "failed", healthy: null })),
+    };
+    expect(new Set(Object.values(said)).size).toBe(4);
+    expect(said.runs).toMatch(/it runs/);
+    expect(said.partly).toMatch(/delivered, and part of it does not run/);
+    expect(said.unknown).toMatch(/nobody has looked/i);
+    expect(said.failed).toMatch(/failed/);
   });
 });
 
@@ -119,8 +109,12 @@ describe("the history", () => {
     renderWithQuery(<DeploymentDashboard projectId={PROJECT} />);
 
     await waitFor(() => expect(screen.getByTestId("deployment-history")).toBeInTheDocument());
-    expect(screen.getByTestId("deployment-status-d1")).toHaveTextContent("degraded");
-    expect(screen.getByTestId("deployment-health-d1")).toHaveTextContent(/did not converge/i);
+    expect(screen.getByTestId("deployment-status-d1")).toHaveTextContent(
+      "Delivered, and does not run",
+    );
+    expect(screen.getByTestId("deployment-health-d1")).toHaveTextContent(
+      /part of it does not run/i,
+    );
     // A degraded deployment is not offered as a stable state.
     expect(screen.queryByTestId("deployment-stable-d1")).not.toBeInTheDocument();
   });
@@ -149,149 +143,44 @@ describe("the history", () => {
   });
 });
 
-describe("requesting a deployment", () => {
-  it("cannot be submitted before an environment is chosen", async () => {
-    get.mockImplementation((path: string) => {
-      if (path.includes("/environments")) {
-        return Promise.resolve({
-          environments: [
-            {
-              id: ENVIRONMENT,
-              name: "prod",
-              kind: "production",
-              k8s_context: null,
-              requires_approval: true,
-              position: 0,
-            },
-          ],
-        });
-      }
-      return Promise.resolve({ deployments: [] });
-    });
-
+describe("deploying again", () => {
+  it("starts from a plan, and nowhere else", async () => {
+    get.mockResolvedValue({ deployments: [] });
     renderWithQuery(<DeploymentDashboard projectId={PROJECT} />);
-
-    await waitFor(() => expect(screen.getByTestId("environment-selector")).toBeInTheDocument());
-    expect(screen.getByTestId("deploy-submit")).toBeDisabled();
-  });
-
-  it("says a human must approve when the server says so", async () => {
-    get.mockImplementation((path: string) => {
-      if (path.includes("/environments")) {
-        return Promise.resolve({
-          environments: [
-            {
-              id: ENVIRONMENT,
-              name: "prod",
-              kind: "production",
-              k8s_context: "kind-forgeops",
-              requires_approval: true,
-              position: 0,
-            },
-          ],
-        });
-      }
-      return Promise.resolve({ deployments: [] });
-    });
-    post.mockResolvedValue({
-      deployment: deployment({ status: "pending_approval", healthy: null, stable: false }),
-      change_set_id: "cs-1",
-      outcome: "approval-required",
-      requires_approval: true,
-      environment: "prod",
-      blast_radius_score: 4,
-      blast_radius_verdict: "allow",
-    });
-
-    renderWithQuery(<DeploymentDashboard projectId={PROJECT} />);
-    await waitFor(() => expect(screen.getByTestId("environment-selector")).toBeInTheDocument());
-    await userEvent.selectOptions(screen.getByTestId("environment-selector"), ENVIRONMENT);
-    await userEvent.click(screen.getByTestId("deploy-submit"));
-
-    await waitFor(() => expect(screen.getByTestId("deployment-decision")).toBeInTheDocument());
-    expect(screen.getByTestId("deployment-decision")).toHaveTextContent(
-      /waiting for human approval/i,
+    expect(await screen.findByRole("link", { name: "Deploy this project" })).toHaveAttribute(
+      "href",
+      `/projects/${PROJECT}/deploy`,
     );
+    expect(screen.queryByTestId("deploy-submit")).toBeNull();
   });
 
-  it("shows the server's refusal verbatim, because it names the bound", async () => {
-    get.mockImplementation((path: string) => {
-      if (path.includes("/environments")) {
-        return Promise.resolve({
-          environments: [
-            {
-              id: ENVIRONMENT,
-              name: "dev",
-              kind: "development",
-              k8s_context: "kind-forgeops",
-              requires_approval: false,
-              position: 0,
-            },
-          ],
-        });
-      }
-      return Promise.resolve({ deployments: [] });
-    });
-    post.mockRejectedValue({
-      problem: {
-        detail:
-          "a deployment may carry at most 32 manifests and this one names 40. The agent enforces the same bound, so a larger set would produce a change set that could never be delivered.",
-      },
-    });
-
+  it("asks for a confirmation where the environment wants one, and approves what was shown", async () => {
+    get.mockImplementation((path: string) =>
+      path.startsWith("/approvals/")
+        ? Promise.resolve({ id: "cs-1", status: "pending_approval", version: 3, items: [] })
+        : Promise.resolve({
+            deployments: [
+              deployment({
+                id: "d3",
+                status: "pending_approval",
+                healthy: null,
+                change_set_id: "cs-1",
+              }),
+            ],
+          }),
+    );
+    post.mockResolvedValue({});
     renderWithQuery(<DeploymentDashboard projectId={PROJECT} />);
-    await waitFor(() => expect(screen.getByTestId("environment-selector")).toBeInTheDocument());
-    await userEvent.selectOptions(screen.getByTestId("environment-selector"), ENVIRONMENT);
-    await userEvent.click(screen.getByTestId("deploy-submit"));
-
-    await waitFor(() => expect(screen.getByTestId("deployment-problem")).toBeInTheDocument());
-    expect(screen.getByTestId("deployment-problem")).toHaveTextContent(/at most 32 manifests/);
-  });
-
-  it("renders detected Kubernetes manifests when available", async () => {
-    get.mockImplementation((path: string) => {
-      if (path.includes("/environments")) return Promise.resolve({ environments: [] });
-      if (path.includes("/detected-manifests")) {
-        return Promise.resolve({ manifests: ["k8s/deploy.yaml", "k8s/service.yaml"] });
-      }
-      return Promise.resolve({ deployments: [] });
-    });
-
-    renderWithQuery(<DeploymentDashboard projectId={PROJECT} />);
-
-    await waitFor(() => {
-      expect(screen.getByText("k8s/deploy.yaml")).toBeInTheDocument();
-      expect(screen.getByText("k8s/service.yaml")).toBeInTheDocument();
-    });
-  });
-
-  it("falls back to error message when rejection has no problem envelope", async () => {
-    get.mockImplementation((path: string) => {
-      if (path.includes("/environments")) {
-        return Promise.resolve({
-          environments: [
-            {
-              id: ENVIRONMENT,
-              name: "dev",
-              kind: "development",
-              k8s_context: "kind-forgeops",
-              requires_approval: false,
-              position: 0,
-            },
-          ],
-        });
-      }
-      return Promise.resolve({ deployments: [] });
-    });
-    post.mockRejectedValue(new Error("network error"));
-
-    renderWithQuery(<DeploymentDashboard projectId={PROJECT} />);
-    await waitFor(() => expect(screen.getByTestId("environment-selector")).toBeInTheDocument());
-    await userEvent.selectOptions(screen.getByTestId("environment-selector"), ENVIRONMENT);
-    await userEvent.click(screen.getByTestId("deploy-submit"));
-
-    await waitFor(() => expect(screen.getByTestId("deployment-problem")).toBeInTheDocument());
-    expect(screen.getByTestId("deployment-problem")).toHaveTextContent("network error");
+    const confirm = await screen.findByTestId("confirm-step");
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await userEvent.click(confirm);
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        "/approvals/cs-1/approve",
+        { comment: null, expected_version: 3 },
+        expect.anything(),
+      ),
+    );
   });
 });
 

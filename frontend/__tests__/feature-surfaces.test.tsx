@@ -5,7 +5,6 @@ import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProjectList } from "../features/projects/ProjectList";
 import { ReadinessRadarChart } from "../features/readiness/RadarChart";
-import { PolicyEditor } from "../features/policies/PolicyEditor";
 import { SecretVault } from "../features/vault/SecretVault";
 import { AuditViewer } from "../features/audit/AuditViewer";
 import type { ProjectResponse } from "../features/projects/types";
@@ -101,33 +100,6 @@ describe("Frontend Feature Surfaces", () => {
     expect(screen.getByText("Security")).toBeInTheDocument();
   });
 
-  /**
-   * `PolicyEditor` took no props and its save button was wired to nothing. It now requires the policy
-   * it edits, the templates it can start from, and both callbacks — so a caller cannot mount an editor
-   * that has nowhere to save to, which is what the previous version was.
-   */
-  it("renders the policy editor for a new policy, with a starting Rego skeleton", () => {
-    render(
-      withQuery(<PolicyEditor policy={null} templates={[]} onSaved={vi.fn()} onCancel={vi.fn()} />),
-    );
-    expect(screen.getByText("New policy")).toBeInTheDocument();
-    // The skeleton names the rule the chokepoint actually evaluates, so a first-time author does not
-    // write a policy in a package nothing reads.
-    expect((screen.getByTestId("policy-rego") as HTMLTextAreaElement).value).toContain(
-      "package forgeops.governance",
-    );
-  });
-
-  it("does not offer a dry run before the policy is stored", () => {
-    render(
-      withQuery(<PolicyEditor policy={null} templates={[]} onSaved={vi.fn()} onCancel={vi.fn()} />),
-    );
-    // The dry-run evaluates the STORED Rego, so testing an unsaved draft would report on a policy that
-    // does not exist.
-    expect(screen.queryByTestId("run-dryrun")).not.toBeInTheDocument();
-    expect(screen.getByText(/Save the policy first/i)).toBeInTheDocument();
-  });
-
   // These two components took no props until they were converted to render real data. Both used
   // to hardcode their contents, so the old assertions could only check a title. Now they are
   // given records and asserted on the records, which is the difference between testing that a
@@ -143,7 +115,7 @@ describe("Frontend Feature Surfaces", () => {
       },
     ];
     render(withQuery(<SecretVault secrets={secrets} readOnly />));
-    expect(screen.getByText("Secret references")).toBeInTheDocument();
+    expect(screen.getByText("Stored secrets")).toBeInTheDocument();
     expect(screen.getByText("STRIPE_API_TOKEN")).toBeInTheDocument();
     expect(screen.getByText("Infisical")).toBeInTheDocument();
   });

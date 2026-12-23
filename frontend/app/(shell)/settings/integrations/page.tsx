@@ -5,6 +5,8 @@
  * Settings → Integrations: the per-user links to outside services.
  */
 
+import { Suspense } from "react";
+import { AwsAccounts } from "@/features/cloud/AwsAccounts";
 import { GitHubConnection } from "@/features/integrations/GitHubConnection";
 import { VercelConnection } from "@/features/integrations/VercelConnection";
 
@@ -22,6 +24,9 @@ export default function IntegrationsPage() {
         </p>
       </div>
 
+      <Suspense>
+        <AwsAccounts />
+      </Suspense>
       <GitHubConnection />
       <VercelConnection />
     </main>

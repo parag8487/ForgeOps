@@ -5,7 +5,7 @@
  * What is worth asserting here is not "does `can` return a boolean". It is the three decisions the
  * module makes that a reader should be able to challenge:
  *
- *  1. the map mirrors the backend's three role gates and nothing else;
+ *  1. the map mirrors what the backend asks of a role, and nothing else;
  *  2. an UNKNOWN role permits, rather than refuses;
  *  3. a refusal comes with a sentence, not just a `false`.
  *
@@ -47,24 +47,18 @@ describe("asRole narrows the wire value", () => {
 });
 
 describe("the capability map mirrors the backend's role gates", () => {
-  /**
-   * The three role-gated routes in `backend/src`, as of this commit:
-   *
-   *   POST   /api/v1/agents/pairing-codes   require_role(ADMIN, DEVELOPER)
-   *   DELETE /api/v1/agents/{device_id}     require_role(ADMIN)
-   *   GET    /api/v1/audit/verify           require_role(ADMIN)
-   *
-   * Asserted as an exact set in both directions. A capability with no route behind it is dead text;
-   * a route gate with no capability means the control is offered and 403s, which is the behaviour
-   * this whole module exists to end.
-   */
+  /** The same as `FOR_ADMINISTRATORS` in `backend/tests/integration/test_roles.py`, in the words of the page. */
   const EXPECTED: Record<Capability, readonly string[]> = {
+    make_changes: ["admin", "developer"],
+    write_rules: ["admin"],
+    delete_project: ["admin"],
+    delete_secret: ["admin"],
     mint_pairing_code: ["admin", "developer"],
     revoke_device: ["admin"],
     verify_audit_chain: ["admin"],
   };
 
-  it("registers exactly the three gated actions", () => {
+  it("registers exactly the gated actions", () => {
     expect(Object.keys(CAPABILITY_ROLES).sort()).toEqual(Object.keys(EXPECTED).sort());
   });
 

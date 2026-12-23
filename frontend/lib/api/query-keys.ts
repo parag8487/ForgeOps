@@ -52,6 +52,22 @@ export const queryKeys = {
     activity: (id: string) => [...queryKeys.projects.all, "activity", id] as const,
     readiness: (id: string) => [...queryKeys.projects.all, "readiness", id] as const,
   },
+  /** The deployment plan: one per project is current, and both modes read the same one. */
+  plans: {
+    all: ["plans"] as const,
+    list: (projectId: string) => [...queryKeys.plans.all, "list", projectId] as const,
+    models: () => [...queryKeys.plans.all, "models"] as const,
+  },
+  /** What the engineer was asked to keep in mind about a project. */
+  remembered: (projectId: string) => ["remembered", projectId] as const,
+  /** One automatic deployment: its record and its log, which are always asked for together. */
+  runs: {
+    one: (projectId: string, runId: string) => ["runs", projectId, runId] as const,
+    record: (projectId: string, runId: string) =>
+      [...queryKeys.runs.one(projectId, runId), "record"] as const,
+    log: (projectId: string, runId: string) =>
+      [...queryKeys.runs.one(projectId, runId), "log"] as const,
+  },
   audit: {
     all: ["audit"] as const,
     events: (limit: number) => [...queryKeys.audit.all, "events", limit] as const,
@@ -63,8 +79,7 @@ export const queryKeys = {
   },
   policies: {
     all: ["policies"] as const,
-    templates: () => [...queryKeys.policies.all, "templates"] as const,
-    /** `GET /api/v1/policies`, the list route that did not exist until the policy screen needed it. */
+    changes: () => [...queryKeys.policies.all, "changes"] as const,
     list: (limit: number) => [...queryKeys.policies.all, "list", limit] as const,
     detail: (id: string) => [...queryKeys.policies.all, "detail", id] as const,
   },
@@ -134,9 +149,21 @@ export const queryKeys = {
     promotion: (environmentId: string) =>
       [...queryKeys.environments.all, "promotion", environmentId] as const,
   },
+  /** The connected cloud accounts, what the agent's computer has for them, and where each environment runs. */
+  cloud: {
+    all: ["cloud"] as const,
+    accounts: () => [...queryKeys.cloud.all, "accounts"] as const,
+    account: (id: string) => [...queryKeys.cloud.all, "account", id] as const,
+    computer: (projectId: string) => [...queryKeys.cloud.all, "computer", projectId] as const,
+    places: (projectId: string) => [...queryKeys.cloud.all, "places", projectId] as const,
+  },
   /** §2.2. Scoped by project for the history, by environment for the rollback target. */
   deployments: {
     all: ["deployments"] as const,
+    /** What runs in every environment of every project. */
+    everywhere: () => [...queryKeys.deployments.all, "everywhere"] as const,
+    /** One deployment, and below it what is asked of the agent about it. */
+    one: (id: string) => [...queryKeys.deployments.all, "one", id] as const,
     list: (projectId: string) => [...queryKeys.deployments.all, "list", projectId] as const,
     /**
      * Keyed by ENVIRONMENT, not by project: the rollback target is per environment, and a key that

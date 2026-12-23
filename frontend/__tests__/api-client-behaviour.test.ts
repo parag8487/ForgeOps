@@ -418,6 +418,7 @@ describe("the request timeout", () => {
     await expect(pending).rejects.toBeInstanceOf(ApiTransportError);
     await pending.catch((e: ApiTransportError) => {
       expect(e.problem.status).toBe(0);
+      expect(e.problem.detail).toMatch(/took too long/);
       expect(e.problem.instance).toBe("/slow");
     });
   });
@@ -555,7 +556,7 @@ describe("requestStream", () => {
 
     const { api } = await import("@/lib/api/client");
     await expect(api.stream("/x")).rejects.toMatchObject({
-      problem: { detail: "Unknown transport failure" },
+      problem: { detail: expect.stringMatching(/does not answer/) },
     });
   });
 });

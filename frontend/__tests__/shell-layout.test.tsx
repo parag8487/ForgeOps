@@ -50,13 +50,17 @@ describe("AppSidebar", () => {
     ["/onboarding", "Getting started"],
     ["/projects", "Projects"],
     ["/readiness", "Readiness"],
-    ["/generation", "Generation"],
+    ["/deploy", "Deploy"],
+    ["/deployments", "Deployments"],
     ["/approvals", "Approvals"],
     ["/policies", "Policies"],
     ["/vault", "Vault"],
+    // Both existed for months without a link to them, so nobody could get there.
+    ["/monitoring", "Monitoring"],
+    ["/incidents", "Incidents"],
     ["/pairing", "Pairing"],
     ["/analysis", "Plan analysis"],
-    ["/models", "Model tiers"],
+    ["/models", "AI models"],
     ["/audit", "Audit"],
     // Settings rather than a feature: a GitHub link belongs to the person and outlives every project
     // made with it, so it is inspected and revoked from here.

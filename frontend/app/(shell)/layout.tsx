@@ -1,6 +1,8 @@
 import { AppSidebar } from "@/components/layout/app-sidebar";
 import { AuthBoundary } from "@/components/layout/auth-boundary";
 import { AppHeader } from "@/components/layout/app-header";
+import { RoleNotice } from "@/components/layout/role-notice";
+import { EngineerPanel } from "@/features/engineer/EngineerPanel";
 
 export default function ShellLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -18,9 +20,13 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
           {/* Inside <main> rather than around the whole shell, so the sidebar and header stay
               rendered while the session is being restored -- the chrome is not what needs
               guarding, the panels that fetch are. */}
-          <AuthBoundary>{children}</AuthBoundary>
+          <AuthBoundary>
+            <RoleNotice />
+            {children}
+          </AuthBoundary>
         </main>
       </div>
+      <EngineerPanel />
     </div>
   );
 }

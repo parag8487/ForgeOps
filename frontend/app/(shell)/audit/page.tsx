@@ -45,7 +45,8 @@ export default function AuditPageRoute() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Audit log</h1>
         <p className="mt-1 text-muted-foreground">
-          Read from <code>GET /api/v1/audit/events</code>, which is backed by a real table.
+          Who did what, and when. Entries are chained together, so one that was changed or removed
+          afterwards can be proven.
         </p>
       </div>
 

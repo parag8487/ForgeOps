@@ -34,6 +34,7 @@
  */
 
 import { expect, test, type Page } from "@playwright/test";
+import { planInTheBrowser } from "./helpers/plan";
 import { composeExec, composeExecDetached, eventually, sqlScalar } from "./helpers/stack";
 import {
   gotoAsOperator,
@@ -114,24 +115,14 @@ test.describe("Part E: the onboarding path, in a browser", () => {
 
     await open(page, "/onboarding", /Getting started/i);
 
-    // Eight steps, in the order their preconditions require.
-    await expect(page.getByTestId("onboarding-steps").locator("li")).toHaveCount(8);
+    // Seven steps, in the order their preconditions require.
+    await expect(page.getByTestId("onboarding-steps").locator("li")).toHaveCount(7);
 
-    // THE ASSERTION THAT MATTERS HERE, and it has MOVED because the product improved underneath it.
-    //
-    // This used to read `expect(step-5-state).toHaveText("Not checked")`, pinning a disclaimer on the
-    // policy-bundle step: nothing reported whether a tenant had an active bundle, so the path declined to
-    // invent a tick. Two things then changed. The bundle became genuinely observable, so step 5 is now a
-    // real check that answers `Done` or `To do`; and the single "Not checked" label was replaced, because
-    // it collapsed three unrelated situations — a check in flight, a step that is an ACTION with no
-    // resting state, and a step with no read route — into one grey word that read as "broken" in all
-    // three.
-    //
-    // The DISCIPLINE is unchanged and is what this still asserts: never a tick for something nothing
-    // checked. It just belongs on step 8 now, which is the remaining step this screen has no endpoint
-    // for. This spec had not been run since that change, which is exactly how a stale assertion survives.
-    await expect(page.getByTestId("step-5-state")).toHaveText(/Done|To do/);
-    await expect(page.getByTestId("step-8-state")).toHaveText("Not reported here");
+    // What can be looked up is answered, and what only the user can do is never ticked: a tick for something nobody
+    // checked is the one thing this page must not show.
+    await expect(page.getByTestId("step-5-state")).toHaveText(/Done|Not yet/);
+    await expect(page.getByTestId("step-6-state")).toHaveText("Your move");
+    await expect(page.getByTestId("step-7-state")).toHaveText("Your move");
     await expect(page.getByText(/Nothing here to tick/i).first()).toBeVisible();
   });
 
@@ -145,9 +136,9 @@ test.describe("Part E: the onboarding path, in a browser", () => {
     // `exact: true` on the name field: the filter section's search box is labelled "Search name or
     // path", and an accessible-name substring match resolves to both. Exact matching is the fix rather
     // than a nth() index, which would silently follow whichever came first in the DOM.
-    await page.getByLabel(/directory on the machine/i).check();
+    await page.getByLabel(/in a folder on my computer/i).check();
     await page.getByLabel("Name", { exact: true }).fill(PROJECT_NAME);
-    await page.getByLabel(/working-tree path/i).fill(WORKSPACE);
+    await page.getByLabel(/^folder$/i).fill(WORKSPACE);
     await page.getByRole("button", { name: /create project/i }).click();
 
     // ASSERTION: a row exists in the database. Not "the list rendered the name" — a create that
@@ -172,10 +163,10 @@ test.describe("Part E: the onboarding path, in a browser", () => {
     // the project's active bundle at the moment it pairs, so a device paired while nothing is
     // published is pinned to nothing and every later submission is refused as stale.
     //
-    // This is step 5 of the eight on `/onboarding` and step 2 here, and that is not a contradiction:
-    // the path presents it in the order a user discovers it needs doing, and the mechanical constraint
-    // is that it must precede pairing. Publishing again after pairing would also work; publishing
-    // never would not.
+    // `/onboarding` has it as step 5, because ForgeOps publishes its own rules by itself and there is usually nothing to do.
+    await page
+      .getByText("You run ForgeOps yourself and changed the files of its own rules?")
+      .click();
     await page.getByTestId("publish-bundle").click();
 
     const result = page.getByTestId("publish-result");
@@ -344,22 +335,18 @@ test.describe("Part E: the onboarding path, in a browser", () => {
     await expect(page.getByTestId("readiness-breakdown")).toContainText(/why it matters/i);
   });
 
-  test("step 7 — generate through the wizard, and the change set is admitted", async ({ page }) => {
+  test("step 7 — plan it and have the files written, and the change set is admitted", async ({
+    page,
+  }) => {
     requireOperator();
-    await open(page, "/generation", /Generation/i);
-    await page.getByLabel("Project").selectOption(onboarding.projectId!);
+    test.setTimeout(300_000);
+    await open(page, `/projects/${onboarding.projectId}/deploy`, new RegExp(`Deploy .*${SUFFIX}`));
+    await planInTheBrowser(page);
+    await page.getByTestId("write-files").click();
+    // It is offered and not done: nothing goes into the project until somebody says so.
+    await expect(page.getByTestId("place-files")).toBeVisible({ timeout: 120_000 });
 
-    // The prompt is free text and required — the button is disabled without one, because the runtime is
-    // inferred from the prompt by `generation/service.py` rather than chosen from a closed list. A run
-    // submitted with nothing to generate would be a request the server cannot act on.
-    await page
-      .getByLabel(/what should be generated/i)
-      .fill("A container image and Kubernetes manifests for this Node.js service.");
-
-    await page.getByRole("button", { name: /generate artifacts/i }).click();
-
-    // ASSERTION: a change set row for this project. The generation is a real model call, so the wait
-    // is generous — and the assertion is on the ROW rather than on rendered text, because a wizard
+    // ASSERTION: a change set row for this project. On the ROW rather than on rendered text, because a page
     // that streams tokens and submits nothing is exactly the failure to catch.
     const changeSetId = await eventually(
       "a change set for the project",
@@ -367,7 +354,7 @@ test.describe("Part E: the onboarding path, in a browser", () => {
         sqlScalar(
           `SELECT id FROM change_sets WHERE project_id = '${onboarding.projectId}' ORDER BY created_at DESC LIMIT 1`,
         ),
-      { timeoutMs: 900_000, intervalMs: 5_000 },
+      { timeoutMs: 60_000, intervalMs: 1_000 },
     );
     onboarding.changeSetId = changeSetId!;
 

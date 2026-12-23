@@ -29,22 +29,11 @@ vi.mock("@/lib/api", async () => {
   };
 });
 
-vi.mock("@/features/deployments/JenkinsPipelineDashboard", () => ({
-  JenkinsPipelineDashboard: ({
-    projectName,
-    runId,
-    onRefresh,
-  }: {
-    projectName: string;
-    runId: string;
-    onRefresh: () => void;
-  }) => (
-    <div data-testid="mock-dashboard">
+vi.mock("@/features/deployments/RunView", () => ({
+  RunView: ({ projectName, run }: { projectName: string; run: { id: string } }) => (
+    <div data-testid="run-view">
       <span>{projectName}</span>
-      <span>{runId}</span>
-      <button onClick={onRefresh} data-testid="refresh-btn">
-        Refresh
-      </button>
+      <span>{run.id}</span>
     </div>
   ),
 }));
@@ -87,9 +76,9 @@ describe("AutonomousDeployRunPage", () => {
       expect(screen.getByTestId("pipeline-page-error")).toBeInTheDocument();
     });
 
-    expect(screen.getByText("Failed to Load Deployment Pipeline")).toBeInTheDocument();
+    expect(screen.getByText("This deployment could not be loaded")).toBeInTheDocument();
     expect(screen.getByText("Network connection lost")).toBeInTheDocument();
-    expect(screen.getByText("Return to Project Overview")).toBeInTheDocument();
+    expect(screen.getByText("Back to the project")).toBeInTheDocument();
   });
 
   it("renders dashboard when project and run queries resolve successfully", async () => {
@@ -117,14 +106,14 @@ describe("AutonomousDeployRunPage", () => {
     renderWithClient();
 
     await waitFor(() => {
-      expect(screen.getByTestId("mock-dashboard")).toBeInTheDocument();
+      expect(screen.getByTestId("run-view")).toBeInTheDocument();
     });
 
     expect(screen.getByText("Acme Platform")).toBeInTheDocument();
     expect(screen.getByText(runId)).toBeInTheDocument();
   });
 
-  it("falls back to default Project name when project detail query resolves without a name", async () => {
+  it("does without a name the project does not have", async () => {
     mockApiGet.mockImplementation((url: string) => {
       if (url.includes(`/projects/${projectId}/autonomous-deploy/${runId}`)) {
         return Promise.resolve({
@@ -141,9 +130,9 @@ describe("AutonomousDeployRunPage", () => {
     renderWithClient();
 
     await waitFor(() => {
-      expect(screen.getByTestId("mock-dashboard")).toBeInTheDocument();
+      expect(screen.getByTestId("run-view")).toBeInTheDocument();
     });
 
-    expect(screen.getByText("Project")).toBeInTheDocument();
+    expect(screen.getByText("your project")).toBeInTheDocument();
   });
 });

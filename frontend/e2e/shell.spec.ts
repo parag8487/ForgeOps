@@ -103,17 +103,8 @@ test.describe("Shell layout", () => {
 
   test("no placeholder or disabled navigation items", async ({ page }) => {
     const nav = page.getByRole("navigation", { name: "Primary" });
-    // Twelve routes: Home, the onboarding path, the eight feature modules, and the two surfaces added
-    // for endpoints that were served, tested and called by nothing — plan analysis and model tiers.
-    //
-    // This asserted exactly 1 while the sidebar had a single Home link and the other eight modules
-    // were mounted on nothing, then 9. The count is deliberately exact rather than `>= 1`, so adding a
-    // nav entry without a route to back it fails here — which is the whole point of the assertion and
-    // the reason this number has to be edited deliberately each time.
-    const links = nav.locator("a");
-    // THIRTEEN since Settings -> Integrations was added: a GitHub link belongs to the person and
-    // outlives every project made with it, so it is inspected and revoked from its own route.
-    await expect(links).toHaveCount(13);
+    // Exact rather than `>= 1`, so that an entry without a page behind it fails here.
+    await expect(nav.locator("a")).toHaveCount(ROUTES.length);
     // No disabled elements
     const disabled = nav.locator('[aria-disabled="true"], [disabled]');
     await expect(disabled).toHaveCount(0);
@@ -142,14 +133,18 @@ const ROUTES = [
   { path: "/onboarding", nav: "Getting started" },
   { path: "/projects", nav: "Projects" },
   { path: "/readiness", nav: "Readiness" },
-  { path: "/generation", nav: "Generation" },
+  { path: "/deploy", nav: "Deploy" },
+  { path: "/deployments", nav: "Deployments" },
   { path: "/approvals", nav: "Approvals" },
   { path: "/policies", nav: "Policies" },
   { path: "/vault", nav: "Vault" },
+  { path: "/monitoring", nav: "Monitoring" },
+  { path: "/incidents", nav: "Incidents" },
   { path: "/pairing", nav: "Pairing" },
   { path: "/analysis", nav: "Plan analysis" },
-  { path: "/models", nav: "Model tiers" },
+  { path: "/models", nav: "AI models" },
   { path: "/audit", nav: "Audit" },
+  { path: "/settings/integrations", nav: "Integrations" },
 ] as const;
 
 test.describe("Feature routes", () => {
@@ -175,15 +170,7 @@ test.describe("Feature routes", () => {
   });
 
   test("no route renders the not-implemented panel", async ({ page }) => {
-    // This test used to assert the OPPOSITE for /approvals, /generation and /pairing: that each
-    // stated it was not implemented in Phase 1. That was true when it was written and is not any
-    // more -- approvals reads GET /api/v1/approvals, generation streams the six SSE event types from
-    // POST /api/v1/generation/runs, and pairing queries the device list. `NotImplemented` is no
-    // longer imported by any file under app/, so the old assertion could only ever fail.
-    //
-    // Inverted rather than deleted, because the honesty rule it enforced still matters: the panel
-    // exists so an unserved surface says so instead of showing sample data, and this now fails the
-    // moment a route regresses to a placeholder. Every one of the nine is checked, not just three.
+    // The panel exists so that a page nothing serves says so instead of showing samples. No page needs it any more.
     for (const { path } of ROUTES) {
       await page.goto(path);
       await expect(

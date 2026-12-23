@@ -7,9 +7,8 @@ export default function ApprovalsPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Approvals</h1>
         <p className="mt-1 text-muted-foreground">
-          Change sets awaiting a decision, read from <code>GET /api/v1/approvals</code>. Approving
-          or rejecting one goes through the governance chokepoint, so the decision is recorded
-          against your authenticated identity and written to the audit log in the same transaction.
+          Files and deployments that wait for a person. What you decide is recorded with your name,
+          and the agent acts only on what was approved.
         </p>
       </div>
       <ApprovalCenter />

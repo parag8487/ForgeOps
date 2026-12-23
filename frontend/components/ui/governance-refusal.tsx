@@ -60,33 +60,27 @@ interface Explanation {
  */
 export const GOVERNANCE_EXPLANATIONS: Readonly<Record<string, Explanation>> = {
   "policy-denied": {
-    headline: "A governance policy refused this change",
+    headline: "A rule is against this",
     why:
-      "Every mutation is evaluated against your tenant's published Rego bundle before anything is " +
-      "written. The refusal is the policy working, not a fault: it is what stops a generated " +
-      "artifact touching something it should not.",
+      "Every change is checked before anything happens: against ForgeOps' own rules, and against the " +
+      "ones your organisation wrote. The rule and its reason are below.",
     next:
-      "Read the rule that fired below, then either change the request so it complies or amend the " +
-      "policy on the Policies screen and publish a new bundle.",
+      "Do it when the rule allows it, or have an administrator change the rule on the Policies page. " +
+      "A changed rule counts at once.",
   },
   "policy-bundle-stale": {
-    headline: "The agent is pinned to an older policy bundle than the backend has",
+    headline: "The agent still has older rules",
     why:
-      "A paired agent records the digest of the bundle it holds, and the backend refuses work from " +
-      "an agent whose digest is not the current one. Otherwise the two halves of the double policy " +
-      "evaluation would be judging against different rules, which would make agreement between " +
-      "them meaningless.",
-    next:
-      "Publish the policy bundle from the Policies screen. The agent picks up the new digest on its " +
-      "next connection; if it does not, it is not running.",
+      "The agent checks every command a second time, against ForgeOps' own rules. Those have changed " +
+      "since it connected, so nothing is sent to it until it has the same ones.",
+    next: "Restart the agent. It takes the newest rules when it connects.",
   },
   "governance-policy-undefined": {
-    headline: "No policy bundle has been published for this tenant",
+    headline: "The rules are not loaded",
     why:
-      "The chokepoint has nothing to evaluate against, and an absent policy is treated as a refusal " +
-      "rather than as permission. That is deny-by-default at the layer that matters: a tenant that " +
-      "has never published a bundle must not be more permissive than one that has.",
-    next: "Publish the policy bundle. This is step 5 of the onboarding path, and nothing downstream works without it.",
+      "The policy engine (OPA) answers, but it does not have ForgeOps' own rules. Without them " +
+      "nothing is permitted.",
+    next: "Whoever runs ForgeOps has to look at the opa container: it has to read the folder policies/agent.",
   },
   "blast-radius-blocked": {
     headline: "This change affects too much to apply without review",
@@ -115,12 +109,11 @@ export const GOVERNANCE_EXPLANATIONS: Readonly<Record<string, Explanation>> = {
     next: "Resubmit the change and have it approved again.",
   },
   "approval-forbidden": {
-    headline: "You may not decide this change set",
+    headline: "Somebody else has to agree to this",
     why:
-      "Approval authority is resolved against the project and the tenant, not against being signed " +
-      "in. §4.2 makes this response identical whether you lack the authority or the change set is " +
-      "not yours to see, so it deliberately does not say which.",
-    next: "Ask someone with authority on this project to decide it.",
+      "A rule of your organisation asks for a person to say yes, or for a second one besides whoever " +
+      "asked. Which rule it is stands below.",
+    next: "It waits among the approvals. Ask a colleague to look at it there.",
   },
   "change-set-conflict": {
     headline: "Someone else changed this while you were looking at it",
@@ -151,21 +144,12 @@ export const GOVERNANCE_EXPLANATIONS: Readonly<Record<string, Explanation>> = {
       "indistinguishable from one that was applied.",
     next: "Pair an agent for this project, or start the one you have, and try again. The Pairing screen shows what is known.",
   },
-  "dryrun-unavailable": {
-    headline: "The policy could not be evaluated",
-    why:
-      "A dry-run result is only meaningful if OPA produced it. This surface used to synthesise an " +
-      "allow or deny when the evaluator was missing, which is the most misleading thing a security " +
-      "screen can do, so it now refuses instead.",
-    next: "This is a deployment fault rather than something you can fix from here. The detail below names what is missing.",
-  },
   "generation-unavailable": {
     headline: "No model could serve this generation",
     why:
-      "The router tried the tier's primary endpoint, its cross-vendor backup and the self-hosted " +
-      "fallback, and every one was unavailable or had its circuit breaker open. The safe template " +
-      "library is the last resort and did not apply here.",
-    next: "The Model tiers screen shows which endpoints are open, closed or half-open right now.",
+      "Every model that is configured was asked, and none of them could answer. Nothing was made up in " +
+      "their place, so there is no result.",
+    next: "The AI models page shows which ones have a key and what their last answer was.",
   },
   "scan-in-progress": {
     headline: "A scan is already running for this project",

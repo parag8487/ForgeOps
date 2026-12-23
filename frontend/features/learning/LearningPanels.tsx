@@ -1,47 +1,13 @@
 "use client";
 
 /**
- * Learning history and preference display. Phase 2 §2.13.
- *
- * THIS SCREEN IS THE CORRECTION MECHANISM, not a read-only report. A preference store shapes every future
- * prompt, so one the user can see but not change is only marginally better than one they cannot see: they
- * learn that the system believes something wrong and can do nothing about it. So every preference carries an
- * edit, a switch and a delete, and the three do different things which the copy states:
- *
- *   edit      corrects the text AND promotes it to "stated", so the next reflection cannot undo the fix
- *   switch    stops it being injected while keeping the record that it was inferred
- *   delete    removes it, leaving the feedback it came from intact
- *
- * WHAT MAKES THE DISPLAY HONEST rather than flattering:
- *
- *   - the evidence count is shown, because "derived from one edit" and "derived from forty" deserve
- *     different confidence and a bare sentence cannot express that
- *   - INACTIVE preferences are listed, not hidden: a user who switched one off needs to see it is still
- *     there and still off, or the next reflection finding it again looks like new learning
- *   - EXCLUDED preferences are shown on the skill-file panel, because a preference that never reaches a
- *     prompt is indistinguishable from one that does not exist judging by output alone, and "why did it
- *     ignore my preference" is exactly the question this answers
- *   - an empty store says the system has been told nothing, which is different from having been told and
- *     ignoring it
+ * What reaches the model of what a project's owner prefers, and what they were asked and answered. Phase 2 §2.13.
+ * The preferences themselves are seen and changed in `features/engineer/Remembered`.
  */
 
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 
 import { api } from "@/lib/api/client";
-
-export type PreferenceSource = "reflected" | "stated";
-
-export interface PreferenceRow {
-  id: string;
-  scope: string;
-  statement: string;
-  source: PreferenceSource;
-  evidence_count: number;
-  active: boolean;
-  created_at: string;
-  updated_at: string;
-}
 
 export interface FeedbackRow {
   id: string;
@@ -59,134 +25,6 @@ export interface InjectionRow {
   included_preference_ids: string[];
   excluded_preference_ids: string[];
   created_at: string;
-}
-
-/** Where a preference came from, in words. A badge would not survive a screen reader. */
-function sourceSentence(row: PreferenceRow): string {
-  if (row.source === "stated") {
-    return row.evidence_count > 0
-      ? `You stated this. ${row.evidence_count} feedback event(s) have since agreed with it.`
-      : "You stated this. Reflection can strengthen it but will not rewrite it.";
-  }
-  return row.evidence_count === 1
-    ? "Inferred from a single feedback event, so treat it as a guess."
-    : `Inferred from ${row.evidence_count} feedback events.`;
-}
-
-export function PreferenceDisplay({ projectId }: { projectId: string }) {
-  const client = useQueryClient();
-  const [editing, setEditing] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-
-  const query = useQuery<{ preferences: PreferenceRow[]; scopes: string[]; explanation: string }>({
-    queryKey: ["learning", "preferences", projectId],
-    queryFn: async () => api.get(`/projects/${projectId}/learning/preferences`),
-  });
-
-  const correct = useMutation({
-    mutationFn: async (variables: { id: string; statement?: string; active?: boolean }) =>
-      api.patch(`/learning/preferences/${variables.id}`, {
-        ...(variables.statement !== undefined ? { statement: variables.statement } : {}),
-        ...(variables.active !== undefined ? { active: variables.active } : {}),
-      }),
-    onSuccess: async () => {
-      setEditing(null);
-      await client.invalidateQueries({ queryKey: ["learning"] });
-    },
-  });
-
-  const forget = useMutation({
-    mutationFn: async (id: string) => api.delete(`/learning/preferences/${id}`),
-    onSuccess: async () => client.invalidateQueries({ queryKey: ["learning"] }),
-  });
-
-  return (
-    <section aria-labelledby="preferences-heading" data-testid="preference-display">
-      <h2 id="preferences-heading">What this system has learned about this project</h2>
-
-      {query.isLoading ? (
-        <p role="status">Reading preferences.</p>
-      ) : query.error ? (
-        <p role="alert" data-testid="preferences-error">
-          The preference list could not be loaded, so it is not known what this system believes
-          about this project. An empty list is not being shown in its place.
-        </p>
-      ) : (
-        <>
-          <p data-testid="preferences-explanation">{query.data?.explanation}</p>
-
-          {query.data && query.data.preferences.length > 0 ? (
-            <ul>
-              {query.data.preferences.map((row) => (
-                <li key={row.id} data-testid={`preference-${row.id}`}>
-                  {editing === row.id ? (
-                    <form
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        correct.mutate({ id: row.id, statement: draft });
-                      }}
-                    >
-                      <label>
-                        Correct this preference
-                        <textarea
-                          value={draft}
-                          onChange={(event) => setDraft(event.target.value)}
-                          data-testid={`preference-draft-${row.id}`}
-                        />
-                      </label>
-                      <button type="submit">Save</button>
-                      <button type="button" onClick={() => setEditing(null)}>
-                        Cancel
-                      </button>
-                      <p>
-                        Saving marks this as stated by you, so the next reflection pass cannot
-                        overwrite the correction.
-                      </p>
-                    </form>
-                  ) : (
-                    <>
-                      <p data-testid={`preference-statement-${row.id}`}>
-                        <strong>[{row.scope}]</strong> {row.statement}
-                      </p>
-                      <p data-testid={`preference-provenance-${row.id}`}>{sourceSentence(row)}</p>
-                      <p data-testid={`preference-active-${row.id}`}>
-                        {row.active
-                          ? "Included in prompts for this project."
-                          : "Switched off, so it is not included in prompts. Kept so you can see it was inferred."}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditing(row.id);
-                          setDraft(row.statement);
-                        }}
-                      >
-                        Correct
-                      </button>
-                      <button
-                        type="button"
-                        data-testid={`preference-toggle-${row.id}`}
-                        onClick={() => correct.mutate({ id: row.id, active: !row.active })}
-                      >
-                        {row.active ? "Stop using this" : "Start using this again"}
-                      </button>
-                      <button
-                        type="button"
-                        data-testid={`preference-forget-${row.id}`}
-                        onClick={() => forget.mutate(row.id)}
-                      >
-                        Forget entirely
-                      </button>
-                    </>
-                  )}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </>
-      )}
-    </section>
-  );
 }
 
 export function SkillFilePanel({ projectId }: { projectId: string }) {

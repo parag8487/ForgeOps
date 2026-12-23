@@ -1,7 +1,24 @@
+import { reportActivity } from "@/lib/activity";
 import { env } from "@/lib/env";
 import { asRole, clearSession, getAccessToken, setSession } from "@/lib/session";
 import { ApiProblemError, ApiTransportError } from "./errors";
 import { isProblemDetails, PROBLEM_CONTENT_TYPE } from "./problem";
+
+/** A lost connection in words for a person. The browser only says "Failed to fetch". */
+function unreachable(cause: unknown, path: string): ApiTransportError {
+  // A DOMException is not an Error everywhere, so it is told by its name.
+  const name = (cause as { name?: string } | null)?.name;
+  const gaveUp = name === "AbortError" || name === "TimeoutError";
+  return new ApiTransportError({
+    type: "urn:client:transport-error",
+    title: "ForgeOps does not answer",
+    status: 0,
+    detail: gaveUp
+      ? "The server took too long to answer. Try again in a moment."
+      : "ForgeOps does not answer. Check that it is running and that you are online, then try again.",
+    instance: path,
+  });
+}
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 
@@ -150,13 +167,7 @@ async function request<T>(
   } catch (cause) {
     // Network failure, DNS, abort. Normalise to a Problem so every consumer has
     // exactly one error type to handle.
-    throw new ApiTransportError({
-      type: "urn:client:transport-error",
-      title: "Network request failed",
-      status: 0,
-      detail: cause instanceof Error ? cause.message : "Unknown transport failure",
-      instance: path,
-    });
+    throw unreachable(cause, path);
   } finally {
     clearTimeout(timer);
   }
@@ -168,6 +179,7 @@ async function request<T>(
     const renewed = await refreshAccessToken();
     if (renewed) return request<T>(path, init, true);
   }
+  reportActivity(init.method ?? "GET", path, res.status);
 
   if (res.status === 204) return undefined as T;
 
@@ -218,19 +230,14 @@ export async function requestStream(
       },
     });
   } catch (cause) {
-    throw new ApiTransportError({
-      type: "urn:client:transport-error",
-      title: "Network request failed",
-      status: 0,
-      detail: cause instanceof Error ? cause.message : "Unknown transport failure",
-      instance: path,
-    });
+    throw unreachable(cause, path);
   }
 
   if (res.status === 401 && !hasRetried) {
     const renewed = await refreshAccessToken();
     if (renewed) return requestStream(path, init, true);
   }
+  reportActivity(init.method ?? "GET", path, res.status);
 
   if (!res.ok) {
     const body: unknown = await res.json().catch(() => null);

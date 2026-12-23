@@ -115,6 +115,17 @@ export default defineConfig({
           use: { ...devices["Desktop Chrome"] },
           timeout: 900_000,
         },
+        // A shop goes to a simulated AWS and back. Only where somebody has set one up: see `e2e/aws.spec.ts`.
+        ...(process.env.E2E_AWS_PROJECT_ID
+          ? [
+              {
+                name: "aws",
+                testMatch: /aws\.spec\.ts/,
+                use: { ...devices["Desktop Chrome"] },
+                timeout: 900_000,
+              },
+            ]
+          : []),
       ]
     : [
         {
