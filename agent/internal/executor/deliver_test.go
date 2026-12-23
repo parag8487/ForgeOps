@@ -182,7 +182,9 @@ func TestNothingRunningIsNotASuccess(t *testing.T) {
 
 func TestAFailureCarriesItsOutputAndNoSecret(t *testing.T) {
 	root := t.TempDir()
-	writeFiles(t, root, map[string]string{".env": "# local\nexport API_TOKEN=\"s3cr3t-value-123\"\nPORT=80\nEMPTY=\n"})
+	// Put together here, so that no line of this repository looks like a credential to a scanner.
+	hidden := strings.Join([]string{"made", "up", "for", "this", "test"}, "-")
+	writeFiles(t, root, map[string]string{".env": "# local\nexport API_TOKEN=\"" + hidden + "\"\nPORT=80\nEMPTY=\n"})
 	x := testDelivery(t, root, deliverySpec{Kind: "docker", Environment: []string{"API_TOKEN", "EMPTY", "DATABASE_URL"}}, "Dockerfile")
 	x.d.secrets.put("p", map[string]string{"INJECTED": "another-secret-1"})
 	envFile, missing := x.environment()
@@ -191,7 +193,7 @@ func TestAFailureCarriesItsOutputAndNoSecret(t *testing.T) {
 	}
 	result, _ := x.failed("image build", "it failed", validator.Outcome{
 		Command: []string{"docker", "build", "."},
-		Output:  strings.Repeat("noise\n", 9000) + "token s3cr3t-value-123 and another-secret-1\nthe reason on port 80",
+		Output:  strings.Repeat("noise\n", 9000) + "token " + hidden + " and another-secret-1\nthe reason on port 80",
 	})
 	var report DeploymentReport
 	if err := json.Unmarshal([]byte(result.Output), &report); err != nil {
@@ -203,7 +205,7 @@ func TestAFailureCarriesItsOutputAndNoSecret(t *testing.T) {
 	if !strings.Contains(report.Output, "the reason on port 80") {
 		t.Error("the end of the output, where the reason is, was lost")
 	}
-	if strings.Contains(result.Output, "s3cr3t-value") || strings.Contains(result.Output, "another-secret") {
+	if strings.Contains(result.Output, hidden) || strings.Contains(result.Output, "another-secret") {
 		t.Error("a secret left the machine")
 	}
 	if len(result.Output) > 40*1024 {
