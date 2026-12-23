@@ -243,24 +243,18 @@ jobs:
     runs-on: ubuntu-latest
     # Authentik's cold start plus two image builds plus a real apply. Generous on purpose: a tight
     # limit here produces a timeout that reads as a product failure.
-    # Raised from 60 when step 6 started calling a REAL model rather than rendering a template.
-    # The job now pulls a coder model and an embedding model and then runs up to three generation
-    # iterations on CPU. Two cold-cache generations at up to 20 minutes each, plus the pulls. The
-    # budget is for latency the
-    # product genuinely has; capping the product's iterations to fit a shorter one would change
-    # behaviour to suit the runner.
-    timeout-minutes: 140
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       # This job ran out of disk before it ran anything: `ENOSPC: no space left on device` while
       # downloading the Playwright browser, having got as far as `Failed to download Chrome for Testing`.
-      # It is the heaviest job in the repository — two model pulls of about 2.2 GB, four image builds, a
-      # nine-service stack with its volumes, plus a browser — against a runner that ships with roughly
+      # It is the heaviest job in the repository — four image builds, a stack of nine services with its
+      # volumes, plus a browser — against a runner that ships with roughly
       # 14 GB free and about 30 GB of preinstalled toolchains this job never touches.
       #
-      # So the space is reclaimed rather than the job trimmed. Capping the model pulls or skipping the
-      # browser would change what the criterion proves, and the criterion is the point.
+      # So the space is reclaimed rather than the job trimmed. Skipping the browser would change what the
+      # criterion proves, and the criterion is the point.
       #
       # `|| true` on each removal is DELIBERATE and is not a masked failure: the paths differ between
       # runner images, and a job must not fail because a directory it wanted to delete was already
@@ -325,8 +319,8 @@ jobs:
       # image would otherwise surface as a startup timeout on the service the journey depends on.
       - name: Build the backend, worker, frontend and agent images
         run: |
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml build \
-            backend backend-agent worker frontend agent
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.scripted-ai.yml build \
+            backend backend-agent worker frontend agent scripted-gemini
 
       # An internal CA, because the journey needs BOTH ends of one mTLS connection.
       #
@@ -348,7 +342,7 @@ jobs:
       # the runtime image deliberately carries only `src/`.
       - name: Generate a development internal CA for the stack
         run: |
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml run --rm --no-deps -T \
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.scripted-ai.yml run --rm --no-deps -T \
             -v "${PWD}/scripts:/scripts:ro" \
             --entrypoint python backend /scripts/ci/print-development-ca.py >> .env
           # Proof rather than assumption, and no key material in the log: the names and the fact that
@@ -357,49 +351,8 @@ jobs:
 
       - name: Start the stack's infrastructure
         run: |
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --wait \
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.scripted-ai.yml up -d --wait \
             postgres redis opa cerbos
-
-      # THE MODEL SERVER, and the reason this is its own step.
-      #
-      # `ollama` is a default-profile service, but the step above named four services explicitly and
-      # this was not among them — so the e2e job ran the whole journey with no reachable model.
-      # Generation fell back to templates (a documented fallback, and a true `served_from='template'`
-      # row), step 6 finished in THIRTEEN SECONDS instead of minutes, and step 7's event-order
-      # assertions then failed on a stream that had carried no model tokens. The failure named the SSE
-      # ordering, which is three layers from the cause.
-      #
-      # `--wait` is what makes this correct rather than hopeful: the service's healthcheck greps
-      # `ollama list` for BOTH configured models, so green means the weights are on disk — not merely
-      # that a port is open. A port-only probe would report ready while every completion came back
-      # `model "..." not found`, which reads as a routing bug.
-      #
-      # Separate from the infrastructure step because it is the slow one: two model pulls over the
-      # network, which the healthcheck's 60 retries at 10s allow ten minutes for. Attributing that
-      # time to a step named for it beats hiding it inside "start the infrastructure".
-      - name: Start the model server and wait for both models to be pulled
-        run: |
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --wait ollama
-          # Asserted, not assumed. The healthcheck proves the weights are present; this proves the
-          # OpenAI-compatible surface answers and that the embedding model is the width
-          # `embeddings_local` is declared at (D-48). A 768-d model would otherwise fail inside an
-          # INSERT much later, naming neither the model nor the setting that chose it.
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml exec -T ollama \
-            /bin/ollama list
-          curl -fsS http://localhost:11434/v1/models >/dev/null
-          python scripts/ci/check-embedding-width.py
-          # WARM THE GENERATION MODEL, measured rather than guessed at: loading `qwen2.5-coder:7b`'s
-          # weights costs 45s on top of every completion, and a CI runner is always a cold start. Paying
-          # it here, in a step named for it, keeps it out of the journey's generation budget -- where it
-          # would have been indistinguishable from a slow model call and would have eaten the margin that
-          # exists for the gate's retries.
-          #
-          # A trivial prompt with `max_tokens` of 8: the point is to resident the weights, not to generate
-          # anything. Measured at 48s cold and 2.9s warm for exactly this request.
-          curl -fsS http://localhost:11434/v1/chat/completions \
-            -H 'Content-Type: application/json' \
-            -d "{\"model\": \"${SELF_HOSTED_MODEL_ID:-qwen2.5-coder:7b}\", \"messages\": [{\"role\": \"user\", \"content\": \"ready\"}], \"max_tokens\": 8}" \
-            >/dev/null
 
       - name: Create Authentik's database
         env:
@@ -416,7 +369,7 @@ jobs:
       # and mixing the two would give two Authentiks racing for one database.
       - name: Start Authentik and wait for the flow AND the scope mappings
         run: |
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --wait \
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.scripted-ai.yml up -d --wait \
             authentik-server authentik-worker
 
           # Health alone is not enough. The worker applies the built-in blueprints AFTER the server
@@ -468,7 +421,7 @@ jobs:
             sleep 10
           done
           echo "authentik: the flow and scope mappings never both appeared" >&2
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml logs --no-color \
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.scripted-ai.yml logs --no-color \
             authentik-server authentik-worker >&2
           exit 1
 
@@ -512,7 +465,7 @@ jobs:
 
       - name: Run the database migrations
         run: |
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml run --rm \
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.scripted-ai.yml run --rm \
             --entrypoint /bin/sh backend -c "alembic upgrade head"
 
       # The agent runs UNPRIVILEGED and has to write into a bind-mounted checkout.
@@ -563,13 +516,13 @@ jobs:
           OIDC_PUBLIC_BASE_URL: http://localhost:9000
           E2E_OIDC_PUBLIC_BASE_URL: http://localhost:9000
         run: |
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --wait \
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.scripted-ai.yml up -d --wait \
             backend backend-agent worker frontend agent
           # Proof rather than assumption: the value the container actually received. A wrong issuer
           # here is the difference between a working sign-in and a 503, and it is invisible until a
           # browser tries.
           echo "OIDC_ISSUER inside the backend container:"
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml exec -T backend \
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.scripted-ai.yml exec -T backend \
             sh -c 'echo "  $OIDC_ISSUER"'
           # Readiness, not liveness: /health does no dependency I/O by design (?4.4), so a green
           # /health proves only that the process is up.
@@ -615,7 +568,7 @@ jobs:
       #
       # A separate step rather than a member of the journey: the journey is serial and stateful, so
       # "13/13" should keep meaning the same thirteen things.
-      - name: Assert the model's tokens are painted in the browser
+      - name: Assert a file is painted in the browser while it is written
         env:
           FORGEOPS_E2E_EXTERNAL_STACK: "1"
           E2E_FRONTEND_URL: http://localhost:3000
@@ -623,17 +576,12 @@ jobs:
           E2E_OIDC_PUBLIC_BASE_URL: http://localhost:9000
         run: cd frontend && npx playwright test --project=paint
 
-      # THE SELF-HEALING CRITERION: deploy, inject failure, AI detects, AI suggests, human approves.
+      # THE SELF-HEALING CRITERION: it fails, the engineer says why and corrects it, a human approves.
       #
-      # The failure is REAL rather than inserted. `DeploymentService.fail` is the only site that files
-      # an incident, and reaching it means the agent ran the command and it failed; a policy deny, a
-      # held approval and a timeout all return earlier and produce none. This job has no Kubernetes
-      # cluster, so the apply genuinely cannot succeed -- the criterion's 'inject failure' is the
-      # absence of a cluster, which is an honest failure and not a fixture.
+      # The failure is real. An incident is filed only where the agent's report arrives, after it ran the
+      # command, and this job has no Kubernetes cluster, so the apply cannot succeed.
       #
-      # Its own step rather than a member of the journey, for the reason the two above are: it is
-      # serial and stateful, and it makes a real RCA model call that the journey's per-step bound
-      # would cut off.
+      # A step of its own rather than a member of the journey, because it is serial and stateful too.
       - name: Assert a failed deploy is detected, explained and its fix approved by a human
         env:
           FORGEOPS_E2E_EXTERNAL_STACK: "1"
@@ -694,27 +642,27 @@ jobs:
         run: |
           mkdir -p e2e-artifacts
           for service in agent backend backend-agent worker frontend postgres authentik-server authentik-worker opa cerbos; do
-            docker compose -f docker-compose.yml -f docker-compose.e2e.yml logs --no-color \
+            docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.scripted-ai.yml logs --no-color \
               "$service" > "e2e-artifacts/${service}.log" 2>&1 || true
           done
           # The agent's own view of the workspace: which artifacts it did and did not write is the
           # first question a failed step 10 or 13 raises.
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml exec -T agent \
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.scripted-ai.yml exec -T agent \
             sh -c 'find /workspace -type f -not -path "*/node_modules/*" | sort' \
             > e2e-artifacts/agent-workspace.txt 2>&1 || true
           # THE AGENT'S RUN LOG, which `exec -d` would otherwise discard. It is the ONLY place a
           # refusal reason appears: `refusing a command` names the check that failed, while the hub
           # records only that the agent reported an error. Diagnosing step 10 without this meant
           # rebuilding the agent to add a log line, which is not a thing CI can do.
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml exec -T agent \
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.scripted-ai.yml exec -T agent \
             sh -c 'cat /tmp/agent-run.log' \
             > e2e-artifacts/agent-run.log 2>&1 || true
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml exec -T postgres \
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.scripted-ai.yml exec -T postgres \
             psql -U forgeops -d forgeops -c \
             'SELECT id, status, version, origin FROM change_sets ORDER BY created_at DESC LIMIT 20' \
             > e2e-artifacts/change-sets.txt 2>&1 || true
           # The transit, in order. A blocked or refused step is a row here with a reason.
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml exec -T postgres \
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.scripted-ai.yml exec -T postgres \
             psql -U forgeops -d forgeops -c \
             'SELECT seq, action, outcome, left(reason, 160) FROM audit_events ORDER BY seq DESC LIMIT 30' \
             > e2e-artifacts/audit-events.txt 2>&1 || true
@@ -742,4 +690,4 @@ jobs:
       - name: Tear the stack down
         if: always()
         run: |
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml down -v --remove-orphans
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.scripted-ai.yml down -v --remove-orphans

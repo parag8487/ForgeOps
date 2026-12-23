@@ -1,7 +1,7 @@
 """Live end-to-end check: project visibility, Gemini connection test, and timed generation runs.
 
 Usage:
-    python scripts/e2e_verify_generation_providers.py <workspace-path> [--gemini-key-file PATH] [--ollama]
+    python scripts/e2e_verify_generation_providers.py <workspace-path> [--gemini-key-file PATH] [--runs 2]
 
 Creates ONE disposable project pointing at <workspace-path> (use a COPY of a real project -- generation
 artifacts are submitted as a change set, never written directly, but the copy keeps the original untouchable).
@@ -20,6 +20,25 @@ import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_live_generation_sse import API_BASE, authenticate_parag  # noqa: E402
+
+
+def plan_for(client: httpx.Client, project_id: str, endpoint_id: str | None = None) -> str:
+    """A plan with every recommendation accepted, up to its prompt. Prints what was asked, planned and left out."""
+    made = client.post(f"{API_BASE}/projects/{project_id}/plans", json={"endpoint_id": endpoint_id})
+    made.raise_for_status()
+    plan = f"{API_BASE}/plans/{made.json()['id']}"
+    for step, decision in (("consult", {"decide_for_me": True}), ("files", {"files": []}), ("prompt", None)):
+        t0 = time.monotonic()
+        answer = client.post(f"{plan}/{step}")
+        if answer.status_code != 200 or "event: complete" not in answer.text:
+            raise SystemExit(f"{step} ended with {answer.status_code}: {answer.text[-600:]}")
+        print(f"  {step} took {time.monotonic() - t0:.1f}s")
+        if decision is not None:  # as recommended, and as proposed
+            client.put(f"{plan}/{'answers' if step == 'consult' else 'files'}", json=decision).raise_for_status()
+    done = client.get(plan).json()
+    print("  asked:", [q["ask"] for q in done["questions"]])
+    print("  files:", [f["path"] for f in done["files"] if f["include"]], "left out:", [x["what"] for x in done["left_out"]])
+    return str(done["id"])
 
 
 def stream_run(client: httpx.Client, body: dict) -> dict:
@@ -66,8 +85,8 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("workspace")
     parser.add_argument("--gemini-key-file")
-    parser.add_argument("--ollama", action="store_true", help="also run the default (Ollama) chain")
-    parser.add_argument("--gemini-runs", type=int, default=2)
+    parser.add_argument("--runs", type=int, default=2)
+    parser.add_argument("--endpoint", help="one of the ids that GET /generation/models lists; the default is ForgeOps's choice")
     parser.add_argument("--project-id", help="reuse an existing disposable project instead of creating one")
     args = parser.parse_args()
 
@@ -103,14 +122,11 @@ def main() -> int:
 
     print("models:", client.get(f"{API_BASE}/generation/models").json())
 
-    prompt = "Containerise this project for production: a Dockerfile and docker-compose.yml."
     results = []
-    if args.ollama:
-        print("\n=== Ollama (default chain) ===")
-        results.append(("ollama", stream_run(client, {"project_id": project_id, "prompt": prompt})))
-    for i in range(args.gemini_runs if args.gemini_key_file else 0):
-        print(f"\n=== Gemini run {i + 1} ===")
-        results.append((f"gemini-{i + 1}", stream_run(client, {"project_id": project_id, "prompt": prompt, "endpoint_id": "gemini-3.8-flash"})))
+    for i in range(args.runs):
+        print(f"\n=== Run {i + 1} ===")
+        plan_id = plan_for(client, project_id, args.endpoint)
+        results.append((f"run-{i + 1}", stream_run(client, {"plan_id": plan_id})))
 
     print("\n=== persisted rows ===")
     for label, result in results:

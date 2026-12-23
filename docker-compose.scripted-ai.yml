@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The AI provider, played. For the browser tests only.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.scripted-ai.yml up -d --wait
+#
+# A walk through the pages asks what the pages do with a plan. What the engineer says in it has to be the same in every
+# run, and a run must not need a key or use up anybody's requests. `scripted-gemini` speaks the part of Google's API that
+# ForgeOps uses and answers for the fixture project. Nothing else in the stack knows: the client, the router, the checks
+# and the review are the real ones.
+#
+# A FILE OF ITS OWN, because `setup.sh` and `setup.cmd` load `docker-compose.e2e.yml` for the sign-in and the agent in it.
+# With this in there as well, every installation asked the script instead of Google, whatever key was saved.
+# `backend/tests/unit/test_setup_is_real.py` keeps it out.
+
+services:
+  scripted-gemini:
+    build: { context: ./backend, target: runtime }
+    command: ["python", "/play/scripted_gemini.py", "8099"]
+    volumes:
+      - ./scripts/ci/scripted_gemini.py:/play/scripted_gemini.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8099/', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      default: {}
+
+  worker:
+    environment:
+      GOOGLE_BASE_URL: "http://scripted-gemini:8099"
+      LLM_KEY_GOOGLE: "played"
+
+  backend:
+    environment:
+      GOOGLE_BASE_URL: "http://scripted-gemini:8099"
+      LLM_KEY_GOOGLE: "played"
+    depends_on:
+      scripted-gemini: { condition: service_healthy }

@@ -52,23 +52,11 @@ async def main(workspace: str) -> int:
             # so a device paired while nothing is published is pinned to nothing and every later
             # command is refused with `policy-bundle-stale` — a correct refusal about a fact that was
             # set up wrongly. §1.7's order is publish, then pair.
-            # Constructed the way `get_bundle_service` does, including the rego directory: a
-            # bundle built from the wrong directory would publish a digest over the wrong rules.
             bundles = PolicyBundleService(
                 session, Path(getattr(app.state.settings, "agent_policies_dir", "policies/agent"))
             )
-            bundle = await bundles.build(project_id=project_id)
-            try:
-                await bundles.publish(bundle, actor=principal)
-                await session.commit()
-            except ValueError as exc:
-                # A digest is content-addressed and unique table-wide, so an identical rule set
-                # already published — commonly the installation-wide bundle — cannot be published
-                # again for this project. That is not a setup failure: the project's ACTIVE digest
-                # already resolves to these very rules, which is the condition pairing needs.
-                if "already published" not in str(exc):
-                    raise
-                await session.rollback()
+            bundle = bundles.build()
+            await bundles.publish(bundle)
 
             code = await devices.issue_pairing_code(
                 session, project_id=project_id, actor=principal

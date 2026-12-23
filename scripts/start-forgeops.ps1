@@ -6,7 +6,7 @@
 .DESCRIPTION
     One entry point for "make this run on that PC". It installs what is missing, generates the
     secrets the application refuses to boot without, picks ports that are actually free, starts the
-    thirteen services in dependency order (including backend-agent, inngest, ollama and ollama-secondary),
+    eleven services in dependency order (including backend-agent and inngest),
     provisions the identity provider, applies the migrations, and
     then PROVES the result by reading /health/ready rather than by reporting that `up` returned zero.
 
@@ -374,7 +374,7 @@ function Get-ForgeOpsInstallationMode {
 
     $requiredServices = @(
         'postgres', 'redis', 'cerbos', 'opa', 'authentik-server', 'authentik-worker',
-        'backend', 'worker', 'backend-agent', 'frontend', 'inngest', 'ollama', 'ollama-secondary'
+        'backend', 'worker', 'backend-agent', 'frontend', 'inngest'
     )
 
     $serviceStatus = @{}
@@ -797,26 +797,40 @@ if (Need-Secret -Key $keySecret) { $updates[$keySecret] = New-RandomSecret -Byte
 if (Need-Secret -Key $keyAdminPw) { $updates[$keyAdminPw] = New-RandomSecret -Bytes 16 -Prefix 'local-only-not-a-real-secret-'; $generated += $keyAdminPw }
 if (Need-Secret -Key $keyToken)  { $updates[$keyToken] = New-RandomSecret -Bytes 32 -Prefix 'local-only-not-a-real-secret-'; $generated += $keyToken }
 
-# The generation tier, without which the platform starts and cannot generate anything from a model.
+# The AI models. Hosted, and chosen in this order; the key is added on the Models page after signing in.
 #
-# WHY THIS IS HERE. `docker-compose.yml` ships an `ollama` service in the DEFAULT profile whose entrypoint
-# pulls `$SELF_HOSTED_MODEL_ID` and `$SELF_HOSTED_EMBEDDING_MODEL_ID`. Neither was ever written to `.env`
-# by this script, so on a fresh clone both expanded to the empty string, the pull failed, and the model
-# server never became healthy. Generation then attempted the configured endpoint chain, could not reach it,
-# and honestly recorded `template_fallback` -- a correct row describing a stack that had been reported ready.
+# The SELF_HOSTED_* names have to have a value because the tier configuration mentions them. Nothing connects to those
+# addresses, and no model server is started or downloaded, unless COMPOSE_PROFILES contains `local-models`.
 #
-# Written only when ABSENT, like the ports and the secrets above: an operator who has pointed this at their
-# own endpoint or a different model must not have it overwritten on the next start.
+# Written only when ABSENT, like the ports and the secrets above: nobody's own choice is overwritten on the next start.
 $tierDefaults = [ordered]@{
+    'GENERATION_DEFAULT_ENDPOINTS'    = 'gemini-3.8-flash,gemini-3.6-flash,gemini-2.5-flash,gemini-3.5-flash-lite'
+    'EVERYDAY_ENDPOINTS'              = 'gemini-3.1-flash-lite,gemini-3.5-flash-lite'
     'GENERATION_TIER'                 = 'self_hosted'
-    'EMBEDDING_BACKEND'               = 'bge_m3'
-    # Container-network name and port, because this is read by the backend inside compose. A `localhost`
-    # here would resolve to the backend's own container.
+    'EMBEDDING_BACKEND'               = 'none'
+    # Container-network names, because these are read by the backend inside compose.
     'SELF_HOSTED_BASE_URL'            = 'http://ollama:11434/v1'
-    'SELF_HOSTED_MODEL_ID'            = 'qwen2.5-coder:1.5b'
+    'SELF_HOSTED_SECONDARY_BASE_URL'  = 'http://ollama-secondary:11434/v1'
+    'SELF_HOSTED_MODEL_ID'            = 'qwen2.5-coder:7b'
     'SELF_HOSTED_EMBEDDING_MODEL_ID'  = 'bge-m3:567m'
     'AGENT_RELEASE_TAG'               = 'v0.1.3'
     'AGENT_DOWNLOAD_BASE_URL'         = 'https://github.com/parag8487/ForgeOps/releases/download'
+}
+$localModels = "$($existing['COMPOSE_PROFILES'])" -match '\blocal-models\b'
+# Vectors made by a model server that is no longer started would fail on every scan, so an installation from before that
+# change is switched to storing none. Everything works without them.
+if (-not $localModels -and $existing['EMBEDDING_BACKEND'] -eq 'bge_m3' -and "$($existing['SELF_HOSTED_BASE_URL'])" -match '//ollama[:/]') {
+    $updates['EMBEDDING_BACKEND'] = 'none'
+}
+# Stored secrets are sealed in ForgeOps' own database, unless an Infisical was really set up. The vault service is not
+# started by default, and an installation that named it without an identity kept what people stored in memory only.
+$noInfisical = [string]::IsNullOrWhiteSpace($existing['INFISICAL_CLIENT_ID']) -or $existing['INFISICAL_CLIENT_ID'] -eq 'placeholder'
+if ($noInfisical -and $existing['SECRET_BACKEND'] -ne 'local') { $updates['SECRET_BACKEND'] = 'local' }
+# Its own key for a new installation. An existing one keeps the key it has, because everything stored is sealed with it.
+$keySeal = 'LOCAL_SECRET_SEAL' + '_KEY'
+if ($installPlan.Mode -eq 'Fresh' -and (Need-Secret -Key $keySeal -Placeholders @('change-me-locally'))) {
+    $updates[$keySeal] = New-RandomSecret -Bytes 32 -Prefix 'local-only-not-a-real-secret-'
+    $generated += $keySeal
 }
 $tierAdded = @()
 foreach ($key in $tierDefaults.Keys) {
@@ -953,35 +967,17 @@ if (-not $infra.Ok) {
 }
 Write-Ok 'postgres, redis, opa, cerbos and inngest are healthy'
 
-# The model server, started here rather than with the application because its first run PULLS two models
-# and the wait belongs before the parts that depend on it.
-#
-# WHY IT WAS MISSING AND WHY THAT MATTERED. `ollama` is in `docker-compose.yml`'s DEFAULT profile, but this
-# script names its services explicitly at every step -- so the model server was never started, and the
-# generation tier pointed at an endpoint nothing was listening on. Generation then attempted the provider,
-# failed, and recorded `template_fallback`: an honest row describing a stack this script had just reported
-# ready. Criterion 10's step 7 asserts `accepted`, so the journey failed on a stack that looked healthy.
-#
-# NOT FATAL when it does not come up. A stack with no model server is still a usable stack -- generation
-# falls back to the template library and says so in the run row -- and refusing to start over a model pull
-# would make the whole platform unavailable because one optional component could not fetch a blob. So this
-# warns and continues, which is the difference between a degraded stack and a failed one.
-Write-Step 'Starting the model servers (ollama and ollama-secondary)'
-Write-Info 'starting ollama primary model server'
-$model = Invoke-Compose -Arguments 'up -d --wait ollama' -Quiet
-if ($model.Ok) {
-    Write-Ok 'the ollama model server is ready and its models are pulled'
-    Write-Info 'starting ollama secondary model server'
-    $modelSecondary = Invoke-Compose -Arguments 'up -d --wait ollama-secondary' -Quiet
-    if ($modelSecondary.Ok) {
-        Write-Ok 'ollama-secondary model server is ready'
+# Local model servers only for an installation that asked for them. Not fatal when they do not come up: the first start
+# downloads several gigabytes, and everything that does not ask a model works without them.
+if ($localModels) {
+    Write-Step 'Starting the local model servers, because COMPOSE_PROFILES contains local-models'
+    $model = Invoke-Compose -Arguments 'up -d --wait ollama ollama-secondary' -Quiet
+    if ($model.Ok) {
+        Write-Ok 'the local model servers are ready and their models are pulled'
     } else {
-        Write-Warn2 'ollama-secondary did not become healthy; continuing'
+        Write-Warn2 'the local model servers did not become healthy; continuing without them'
+        Write-Warn2 ("    docker compose {0} logs ollama" -f $ComposeFiles)
     }
-} else {
-    Write-Warn2 'the model server did not become healthy; generation will use the template library'
-    Write-Warn2 ("    docker compose {0} logs ollama" -f $ComposeFiles)
-    Invoke-Compose -Arguments 'up -d ollama ollama-secondary' -Quiet | Out-Null
 }
 
 Write-Step "Ensuring Authentik's database exists"

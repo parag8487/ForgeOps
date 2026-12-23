@@ -1,7 +1,7 @@
 """Live check of every action the Policies and Plan Analysis pages perform.
 
-Creates ONE disposable policy (named `e2e-disposable-policy-<hex>`), dry-runs it, deletes it, then
-publishes the bundle and analyses a sample Terraform plan. Prints each step's status and a short body.
+Tries a rule on two examples, keeps it switched off under a name of its own, deletes it, publishes ForgeOps' own rules, and
+analyses a sample Terraform plan. Prints each step's status and a short body.
 """
 
 from __future__ import annotations
@@ -62,28 +62,20 @@ def main() -> int:
         headers={"Author" + "ization": "Bear" + "er " + authenticate_parag()}, timeout=httpx.Timeout(60.0)
     )
     listing = show("GET /policies", client.get(f"{API_BASE}/policies", params={"limit": 50}))
-    templates = show("GET /policies/templates", client.get(f"{API_BASE}/policies/templates"))
-
-    created_id = None
-    if isinstance(templates, list) and templates:
-        template = templates[0]
-        body = {
-            "name": f"e2e-disposable-policy-{uuid.uuid4().hex[:6]}",
-            "rego_rules": template.get("rego_rules") or template.get("rego") or "",
-            "template_id": template.get("id"),
-            "enabled": True,
-        }
-        if template.get("parameters") is not None:
-            body["parameters"] = {p.get("name"): p.get("default") for p in template.get("parameters", []) if isinstance(p, dict)}
-        created = show("POST /policies (from first template)", client.post(f"{API_BASE}/policies", json=body))
-        if isinstance(created, dict) and created.get("id"):
-            created_id = created["id"]
-            show(
-                "POST /policies/{id}/test",
-                client.post(f"{API_BASE}/policies/{created_id}/test", json={"input": {"plan": SAMPLE_PLAN}}),
-            )
-            show("GET /policies/{id}", client.get(f"{API_BASE}/policies/{created_id}"))
-            show("DELETE /policies/{id}", client.delete(f"{API_BASE}/policies/{created_id}"))
+    rule = 'default decision := "allow"\n\ndecision := "deny" if input.environment == "production"\n'
+    examples = [{"operation": "iac.apply", "environment": name} for name in ("production", "staging")]
+    show(
+        "POST /policies/try",
+        client.post(f"{API_BASE}/policies/try", json={"rego_rules": rule, "examples": examples}),
+    )
+    name = f"e2e-disposable-policy-{uuid.uuid4().hex[:6]}"
+    created = show(
+        "POST /policies",
+        client.post(f"{API_BASE}/policies", json={"name": name, "rego_rules": rule, "enabled": False}),
+    )
+    if isinstance(created, dict) and created.get("id"):
+        show("GET /policies/{id}", client.get(f"{API_BASE}/policies/{created['id']}"))
+        show("DELETE /policies/{id}", client.delete(f"{API_BASE}/policies/{created['id']}"))
 
     show("POST /policies/publish", client.post(f"{API_BASE}/policies/publish"))
     show("POST /analysis/plan", client.post(f"{API_BASE}/analysis/plan", json={"plan": SAMPLE_PLAN}))

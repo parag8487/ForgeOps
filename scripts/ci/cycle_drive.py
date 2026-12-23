@@ -3,12 +3,12 @@
 
 WHY THIS EXISTS. The baseline measurement the product's own value rests on is "what did the score read
 before a generation run, and what did it read after the apply landed". Nothing measured that end to
-end: `test_reachable_score_contract.py` asserts 90 -> 100 against the template renderer inside a unit
-test, and the journey spec proves the loop runs without recording the two numbers together.
+end: `test_reachable_score_contract.py` asserts what a complete project scores inside a unit test, and
+the journey spec proves the loop runs without recording the two numbers together.
 
 WHAT IS REAL HERE AND WHAT IS NOT. Every route body runs: `GET /projects/{id}/readiness` reads the rows
-an agent scan persisted, `POST /generation/runs` calls the model and submits through the governance
-chokepoint, `POST /approvals/{id}/approve` mints authority and delivers the signed envelope over the
+an agent scan persisted, a plan is made and its files written with the model's own recommendations and
+submitted through the governance chokepoint, `POST /approvals/{id}/approve` mints authority and delivers the signed envelope over the
 Redis-backed hub to whichever replica owns the agent's socket. What is substituted is exactly one thing
 - `require_principal`, because the alternative is a browser and an OIDC round trip, which is what
 `seed_host_apply.py` already established for the same reason. Nothing else is overridden: no fake sink,
@@ -17,7 +17,7 @@ no fake model, no fake scorer.
 Run inside the backend container:
 
     docker compose exec -T backend python /tmp/cycle_drive.py score    <project-id> <user-id>
-    docker compose exec -T backend python /tmp/cycle_drive.py generate <project-id> <user-id> [prompt]
+    docker compose exec -T backend python /tmp/cycle_drive.py generate <project-id> <user-id> [what you want]
     docker compose exec -T backend python /tmp/cycle_drive.py approve  <project-id> <user-id> <change-set-id>
 
 Each subcommand prints one JSON object on the last line.
@@ -38,9 +38,7 @@ from src.auth.dependencies import require_principal
 from src.auth.principal import Principal, UserRole
 from src.main import create_app
 
-#: A real CPU completion takes over 100 seconds and the service may take three attempts, so the read
-#: bound has to be generous. A 60-second client timeout once made every call abort and fall back to
-#: templates silently, which is the failure this number exists to avoid.
+#: The service may take three attempts and wait for a busy provider between them, so the read bound is generous.
 GENERATION_TIMEOUT_SECONDS = 3600.0
 
 
@@ -90,7 +88,7 @@ async def main(argv: list[str]) -> int:
                 await generate(
                     client,
                     project_id,
-                    rest[0] if rest else "make this project deployable",
+                    rest[0] if rest else "",
                 )
             elif action == "approve":
                 await approve(client, uuid.UUID(rest[0]))
@@ -237,31 +235,48 @@ async def score(client: httpx.AsyncClient, project_id: uuid.UUID) -> None:
     )
 
 
+async def plan_for(client: httpx.AsyncClient, project_id: uuid.UUID, wish: str) -> str:
+    """A plan with every recommendation accepted, up to its prompt."""
+    made = await client.post(f"/api/v1/projects/{project_id}/plans", json={"wish": wish})
+    made.raise_for_status()
+    plan = f"/api/v1/plans/{made.json()['id']}"
+    decisions = {
+        "consult": ("answers", {"decide_for_me": True}),
+        "files": ("files", {"files": []}),
+    }
+    for step in ("consult", "files", "prompt"):
+        answer = await client.post(f"{plan}/{step}")
+        if answer.status_code != 200 or "event: complete" not in answer.text:
+            raise SystemExit(f"{step} ended with {answer.status_code}: {answer.text[-2000:]}")
+        if step in decisions:  # as recommended, and as proposed
+            what, decision = decisions[step]
+            (await client.put(f"{plan}/{what}", json=decision)).raise_for_status()
+    return str(made.json()["id"])
+
+
 async def generate(
-    client: httpx.AsyncClient, project_id: uuid.UUID, prompt: str
+    client: httpx.AsyncClient, project_id: uuid.UUID, wish: str
 ) -> None:
-    """Consume the SSE stream and report its terminal frame plus the change set it produced."""
+    """Plan, write, and report the stream's last frame with the change set it produced."""
+    plan_id = await plan_for(client, project_id, wish)
     frames: list[dict[str, Any]] = []
     tokens = 0
     async with client.stream(
-        "POST",
-        "/api/v1/generation/runs",
-        json={
-            "project_id": str(project_id),
-            "prompt": prompt,
-            "environment": "staging",
-        },
+        "POST", "/api/v1/generation/runs", json={"plan_id": plan_id}
     ) as response:
         if response.status_code != 200:
             await response.aread()
             raise SystemExit(
                 f"generation refused {response.status_code}: {response.text[:2000]}"
             )
+        event = ""
         async for line in response.aiter_lines():
+            if line.startswith("event:"):
+                event = line[6:].strip()
             if not line.startswith("data:"):
                 continue
-            frame = json.loads(line[5:].strip())
-            if frame.get("event") == "token":
+            frame = {"event": event, **json.loads(line[5:].strip())}
+            if event == "token":
                 tokens += 1
                 continue
             frames.append(frame)

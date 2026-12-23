@@ -143,21 +143,11 @@ jobs:
       - name: Phase 0 area-1 safeguards (task 1.8)
         run: bash scripts/check-area1.sh
 
-      # Invariant 1: an artifact must pass the readiness checks it is generated to fix.
-      #
-      # This job has NO `if:` guard, and that placement is deliberate. `check-shard-collection.py`
-      # lives inside the `backend` job, so when the path filter skipped `backend` the guard was
-      # skipped with it — a gate that can be skipped by the thing it is meant to catch is not a gate.
-      # The template library is also read by nothing else in CI, so a defect in it reached users
-      # through the fallback path with every suite still green.
-      #
-      # Needs the backend's own dependencies because it imports the real renderer and the real scorer
-      # rather than a copy of either. `--require-hashes` against the same lock the `backend` job uses,
-      # so this step cannot drift from what the tests run against.
-      - name: Install the backend for the template audit
-        run: pip install --require-hashes -r backend/requirements.lock
-      - name: Every template satisfies the checks it targets (Invariant 1)
-        run: python scripts/check-template-readiness.py --verbose
+      # Every file ForgeOps writes is written for one project. A ready-made one anywhere in the product is a template
+      # again, whatever it is called. No `if:` guard and no path filter: a gate that can be skipped by the thing it is
+      # meant to catch is not a gate. It needs nothing but Python, because it reads the sources and imports none of them.
+      - name: No ready-made deployment file in the product
+        run: python scripts/check-nothing-is-canned.py
 
   # ── 2. lock-integrity (Python hashes + six-platform tofu lock) ────────────
   lock-integrity:
@@ -790,6 +780,41 @@ jobs:
       - name: Build
         run: go build ./...
 
+  # ── 5b. agent: a deployment to an AWS that exists only on the runner ──────
+  # A small shop goes from an empty account to an empty account: priced, made, watched, changed, broken, taken back, paused
+  # and deleted. OpenTofu, its AWS provider, Docker and the registry are the real ones, and AWS is played by
+  # `scripts/ci/pretend_aws.py`. No credential is involved, and nothing outside the runner can be changed.
+  agent-aws:
+    name: agent (to a simulated AWS and back)
+    needs: changes
+    if: needs.changes.outputs.agent == 'true' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5.4.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: agent/go.sum
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: Start an AWS that exists only here
+        run: |
+          pip install "moto[server]==5.2.7"
+          nohup python scripts/ci/pretend_aws.py 15555 127.0.0.1:15000 > "$RUNNER_TEMP/pretend-aws.log" 2>&1 &
+          for _ in $(seq 1 60); do curl -sf -o /dev/null http://127.0.0.1:15555/moto-api/ && exit 0; sleep 2; done
+          cat "$RUNNER_TEMP/pretend-aws.log"; exit 1
+      - name: A shop goes to AWS and back
+        working-directory: agent
+        env:
+          PRETEND_AWS: http://127.0.0.1:15555
+          PRETEND_REGISTRY: 127.0.0.1:15000
+        run: go test -tags pretendaws -run PretendAWS ./internal/executor -count=1 -v -timeout 20m
+      - name: What the simulated AWS saw
+        if: failure()
+        run: tail -200 "$RUNNER_TEMP/pretend-aws.log"
+
   # ── 6. backend: lint + test against real Postgres and Redis ───────────────
   backend:
     needs: changes
@@ -819,18 +844,15 @@ jobs:
             # The union of the shards' paths MUST equal what `pytest tests/` collected, or the suite
             # quietly shrinks and the coverage gate is computed over less than the whole thing.
             # `test_shard_paths_cover_every_test_directory` asserts that union, and caught exactly this.
-            paths: tests/unit tests/property tests/generation tests/secrets tests/regression
-            needs_model: "false"
+            paths: tests/unit tests/property tests/secrets
           - shard: meta
             # Its own leg, because `test_regime_end_to_end.py` runs the ENTIRE mutation harness against
             # the real tree: 31 rows, each spawning its own pytest. Measured locally at 54 minutes of a
             # 65-minute shard — which would have made this split SLOWER than the job it replaced. It is
             # the one suite whose cost is process spawning rather than tests, so it belongs alone.
             paths: tests/meta
-            needs_model: "false"
           - shard: integration
             paths: tests/integration
-            needs_model: "true"
     defaults:
       run:
         working-directory: backend
@@ -876,23 +898,12 @@ jobs:
       # Synthetic and self-labelling, like the database passwords above: this value exists for the
       # duration of one job and is reachable only from it.
       ENVELOPE_PEPPER: ci-only-not-a-real-pepper
-      # The local model server this job starts below. Named here rather than exported inside the
-      # step, because the tests read them through `Settings` and a value set in one step's shell
-      # does not reach another's.
-      #
-      # `bge_m3` selects `embeddings_local` (D-48) and is the backend a fresh clone can reach —
-      # `voyage` needs a paid key, and with it selected every scan writes `vectors_written = 0`
-      # and the HNSW index on that table never holds a row.
-      SELF_HOSTED_BASE_URL: http://localhost:11434/v1
-      # 7b, not 1.5b, and the change is MEASURED rather than preferred: `1.5b` parses the `### FILE:`
-      # contract 2/2 but emits a HEALTHCHECK 0/2, so `dockerfile_healthcheck_present` can never pass and
-      # every generation run exhausts its attempts. `7b` is 2/2 on both. `test_self_hosted_defaults_agree`
-      # caught this file still on 1.5b after `.env.example` moved -- which is what that gate is for: a
-      # local run and a CI run exercising different models is a whole class of unreproducible failure.
-      SELF_HOSTED_MODEL_ID: qwen2.5-coder:7b
-      SELF_HOSTED_EMBEDDING_MODEL_ID: bge-m3:567m
-      EMBEDDING_BACKEND: bge_m3
-      GENERATION_TIER: self_hosted
+      # The tier file also names a model server on one's own computer, and loading that file needs a name and an address
+      # for it. Nothing listens on this one, on purpose: a test that asked a real model would fail here instead of
+      # quietly starting to need one. Every answer of a model in these tests is played inside the test itself.
+      SELF_HOSTED_BASE_URL: http://127.0.0.1:1/v1
+      SELF_HOSTED_MODEL_ID: not-used
+      SELF_HOSTED_EMBEDDING_MODEL_ID: not-used
       # tests/integration/conftest.py gates the schema tests on this variable.
       # It was never set, so all seven of criterion 14's assertions — vector(1536),
       # the HNSW cosine index, transaction-scoped ef_search, clean autogenerate and
@@ -995,36 +1006,7 @@ jobs:
         run: python scripts/check-test-credentials.py backend/tests
       - run: ruff check src/ tests/
       - run: ruff format --check src/ tests/
-      # The OPA BINARY, which is a different capability from the OPA SERVER the note above
-      # explains this job does not run as a service.
-      #
-      # `POST /api/v1/policies/{id}/test` and `policies/validation.py::validate_rego` shell out to
-      # `opa` rather than calling a server, because both evaluate a policy that has not been
-      # published to any bundle yet — there is nothing for a server to have loaded. The dry-run
-      # route used to answer with a SYNTHESISED allow/deny when the binary was absent, and the test
-      # that covered it asserted exactly the synthesised values, so it passed with or without OPA
-      # installed and proved nothing either way. The route now raises `503 dryrun-unavailable`
-      # instead, so the test needs a real binary to assert a real decision — and
-      # `require_capability("opa")` FAILS rather than skips here, which is what stops this reverting
-      # to a green tick over an evaluation nobody ran.
-      #
-      # Extracted from the same digest-pinned image `docker-compose.yml` runs and
-      # `scripts/policy-test.sh` greps out of it, rather than curled from a release page: no second
-      # supply-chain surface, and the evaluator inside the API is the same version as the one the
-      # Rego test suite runs against. `backend/Dockerfile` does the identical COPY for the image.
-      - name: Install the OPA binary from the digest-pinned image
-        working-directory: .
-        run: |
-          docker create --name forgeops-ci-opa-bin \
-            openpolicyagent/opa:1.4.2@sha256:35a093d9ae828373cf88f68ecaa8189ab26287468074a3b78f0601d9c8b7a4f5
-          docker cp forgeops-ci-opa-bin:/opa ./opa-bin
-          docker rm forgeops-ci-opa-bin
-          sudo install -m 0755 ./opa-bin /usr/local/bin/opa
-          rm -f ./opa-bin
-          # Asserted rather than assumed. A binary that copied but will not execute would
-          # otherwise surface as a 503 inside a fixture, which names the symptom and not the cause.
-          opa version
-      # `yamllint`, for the same reason the OPA binary is here rather than assumed.
+      # `yamllint` is installed rather than assumed.
       #
       # `test_generated_artifacts_validate.py` runs the real validator over the real rendered output,
       # and the validator shells out to `yamllint`. With `FORGEOPS_REQUIRE_INTEGRATION=1` set — as it
@@ -1037,52 +1019,6 @@ jobs:
         run: |
           pip install "yamllint==1.37.1"
           yamllint --version
-      # The local OpenAI-compatible model server, so §11.7's `self_hosted` tier is REACHABLE in
-      # CI rather than merely configured.
-      #
-      # A STEP, NOT A SERVICE, and for a sharper reason than the OPA note below: a service
-      # container starts before checkout AND its options cannot run a second command, so there is
-      # no point at which `ollama pull` could happen. A service would come up healthy with no
-      # models and every completion would 404.
-      #
-      # WHY THIS IS NOT OPTIONAL. `tests/integration/capability.py` FAILS rather than skips when
-      # `FORGEOPS_REQUIRE_INTEGRATION` is set, which is the whole point of that guard: a capability
-      # CI claims to provide and then silently skips is how criterion 14's L2 clause sat unproven
-      # for a phase. `served_from='provider'`, the real token stream and the L2 semantic hit all
-      # need an actual model, so CI has to supply one or admit it cannot.
-      #
-      # The two models are small on purpose — a coder model at 1.5B and a 1024-d embedding model.
-      # `bge-m3` is the width `embeddings_local` is declared at (D-48); `nomic-embed-text` is 768
-      # and would be refused by `SelfHostedChunkEmbedder`'s dimension check.
-      # Only the integration shard needs a model: 	est_self_hosted_generation.py and the tier-config
-      # proofs live there. The unit shard skips a 2.2 GB pull it never reads.
-      - name: Start the local model server and pull the two models
-        if: matrix.needs_model == 'true'
-        working-directory: .
-        run: |
-          docker run -d --name forgeops-ci-ollama -p 11434:11434 \
-            ollama/ollama:0.12.6@sha256:a61a8fd395dbb931cc8cb1b5da7a2510746575c87113fdc45b647ee59ef7f808
-          # Readiness before pulling: `ollama pull` against a server still starting exits
-          # non-zero, and a retry loop around the pull would hide a server that never came up.
-          for _ in $(seq 1 60); do
-            if docker exec forgeops-ci-ollama ollama list >/dev/null 2>&1; then break; fi
-            sleep 2
-          done
-          docker exec forgeops-ci-ollama ollama list >/dev/null
-          docker exec forgeops-ci-ollama ollama pull qwen2.5-coder:7b
-          docker exec forgeops-ci-ollama ollama pull bge-m3:567m
-          # Asserted, not assumed: a completion and an embedding of the declared width. Without
-          # this the tests would report "connection refused" from inside a fixture, which names
-          # the symptom rather than the missing model.
-          curl -fsS http://localhost:11434/v1/models >/dev/null
-          # WARM THE WEIGHTS HERE, in a step named for it. Loading 7b costs a measured 45s on top of the
-          # first completion, and attributing that to whichever test happened to be first would make it
-          # look like a slow test rather than a one-off load.
-          curl -fsS http://localhost:11434/v1/chat/completions \
-            -H 'Content-Type: application/json' \
-            -d '{"model": "qwen2.5-coder:7b", "messages": [{"role": "user", "content": "ready"}], "max_tokens": 8}' \
-            >/dev/null
-          python scripts/ci/check-embedding-width.py
       # Criterion 11's BACKEND third rides on this step. `--cov=src --cov-branch --cov-fail-under=70` is in
       # `backend/pyproject.toml`'s addopts, so a plain `pytest` enforces the gate without naming it — which
       # is deliberate, because a gate only the CI entry point applies is a gate a developer can be
@@ -1364,10 +1300,7 @@ jobs:
       REDIS_URL: redis://localhost:6379/0
       FORGEOPS_TEST_DATABASE_URL: postgresql+asyncpg://forgeops:forgeops@localhost:5432/forgeops
       FORGEOPS_TEST_REDIS_URL: redis://localhost:6379/1
-      INFISICAL_URL: http://localhost:8080
-      INFISICAL_CLIENT_ID: ci-only
-      INFISICAL_CLIENT_SECRET: ci-only
-      INFISICAL_PROJECT_ID: ci-only
+      # Where it runs and who may use it is written by start-infisical.sh, from the instance itself.
       SECRET_BACKEND: infisical
       PGHOST: localhost
       PGPORT: "5432"
@@ -1838,7 +1771,7 @@ jobs:
   gates-actually-ran:
     runs-on: ubuntu-latest
     if: always()
-    needs: [changes, backend, backend-coverage, frontend, agent]
+    needs: [changes, backend, backend-coverage, frontend, agent, agent-aws]
     steps:
       - name: A green run must have enforced the gates its diff required
         env:
@@ -1849,10 +1782,11 @@ jobs:
           COVERAGE_RESULT: ${{ needs.backend-coverage.result }}
           FRONTEND_RESULT: ${{ needs.frontend.result }}
           AGENT_RESULT: ${{ needs.agent.result }}
+          AWS_RESULT: ${{ needs.agent-aws.result }}
         run: |
           set -euo pipefail
           echo "changes:  backend=$BACKEND_CHANGED frontend=$FRONTEND_CHANGED agent=$AGENT_CHANGED"
-          echo "results:  backend=$BACKEND_RESULT coverage=$COVERAGE_RESULT frontend=$FRONTEND_RESULT agent=$AGENT_RESULT"
+          echo "results:  backend=$BACKEND_RESULT coverage=$COVERAGE_RESULT frontend=$FRONTEND_RESULT agent=$AGENT_RESULT aws=$AWS_RESULT"
 
           failed=0
           # `success` is required, not merely "not skipped": a cancelled or failed gate is not an
@@ -1869,6 +1803,7 @@ jobs:
           require "$BACKEND_CHANGED" "$COVERAGE_RESULT" "the backend combined coverage gate"
           require "$FRONTEND_CHANGED" "$FRONTEND_RESULT" "the frontend suite"
           require "$AGENT_CHANGED" "$AGENT_RESULT" "the agent suite"
+          require "$AGENT_CHANGED" "$AWS_RESULT" "the deployment to a simulated AWS"
 
           # And the case that produced the meaningless green tick: every filter false at once. That is
           # possible for a genuinely unrelated commit, so it is reported rather than failed - but it is

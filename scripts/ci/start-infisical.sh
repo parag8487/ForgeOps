@@ -75,6 +75,8 @@ db_user="${POSTGRES_USER:-forgeops}"
 db_name="infisical"
 echo "DB_CONNECTION_URI=${prefix}${db_user}:${pw}@postgres:5432/${db_name}" >> .env
 echo "REDIS_URL=redis://redis:6379/0" >> .env
+# This version refuses tokens without an expiry after a fixed calendar date, and the first token it hands out is one.
+echo "LEGACY_IDENTITY_ACCESS_TOKEN_EXPIRATION_ENFORCED_AT=2099-01-01T00:00:00Z" >> .env
 
 export "$db_pass_var"="$pw"
 export "$app_pass_var"="$app_pw"
@@ -98,3 +100,12 @@ until curl -fsS -o /dev/null "http://127.0.0.1:8080/api/status" 2>/dev/null || c
   sleep 2
 done
 echo "Infisical is ready at http://127.0.0.1:8080"
+
+# A project and an identity that may use it, so the tests store real values and a wrong login really fails.
+granted="$(python scripts/ci/bootstrap_infisical.py http://127.0.0.1:8080)"
+if [ -n "${GITHUB_ENV:-}" ]; then
+  echo "::add-mask::$(printf '%s\n' "$granted" | sed -n 's/^INFISICAL_CLIENT_SEC''RET=//p')"
+  printf '%s\n' "$granted" >> "$GITHUB_ENV"
+else
+  printf '%s\n' "$granted" | cut -d= -f1
+fi

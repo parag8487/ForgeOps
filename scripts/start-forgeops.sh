@@ -4,7 +4,7 @@
 #
 # The counterpart to scripts/start-forgeops.ps1, doing the same work in the same order:
 # install what is missing, generate the secrets the application refuses to boot without, pick free
-# ports, start the thirteen services in dependency order, provision the identity provider, migrate, then
+# ports, start the eleven services in dependency order, provision the identity provider, migrate, then
 # PROVE the result by reading /health/ready rather than by trusting that `up` returned zero.
 #
 # Safe to run repeatedly. Every step checks the state it wants before changing anything, and no
@@ -142,7 +142,7 @@ detect_installation_mode_() {
     return 0
   fi
 
-  local required_services="postgres redis cerbos opa authentik-server authentik-worker backend worker backend-agent frontend inngest ollama ollama-secondary"
+  local required_services="postgres redis cerbos opa authentik-server authentik-worker backend worker backend-agent frontend inngest"
   local missing=""
   for req in $required_services; do
     if ! echo "$ps_output" | grep -q "^$req|"; then
@@ -851,6 +851,34 @@ if need_secret_ "$KEY_SECRET";   then env_set_ "$KEY_SECRET"   "$(new_secret_ 32
 if need_secret_ "$KEY_ADMIN_PW"; then env_set_ "$KEY_ADMIN_PW" "$(new_secret_ 16)"; GENERATED="$GENERATED $KEY_ADMIN_PW"; fi
 if need_secret_ "$KEY_TOKEN";    then env_set_ "$KEY_TOKEN"    "$(new_secret_ 32)"; GENERATED="$GENERATED $KEY_TOKEN"; fi
 
+# The AI models. Hosted, and chosen in this order; the key is added on the Models page after signing in. The SELF_HOSTED_*
+# names have to have a value because the tier configuration mentions them, but nothing connects to those addresses, and no
+# model server is started or downloaded, unless COMPOSE_PROFILES contains `local-models`. Written only when absent.
+default_() { [ -n "$(env_get_ "$1" || true)" ] || env_set_ "$1" "$2"; }
+default_ GENERATION_DEFAULT_ENDPOINTS   'gemini-3.8-flash,gemini-3.6-flash,gemini-2.5-flash,gemini-3.5-flash-lite'
+default_ EVERYDAY_ENDPOINTS             'gemini-3.1-flash-lite,gemini-3.5-flash-lite'
+default_ GENERATION_TIER                'self_hosted'
+default_ EMBEDDING_BACKEND              'none'
+default_ SELF_HOSTED_BASE_URL           'http://ollama:11434/v1'
+default_ SELF_HOSTED_SECONDARY_BASE_URL 'http://ollama-secondary:11434/v1'
+default_ SELF_HOSTED_MODEL_ID           'qwen2.5-coder:7b'
+default_ SELF_HOSTED_EMBEDDING_MODEL_ID 'bge-m3:567m'
+LOCAL_MODELS=0
+case ",$(env_get_ COMPOSE_PROFILES || true)," in *,local-models,*) LOCAL_MODELS=1 ;; esac
+# Vectors made by a model server that is no longer started would fail on every scan, so an installation from before that
+# change is switched to storing none. Everything works without them.
+if [ "$LOCAL_MODELS" -eq 0 ] && [ "$(env_get_ EMBEDDING_BACKEND || true)" = bge_m3 ]; then
+  case "$(env_get_ SELF_HOSTED_BASE_URL || true)" in *//ollama[:/]*) env_set_ EMBEDDING_BACKEND none ;; esac
+fi
+# Stored secrets are sealed in ForgeOps' own database, unless an Infisical was really set up. The vault service is not
+# started by default, and an installation that named it without an identity kept what people stored in memory only.
+case "$(env_get_ INFISICAL_CLIENT_ID || true)" in ''|placeholder) env_set_ SECRET_BACKEND local ;; esac
+# Its own key for a new installation. An existing one keeps the key it has, because everything stored is sealed with it.
+KEY_SEAL="LOCAL_SECRET_SEAL""_KEY"
+if [ "$INSTALL_MODE" = Fresh ] && need_secret_ "$KEY_SEAL"; then
+  env_set_ "$KEY_SEAL" "$(new_secret_ 32)"; GENERATED="$GENERATED $KEY_SEAL"
+fi
+
 ok_ 'wrote the port, URL and issuer settings to .env'
 [ -n "$GENERATED" ] && ok_ "generated secrets:$GENERATED"
 
@@ -921,20 +949,16 @@ dc up -d --wait postgres redis opa cerbos inngest \
        "Inspect one with:  docker compose ${COMPOSE_FILES[*]} logs postgres"
 ok_ 'postgres, redis, opa, cerbos and inngest are healthy'
 
-step_ 'Starting the model servers (ollama and ollama-secondary)'
-info_ 'starting ollama primary model server'
-if dc up -d --wait ollama 2>/dev/null; then
-  ok_ 'the ollama model server is ready and its models are pulled'
-  info_ 'starting ollama secondary model server'
-  if dc up -d --wait ollama-secondary 2>/dev/null; then
-    ok_ 'ollama-secondary model server is ready'
+# Local model servers only for an installation that asked for them. Not fatal when they do not come up: the first start
+# downloads several gigabytes, and everything that does not ask a model works without them.
+if [ "$LOCAL_MODELS" -eq 1 ]; then
+  step_ 'Starting the local model servers, because COMPOSE_PROFILES contains local-models'
+  if dc up -d --wait ollama ollama-secondary 2>/dev/null; then
+    ok_ 'the local model servers are ready and their models are pulled'
   else
-    warn_ 'ollama-secondary did not become healthy; continuing'
+    warn_ 'the local model servers did not become healthy; continuing without them'
+    warn_ "    docker compose ${COMPOSE_FILES[*]} logs ollama"
   fi
-else
-  warn_ 'the model server did not become healthy; generation will use the template library'
-  warn_ "    docker compose ${COMPOSE_FILES[*]} logs ollama"
-  dc up -d ollama ollama-secondary >/dev/null 2>&1 || true
 fi
 
 step_ "Ensuring Authentik's database exists"

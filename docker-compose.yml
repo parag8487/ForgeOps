@@ -207,23 +207,18 @@ services:
       timeout: 5s
       retries: 30
 
-  # ── §11.7's self_hosted tier, made actually reachable ───────────────────────
-  # Every other endpoint in `backend/config/model-tiers.yaml` needs a hosted key, and
-  # `.env.example` ships `LLM_KEY_*=placeholder` on purpose. So the six-tier cascade had
-  # no endpoint it could reach: `ModelRouter.complete` returned EXHAUSTED for every tier,
-  # generation could only render templates, and `generation_runs.served_from` could never
-  # say anything but `template`. This service is the endpoint that changes that.
+  # ── A model server on this computer, for an installation without internet access ─────────
+  # OPT-IN. Everything ForgeOps asks an AI goes to the hosted models of GENERATION_DEFAULT_ENDPOINTS, because a
+  # deployment is decided from the whole project and a small local model cannot hold it. Nothing starts, downloads or
+  # falls back to these two services unless somebody asks for them by name:
   #
-  # UNPROFILED, and that is the decision. Behind a profile the default stack would still
-  # have no reachable model, so `served_from='provider'` would be unreachable on a fresh
-  # clone and the fallback would silently be the only path again — the exact condition
-  # this service exists to remove. Registered in `scripts/compose-default-services.txt`
-  # alongside the other defaults.
+  #     COMPOSE_PROFILES=local-models      starts them
+  #     GENERATION_DEFAULT_ENDPOINTS=      uses GENERATION_TIER's own chain, which is these two
+  #     EMBEDDING_BACKEND=bge_m3           stores semantic vectors made by them
   #
-  # No service `depends_on` it. The backend builds its router from configuration and
-  # discovers reachability per request through the breaker, so gating backend startup on a
-  # multi-gigabyte model pull would trade a working degradation for a slow boot.
+  # No service `depends_on` them.
   ollama:
+    profiles: ["local-models"]
     restart: unless-stopped
     image: ollama/ollama:0.12.6@sha256:a61a8fd395dbb931cc8cb1b5da7a2510746575c87113fdc45b647ee59ef7f808
     env_file: *service-env
@@ -274,24 +269,10 @@ services:
       retries: 60
       start_period: 30s
 
-  # A SECOND, GENUINELY SEPARATE MODEL SERVER, so cross-endpoint failover can be exercised
-  # against something real instead of a test double.
-  #
-  # WHY THIS EXISTS. Five of the six tiers name hosted vendors and `LLM_KEY_*` are placeholders,
-  # so those endpoints cannot be reached at all — which left the cascade, the circuit breaker and
-  # the failover path proven only against fakes. The `self_hosted` tier's declared secondary
-  # (`glm-5.2`) pointed at the SAME `SELF_HOSTED_BASE_URL` as its primary, so it could not
-  # demonstrate failover either: one server going down took both entries with it.
-  #
-  # SEPARATE PROCESS, SEPARATE CONTAINER, SEPARATE PORT — which is what makes `docker compose stop`
-  # on the primary a real endpoint outage rather than a simulated one. It SHARES the weights
-  # volume, so standing it up costs no second download; the volume is read by both and written by
-  # neither after first pull, and the model is already present so the pull is a no-op.
-  #
-  # It is in the default profile alongside `ollama` because a cascade whose secondary is optional
-  # is not a cascade — the tier config names this endpoint, and `load_tier_config` validates that
-  # every named endpoint resolves at startup.
+  # The same weights behind a second address, so that a stopped primary is a failover and not the end. It shares the
+  # volume and waits for the primary, so it downloads nothing.
   ollama-secondary:
+    profiles: ["local-models"]
     restart: unless-stopped
     image: ollama/ollama:0.12.6@sha256:a61a8fd395dbb931cc8cb1b5da7a2510746575c87113fdc45b647ee59ef7f808
     env_file: *service-env
@@ -383,10 +364,14 @@ services:
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
     volumes:
       - ${HOST_WORKSPACE_MOUNT:-/tmp}:/c
+      # The rules the agent decides by, from the same folder as OPA's. They are published from here, and without them an
+      # agent refuses everything.
+      - ./policies/agent:/app/policies/agent:ro
     depends_on:
       postgres: { condition: service_started }
       redis: { condition: service_started }
       opa: { condition: service_started }
+      cerbos: { condition: service_started }
     healthcheck:
       # Liveness only: /health performs NO dependency I/O (§4.4).
       # Readiness is polled separately by scripts/dev-up.sh.
@@ -494,11 +479,11 @@ services:
     restart: unless-stopped
     build: { context: ./backend, target: runtime }
     env_file: *service-env
-    group_add:
-      - "0"
+    # No Docker socket: containers are built and started by the paired agent, on the computer where the project is. Whoever
+    # holds that socket is root on the host, and this process only has to ask.
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
       - ${HOST_WORKSPACE_MOUNT:-/tmp}:/c
+      - ./policies/agent:/app/policies/agent:ro
     # `python -m arq`, not `arq`. The runtime image installs the library but no console script, so
     # `arq src.worker.WorkerSettings` fails at container start with
     # `exec: "arq": executable file not found in $PATH`. The module entry point is the same code.
@@ -507,6 +492,7 @@ services:
       postgres: { condition: service_started }
       redis: { condition: service_started }
       opa: { condition: service_started }
+      cerbos: { condition: service_started }
     healthcheck:
       # ARQ's OWN health check, not a process probe. The worker holds no socket, so there is nothing
       # to curl; `--check` reads the health key the worker itself writes to Redis and exits non-zero

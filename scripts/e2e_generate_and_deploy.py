@@ -20,7 +20,7 @@ from pathlib import Path
 import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from e2e_verify_generation_providers import stream_run  # noqa: E402
+from e2e_verify_generation_providers import plan_for, stream_run  # noqa: E402
 from test_live_generation_sse import API_BASE, authenticate_parag  # noqa: E402
 
 T0 = time.monotonic()
@@ -100,31 +100,33 @@ def main() -> int:
     args = parser.parse_args()
     c = client()
 
-    if not args.skip_generate:
-        body = {"project_id": args.project, "prompt": "Containerise this project for production and run it locally."}
-        if args.endpoint != "default":
-            body["endpoint_id"] = args.endpoint
-        say(f"generating with {args.endpoint}")
-        result = stream_run(c, body)
+    if args.skip_generate:
+        plan_id = c.get(f"{API_BASE}/projects/{args.project}/plans").json()["plans"][0]["id"]
+    else:
+        say(f"planning with {args.endpoint}")
+        plan_id = plan_for(c, args.project, None if args.endpoint == "default" else args.endpoint)
+        result = stream_run(c, {"plan_id": plan_id})
         terminal = result.get("terminal", {})
         say(f"generation finished in {result.get('wall_seconds')}s: {json.dumps(terminal)[:400]}")
         change_set = terminal.get("change_set_id")
-        if not change_set:
+        if terminal.get("state") == "unchanged":
+            say("these files are in the project already, word for word")
+        elif not change_set:
             say("no change set produced; stopping")
             return 2
         if terminal.get("change_set_status") == "pending_approval":
             r = c.post(f"{API_BASE}/approvals/{change_set}/approve", json={"comment": "e2e", "expected_version": 1})
             say(f"approve -> {r.status_code} {r.text[:200]}")
-        if wait_change_set(c, change_set) != "applied":
+        if change_set and wait_change_set(c, change_set) != "applied":
             say("artifacts were not applied to the workspace; stopping")
             return 3
 
     env = ensure_environment(c, args.project)
-    detected = c.get(f"{API_BASE}/projects/{args.project}/deployments/detected-manifests").json()
-    say(f"detected manifests: {detected}")
+    steps = c.get(f"{API_BASE}/plans/{plan_id}").json()["delivery"]
+    say(f"the plan delivers: {[step['title'] for step in steps]}")
     decision = c.post(
         f"{API_BASE}/projects/{args.project}/deployments",
-        json={"environment_id": env, "manifests": detected.get("manifests", [])},
+        json={"environment_id": env, "plan_id": plan_id, "step": 0, "auto_approve": True},
     )
     say(f"deploy request -> {decision.status_code} {decision.text[:300]}")
     if decision.status_code >= 300 or not decision.json().get("deployment"):

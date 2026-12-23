@@ -86,17 +86,11 @@ jobs:
       # applied, so `control-of-the-control.py` could not attribute its verdict and the row sat in
       # `control-of-the-control-baseline.txt` unjudged.
       #
-      # A REACHABLE MODEL SERVER IS NOT NEEDED, which is what makes this cheap. The variables decide the
-      # routes; nothing in the property calls a model. `SELF_HOSTED_BASE_URL` points at a port nothing
-      # listens on, deliberately: if a future change made the property depend on a live endpoint, it
-      # would fail here rather than silently start requiring one.
+      # No model is asked anything here. Nothing listens on that address, so a property that started to need one would
+      # fail instead of quietly depending on it.
       SELF_HOSTED_BASE_URL: http://127.0.0.1:1/v1
-      # Matches `.env.example` and `ci.yml`; see the note there. Mutation runs do not call the model, so
-      # this costs nothing here -- it is set so the value cannot drift between workflows.
-      SELF_HOSTED_MODEL_ID: qwen2.5-coder:7b
-      SELF_HOSTED_EMBEDDING_MODEL_ID: bge-m3:567m
-      EMBEDDING_BACKEND: bge_m3
-      GENERATION_TIER: self_hosted
+      SELF_HOSTED_MODEL_ID: not-used
+      SELF_HOSTED_EMBEDDING_MODEL_ID: not-used
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -155,19 +149,6 @@ jobs:
       # "this row does not prove the mutation is what the property objected to".
       - name: Start Cerbos over the real policy set
         run: bash scripts/ci/start-cerbos.sh
-
-      # Q-19 drives the real router, whose stage-1 policy evaluation needs an OPA binary. Copied out
-      # of the digest-pinned image rather than curled from a release page: no second supply-chain
-      # surface, and the same version the Rego suite runs against.
-      - name: Install the OPA binary from the digest-pinned image
-        run: |
-          docker create --name forgeops-mutation-opa-bin \
-            openpolicyagent/opa:1.4.2@sha256:35a093d9ae828373cf88f68ecaa8189ab26287468074a3b78f0601d9c8b7a4f5
-          docker cp forgeops-mutation-opa-bin:/opa ./opa-bin
-          docker rm forgeops-mutation-opa-bin
-          sudo install -m 0755 ./opa-bin /usr/local/bin/opa
-          rm -f ./opa-bin
-          opa version
 
       - name: Assemble the database URLs from their fragments
         run: |

@@ -834,11 +834,6 @@ CROSS_DOMAIN_EXEMPTIONS: tuple[CrossDomainExemption, ...] = (
         reason="deployment gate evaluation verifies project target configuration and models",
     ),
     CrossDomainExemption(
-        importer="deployments.autonomous_gates",
-        banned="generation",
-        reason="G2 artifact gate triggers canonical generation when deployment manifests are absent",
-    ),
-    CrossDomainExemption(
         importer="deployments.autonomous_governance",
         banned="auth.devices",
         reason="deployment governance chokepoint verifies agent device pairing and signatures",
@@ -857,16 +852,6 @@ CROSS_DOMAIN_EXEMPTIONS: tuple[CrossDomainExemption, ...] = (
         importer="deployments.autonomous_source",
         banned="projects",
         reason="source preparation reads and reconciles project settings and clone state",
-    ),
-    CrossDomainExemption(
-        importer="generation.routes",
-        banned="analysis",
-        reason="generation plan compilation loads codebase index evidence",
-    ),
-    CrossDomainExemption(
-        importer="recovery.ai_resolver",
-        banned="generation",
-        reason="AI recovery resolver parses and validates generated manifests to fix build failures",
     ),
 )
 

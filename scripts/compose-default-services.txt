@@ -41,31 +41,6 @@ frontend
 # Recorded here rather than gated behind a profile, because a stack that accepts work it will never
 # perform is not a working default.
 worker
-# The local OpenAI-compatible model server that makes §11.7's `self_hosted` tier reachable.
-#
-# A TENTH service, and unprofiled for the same class of reason as `worker`. Every other endpoint in
-# `backend/config/model-tiers.yaml` needs a hosted key, and `.env.example` ships those as
-# placeholders by design — so without this service the whole six-tier cascade has nothing it can
-# reach, `ModelRouter.complete` answers EXHAUSTED for every tier, and generation's template
-# fallback is not a fallback but the only path. Behind a profile the default stack would be in
-# exactly that state, which is the condition this service was added to remove.
-ollama
-# The SECOND model server, which is what makes the cascade's fallback hop real.
-#
-# AN ELEVENTH service, unprofiled for a reason that is one step further along than `ollama`'s. With
-# only one model server, the `self_hosted` tier's primary AND its secondary both pointed at the same
-# base URL — so the cascade had a second hop on paper and nowhere to go in practice, and stopping the
-# one server took both entries with it. Nothing could distinguish a working failover from a broken
-# one, and trying to prove it found that `ModelRouter` had never substituted each endpoint's declared
-# model, so a fallback would have been asked for the primary's model and refused.
-#
-# Behind a profile the default stack would be back in that state: a declared fallback that is always
-# down. Recorded here for the same reason `worker` is — a stack whose documented recovery path cannot
-# run is not a working default.
-#
-# It costs no second download. It shares the `ollamamodels` volume and waits for `ollama` to be
-# healthy, so the weights are already present and its own `pull` is a no-op.
-ollama-secondary
 # The agent's mTLS listener, which is where a signed apply command is DELIVERED.
 #
 # A TWELFTH service, and the same class of omission as `worker` above with a larger consequence.

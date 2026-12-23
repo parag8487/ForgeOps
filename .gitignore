@@ -232,3 +232,10 @@ tests/e2e/fixture-project/.github/
 *.junit.xml
 backend/coverage.verify.json
 agent/race.status
+
+# What belongs to one installation and not to the project. A database dump holds somebody's data, `.forgeops/` holds the
+# files ForgeOps replaced, and `bin/` holds programs that were unpacked for a test.
+/backups/
+/bin/
+/backend/.local/
+.forgeops/

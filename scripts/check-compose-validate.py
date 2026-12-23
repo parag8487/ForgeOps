@@ -90,6 +90,8 @@ DEFAULT_SERVICES = _load_default_services()
 OPTIONAL_SERVICE_PROFILES = {
     "infisical": "vault",
     "agent-dev": "tools",
+    "ollama": "local-models",
+    "ollama-secondary": "local-models",
     "otel-agent": "observability",
     "otel-gateway": "observability",
     "prometheus": "observability",
@@ -355,6 +357,7 @@ def check(compose_path: str) -> list[str]:
             )
 
     errors.extend(_check_opa_loads_only_rego(data, compose_path))
+    errors.extend(_check_rules_are_shipped(data, compose_path))
 
     volumes = data.get("volumes")
     if not isinstance(volumes, dict):
@@ -365,6 +368,26 @@ def check(compose_path: str) -> list[str]:
                 errors.append(f"named volume {volume!r} is missing")
 
     return errors
+
+
+def _check_rules_are_shipped(data: dict, compose_path: str) -> list[str]:
+    """The backend and the worker publish the agent's rules, so the rules have to be in their containers.
+
+    They were not, for as long as there was a compose file: the image is built from `backend/`, and the rules are beside
+    it. Every bundle published from the shipped stack was empty, and an agent refuses everything without rules.
+    """
+    problems = []
+    for name in ("backend", "worker"):
+        service = (data.get("services") or {}).get(name)
+        if not isinstance(service, dict):
+            continue
+        mounted = [str(v).split(":") for v in service.get("volumes") or [] if isinstance(v, str)]
+        source = next((v[0] for v in mounted if len(v) >= 2 and v[1] == "/app/policies/agent"), None)
+        if source is None:
+            problems += [f"service '{name}': nothing is mounted at /app/policies/agent, so it has no rules to publish"]
+        elif not list((pathlib.Path(compose_path).resolve().parent / source).glob("*.rego")):
+            problems += [f"service '{name}': {source} holds no .rego file, so it has no rules to publish"]
+    return problems
 
 
 def _check_opa_loads_only_rego(data: dict, compose_path: str) -> list[str]:
@@ -480,7 +503,7 @@ def main() -> int:
     for line in (
         "project name: forgeops",
         f"default services (unprofiled): {sorted(DEFAULT_SERVICES)}",
-        "optional services: infisical behind 'vault', agent-dev behind 'tools' — "
+        "optional services: infisical behind 'vault', agent-dev behind 'tools', ollama behind 'local-models' — "
         "declared but excluded from the unprofiled set",
         "image services: tag + @sha256: digest pinned",
         "no service overrides user: back to uid 0 (D-51)",

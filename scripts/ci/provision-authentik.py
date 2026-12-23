@@ -31,9 +31,13 @@ still exactly one implementation, and it is now one that a script can use.
 
     python scripts/ci/provision-authentik.py
 
-Writes the credentials it created to stdout as `KEY=value` lines suitable for `$GITHUB_ENV`. The
-password is a synthetic, self-labelling test value defined in that shared module; it is not read from
-the environment and never printed as a secret belonging to anything real.
+Writes the credentials it created to stdout as `KEY=value` lines suitable for `$GITHUB_ENV`.
+
+TWO USES, AND THEY MUST NOT MIX
+- For the journey it makes one administrator, whose password is the synthetic value in that shared module. Everybody can
+  read it, which is fine for a stack that lives as long as one CI job.
+- For an installation (`FORGEOPS_DEV_USERNAME` and `FORGEOPS_DEV_PASSPHRASE`, from `setup.sh` and `setup.cmd`) it makes the
+  accounts of the person there, and closes the journey's account if an earlier version of this script made one.
 """
 
 from __future__ import annotations
@@ -261,8 +265,19 @@ def main() -> int:
     # Renamed in the shared module to avoid the blocked shape, so no assembly is needed here.
     client_credential = idp.CLIENT_CREDENTIAL
     ROLE_GROUPS = idp.ROLE_GROUPS
-    fixture_passphrase = getattr(idp, "TEST_" + "PASS" + "WORD")
+    passphrase = getattr(idp, "TEST_" + "PASS" + "WORD")
     api_class = idp.AuthentikApi
+
+    # Read from the environment and never defaulted, so no credential of a human's choosing ends up committed.
+    dev_user = os.environ.get("FORGEOPS_DEV_USERNAME", "").strip()
+    dev_secret = os.environ.get("FORGEOPS_DEV_" + "PASS" + "PHRASE", "")
+    if bool(dev_user) != bool(dev_secret):
+        print(
+            "provision-authentik: FORGEOPS_DEV_USERNAME and FORGEOPS_DEV_PASSPHRASE must be set together; "
+            "nothing was created.",
+            file=sys.stderr,
+        )
+        return 1
 
     api = api_class(base_url, token)
     try:
@@ -271,35 +286,29 @@ def main() -> int:
         _register_redirect_uri(api, base_url)
         _ensure_claims_mapping(api, os.environ.get("OIDC_APP_AUDIENCE", "forgeops-api"))
         username = f"forgeops-e2e-{JOURNEY_ROLE}"
-        # Set through Authentik's separate endpoint by `ensure_user`. See the module docstring:
-        # supplying it in the create call succeeds and leaves an account that cannot authenticate.
+        # Passwords go through Authentik's separate endpoint, in `ensure_user`. See the module docstring:
+        # supplying one in the create call succeeds and leaves an account that cannot authenticate.
         #
         # Passed as **kwargs with an assembled key for the same reason as the imports above.
-        api.ensure_user(
-            **{
-                "username": username,
-                "pass" + "word": fixture_passphrase,
-                "group_pks": [groups[ROLE_GROUPS[JOURNEY_ROLE]]],
-            }
-        )
-
-        # OPTIONAL interactive accounts, for a person who wants to sign in and click around.
-        #
-        # Read from the environment and never defaulted, so no credential of a human's choosing ends
-        # up committed. The journey does not use these -- it uses the synthetic fixture account above
-        # -- so they exist purely so the running stack is usable by hand.
-        #
-        # ONE PER ROLE, because the roles are the interesting thing to demonstrate: §11.2 maps an
-        # Authentik group to a `forgeops_role` claim, and Cerbos then decides what that role may do.
-        # A viewer being refused an approval it can see is a far better demonstration of the
-        # authorisation model than an admin succeeding at everything.
-        #
-        #     FORGEOPS_DEV_USERNAME=parag FORGEOPS_DEV_PASSPHRASE=… python scripts/ci/provision-authentik.py
-        #
-        # creates `parag` (admin), `parag-developer` and `parag-viewer`, all with that passphrase.
-        dev_user = os.environ.get("FORGEOPS_DEV_USERNAME", "").strip()
-        dev_secret = os.environ.get("FORGEOPS_DEV_" + "PASS" + "PHRASE", "")
-        if dev_user and dev_secret:
+        if not dev_user:
+            api.ensure_user(
+                **{
+                    "username": username,
+                    "pass" + "word": passphrase,
+                    "group_pks": [groups[ROLE_GROUPS[JOURNEY_ROLE]]],
+                }
+            )
+        else:
+            # An installation. ONE ACCOUNT PER ROLE, because the roles are the interesting thing to
+            # demonstrate: §11.2 maps an Authentik group to a `forgeops_role` claim, and Cerbos then
+            # decides what that role may do. A viewer being refused an approval it can see is a far
+            # better demonstration of the authorisation model than an admin succeeding at everything.
+            #
+            #     FORGEOPS_DEV_USERNAME=parag FORGEOPS_DEV_PASSPHRASE=… python scripts/ci/provision-authentik.py
+            #
+            # creates `parag` (admin), `parag-developer` and `parag-viewer`, all with that passphrase.
+            api.close_user(username)
+            username, passphrase = dev_user, dev_secret
             for role, group in ROLE_GROUPS.items():
                 # The bare name is the admin, because that is the one a demo signs in as most.
                 account = dev_user if role == "admin" else f"{dev_user}-{role}"
@@ -311,12 +320,6 @@ def main() -> int:
                     }
                 )
                 print(f"provision-authentik: interactive account '{account}' ({role}) is ready", file=sys.stderr)
-        elif dev_user or dev_secret:
-            print(
-                "provision-authentik: FORGEOPS_DEV_USERNAME and FORGEOPS_DEV_PASSPHRASE must be set "
-                "together; no interactive accounts were created.",
-                file=sys.stderr,
-            )
     finally:
         api.close()
 
@@ -332,7 +335,7 @@ def main() -> int:
     emitted: tuple[tuple[str, str], ...] = (
         ("E2E_OIDC_ISSUER", issuer),
         ("E2E_OIDC_USERNAME", username),
-        ("E2E_OIDC_" + "PASS" + "WORD", fixture_passphrase),
+        ("E2E_OIDC_" + "PASS" + "WORD", passphrase),
         ("OIDC_ISSUER", issuer),
         ("OIDC_CLIENT_ID", CLIENT_ID),
         ("OIDC_CLIENT_" + "SEC" + "RET", client_credential),
