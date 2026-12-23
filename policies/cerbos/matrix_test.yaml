@@ -151,7 +151,7 @@ tests:
           delete: EFFECT_DENY
           pair: EFFECT_DENY
 
-  - name: change_set — admin approves another's work but not its own
+  - name: change_set — an admin does all of the work as well
     input:
       principals: ["admin"]
       resources: ["change_set_by_someone_else"]
@@ -165,7 +165,7 @@ tests:
           reject: EFFECT_ALLOW
           apply: EFFECT_ALLOW
           revert: EFFECT_ALLOW
-          create: EFFECT_DENY
+          create: EFFECT_ALLOW
 
   - name: change_set — self-approval is barred, and barred for admin too
     input:
@@ -194,7 +194,7 @@ tests:
         actions:
           approve: EFFECT_ALLOW
 
-  - name: change_set — a developer neither applies nor reverts
+  - name: change_set — a developer does all of the work
     input:
       principals: ["developer"]
       resources: ["change_set_by_someone_else"]
@@ -206,9 +206,9 @@ tests:
           create: EFFECT_ALLOW
           read: EFFECT_ALLOW
           approve: EFFECT_ALLOW
-          apply: EFFECT_DENY
-          revert: EFFECT_DENY
-          reject: EFFECT_DENY
+          apply: EFFECT_ALLOW
+          revert: EFFECT_ALLOW
+          reject: EFFECT_ALLOW
 
   - name: change_set — a viewer mutates nothing
     input:

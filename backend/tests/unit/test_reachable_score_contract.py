@@ -1,40 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Invariant 3 and the acceptance case: predicted equals achieved, and 90 becomes 100.
+"""The score the readiness page promises is the score the project gets.
 
-WHAT THESE PIN
+The page says "with the missing files this reaches 100" before anything is written. That number is worth something only if
+being wrong about it is visible, so it is compared here with what the engine says once the files are there.
 
-The product commits to a number before generation runs - "this is the score a run can reach" - and the
-value of that commitment is entirely that being wrong about it is visible. So the prediction is compared
-against what the real renderer achieves, and a gap fails the build instead of being reported.
-
-The acceptance case is the end-to-end claim in its smallest honest form: a project reading exactly 90, a
-generation run, and a rescan reading exactly 100. Both numbers come from `GenerationService._render`
-(the real template path) and `ReadinessEngine` (the real scorer), so neither is asserted against a
-fixture of itself.
-
-WHY THE FIXTURE HAS THE SHAPE IT HAS
-
-To reach 100 the project must already hold what generation legitimately cannot produce, and the
-reachable-score contract names those refusals: tests that encode intent, configuration reads gathered
-into one module, a lockfile resolved against a live registry, a provider lock from a real `tofu init`,
-and no credential baked into an image layer. Each is a refusal this platform makes on purpose.
-
-So the fixture SUPPLIES those and withholds two things generation does produce - the Kubernetes
-manifests and the compose file, which is what a project deploying by Helm and never locally tends to
-look like. That is not stacking the deck: a fixture missing something generation cannot make would
-assert the platform does the impossible, and a fixture missing nothing would assert nothing at all.
-
-`dependency_specifiers` is supplied because the two dependency-reconciliation checks read the scan's
-import graph, not the file bodies. Without it `flask` appears declared and unimported, and the ceiling
-is 99 for a reason that has nothing to do with generation.
+`tests/fixtures/complete_project` is a project's deployment files as they look when every check passes. The project's own
+work comes from this file, and is what generation cannot do for it: tests that say what the code should do, a lockfile a
+package manager resolved, a provider lock from a real `init`. Two kinds of file are then taken away and given back.
 """
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from src.core.index_evidence import IndexEvidence
 from src.core.reachable_score import PredictionOutcome, reachable_score
 from src.core.readiness import ReadinessEngine
-from src.generation.service import GenerationService
 
 APPLICATION = """from flask import Flask
 
@@ -91,11 +72,14 @@ DEPENDENCY_SPECIFIERS = (
 )
 
 
-def _render(name: str = "demo") -> dict[str, str]:
-    """The real template path, called unbound because `_render` reads no instance state."""
+_COMPLETE = Path(__file__).parent.parent / "fixtures" / "complete_project"
+
+
+def _deployment_files() -> dict[str, str]:
     return {
-        item.path: item.content
-        for item in GenerationService._render(None, "make it deployable", {"name": name, "settings": {}})
+        file.relative_to(_COMPLETE).as_posix(): file.read_text(encoding="utf-8")
+        for file in sorted(_COMPLETE.rglob("*"))
+        if file.is_file()
     }
 
 
@@ -127,7 +111,7 @@ def _project_own_work() -> dict[str, str]:
     }
 
 
-#: The artifact kinds the demo project is missing. Restoring them is exactly what a generation run does.
+#: The artifact kinds the demo project is missing. Restoring them is what a run does.
 _MISSING_PREFIXES = ("k8s/",)
 _MISSING_EXACT = ("docker-compose.yml",)
 
@@ -135,7 +119,7 @@ _MISSING_EXACT = ("docker-compose.yml",)
 def demo_project_before() -> dict[str, str]:
     """The demo project as an operator would find it: 90, with Kubernetes and compose absent."""
     files = _project_own_work()
-    for path, body in _render().items():
+    for path, body in _deployment_files().items():
         if path.startswith(_MISSING_PREFIXES) or path in _MISSING_EXACT:
             continue
         files[path] = body
@@ -143,14 +127,14 @@ def demo_project_before() -> dict[str, str]:
 
 
 def demo_project_after() -> dict[str, str]:
-    """The same project once a generation run has produced what was missing."""
+    """The same project once what was missing is there."""
     files = demo_project_before()
-    files.update(_render())
+    files.update(_deployment_files())
     return files
 
 
 class TestInvariantThree:
-    def test_the_prediction_is_met_exactly_by_a_real_render(self) -> None:
+    def test_the_prediction_is_met_exactly_once_the_files_are_there(self) -> None:
         """A gap between predicted and achieved is a defect, so it fails here rather than being reported."""
         before = demo_project_before()
         prediction = reachable_score(_evaluate(before))

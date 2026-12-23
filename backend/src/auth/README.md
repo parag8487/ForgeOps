@@ -1,8 +1,12 @@
-# `src/auth` — structural placeholder
+# `src/auth`
 
-Required by the PRD §8 layout, deferred out of Phase 0.
+Who somebody is, and what they may do.
 
-- **Owning future phase:** Phase 1 (the user authentication system).
-- **Phase 0 rule (design §1.3, §15.2):** structural artifact only. No `__init__.py`, no package docstring module, no importable Python module of any kind.
-
-Phase 0 does implement OAuth 2.1/OIDC **token validation at the MCP Gateway** (`backend/src/mcp/`, design §11.4) — that is request-level verification, not a user authentication system, and it does not live here.
+- **People** sign in at Authentik (OIDC with PKCE). `oidc.py` and `routes.py` turn that into a session, whose cookie no script
+  can read, and a short-lived access token. `verifier.py` checks it on every request.
+- **Roles.** Every request that changes something is put to Cerbos once. `permissions.py` is the table of what each one is
+  about, and a route that is missing there is refused. A viewer looks, a developer works, an administrator also decides about
+  rules, keys, agents and the end of a project. The policies are in `policies/cerbos`.
+- **Agents** are paired with a one-time code and get a certificate from our own CA (`ca.py`, `devices.py`).
+- **Public routes** are the ones in `public_routes.py` and no others. `scripts/check-route-auth.py` compares that list with the
+  running app.

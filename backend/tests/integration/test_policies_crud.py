@@ -1,33 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The policy surface: CRUD, the list route, tenant confinement and an honest dry-run.
-
-Three things about this module changed with the policy management UI, and each was a defect the old
-version of this file actively concealed.
-
-**The principal was a `CerbosPrincipal`, which has no `tenant_id`.** So none of these tests could
-observe row visibility, and the handlers did not scope on it either — `session.get(Policy, id)` reads
-any tenant's row. `test_projects_api.py` had already recorded this exact substitution as a mistake
-("a test that passed with an object lacking the field it scopes on was proving nothing about
-scoping"); this module kept it. It is a real `Principal` now, and `test_another_tenants_policy_is_not
-_readable` is the case that could not previously exist.
-
-**A missing policy answered 404, which is an enumeration oracle.** It is the non-disclosing 403 now,
-byte-identical whether the policy is absent or belongs to another tenant (§4.2, Q-20).
-
-**The dry-run test asserted the FABRICATED answer.** The route returned
-`"allow" if input["action"] == "allow_me" else "deny"` when the `opa` binary was absent, and the test
-asserted precisely `allow` for `allow_me` and `deny` for anything else — the synthesised values. So
-it passed identically with OPA installed and with OPA missing, and could not distinguish a working
-policy engine from no policy engine at all. That is the "test that cannot fail" shape. It now gates
-on the `opa` capability, asserts the evaluator's version reached the response, and has a separate
-case proving the binary's ABSENCE produces a problem document rather than a decision.
-"""
+"""The Policies page: who may write a rule, what is checked before it is kept, and who sees it."""
 
 from __future__ import annotations
 
-import shutil
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -38,9 +16,12 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from src.auth.dependencies import require_principal
 from src.auth.models import UserRole
 from src.auth.principal import Principal
+from src.governance.chokepoint import ALLOWED_APPROVAL_OPERATIONS, READ_OPERATIONS, REVERT_OPERATION
+from src.policies.rules import RuleBook
 
-from tests.integration.capability import require_capability
+from tests.integration.opa_server import GOVERNANCE_POLICY_DIR, opa_server
 from tests.integration.production_app import apply_committed_baseline_env, real_app_lifespan
+from tests.integration.wiring import wires
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.mandatory]
 
@@ -52,9 +33,7 @@ USER = uuid.UUID("44444444-4444-4444-4444-444444444444")
 #: table. A `DELETE FROM policies` would pass and would also destroy anything another module left
 #: behind, which is how a suite becomes order-dependent.
 OWNED_NAMES = (
-    "Test Policy",
-    "Updated Policy",
-    "Dry Run Policy",
+    "Quiet Fridays",
     "Listed Policy A",
     "Listed Policy B",
     "Other Tenant Policy",
@@ -78,15 +57,17 @@ async def policies_app(
 ) -> AsyncIterator[Any]:
     from src.main import create_app
 
-    apply_committed_baseline_env(monkeypatch)
-    monkeypatch.setenv("APP_ENV", "test")
-    monkeypatch.setenv("DATABASE_URL", schema_at_head)
+    with opa_server(GOVERNANCE_POLICY_DIR) as opa_url:
+        apply_committed_baseline_env(monkeypatch)
+        monkeypatch.setenv("APP_ENV", "test")
+        monkeypatch.setenv("DATABASE_URL", schema_at_head)
+        monkeypatch.setenv("OPA_URL", opa_url)
 
-    app = create_app()
-    app.dependency_overrides[require_principal] = _principal
+        app = create_app()
+        app.dependency_overrides[require_principal] = _principal
 
-    async with real_app_lifespan(app):
-        yield app
+        async with real_app_lifespan(app):
+            yield app
 
     app.dependency_overrides.clear()
 
@@ -94,6 +75,8 @@ async def policies_app(
     try:
         async with engine.begin() as conn:
             await conn.execute(text("DELETE FROM policies WHERE name = ANY(:names)"), {"names": list(OWNED_NAMES)})
+            # An active bundle for everybody would be in the way of every test that publishes its own.
+            await conn.execute(text("DELETE FROM policy_bundles WHERE project_id IS NULL"))
     finally:
         await engine.dispose()
 
@@ -105,49 +88,140 @@ async def client(policies_app: Any) -> AsyncIterator[AsyncClient]:
         yield ac
 
 
-def _rego(package: str = "forgeops", rule: str = "default allow = true") -> str:
-    return f"package {package}\n\n{rule}\n"
+def _rego(answer: str = "allow") -> str:
+    return f'default decision := "{answer}"\n'
 
 
-async def test_policy_crud_lifecycle(client: AsyncClient) -> None:
-    resp = await client.post(
-        "/api/v1/policies",
-        json={"name": "Test Policy", "rego_rules": _rego(), "enabled": True, "engine": "rego"},
-    )
-    assert resp.status_code == 201, resp.text
-    created = resp.json()
-    assert created["name"] == "Test Policy"
-    assert created["enabled"] is True
-    # The timestamps the response model used to drop. Database-generated, so their presence is
-    # evidence of a row rather than of a constructed reply — and the list screen orders on them.
-    assert created["created_at"] is not None
-    assert created["updated_at"] is not None
-    policy_id = created["id"]
+QUIET_FRIDAYS = """default decision := "allow"
 
-    resp = await client.get(f"/api/v1/policies/{policy_id}")
-    assert resp.status_code == 200
-    assert resp.json()["id"] == policy_id
+decision := "deny" if {
+	time.weekday(time.parse_rfc3339_ns(input.now_rfc3339)) == "Friday"
+	input.operation == "iac.apply"
+}
+"""
 
-    resp = await client.patch(f"/api/v1/policies/{policy_id}", json={"enabled": False})
-    assert resp.status_code == 200
-    assert resp.json()["enabled"] is False
 
-    resp = await client.delete(f"/api/v1/policies/{policy_id}")
-    assert resp.status_code == 204
+async def _recorded(app: Any, resource: str) -> list[tuple[str, str]]:
+    async with app.state.sessionmaker() as session:
+        rows = await session.execute(
+            text("SELECT action, reason FROM audit_events WHERE resource_id = :r ORDER BY seq"), {"r": resource}
+        )
+        return [(row.action, row.reason) for row in rows]
 
-    # 403, not 404. A deleted policy and another tenant's policy must answer identically or the
-    # status code enumerates ids.
-    resp = await client.get(f"/api/v1/policies/{policy_id}")
-    assert resp.status_code == 403, resp.text
+
+@wires("rule_book")
+async def test_a_rule_is_kept_changed_and_removed_and_every_step_is_recorded(
+    policies_app: Any, client: AsyncClient
+) -> None:
+    said = {"name": "Quiet Fridays", "description": "No infrastructure on a Friday.", "rego_rules": QUIET_FRIDAYS}
+    created = await client.post("/api/v1/policies", json=said)
+    assert created.status_code == 201, created.text
+    rule = created.json()
+    assert {key: rule[key] for key in said} == said and rule["enabled"] and rule["created_at"] and rule["updated_at"]
+    at = f"/api/v1/policies/{rule['id']}"
+    assert (await client.get(at)).json() == rule
+
+    assert (await client.patch(at, json={"enabled": False})).json()["enabled"] is False
+    changed = await client.patch(at, json={"description": "None at all.", "rego_rules": _rego("deny")})
+    assert (changed.json()["description"], changed.json()["enabled"]) == ("None at all.", False)
+    assert (await client.delete(at)).status_code == 204
+    # A rule that is gone and one of somebody else answer the same, or the answer would tell which ids exist.
+    assert (await client.get(at)).status_code == 403
+    assert await _recorded(policies_app, rule["id"]) == [
+        ("policy_created", "the rule 'Quiet Fridays'"),
+        ("policy_updated", "the rule 'Quiet Fridays' switched off"),
+        ("policy_updated", "the rule 'Quiet Fridays' changed: description, rego_rules"),
+        ("policy_deleted", "the rule 'Quiet Fridays'"),
+    ]
+
+
+async def test_only_an_administrator_writes_rules(policies_app: Any, client: AsyncClient) -> None:
+    rule = (await client.post("/api/v1/policies", json={"name": "Quiet Fridays", "rego_rules": _rego()})).json()
+    policies_app.dependency_overrides[require_principal] = lambda: replace(_principal(), role=UserRole.DEVELOPER)
+    at = f"/api/v1/policies/{rule['id']}"
+    refused = [
+        await client.post("/api/v1/policies", json={"name": "Listed Policy A", "rego_rules": _rego()}),
+        await client.patch(at, json={"enabled": False}),
+        await client.delete(at),
+        await client.post("/api/v1/policies/publish"),
+    ]
+    assert [answer.status_code for answer in refused] == [403] * 4
+    assert (await client.get(at)).json()["enabled"] is True, "reading is for everybody"
+
+
+async def test_what_can_not_decide_is_not_kept(client: AsyncClient) -> None:
+    async def refused(rego: str, **more: Any) -> str:
+        answer = await client.post("/api/v1/policies", json={"name": "Quiet Fridays", "rego_rules": rego, **more})
+        assert answer.status_code == 422 and answer.json()["type"].endswith("/policy-invalid"), answer.text
+        return str(answer.json()["detail"])
+
+    assert (await refused('default decision := "allow"\ndecision := "deny" if {')).startswith("Line 2: ")
+    assert "It has no answer when" in await refused('decision := "deny" if input.environment == "x"')
+    assert "It has no answer when" in await refused("")
+    # One that was written before rules counted, and says nothing, cannot be switched on either.
+    kept = {"name": "Quiet Fridays", "rego_rules": "", "parameters": {"blocked_weekdays": ["Friday"]}}
+    values = await client.post("/api/v1/policies", json=kept)
+    assert values.status_code == 201, "values for ForgeOps' own rules need no text"
+    emptied = await client.patch(f"/api/v1/policies/{values.json()['id']}", json={"parameters": {}, "enabled": True})
+    assert emptied.status_code == 422
+    unknown = await client.post("/api/v1/policies", json={**kept, "parameters": {"blocked_days": ["Friday"]}})
+    assert unknown.status_code == 422 and "blocked_days" in unknown.text
+
+
+async def test_a_rule_is_tried_before_it_is_kept(client: AsyncClient) -> None:
+    async def ask(rego: str) -> Any:
+        examples = [
+            {"operation": "iac.apply", "environment": "production", "now": "2026-12-25T10:00:00Z"},
+            {"operation": "iac.apply", "environment": "production", "now": "2026-12-21T10:00:00+05:30"},
+            {"operation": "changeset.apply", "files": [{"path": "Dockerfile", "action": "create"}]},
+        ]
+        return await client.post("/api/v1/policies/try", json={"rego_rules": rego, "examples": examples})
+
+    tried = await ask(QUIET_FRIDAYS)
+    assert tried.status_code == 200, tried.text
+    assert [answer["decision"] for answer in tried.json()["answers"]] == ["deny", "allow", "allow"]
+    silent = (await ask('decision := "deny" if input.environment == "production"')).json()["answers"]
+    assert silent[2] == {"decision": None, "reason": ""}, "saying nothing is shown as such, and is no allow"
+    broken = await ask("decision := ")
+    assert broken.status_code == 422 and "Line 1" in broken.json()["detail"]
+
+
+async def test_everything_a_rule_is_asked_about_has_words(client: AsyncClient) -> None:
+    """Every change the chokepoint asks the rules about, and nothing that only looks."""
+    told = {one["operation"]: one["what"] for one in (await client.get("/api/v1/policies/changes")).json()}
+    asked_about = {REVERT_OPERATION, *ALLOWED_APPROVAL_OPERATIONS}
+    assert set(told) == asked_about and not set(told) & READ_OPERATIONS and all(told.values())
+
+
+async def test_nothing_is_said_about_a_rule_without_opa(policies_app: Any, client: AsyncClient) -> None:
+    policies_app.state.rule_book = RuleBook(opa_url="http://127.0.0.1:9", http=policies_app.state.shared_http)
+    asked = {"rego_rules": _rego(), "examples": [{"operation": "iac.apply"}]}
+    for answer in (
+        await client.post("/api/v1/policies/try", json=asked),
+        await client.post("/api/v1/policies", json={"name": "Quiet Fridays", "rego_rules": _rego()}),
+    ):
+        assert answer.status_code == 503 and "decision" not in answer.json(), answer.text
+
+
+async def test_two_rules_of_one_project_need_two_names(client: AsyncClient) -> None:
+    project = await client.post("/api/v1/projects", json={"name": "rules", "path": "/srv/rules", "settings": {}})
+    where = f"/api/v1/policies?project_id={project.json()['id']}"
+    rule = {"name": "Quiet Fridays", "rego_rules": _rego()}
+    assert (await client.post(where, json=rule)).status_code == 201
+    again = await client.post(where, json=rule)
+    assert again.status_code == 422
+    assert again.json()["detail"] == "This project has a rule called 'Quiet Fridays' already."
+
+
+async def test_publishing_by_hand_names_what_the_agents_get(policies_app: Any, client: AsyncClient) -> None:
+    published = await client.post("/api/v1/policies/publish")
+    assert published.status_code == 202, published.text
+    digest = published.json()["digest"]
+    assert (await client.get("/api/v1/policies/active-bundle")).json()["digest"] == digest
+    assert ("policy_bundle_published", "published by hand") in await _recorded(policies_app, digest)
 
 
 async def test_the_list_route_enumerates_stored_policies(client: AsyncClient) -> None:
-    """`GET /api/v1/policies` — the route whose absence made a policy screen unbuildable.
-
-    Publish, templates, create, read, update, delete and test all existed. Every one of them except
-    templates needs an id you already have, and nothing returned one, so the only enumerable thing
-    was the immutable template list.
-    """
     for name in ("Listed Policy A", "Listed Policy B"):
         created = await client.post("/api/v1/policies", json={"name": name, "rego_rules": _rego()})
         assert created.status_code == 201, created.text
@@ -204,11 +278,6 @@ async def test_the_list_route_filters_by_enabled(client: AsyncClient) -> None:
 async def test_another_tenants_policy_is_neither_listed_nor_readable(
     policies_app: Any, client: AsyncClient, schema_at_head: str
 ) -> None:
-    """The case the `CerbosPrincipal` stand-in made impossible to write.
-
-    `session.get(Policy, policy_id)` reads by primary key with no tenant predicate, so before this
-    any authenticated caller could read, rewrite or delete another tenant's governance rules by id.
-    """
     other_id = uuid.uuid4()
     engine = create_async_engine(schema_at_head)
     try:
@@ -244,110 +313,3 @@ async def test_another_tenants_policy_is_neither_listed_nor_readable(
     assert {k: v for k, v in absent.json().items() if k not in strip} == {
         k: v for k, v in forbidden_body.items() if k not in strip
     }
-
-
-async def test_policy_templates(client: AsyncClient) -> None:
-    resp = await client.get("/api/v1/policies/templates")
-    assert resp.status_code == 200
-    templates = resp.json()
-    assert isinstance(templates, list)
-    assert any(t["id"] == "scheduling" for t in templates)
-    assert any(t["id"] == "file_restrictions" for t in templates)
-
-
-async def test_policy_create_invalid_rego(client: AsyncClient) -> None:
-    resp = await client.post(
-        "/api/v1/policies",
-        json={"name": "Invalid Policy", "rego_rules": "package forgeops\ndefault allow == true", "enabled": True},
-    )
-    assert resp.status_code == 422
-    assert "rego_parse_error" in resp.text
-
-
-async def test_the_dry_run_returns_a_decision_opa_actually_computed(client: AsyncClient) -> None:
-    """A real evaluation, attributed to a real evaluator.
-
-    Gated on the `opa` BINARY rather than on the OPA server: the policy under test has not been
-    published to any bundle, so there is nothing a server could have loaded. `require_capability`
-    fails rather than skips under `FORGEOPS_REQUIRE_INTEGRATION`, so this cannot go back to being a
-    test that passes because the answer was invented.
-    """
-    if shutil.which("opa") is None:
-        require_capability("opa", "the `opa` binary is not on PATH")
-
-    created = await client.post(
-        "/api/v1/policies",
-        json={
-            "name": "Dry Run Policy",
-            "rego_rules": (
-                "package forgeops.governance\n\n"
-                'default decision = "deny"\n\n'
-                'decision = "allow" if { input.action == "allow_me" }\n'
-            ),
-        },
-    )
-    assert created.status_code == 201, created.text
-    policy_id = created.json()["id"]
-
-    allowed = await client.post(f"/api/v1/policies/{policy_id}/test", json={"input": {"action": "allow_me"}})
-    assert allowed.status_code == 200, allowed.text
-    body = allowed.json()
-    assert body["decision"] == "allow"
-    assert body["undefined"] is False
-    # The two fields that make the answer attributable. A decision with no statement of what produced
-    # it is indistinguishable from the fabricated one this replaces.
-    assert body["rule"] == "data.forgeops.governance.decision"
-    assert body["evaluated_with"].startswith("opa "), body["evaluated_with"]
-
-    denied = await client.post(f"/api/v1/policies/{policy_id}/test", json={"input": {"action": "deny_me"}})
-    assert denied.status_code == 200, denied.text
-    assert denied.json()["decision"] == "deny"
-
-
-async def test_the_dry_run_reports_undefined_rather_than_calling_it_a_deny(client: AsyncClient) -> None:
-    """A rule that never matched is not a rule that refused.
-
-    The old code defaulted to `"deny"` when `opa eval` returned no result set, which hid a policy
-    that does not define the decision rule behind a verdict that looks like enforcement — the single
-    most misleading thing this surface could say to someone testing a rule they had misspelled.
-    """
-    if shutil.which("opa") is None:
-        require_capability("opa", "the `opa` binary is not on PATH")
-
-    created = await client.post(
-        "/api/v1/policies",
-        # A valid policy in a DIFFERENT package, so `data.forgeops.governance.decision` is undefined.
-        json={"name": "Dry Run Policy", "rego_rules": _rego(package="forgeops.unrelated")},
-    )
-    assert created.status_code == 201, created.text
-
-    resp = await client.post(f"/api/v1/policies/{created.json()['id']}/test", json={"input": {"action": "allow_me"}})
-    assert resp.status_code == 200, resp.text
-    assert resp.json()["undefined"] is True
-    assert resp.json()["decision"] == "undefined"
-
-
-async def test_the_dry_run_refuses_rather_than_fabricating_when_opa_is_absent(
-    client: AsyncClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The defect, asserted directly.
-
-    `shutil.which` is forced to find nothing, which is the exact condition under which the route used
-    to answer `{"decision": "allow"}` for `action == "allow_me"` — a verdict on a security surface
-    that no policy engine had computed. Monkeypatched rather than gated on the environment, so this
-    runs on every machine including the ones that DO have OPA installed; a test of the absent-binary
-    path that only ran where the binary was absent would never run in CI, which is where it matters.
-    """
-    created = await client.post("/api/v1/policies", json={"name": "Dry Run Policy", "rego_rules": _rego()})
-    assert created.status_code == 201, created.text
-
-    monkeypatch.setattr("src.policies.routes.shutil.which", lambda _name: None)
-
-    resp = await client.post(f"/api/v1/policies/{created.json()['id']}/test", json={"input": {"action": "allow_me"}})
-    assert resp.status_code == 503, resp.text
-    body = resp.json()
-    assert body["type"].endswith("/dryrun-unavailable")
-    # Names the missing binary, so the failure is actionable rather than mysterious.
-    assert "opa" in (body.get("detail") or "")
-    # And carries NO decision. The whole point is that there is nothing to report.
-    assert "decision" not in body

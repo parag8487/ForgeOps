@@ -1,20 +1,15 @@
-# `change_set` — §11.2's matrix row, plus the self-approval clause.
+# `change_set`: everything that writes files, starts, changes or removes something that runs. Every request that does one of
+# these is asked about here first (`backend/src/auth/permissions.py`).
 #
-#   admin      read, approve, reject, apply, revert
-#   developer  create, read, approve (unless policy forbids self-approval)
-#   viewer     read
+#   admin, developer   create, read, approve, reject, apply, revert
+#   viewer             read
 #
-# Two things here are load-bearing.
+# Until December 2026 an administrator could not create one and a developer could not turn one down, to keep who writes and
+# who agrees apart. Nothing asked this policy then. In an organisation of one person nobody could have deployed anything, so
+# two people are now a rule an organisation writes for itself (`require_second_person`, on the Policies page), and not a role.
 #
-# **`create` is a developer verb and not an admin one**, exactly as the design's table has
-# it. That reads like an omission and is not: an admin can approve and apply, and letting
-# the same identity author and approve is the separation the approval gate exists to
-# create. An admin who wants to author a change-set can hold a developer identity.
-#
-# **Self-approval is barred by POLICY, not by code.** §11.2 says a developer may approve
-# "unless policy forbids self-approval", so the switch is an attribute of the change-set's
-# project and the decision is Cerbos's. Putting the rule in a handler would make it
-# unreviewable and unoverridable per project.
+# The bar on approving one's own work stays here for a caller that asks for it: without `self_approval_allowed` it holds, for
+# an administrator too. ForgeOps says `true`, because the organisation's own rule is what decides that.
 ---
 apiVersion: api.cerbos.dev/v1
 resourcePolicy:
@@ -23,30 +18,14 @@ resourcePolicy:
   importDerivedRoles:
     - forgeops_common
   rules:
-    - actions: ["read", "approve", "reject", "apply", "revert"]
+    - actions: ["create", "read", "approve", "reject", "apply", "revert"]
       effect: EFFECT_ALLOW
-      roles: ["admin"]
-
-    - actions: ["create", "read"]
-      effect: EFFECT_ALLOW
-      roles: ["developer"]
-
-    - actions: ["approve"]
-      effect: EFFECT_ALLOW
-      roles: ["developer"]
+      roles: ["admin", "developer"]
 
     - actions: ["read"]
       effect: EFFECT_ALLOW
       roles: ["viewer"]
 
-    # The self-approval bar. Applies to EVERY role including admin, because the property
-    # being protected is "two people saw this", and an admin approving their own
-    # change-set defeats it just as completely as a developer doing so.
-    #
-    # Fails CLOSED on a missing attribute: when `self_approval_allowed` is absent the
-    # expression treats it as false and the deny fires. A change-set that arrives without
-    # the flag is one whose project policy could not be read, and refusing to approve it
-    # is the safe answer.
     - actions: ["approve"]
       effect: EFFECT_DENY
       roles: ["admin", "developer", "viewer"]
@@ -61,11 +40,3 @@ resourcePolicy:
     - actions: ["create", "approve", "reject", "apply", "revert"]
       effect: EFFECT_DENY
       roles: ["viewer"]
-
-    # A developer may not apply or revert. Applying is what touches a real system, and
-    # §1.6's flow is author -> approve -> apply with the approval in between; a developer
-    # who could apply their own approved change-set would have collapsed those three steps
-    # into one identity.
-    - actions: ["apply", "revert", "reject"]
-      effect: EFFECT_DENY
-      roles: ["developer"]

@@ -133,6 +133,10 @@ class Environment(SQLModel, table=True):
         sa_column=Column("requires_approval", Boolean, nullable=False, server_default=text("true")),
     )
     position: int = Field(sa_column=Column("position", Integer, nullable=False))
+    #: Revision 0042: where it runs, once something was deployed to a cloud account. A second deployment goes to the same
+    #: place, because anywhere else it would be a second copy.
+    cloud_account_id: uuid.UUID | None = Field(default=None, foreign_key="cloud_accounts.id", ondelete="SET NULL")
+    cloud_region: str | None = Field(default=None, max_length=32)
     created_at: datetime | None = Field(
         default=None,
         sa_column=Column("created_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),

@@ -75,6 +75,8 @@ class DeploymentStrategy(StrEnum):
     DOCKER_GITHUB = "docker_github"
     GITHUB_ONLY = "github_only"
     VERCEL_ONLY = "vercel_only"
+    #: The delivery steps of a plan, whatever they are.
+    PLAN = "plan"
 
 
 class StageStatus(StrEnum):
@@ -217,146 +219,6 @@ class VercelConfigRequest(BaseModel):
 
     project_name: str
     production_deploy: bool = True
-    environment_variables: dict[str, str] = Field(default_factory=dict)
-
-
-RESERVED_DOCKER_ENV_NAMES: frozenset[str] = frozenset({"PORT", "NODE_ENV"})
-RESERVED_DOCKER_ENV_PREFIX: str = "FORGEOPS_"
-
-# Canonical list of ports restricted by Chromium and the WHATWG Fetch standard (ERR_UNSAFE_PORT)
-BROWSER_RESTRICTED_PORTS: frozenset[int] = frozenset(
-    {
-        1,  # tcpmux
-        7,  # echo
-        9,  # discard
-        11,  # systat
-        13,  # daytime
-        15,  # netstat
-        17,  # qotd
-        19,  # chargen
-        20,  # ftp-data
-        21,  # ftp
-        22,  # ssh
-        23,  # telnet
-        25,  # smtp
-        37,  # time
-        42,  # name
-        43,  # nicname
-        53,  # domain
-        77,  # rje
-        79,  # finger
-        87,  # link
-        95,  # supdup
-        101,  # hostriame
-        102,  # iso-tsap
-        103,  # gppitnp
-        104,  # acr-nema
-        109,  # pop2
-        110,  # pop3
-        111,  # sunrpc
-        113,  # auth
-        115,  # sftp
-        117,  # uucp-path
-        119,  # nntp
-        123,  # ntp
-        135,  # epmap
-        137,  # netbios-ns
-        139,  # netbios-ssn
-        143,  # imap
-        179,  # bgp
-        389,  # ldap
-        427,  # svrloc
-        465,  # smtps
-        512,  # print / exec
-        513,  # login
-        514,  # shell
-        515,  # printer
-        526,  # tempo
-        530,  # courier
-        531,  # chat
-        532,  # netnews
-        540,  # uucp
-        548,  # afp
-        556,  # remotefs
-        563,  # nntps
-        587,  # submission
-        601,  # syslog-conn
-        636,  # ldaps
-        993,  # imaps
-        995,  # pop3s
-        2049,  # nfs
-        3659,  # apple-sasl
-        4045,  # lockd / nfs-lock
-        5060,  # sip
-        5061,  # sips
-        *range(6000, 6064),  # x11 (6000-6063)
-        6566,  # sane
-        6665,  # irc
-        6666,  # irc
-        6667,  # irc
-        6668,  # irc
-        6669,  # irc
-        6697,  # ircs
-        10080,  # amanda
-    }
-)
-
-
-def is_browser_restricted_port(port: int) -> bool:
-    """Returns True if the port is restricted by web browsers (ERR_UNSAFE_PORT)."""
-    return int(port) in BROWSER_RESTRICTED_PORTS
-
-
-def validate_browser_safe_host_port(port: int) -> int:
-    """Asserts that a host port is not blocked as unsafe by web browsers."""
-    p_int = int(port)
-    if is_browser_restricted_port(p_int):
-        raise ValueError(
-            f"Host port {p_int} is restricted by web browsers (ERR_UNSAFE_PORT). "
-            f"Please select a browser-safe port (e.g. 8080, 18080)."
-        )
-    return p_int
-
-
-def _check_reserved_docker_env(name: str) -> None:
-    norm = name.strip().upper()
-    if norm in RESERVED_DOCKER_ENV_NAMES or norm.startswith(RESERVED_DOCKER_ENV_PREFIX):
-        raise ValueError(f"Environment variable '{name}' is reserved by the platform and cannot be overridden")
-
-
-class DockerConfigRequest(BaseModel):
-    """Target Docker container configuration."""
-
-    model_config = ConfigDict(extra="ignore")
-
-    port_bindings: dict[str, int] = Field(default_factory=dict)
-    host_port: int | None = Field(default=None, ge=1, le=65535)
-    container_port: int | None = Field(default=None, ge=1, le=65535)
-    environment_overrides: dict[str, str] = Field(default_factory=dict)
-    container_name: str | None = None
-    image_tag: str | None = None
-
-    @field_validator("host_port")
-    @classmethod
-    def validate_host_port(cls, v: int | None) -> int | None:
-        if v is not None:
-            validate_browser_safe_host_port(v)
-        return v
-
-    @field_validator("port_bindings")
-    @classmethod
-    def validate_port_bindings(cls, v: dict[str, int]) -> dict[str, int]:
-        for _c_port, h_port in v.items():
-            if isinstance(h_port, int):
-                validate_browser_safe_host_port(h_port)
-        return v
-
-    @field_validator("environment_overrides")
-    @classmethod
-    def validate_environment_overrides(cls, v: dict[str, str]) -> dict[str, str]:
-        for key in v.keys():
-            _check_reserved_docker_env(key)
-        return v
 
 
 class CreateAutonomousRunRequest(BaseModel):
@@ -367,7 +229,14 @@ class CreateAutonomousRunRequest(BaseModel):
     strategy: DeploymentStrategy
     github_config: GitHubConfigRequest | None = None
     vercel_config: VercelConfigRequest | None = None
-    docker_config: DockerConfigRequest | None = None
+    #: The plan to carry out, made on the same page as a manual one. Without it the engineer decides everything.
+    plan_id: uuid.UUID | None = None
+    #: Carry out only this step of the plan. This is the button beside a step in manual mode.
+    step: int | None = Field(default=None, ge=0, le=31)
+    #: Where the agent delivers to. The project's first environment when it is not given.
+    environment_id: uuid.UUID | None = None
+    #: The model for a plan the engineer makes alone.
+    endpoint_id: str | None = Field(default=None, max_length=100)
     idempotency_key: str | None = None
     dry_run: bool = False
     simulation_mode: bool = False
@@ -377,6 +246,10 @@ class CreateAutonomousRunRequest(BaseModel):
     @model_validator(mode="after")
     def validate_strategy_constraints(self) -> CreateAutonomousRunRequest:
         strat = self.strategy
+        if (strat == DeploymentStrategy.PLAN) != (self.plan_id is not None):
+            raise ValueError("Strategy 'plan' and plan_id belong together: give both or neither")
+        if self.step is not None and self.plan_id is None:
+            raise ValueError("step names a step of a plan, so plan_id is needed as well")
         if strat == DeploymentStrategy.DOCKER_ONLY:
             if self.github_config is not None:
                 raise ValueError("Strategy 'docker_only' forbids github_config")
@@ -397,19 +270,11 @@ class CreateAutonomousRunRequest(BaseModel):
                 raise ValueError("Strategy 'github_only' requires github_config")
             if self.vercel_config is not None:
                 raise ValueError("Strategy 'github_only' forbids vercel_config")
-            if self.docker_config is not None:
-                raise ValueError("Strategy 'github_only' forbids docker_config")
         elif strat == DeploymentStrategy.VERCEL_ONLY:
             if self.vercel_config is None:
                 raise ValueError("Strategy 'vercel_only' requires vercel_config")
             if self.github_config is not None:
                 raise ValueError("Strategy 'vercel_only' forbids github_config")
-            if self.docker_config is not None:
-                raise ValueError("Strategy 'vercel_only' forbids docker_config")
-
-        if self.docker_config and self.docker_config.environment_overrides:
-            for key in self.docker_config.environment_overrides.keys():
-                _check_reserved_docker_env(key)
 
         return self
 

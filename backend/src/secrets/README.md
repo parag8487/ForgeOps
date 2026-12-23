@@ -1,8 +1,9 @@
-# `src/secrets` — structural placeholder
+# `src/secrets`
 
-Required by the PRD §8 layout, deferred out of Phase 0.
+Values that must not be seen.
 
-- **Owning future phase:** Phase 1 (basic secret management: Infisical-backed secret storage and CRUD APIs).
-- **Phase 0 rule (design §1.3):** structural artifact only. No `__init__.py`, no package docstring module, no importable Python module of any kind.
-
-Phase 0's BYO LLM key resolvers live in `backend/src/ai/keys/` (design §11.7.4), not here.
+- `store.py` keeps them sealed in ForgeOps' own database (AES-256-GCM), or in an Infisical project.
+- `routes.py`: a value goes in and never comes out.
+- `deployment_variables.py`: what a deployment in one environment runs with. It travels to the agent inside a signed command.
+- `redaction.py` takes passwords and keys out of everything that is sent to a model. Log lines are cleaned by
+  `core/logging.py`.

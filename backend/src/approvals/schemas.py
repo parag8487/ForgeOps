@@ -90,6 +90,13 @@ class ChangeSetDetail(ChangeSetSummary):
 
     items: list[ChangeItemRead]
     approvals: list[ApprovalRead]
+    #: What somebody who was not there needs to decide: who asked, where it goes, and which rule wants them to look.
+    asked_by: str | None = None
+    environment: str | None = None
+    target: str | None = None
+    because: str | None = None
+    #: The deployment it is for. Its page has the plan, with everything that is created and what it costs.
+    deployment_id: uuid.UUID | None = None
 
 
 class ChangeSetPage(BaseModel):

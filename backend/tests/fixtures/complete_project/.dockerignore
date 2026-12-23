@@ -1,0 +1,23 @@
+# Version history contains every secret ever committed, including the ones since removed.
+.git
+.gitignore
+
+# Local credentials. A bare `COPY . .` bakes these into a layer that survives being overwritten.
+.env
+.env.*
+!.env.example
+
+# Build and test output: large, machine-specific, and rebuilt inside the image anyway.
+.dockerignore
+README.md
+*.md
+
+__pycache__
+*.py[cod]
+.venv
+venv
+.pytest_cache
+.ruff_cache
+.mypy_cache
+htmlcov
+.coverage

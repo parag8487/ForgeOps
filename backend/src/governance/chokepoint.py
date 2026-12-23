@@ -48,15 +48,16 @@ one outcome this whole module exists to prevent.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Any, Final, Protocol, runtime_checkable
+from typing import Any, Final, NamedTuple, Protocol, runtime_checkable
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -68,6 +69,8 @@ from ..audit.writer import AuditDraft, AuditWriter
 from ..auth.devices import envelope_key
 from ..auth.principal import Principal
 from ..core.errors import ProblemException, forbidden_problem, problem
+from ..core.rule_port import rule_of
+from ..core.tenancy import tenant_clause, tenant_params
 from .authority import MutationAuthority, mint_authority
 from .envelope import (
     CommandEnvelope,
@@ -146,6 +149,12 @@ KUBERNETES_POD_DETAIL_OPERATION: Final[str] = "kubernetes.pod_detail"
 #: 2.7a. One Argo Rollout's progress in detail: weight, step, replica tallies and analysis verdicts.
 KUBERNETES_ROLLOUT_DETAIL_OPERATION: Final[str] = "kubernetes.rollout_detail"
 SCAN_OPERATION: Final[str] = "scan.full"
+#: Revision 0042. What the agent's computer has for building infrastructure, what is in the user's AWS account, how a
+#: deployment there is doing, and what an infrastructure module would create and cost. None of them changes anything.
+TOOLS_OPERATION: Final[str] = "infrastructure.tools"
+AWS_LOOK_OPERATION: Final[str] = "aws.look"
+AWS_OBSERVE_OPERATION: Final[str] = "aws.observe"
+IAC_PLAN_OPERATION: Final[str] = "iac.plan"
 #: Default scan timeout is 15 minutes (900s), matching the agent's timeoutScan budget.
 DEFAULT_SCAN_TIMEOUT_SECONDS: Final[float] = 900.0
 READ_OPERATIONS: Final[frozenset[str]] = frozenset(
@@ -156,20 +165,62 @@ READ_OPERATIONS: Final[frozenset[str]] = frozenset(
         DOCKER_LOGS_OPERATION,
         KUBERNETES_POD_DETAIL_OPERATION,
         KUBERNETES_ROLLOUT_DETAIL_OPERATION,
+        TOOLS_OPERATION,
+        AWS_LOOK_OPERATION,
+        AWS_OBSERVE_OPERATION,
+        IAC_PLAN_OPERATION,
     }
 )
 #: 2.8. Running the project's own scripts is the largest execution authority in the catalogue, so it is a
 #: host action rather than a read: a build writes artifacts, compose starts containers and a migration
 #: changes a database. The envelope names a KIND from a closed set; no field in it reaches a shell.
 DEVTOOLS_OPERATION: Final[str] = "devtools.run"
+#: Carries out one infrastructure plan, named by its digest, with the operator's own cloud credentials. Somebody has seen
+#: what it creates and what that costs: the agent refuses any other plan.
+IAC_OPERATION: Final[str] = "iac.apply"
+#: Revision 0042. OpenTofu for the agent's own use, AWS's sign-in page on the agent's computer, the one bucket ForgeOps
+#: needs in an account, and starting, pausing or resuming what was deployed there.
+TOOLS_INSTALL_OPERATION: Final[str] = "tools.install"
+AWS_SIGN_IN_OPERATION: Final[str] = "aws.sign_in"
+AWS_PREPARE_OPERATION: Final[str] = "aws.prepare"
+AWS_ACTION_OPERATION: Final[str] = "aws.action"
+#: The ones that need the user's cloud login. It is added when the command is signed, like every other credential.
+_WITH_CLOUD_LOGIN: Final[frozenset[str]] = frozenset(
+    {
+        IAC_PLAN_OPERATION,
+        IAC_OPERATION,
+        AWS_LOOK_OPERATION,
+        AWS_OBSERVE_OPERATION,
+        AWS_PREPARE_OPERATION,
+        AWS_ACTION_OPERATION,
+    }
+)
 HOST_ACTION_OPERATIONS: Final[frozenset[str]] = frozenset(
     {
+        IAC_OPERATION,
         DOCKER_CONTAINER_OPERATION,
         DOCKER_IMAGE_OPERATION,
         ARGO_APP_OPERATION,
         KUBERNETES_WORKLOAD_OPERATION,
         DEVTOOLS_OPERATION,
+        TOOLS_INSTALL_OPERATION,
+        AWS_SIGN_IN_OPERATION,
+        AWS_PREPARE_OPERATION,
+        AWS_ACTION_OPERATION,
     }
+)
+#: What the server does itself. There is no agent to send a command to, and the same rules hold.
+GITHUB_PUBLISH_OPERATION: Final[str] = "github.publish"
+VERCEL_DEPLOY_OPERATION: Final[str] = "vercel.deploy"
+PUBLISH_OPERATIONS: Final[frozenset[str]] = frozenset({GITHUB_PUBLISH_OPERATION, VERCEL_DEPLOY_OPERATION})
+#: How `governance.rego` names a decision that a rule of the organisation itself asked for. Nobody answers one of these by
+#: having asked for the change, and the second only somebody else can answer.
+RULE_WANTS_APPROVAL: Final[str] = "rules.approval"
+RULE_WANTS_SECOND_PERSON: Final[str] = "rules.second_person"
+_RULE_WANTS_SOMEBODY: Final[frozenset[str]] = frozenset({RULE_WANTS_APPROVAL, RULE_WANTS_SECOND_PERSON})
+#: How the agent says that something was done. Anything else means that it was not.
+_DONE: Final[frozenset[str]] = frozenset(
+    {"succeeded", "cloned", "applied", "degraded", "destroyed", "installed", "signed_in", "prepared", "done"}
 )
 ALLOWED_APPROVAL_OPERATIONS: Final[frozenset[str]] = frozenset(
     {
@@ -177,7 +228,7 @@ ALLOWED_APPROVAL_OPERATIONS: Final[frozenset[str]] = frozenset(
         CLONE_OPERATION,
         DEPLOY_OPERATION,
         *HOST_ACTION_OPERATIONS,
-        "iac.apply",
+        *PUBLISH_OPERATIONS,
     }
 )
 
@@ -227,6 +278,29 @@ def _assert_no_credential(args: Mapping[str, Any]) -> None:
             f"{', '.join(offending)}: a credential is read from the requester's link at delivery "
             "time and is never stored on a change set"
         )
+
+
+class DeploymentVariables(Protocol):
+    """The values a deployment runs with, read when its command is signed.
+
+    Like the two credentials below, they join the envelope at that moment and are never written beside its arguments. A
+    deployment that waits days for its approval therefore runs with what is stored when it runs.
+    """
+
+    async def __call__(
+        self, session: AsyncSession, *, project_id: uuid.UUID, environment_name: str
+    ) -> dict[str, str]: ...
+
+
+class CloudLogins(Protocol):
+    """How the agent signs in to the cloud account a command is about, read when the command is signed.
+
+    `account_ref` names an account. Without one it is the account the environment runs in, and None when it runs in none.
+    """
+
+    async def __call__(
+        self, session: AsyncSession, *, project_id: uuid.UUID, environment_name: str, account_ref: str
+    ) -> dict[str, Any] | None: ...
 
 
 class RegistryCredentialProvider(Protocol):
@@ -412,6 +486,26 @@ def merge_policy_parameters(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]
     return merged
 
 
+#: The enabled policies a project is under: its own, and those its organisation has for all its projects. Never those of
+#: another organisation, which has a row without a project just the same.
+_POLICIES_OF_A_PROJECT: Final[str] = (
+    "FROM policies o JOIN projects p ON p.id = :project WHERE o.enabled AND (o.project_id = p.id OR "
+    "(o.project_id IS NULL AND o.tenant_id IS NOT DISTINCT FROM p.tenant_id)) ORDER BY o.id"
+)
+
+
+async def load_rules(session: AsyncSession, project_id: uuid.UUID) -> list[dict[str, str]]:
+    """The rules the project's organisation wrote itself. Read each time, so that one counts from the moment it is saved.
+
+    A policy without a `decision` is one that only gives values to ForgeOps' own rules (`load_policy_parameters`).
+    """
+    result = await session.execute(
+        text(f"SELECT o.name, o.rego_rules {_POLICIES_OF_A_PROJECT}"),  # noqa: S608 - a constant of this module
+        {"project": project_id},
+    )
+    return [rule_of(row) for row in result.mappings() if "decision" in str(row["rego_rules"] or "")]
+
+
 async def load_policy_parameters(session: AsyncSession, project_id: uuid.UUID) -> dict[str, Any]:
     """Load the enabled policies of one project and merge their parameters (FR-32, FR-33).
 
@@ -433,11 +527,7 @@ async def load_policy_parameters(session: AsyncSession, project_id: uuid.UUID) -
     command sink to check a SELECT.
     """
     result = await session.execute(
-        text(
-            "SELECT parameters FROM policies "
-            "WHERE enabled AND (project_id = :project OR project_id IS NULL) "
-            "ORDER BY id"
-        ),
+        text(f"SELECT o.parameters {_POLICIES_OF_A_PROJECT}"),  # noqa: S608 - a constant of this module
         {"project": project_id},
     )
     merged = merge_policy_parameters([row[0] for row in result.all() if isinstance(row[0], Mapping)])
@@ -666,6 +756,10 @@ class ChangeSetDispatcher(Protocol):
         change_set_id: uuid.UUID,
     ) -> None: ...
 
+    async def turned_down(self, session: Any, *, change_set_id: uuid.UUID) -> None:
+        """Somebody said no, so whatever the change set was for will not happen."""
+        ...
+
 
 class ChangeSetSettler(Protocol):
     """Settles whatever a change set was FOR, once the change set itself has settled.
@@ -730,9 +824,8 @@ class UnavailableCommandSink:
         raise problem(
             "device-not-connected",
             detail=(
-                "no agent WebSocket hub is composed, so a signed command cannot be delivered "
-                "(design §11.10; leaf 8.4). The change set is approved and its rollback handle "
-                "is reserved, so the apply can be retried once the hub exists."
+                "The part of ForgeOps that sends commands to agents did not start, so nothing was sent. Its log says why. "
+                "What was approved stays approved."
             ),
         )
 
@@ -791,6 +884,15 @@ _APPROVAL_REASON_LIMIT: Final = 1024
 _APPROVAL_COMMENT_BUDGET: Final = 400
 
 
+def _asks_because(decision: GovernanceDecision, environment_asks: bool = False) -> dict[str, str]:
+    """Why somebody has to look at it, in words for the page where they do."""
+    if decision.rule_id in _RULE_WANTS_SOMEBODY:
+        return {"because": decision.reason}
+    if environment_asks:
+        return {"because": "The environment asks for a confirmation before anything is delivered."}
+    return {}
+
+
 def _approval_audit_reason(*, actor: str, policy_reason: str, comment: str | None) -> str:
     """Compose the reason recorded when a human approves a change set.
 
@@ -847,6 +949,8 @@ class GovernanceChokepoint:
         envelope_max_age_seconds: int = 300,
         clone_credential_provider: CloneCredentialProvider | None = None,
         registry_credential_provider: RegistryCredentialProvider | None = None,
+        deployment_variables: DeploymentVariables | None = None,
+        cloud_logins: CloudLogins | None = None,
         change_set_settler: ChangeSetSettler | None = None,
         change_set_dispatcher: ChangeSetDispatcher | None = None,
     ) -> None:
@@ -871,6 +975,8 @@ class GovernanceChokepoint:
         # AttributeError at the moment a human clicks approve.
         self._clone_credential = clone_credential_provider
         self._registry_credential = registry_credential_provider
+        self._deployment_variables = deployment_variables
+        self._cloud_logins = cloud_logins
         self._settler = change_set_settler
         self._dispatcher = change_set_dispatcher
 
@@ -951,7 +1057,7 @@ class GovernanceChokepoint:
                 resource_kind="change_set",
                 resource_id=str(change_set_id),
                 reason=(f"human approval required: gate={gate.value}, policy={decision.result}; {decision.reason}"),
-                after_state=_blast_radius_state(report),
+                after_state={**_blast_radius_state(report), **_asks_because(decision)},
             )
             await session.commit()
             return Submission(
@@ -1205,8 +1311,12 @@ class GovernanceChokepoint:
         health_timeout_seconds: int,
         reason: str,
         auto_approve: bool = False,
+        delivery: Mapping[str, Any] | None = None,
     ) -> Submission:
         """Stages 0–6, then the mint, for `deployment.apply_manifests`. §2.2.
+
+        `delivery` is the plan's step: how these files are delivered, from which directory, on which port. It is signed
+        with the rest, so what the agent does is what was approved. It holds variable NAMES and never a value.
 
         AN EIGHTH PUBLIC TRANSIT, for the reason the clone has its own: §2.2.1 confines `send_command` to
         this package, so a deployment trigger must be a governance decision. It also cannot go through
@@ -1253,6 +1363,8 @@ class GovernanceChokepoint:
             "namespace": namespace or "",
             "health_timeout_seconds": int(health_timeout_seconds),
             "environment_name": environment_name,
+            "project_id": str(project_id),
+            **({"delivery": dict(delivery)} if delivery else {}),
         }
         # A deployment carries no credential, so this holds today unconditionally. Asserted anyway: the
         # check costs nothing and the day somebody adds a registry password to this map is the day it
@@ -1320,13 +1432,14 @@ class GovernanceChokepoint:
                 ),
             )
 
+        # `auto_approve` says that the person who asks has decided, which answers a gate or a policy that wants a person to
+        # look. An environment that asks for a confirmation has been told to, and gets one whoever asks and however.
         needs_human = (
-            False
-            if auto_approve
-            else (
-                environment_requires_approval
-                or gate == ApprovalDecision.REQUIRES_APPROVAL
-                or decision.result == "require_approval"
+            environment_requires_approval
+            or decision.rule_id in _RULE_WANTS_SOMEBODY
+            or (
+                not auto_approve
+                and (gate == ApprovalDecision.REQUIRES_APPROVAL or decision.result == "require_approval")
             )
         )
         if needs_human:
@@ -1351,6 +1464,7 @@ class GovernanceChokepoint:
                     "environment": environment_name,
                     "deployment_id": str(deployment_id),
                     "manifests": list(manifests),
+                    **_asks_because(decision, environment_requires_approval),
                 },
             )
             await session.commit()
@@ -1449,12 +1563,76 @@ class GovernanceChokepoint:
         need different responses from an operator, and a caller that cannot distinguish them will pick the
         wrong one.
         """
+        # Codebase scans need the full scan budget (15m), never the 60s inventory default.
+        if operation == SCAN_OPERATION and timeout_seconds <= 60.0:
+            timeout_seconds = DEFAULT_SCAN_TIMEOUT_SECONDS
+        _, pending = await self._send_read(
+            session, project_id=project_id, principal=principal, operation=operation, args=args
+        )
+        if pending is None:
+            raise problem(
+                "device-not-connected",
+                detail=(
+                    "the composed command sink cannot correlate a result, so this read has nowhere to "
+                    "return from. A read needs the agent's answer; a mutation does not, which is why "
+                    "this only affects reads."
+                ),
+            )
+        try:
+            result = await pending.result(timeout=timeout_seconds)
+        except TimeoutError as exc:
+            raise problem(
+                "agent-timeout",
+                detail=(
+                    f"the agent did not answer {operation} within {timeout_seconds:.0f}s. This is "
+                    "reported rather than answered with an empty inventory, because 'the agent said "
+                    "nothing' and 'the host holds nothing' need different responses."
+                ),
+            ) from exc
+        if not isinstance(result, Mapping):
+            return result
+        output = result.get("output")
+        if isinstance(output, str):
+            with contextlib.suppress(json.JSONDecodeError):
+                output = json.loads(output)
+        if str(result.get("status") or "") in ("failed", "error"):
+            # In the agent's own words, without what they were wrapped in: this is read by a person.
+            told = output.get("error") if isinstance(output, Mapping) else output
+            raise problem("agent-error", detail=str(told or result.get("error") or "the agent reported an error"))
+        return output if isinstance(output, Mapping) else result
+
+    async def start_read(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        principal: Principal,
+        operation: str,
+        args: Mapping[str, Any],
+        remember: Callable[[str], Awaitable[None]],
+    ) -> None:
+        """`read_inventory` for a read that takes minutes. The answer is recorded when it arrives
+        (`websocket.hub.CommandResultRecorder.record_read`), whichever process is running by then.
+
+        `remember` keeps the command's id, and is called before the command is sent. An agent that refuses at once has
+        answered before a caller could have written it down afterwards."""
+        await self._send_read(
+            session, project_id=project_id, principal=principal, operation=operation, args=args, remember=remember
+        )
+
+    async def _send_read(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        principal: Principal,
+        operation: str,
+        args: Mapping[str, Any],
+        remember: Callable[[str], Awaitable[None]] | None = None,
+    ) -> tuple[SignedCommand, PendingCommand | None]:
+        """Admission, policy, a signed envelope without an approval, and the send."""
         if operation not in READ_OPERATIONS:
             raise ValueError(f"{operation!r} is not a read operation; the closed set is {sorted(READ_OPERATIONS)}")
-
-        if operation == SCAN_OPERATION and timeout_seconds == 60.0:
-            timeout_seconds = DEFAULT_SCAN_TIMEOUT_SECONDS
-
         admitted = await self._admit(session, project_id=project_id, principal=principal)
         decision = await self._evaluate_policy(
             session,
@@ -1487,54 +1665,10 @@ class GovernanceChokepoint:
             operation=operation,
             args=dict(args),
         )
+        if remember is not None:
+            await remember(str(command.envelope.get("command_id") or ""))
         await session.commit()
-        pending = await self._sink.send_command(device_id=admitted.device_id, command=command)
-        if pending is None:
-            raise problem(
-                "device-not-connected",
-                detail=(
-                    "the composed command sink cannot correlate a result, so this read has nowhere to "
-                    "return from. A read needs the agent's answer; a mutation does not, which is why "
-                    "this only affects reads."
-                ),
-            )
-        # Codebase scans need the full scan budget (15m), never the 60s inventory default.
-        if operation == SCAN_OPERATION and timeout_seconds <= 60.0:
-            timeout_seconds = DEFAULT_SCAN_TIMEOUT_SECONDS
-
-        try:
-            result = await pending.result(timeout=timeout_seconds)
-        except TimeoutError as exc:
-            raise problem(
-                "agent-timeout",
-                detail=(
-                    f"the agent did not answer {operation} within {timeout_seconds:.0f}s. This is "
-                    "reported rather than answered with an empty inventory, because 'the agent said "
-                    "nothing' and 'the host holds nothing' need different responses."
-                ),
-            ) from exc
-
-        if isinstance(result, Mapping):
-            status = str(result.get("status") or "")
-            if status in ("failed", "error"):
-                raw_error = str(result.get("output") or result.get("error") or "the agent reported an error")
-                raise problem(
-                    "agent-error",
-                    detail=f"the agent reported a failure executing {operation}: {raw_error}",
-                )
-            if "output" in result:
-                raw_output = result["output"]
-                if isinstance(raw_output, str):
-                    try:
-                        parsed = json.loads(raw_output)
-                        if isinstance(parsed, Mapping):
-                            return parsed
-                    except (json.JSONDecodeError, TypeError):
-                        pass
-                elif isinstance(raw_output, Mapping):
-                    return raw_output
-
-        return result
+        return command, await self._sink.send_command(device_id=admitted.device_id, command=command)
 
     async def transit_host_action(
         self,
@@ -1548,8 +1682,12 @@ class GovernanceChokepoint:
         environment_name: str | None,
         environment_requires_approval: bool,
         reason: str,
+        auto_approve: bool = False,
     ) -> Submission:
         """Stages 0–6, then the mint, for the dashboards' mutating actions. §2.4, §2.9.
+
+        `auto_approve` means here what it means for a deployment: the person who asks has read what happens and decides it
+        by asking. It answers a policy that wants a person to look, and never an environment that asks for a confirmation.
 
         ONE TRANSIT FOR THREE OPERATIONS, and the alternative was three near-identical copies of a
         hundred lines. `docker.container_action`, `docker.image_action` and `kubernetes.workload_action`
@@ -1649,8 +1787,11 @@ class GovernanceChokepoint:
 
         needs_human = (
             environment_requires_approval
-            or gate == ApprovalDecision.REQUIRES_APPROVAL
-            or decision.result == "require_approval"
+            or decision.rule_id in _RULE_WANTS_SOMEBODY
+            or (
+                not auto_approve
+                and (gate == ApprovalDecision.REQUIRES_APPROVAL or decision.result == "require_approval")
+            )
         )
         if needs_human:
             await self._set_status(session, change_set_id, "pending_approval")
@@ -1671,6 +1812,7 @@ class GovernanceChokepoint:
                     "operation": operation,
                     "target": target,
                     "environment": environment_name or "",
+                    **_asks_because(decision, environment_requires_approval),
                 },
             )
             await session.commit()
@@ -1718,6 +1860,84 @@ class GovernanceChokepoint:
             outcome="applying",
         )
 
+    async def permit(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        principal: Principal,
+        operation: str,
+        target: str,
+        environment_name: str | None = None,
+    ) -> Submission:
+        """Ask the rules about something the server does itself: a commit to GitHub, or a deployment to Vercel.
+
+        No agent takes part, so none has to be connected and no command is signed. A refusal raises, as everywhere. Whoever
+        asks has decided to publish, which answers ForgeOps' own rules. When a rule of their organisation wants a person to
+        look, a change set waits among the approvals, and the caller goes on once that is `approved`.
+        """
+        if operation not in PUBLISH_OPERATIONS:
+            raise ValueError(f"{operation!r} is not done by the server; the closed set is {sorted(PUBLISH_OPERATIONS)}")
+        admitted = await self._without_agent(session, project_id=project_id, principal=principal)
+        decision = await self._evaluate_policy(
+            session,
+            principal=principal,
+            admitted=admitted,
+            operation=operation,
+            items=(),
+            environment=environment_name,
+        )
+        if decision.rule_id not in _RULE_WANTS_SOMEBODY:
+            event = await self._append_audit(
+                session,
+                principal=principal,
+                admitted=admitted,
+                action=GovernanceAction.CHANGE_SET_AUTO_APPROVED,
+                outcome="allowed",
+                resource_kind="publication",
+                resource_id=target,
+                reason=f"{operation} to {target}: {decision.reason}",
+                after_state={"operation": operation, "environment": environment_name},
+            )
+            await session.commit()
+            return Submission(change_set_id=None, status="approved", outcome="approved", audit_seq=int(event.seq))
+        change_set_id = uuid.uuid4()
+        about = {"target": target, **({"environment_name": environment_name} if environment_name else {})}
+        await session.execute(
+            text(
+                "INSERT INTO change_sets (id, project_id, tenant_id, status, created_by, origin, blast_radius_score, "
+                "blast_radius_verdict, policy_bundle_digest, version, operation, operation_args) VALUES (:id, :project, "
+                ":tenant, 'pending_approval', :created_by, 'manual', 0, 'allow', '', 1, :operation, CAST(:about AS jsonb))"
+            ),
+            {
+                "id": change_set_id,
+                "project": project_id,
+                "tenant": admitted.tenant_id,
+                "created_by": principal.user_id if principal.kind == "user" else None,
+                "operation": operation,
+                "about": json.dumps(about),
+            },
+        )
+        event = await self._append_audit(
+            session,
+            principal=principal,
+            admitted=admitted,
+            action=GovernanceAction.APPROVAL_REQUIRED,
+            outcome="pending",
+            resource_kind="change_set",
+            resource_id=str(change_set_id),
+            reason=f"human approval required before {operation} to {target}: {decision.reason}",
+            after_state=about | _asks_because(decision),
+        )
+        await session.commit()
+        return Submission(
+            change_set_id=change_set_id,
+            status="pending_approval",
+            outcome="approval-required",
+            audit_seq=int(event.seq),
+            details={"because": decision.reason},
+        )
+
     async def approve(
         self,
         session: AsyncSession,
@@ -1741,7 +1961,7 @@ class GovernanceChokepoint:
         transitioning it: §3.6 has no `pending_approval → rejected_by_policy` edge, and the set
         is genuinely still pending, since a policy change could allow it later.
         """
-        row = await self._load_change_set(session, change_set_id)
+        row = await self._load_change_set(session, change_set_id, principal)
         if row["status"] != "pending_approval":
             raise problem(
                 "change-set-conflict",
@@ -1774,15 +1994,35 @@ class GovernanceChokepoint:
                 ),
             )
 
-        admitted = await self._admit(session, project_id=row["project_id"], principal=principal)
+        no_agent = operation in PUBLISH_OPERATIONS
+        admitted = await (self._without_agent if no_agent else self._admit)(
+            session, project_id=row["project_id"], principal=principal
+        )
+        environment, touched = await self._subject_of(session, row)
         decision = await self._evaluate_policy(
             session,
             principal=principal,
             admitted=admitted,
             operation=operation,
-            items=(),
+            items=touched,
             change_set_id=change_set_id,
+            environment=environment,
         )
+        refusal = None
+        if decision.rule_id in _RULE_WANTS_SOMEBODY and principal.kind != "user":
+            refusal = "a person has to say yes to this"
+        elif decision.rule_id == RULE_WANTS_SECOND_PERSON and row["created_by"] == principal.user_id:
+            refusal = "somebody else than the one who asked for it has to say yes"
+        if refusal is not None:
+            await self._refuse(
+                session,
+                principal=principal,
+                tenant_id=admitted.tenant_id,
+                project_id=admitted.project_id,
+                reason=f"{refusal}: {decision.reason}",
+                problem_type="approval-forbidden",
+                device_id=admitted.device_id,
+            )
 
         # THE CREDENTIAL IS READ BEFORE THE APPROVAL IS RECORDED, and the order is the design.
         #
@@ -1836,6 +2076,16 @@ class GovernanceChokepoint:
             before_state={"status": "pending_approval", "version": version},
             after_state={"status": "approved", "version": version + 1, "approval_id": str(approval_id)},
         )
+        if admitted.device_id is None:
+            # The server does this itself. Whoever asked for it is waiting for this row to be `approved`.
+            await session.commit()
+            return Submission(
+                change_set_id=change_set_id,
+                status="approved",
+                outcome="approved",
+                audit_seq=int(event.seq),
+                approval_id=approval_id,
+            )
         await self._reserve_rollback_handle(session, change_set_id, admitted.device_id)
         await session.commit()
 
@@ -2011,12 +2261,9 @@ class GovernanceChokepoint:
           because there is nothing to apply. `approve` ends in `_deliver`; this ends at `commit`.
         * **No rollback handle is reserved.** A handle exists to make an apply recoverable, and
           there is no apply.
-        * **Policy is not re-evaluated.** `approve` re-runs admission and policy because it is
-          about to *act*, and an hour-old decision may no longer hold. A refusal removes authority
-          rather than granting it, so a policy that has since turned deny cannot make refusing
-          wrong. Admission still runs, because the record must name a real principal in a real
-          tenant, and because a caller with no rights over the project must not be able to reject
-          another tenant's work.
+        * **Policy is not re-evaluated, and no agent has to be there.** `approve` re-runs both because
+          it is about to *act*, and an hour-old decision may no longer hold. A refusal removes
+          authority rather than granting it. The project still has to be the caller's own.
 
         Optimistic concurrency is identical to `approve`'s and is the point: approve and reject
         race against each other, not merely against themselves. Both predicate their UPDATE on the
@@ -2024,7 +2271,7 @@ class GovernanceChokepoint:
         exactly one winner and one `409 change-set-conflict` — never both a rejection row and an
         approval row for one change set.
         """
-        row = await self._load_change_set(session, change_set_id)
+        row = await self._load_change_set(session, change_set_id, principal)
         if row["status"] != "pending_approval":
             raise problem(
                 "change-set-conflict",
@@ -2032,7 +2279,7 @@ class GovernanceChokepoint:
             )
         version = int(row["version"]) if expected_version is None else int(expected_version)
 
-        admitted = await self._admit(session, project_id=row["project_id"], principal=principal)
+        admitted = await self._without_agent(session, project_id=row["project_id"], principal=principal)
 
         updated = await session.execute(
             text(
@@ -2061,16 +2308,16 @@ class GovernanceChokepoint:
             principal=principal,
             admitted=admitted,
             action=GovernanceAction.CHANGE_SET_REJECTED,
-            # `rejected`, not `denied`. §11.9's outcome vocabulary distinguishes a human refusing
-            # from a policy denying, and collapsing them would make "how often do reviewers
-            # disagree with the policy engine" unanswerable.
-            outcome="rejected",
+            # The action says that it was a person and not a policy: the audit log knows five outcomes, and this is a denial.
+            outcome="denied",
             resource_kind="change_set",
             resource_id=str(change_set_id),
             reason=(f"rejected by {principal.email or principal.subject}: {comment or 'no reason supplied'}"),
             before_state={"status": "pending_approval", "version": version},
             after_state={"status": "rejected", "version": version + 1, "approval_id": str(approval_id)},
         )
+        if self._dispatcher is not None:
+            await self._dispatcher.turned_down(session, change_set_id=change_set_id)
         await session.commit()
 
         return Submission(
@@ -2101,11 +2348,11 @@ class GovernanceChokepoint:
         which is what makes a revert single-use (Q-02's clause, enforced backend-side as well as
         in the agent).
         """
-        row = await self._load_change_set(session, change_set_id)
+        row = await self._load_change_set(session, change_set_id, principal)
         if row["status"] != "applied":
             raise problem(
                 "revert-unavailable",
-                detail=f"change set {change_set_id} is {row['status']}; only an applied set can be reverted (§3.6)",
+                detail=f"This change is {str(row['status']).replace('_', ' ')}. Only one that was applied can be taken back.",
             )
         handle = await session.execute(
             text(
@@ -2291,7 +2538,12 @@ class GovernanceChokepoint:
                 reason="unauthenticated: the chokepoint has no unauthenticated entry (A.3 PRE)",
                 problem_type="unauthenticated",
             )
-        result = await session.execute(text("SELECT id, tenant_id FROM projects WHERE id = :id"), {"id": project_id})
+        # The caller's own organisation only. Everything that changes something passes here, so this is where another
+        # organisation's project ends, whatever route or task the call came from.
+        result = await session.execute(
+            text(f"SELECT id, tenant_id FROM projects WHERE id = :id AND {tenant_clause(principal.tenant_id)}"),  # noqa: S608
+            {"id": project_id, **tenant_params(principal.tenant_id)},
+        )
         project = result.mappings().first()
         if project is None:
             raise forbidden_problem()
@@ -2351,6 +2603,27 @@ class GovernanceChokepoint:
             bundle_digest=str(device_digest),
         )
 
+    async def _without_agent(self, session: AsyncSession, *, project_id: uuid.UUID, principal: Principal) -> _Admitted:
+        """The caller's own project, for something no agent takes part in."""
+        found = await session.execute(
+            text(f"SELECT tenant_id FROM projects WHERE id = :id AND {tenant_clause(principal.tenant_id)}"),  # noqa: S608
+            {"id": project_id, **tenant_params(principal.tenant_id)},
+        )
+        project = found.mappings().first()
+        if project is None:
+            raise forbidden_problem()
+        return _Admitted(project_id=project_id, tenant_id=project["tenant_id"], device_id=None, bundle_digest="")
+
+    async def _subject_of(self, session: AsyncSession, row: Mapping[str, Any]) -> tuple[str | None, list[_Touched]]:
+        """What a change set is about, as it was when it was asked for: the environment, and the files with their fate."""
+        args = row["operation_args"]
+        args = json.loads(args) if isinstance(args, str) else (args or {})
+        items = await session.execute(
+            text("SELECT file_path, action FROM change_items WHERE change_set_id = :id ORDER BY ordinal"),
+            {"id": row["id"]},
+        )
+        return args.get("environment_name") or None, [_Touched(path, action) for path, action in items]
+
     async def _policy_parameters(self, session: AsyncSession, project_id: uuid.UUID) -> dict[str, Any]:
         """The project's merged policy parameters. Delegates to the module-level loader."""
         return await load_policy_parameters(session, project_id)
@@ -2382,7 +2655,7 @@ class GovernanceChokepoint:
         principal: Principal,
         admitted: _Admitted,
         operation: str,
-        items: Sequence[ChangeItemRequest],
+        items: Sequence[ChangeItemRequest | _Touched],
         change_set_id: uuid.UUID | None = None,
         environment: str | None = None,
     ) -> GovernanceDecision:
@@ -2404,7 +2677,7 @@ class GovernanceChokepoint:
             "operation": operation,
             "project_id": str(admitted.project_id),
             "tenant_id": None if admitted.tenant_id is None else str(admitted.tenant_id),
-            "device_id": str(admitted.device_id),
+            "device_id": None if admitted.device_id is None else str(admitted.device_id),
             "bundle_digest": admitted.bundle_digest,
             "change_set_id": None if change_set_id is None else str(change_set_id),
             "environment": environment,
@@ -2420,6 +2693,9 @@ class GovernanceChokepoint:
             # rely on: disabling a policy has to stop the next mutation, not the one after the cache
             # expires. It is one indexed read of one project's enabled rows.
             "policy_parameters": await self._policy_parameters(session, admitted.project_id),
+            # Looking changes nothing, so an organisation's rules for changes are not asked about it. Otherwise a rule that
+            # is written a little too wide would also stop the pages that show what is running.
+            "rules": [] if operation in READ_OPERATIONS else await load_rules(session, admitted.project_id),
             "principal": {
                 "kind": principal.kind,
                 "role": str(principal.role),
@@ -2446,7 +2722,7 @@ class GovernanceChokepoint:
         except PolicySourceUnavailableError as exc:
             decision = GovernanceDecision(
                 result="deny",
-                reason=f"policy engine unavailable; failing closed (§2.2, §11.6): {exc}",
+                reason=f"The rules cannot be asked, and nothing is permitted without them (policy engine unavailable: {exc})",
                 rule_id=None,
             )
         await self._record_evaluation(
@@ -2575,14 +2851,18 @@ class GovernanceChokepoint:
         )
         return handle_id
 
-    async def _load_change_set(self, session: AsyncSession, change_set_id: uuid.UUID) -> Mapping[str, Any]:
+    async def _load_change_set(
+        self, session: AsyncSession, change_set_id: uuid.UUID, principal: Principal
+    ) -> Mapping[str, Any]:
+        """The change set, locked. One of another organisation is as absent as one that never existed."""
         result = await session.execute(
             text(
-                "SELECT id, project_id, tenant_id, status, version, blast_radius_score, "
-                "blast_radius_verdict, operation, operation_args, created_by "
-                "FROM change_sets WHERE id = :id FOR UPDATE"
+                "SELECT c.id, c.project_id, c.tenant_id, c.status, c.version, c.blast_radius_score, "  # noqa: S608
+                "c.blast_radius_verdict, c.operation, c.operation_args, c.created_by "
+                "FROM change_sets c JOIN projects p ON p.id = c.project_id "
+                f"WHERE c.id = :id AND p.{tenant_clause(principal.tenant_id)} FOR UPDATE OF c"
             ),
-            {"id": change_set_id},
+            {"id": change_set_id, **tenant_params(principal.tenant_id)},
         )
         row = result.mappings().first()
         if row is None:
@@ -2869,7 +3149,7 @@ class GovernanceChokepoint:
         `approved`, because §3.6 has no `approved -> rejected_by_policy` edge and the set is genuinely
         still approved — a later policy change could allow it.
         """
-        row = await self._load_change_set(session, change_set_id)
+        row = await self._load_change_set(session, change_set_id, principal)
         if row["status"] != "approved":
             # A distinct problem type from the delivery failure itself, so a caller can tell "this is
             # not waiting to be delivered" from "it is, and the agent is not there".
@@ -3131,7 +3411,7 @@ class GovernanceChokepoint:
 
         Returns the status it set, so a caller can log what happened.
         """
-        succeeded = status in ("succeeded", "cloned", "applied", "degraded")
+        succeeded = status in _DONE
         # `rolled_back`, and the comment this replaces was wrong in a way that had never run.
         #
         # It read: "`failed`, not `rolled_back`: the agent rolls back internally and reports that through
@@ -3192,6 +3472,8 @@ class GovernanceChokepoint:
                         report = {"output": output}
                 except Exception:
                     report = {"output": output}
+        if report is not None:
+            await self._keep_result(session, change_set_id=change_set_id, result={"status": status, **report})
 
         # WHATEVER THIS CHANGE SET WAS FOR NOW SETTLES TOO.
         #
@@ -3338,6 +3620,7 @@ class GovernanceChokepoint:
             project_id=row["project_id"],
             tenant_id=row["tenant_id"],
         )
+        await self._keep_result(session, change_set_id=change_set_id, result={"status": "failed", "error": reason})
 
         # WHATEVER THIS CHANGE SET WAS FOR NOW SETTLES TOO.
         if self._settler is not None:
@@ -3363,6 +3646,17 @@ class GovernanceChokepoint:
 
         await session.commit()
         return "rolled_back"
+
+    async def _keep_result(self, session: AsyncSession, *, change_set_id: uuid.UUID, result: Mapping[str, Any]) -> None:
+        """What the agent said about an action, above all why it did not work. Only an action has nothing else that keeps it."""
+        await session.execute(
+            text("UPDATE change_sets SET result = CAST(:result AS jsonb) WHERE id = :id AND operation = ANY(:actions)"),
+            {
+                "result": json.dumps(dict(result), default=str),
+                "id": change_set_id,
+                "actions": sorted(HOST_ACTION_OPERATIONS - {IAC_OPERATION}),
+            },
+        )
 
     async def _apply_entries(self, session: AsyncSession, change_set_id: uuid.UUID) -> list[dict[str, Any]]:
         """Build `changeset.apply`'s `entries`, which the ENVELOPE has to carry.
@@ -3449,7 +3743,6 @@ class GovernanceChokepoint:
             CLONE_OPERATION,
             DEPLOY_OPERATION,
             *HOST_ACTION_OPERATIONS,
-            "iac.apply",
         ):
             raise ValueError(f"{operation!r} is not a mutating operation in §7.7's catalogue")
         if is_read and approval_id is not None:
@@ -3486,6 +3779,24 @@ class GovernanceChokepoint:
                 username, secret = credential
                 envelope_args["registry_user"] = username
                 envelope_args["registry_secret"] = secret
+        if operation in _WITH_CLOUD_LOGIN and self._cloud_logins is not None:
+            login = await self._cloud_logins(
+                session,
+                project_id=admitted.project_id,
+                environment_name=str(envelope_args.get("environment_name") or ""),
+                account_ref=str(envelope_args.get("account_ref") or ""),
+            )
+            if login is not None:
+                envelope_args["aws"] = login
+        with_values = (DEPLOY_OPERATION, IAC_OPERATION, IAC_PLAN_OPERATION)
+        if operation in with_values and self._deployment_variables is not None:
+            variables = await self._deployment_variables(
+                session,
+                project_id=admitted.project_id,
+                environment_name=str(envelope_args.get("environment_name") or ""),
+            )
+            if variables:
+                envelope_args["variables"] = variables
 
         envelope = CommandEnvelope(
             command_id=str(uuid.uuid4()),
@@ -3584,8 +3895,16 @@ class _Admitted:
 
     project_id: uuid.UUID
     tenant_id: uuid.UUID | None
-    device_id: uuid.UUID
+    #: None when the server does it itself.
+    device_id: uuid.UUID | None
     bundle_digest: str
+
+
+class _Touched(NamedTuple):
+    """One file a change set is about."""
+
+    file_path: str
+    action: str
 
 
 #: Re-exported so a caller can catch what a transit raises without importing `core.errors`.

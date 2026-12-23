@@ -228,6 +228,7 @@ class TestSettingsProductionIssuer:
                 "ENVELOPE_PEPPER": "change-me-locally",
                 "INTERNAL_CA_CERT_PEM": "placeholder-not-a-real-certificate",
                 "INTERNAL_CA_KEY_PEM": "placeholder-not-a-real-key",
+                "LOCAL_SECRET_SEAL_KEY": "change-me-locally",
             }
         )
         assert settings.mcp_oidc_issuers == "https://auth.example.com/"

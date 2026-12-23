@@ -40,13 +40,19 @@ from sqlmodel import Field, SQLModel
 #: `degraded` is the one worth explaining: the manifests are in the cluster and at least one workload did
 #: not converge. Not a failure — nothing needs retrying — and not a success, because the thing the operator
 #: asked for is not running.
+#:
+#: `planning` and `planned` belong to infrastructure: what would be created and what it costs is worked out first, and
+#: waits there until somebody has seen it.
 DEPLOYMENT_STATUSES: tuple[str, ...] = (
+    "planning",
+    "planned",
     "pending_approval",
     "applying",
     "applied",
     "degraded",
     "failed",
     "rolled_back",
+    "discarded",
 )
 
 
@@ -108,7 +114,13 @@ class Deployment(SQLModel, table=True):
     #: The agent's own report, stored whole. Its words rather than a parse of them: an operator debugging
     #: a rollout wants "1 of 3 updated replicas are available", and a summary loses it.
     report: dict[str, Any] | None = Field(default=None, sa_column=Column("report", JSONB, nullable=True))
+    #: Revision 0041: the plan being delivered and the step that delivers it (`core/plan_contract.DeliveryStep`), so a
+    #: failure can be diagnosed with the decisions that led to it. NULL for a deployment that names bare manifests.
+    plan_id: uuid.UUID | None = Field(default=None, foreign_key="deployment_plans.id", index=True, ondelete="SET NULL")
+    delivery: dict[str, Any] | None = Field(default=None, sa_column=Column("delivery", JSONB, nullable=True))
     requested_by: uuid.UUID | None = Field(default=None)
+    #: Revision 0042: the command that works out a plan. It changes nothing, so it has no change set to be found by.
+    command_id: str | None = Field(default=None, max_length=64, index=True)
     created_at: datetime | None = Field(
         default=None,
         sa_column=Column("created_at", DateTime(timezone=True), nullable=False, server_default=text("now()")),

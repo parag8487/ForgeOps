@@ -32,10 +32,12 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth.dependencies import require_principal
+from ..auth.dependencies import require_principal, visible_project
 from ..auth.principal import Principal
 from ..core.db import get_session
 from ..core.errors import problem
+from ..core.model_choice import everyday_model
+from ..core.tenancy import tenant_clause, tenant_params
 from .models import FEEDBACK_VERDICTS, PREFERENCE_SCOPES
 from .reflector import (
     MAX_SESSION_TURNS,
@@ -46,6 +48,11 @@ from .reflector import (
 )
 
 router = APIRouter(tags=["learning"])
+
+
+def _visible(principal: Principal) -> str:
+    """Of the caller's organisation. A preference of another one is as absent as one that never existed."""
+    return f"project_id IN (SELECT id FROM projects WHERE {tenant_clause(principal.tenant_id)})"  # noqa: S608
 
 
 class FeedbackRequest(BaseModel):
@@ -84,7 +91,7 @@ class TurnRequest(BaseModel):
     content: str = Field(min_length=1, max_length=20_000)
 
 
-@router.post("/projects/{project_id}/learning/feedback")
+@router.post("/projects/{project_id}/learning/feedback", dependencies=[Depends(visible_project)])
 async def record_feedback(
     project_id: uuid.UUID,
     body: FeedbackRequest,
@@ -135,7 +142,7 @@ async def record_feedback(
     }
 
 
-@router.post("/projects/{project_id}/learning/reflect")
+@router.post("/projects/{project_id}/learning/reflect", dependencies=[Depends(visible_project)])
 async def run_reflection(
     project_id: uuid.UUID,
     request: Request,
@@ -146,7 +153,7 @@ async def run_reflection(
     result = await reflect(
         session,
         project_id=project_id,
-        model=getattr(request.app.state, "artifact_model", None),
+        model=everyday_model(request.app.state),
     )
     await session.commit()
     return {
@@ -158,7 +165,7 @@ async def run_reflection(
     }
 
 
-@router.get("/projects/{project_id}/learning/preferences")
+@router.get("/projects/{project_id}/learning/preferences", dependencies=[Depends(visible_project)])
 async def list_preferences(
     project_id: uuid.UUID,
     principal: Annotated[Principal, Depends(require_principal)],
@@ -203,7 +210,7 @@ async def list_preferences(
     }
 
 
-@router.post("/projects/{project_id}/learning/preferences")
+@router.post("/projects/{project_id}/learning/preferences", dependencies=[Depends(visible_project)])
 async def state_preference(
     project_id: uuid.UUID,
     body: PreferenceRequest,
@@ -294,8 +301,8 @@ async def correct_preference(
     existing = (
         (
             await session.execute(
-                text("SELECT id, source FROM learning_preferences WHERE id = :id"),
-                {"id": preference_id},
+                text(f"SELECT id, source FROM learning_preferences WHERE id = :id AND {_visible(principal)}"),  # noqa: S608
+                {"id": preference_id, **tenant_params(principal.tenant_id)},
             )
         )
         .mappings()
@@ -355,7 +362,8 @@ async def forget_preference(
     remove the observations behind it.
     """
     result = await session.execute(
-        text("DELETE FROM learning_preferences WHERE id = :id RETURNING id"), {"id": preference_id}
+        text(f"DELETE FROM learning_preferences WHERE id = :id AND {_visible(principal)} RETURNING id"),  # noqa: S608
+        {"id": preference_id, **tenant_params(principal.tenant_id)},
     )
     if result.first() is None:
         raise problem("learning-preference-absent", detail="No such preference.")
@@ -368,7 +376,7 @@ async def forget_preference(
     }
 
 
-@router.get("/projects/{project_id}/learning/skill-file")
+@router.get("/projects/{project_id}/learning/skill-file", dependencies=[Depends(visible_project)])
 async def read_skill_file(
     project_id: uuid.UUID,
     principal: Annotated[Principal, Depends(require_principal)],
@@ -400,7 +408,7 @@ async def read_skill_file(
     }
 
 
-@router.get("/projects/{project_id}/learning/history")
+@router.get("/projects/{project_id}/learning/history", dependencies=[Depends(visible_project)])
 async def read_history(
     project_id: uuid.UUID,
     principal: Annotated[Principal, Depends(require_principal)],
@@ -451,7 +459,7 @@ async def read_history(
     }
 
 
-@router.post("/projects/{project_id}/learning/turns")
+@router.post("/projects/{project_id}/learning/turns", dependencies=[Depends(visible_project)])
 async def record_turn(
     project_id: uuid.UUID,
     body: TurnRequest,

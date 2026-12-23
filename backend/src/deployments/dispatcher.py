@@ -55,3 +55,13 @@ class DeploymentDispatcher:
             ),
             {"cs": change_set_id},
         )
+
+    async def turned_down(self, session: AsyncSession, *, change_set_id: uuid.UUID) -> None:
+        """A deployment nobody agreed to is over. It would wait for ever otherwise, and so would a run that follows it."""
+        await session.execute(
+            text(
+                "UPDATE deployments SET status = 'discarded', completed_at = now() "
+                "WHERE change_set_id = :cs AND status = 'pending_approval'"
+            ),
+            {"cs": change_set_id},
+        )

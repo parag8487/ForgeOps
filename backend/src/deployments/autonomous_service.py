@@ -22,13 +22,15 @@ from typing import Any
 from urllib.parse import quote
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ..core.errors import problem
 from ..core.logging import redact_secrets
+from ..core.plan_contract import included_files, missing_files
+from ..core.plan_store import load_plan
 from ..integrations.service import (
     GitHubAppError,
     GitHubLinkError,
@@ -104,12 +106,64 @@ LOG_TRUNCATION_WARNING: str = "[SYSTEM WARNING] Log line limit reached (5,000 li
 STAGE_G1_BLUEPRINT: str = "G1_blueprint"
 STAGE_G2_ARTIFACT: str = "G2_artifact"
 STAGE_G3_CONSISTENCY: str = "G3_consistency"
-STAGE_G4_BUILD: str = "G4_build"
-STAGE_G5_APPLY: str = "G5_apply"
-STAGE_G6_WORKLOAD: str = "G6_workload"
 STAGE_GITHUB_RELEASE: str = "github_release"
 STAGE_VERCEL_DEPLOY: str = "vercel_deploy"
 STAGE_G7_VERIFICATION: str = "G7_verification"
+
+_WHAT_HAPPENS: dict[str, str] = {
+    STAGE_G1_BLUEPRINT: "Making sure that everything the plan needs is here",
+    STAGE_G2_ARTIFACT: "Writing the files",
+    STAGE_G3_CONSISTENCY: "Checking that everything fits together",
+    STAGE_GITHUB_RELEASE: "Sending it to GitHub",
+    STAGE_VERCEL_DEPLOY: "Deploying it to Vercel",
+    STAGE_G7_VERIFICATION: "Looking at whether it really runs",
+}
+
+
+def what_happens(stage_name: str, plan_steps: Any = None) -> str:
+    """A stage in the words of somebody who watches the run. A delivery is called what the plan calls it."""
+    number = stage_name.rpartition("_")[2]
+    if stage_name not in _WHAT_HAPPENS and number.isdigit() and int(number) <= len(plan_steps or []):
+        return str(plan_steps[int(number) - 1].get("title") or stage_name)
+    return _WHAT_HAPPENS.get(stage_name, stage_name)
+
+
+#: `deliver_1`, `deliver_2`, ...: one stage for each step of a plan that the paired agent carries out.
+DELIVERY_STAGE_PREFIX: str = "deliver_"
+
+
+async def _has_a_place(
+    session: AsyncSession, *, project_id: uuid.UUID, environment_id: uuid.UUID | None, steps: list[dict[str, Any]]
+) -> None:
+    """Refuse a run into AWS before it has built anything, when nobody has said which account it goes to."""
+    if not any((step.get("settings") or {}).get("cloud") == "aws" for step in steps):
+        return
+    row = (
+        await session.execute(
+            text(
+                "SELECT name, cloud_account_id FROM environments WHERE project_id = :p "
+                "AND id = coalesce(CAST(:e AS uuid), id) ORDER BY position LIMIT 1"
+            ),
+            {"p": project_id, "e": environment_id},
+        )
+    ).first()
+    if row is None or row.cloud_account_id is None:
+        where = row.name if row is not None else "the deployment"
+        raise problem(
+            "cloud-needed", detail=f"This plan goes to AWS. Choose the account and the region for {where} first."
+        )
+
+
+def plan_steps(run: Any) -> list[dict[str, Any]]:
+    """The delivery steps of the plan this run carries out, in the plan's own numbering. Empty when it has no plan."""
+    steps = (getattr(run, "configuration", None) or {}).get("plan_steps")
+    return [step for step in steps if isinstance(step, dict)] if isinstance(steps, list) else []
+
+
+def runs_by_itself(step: dict[str, Any]) -> bool:
+    """Whether a run carries this step out: not one for the user's hands, none of its files is switched off, and it is not
+    another step than the one that was asked for."""
+    return step.get("kind") != "manual" and not step.get("missing") and not step.get("not_asked")
 
 
 def _normalize_dict_for_canonical_json(data: dict[str, Any]) -> dict[str, Any]:
@@ -145,17 +199,14 @@ def canonical_payload_hash(request: CreateAutonomousRunRequest | dict[str, Any])
     return hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
 
 
-def build_stage_graph(strategy: str | DeploymentStrategy) -> list[tuple[str, str | None]]:
+def build_stage_graph(
+    strategy: str | DeploymentStrategy, steps: list[dict[str, Any]] | None = None
+) -> list[tuple[str, str | None]]:
     """Generates strategy-aware (stage_name, gate_id) pairs in canonical execution order.
 
-    Order:
-    1. G1_blueprint (gate_id='G1')
-    2. G2_artifact (gate_id='G2')
-    3. G3_consistency (gate_id='G3')
-    4. [If Docker strategy: G4_build, G5_apply, G6_workload]
-    5. [If GitHub strategy: github_release]
-    6. [If Vercel strategy: vercel_deploy]
-    7. G7_verification (gate_id='G7')
+    With `steps`, the plan's delivery decides: one stage for each step that runs by itself, in the plan's own order.
+
+    Without `steps` the engineer plans the run in G2, and `adopt_plan` puts that plan's stages in place of these.
     """
     strat = strategy.value if isinstance(strategy, DeploymentStrategy) else str(strategy)
 
@@ -165,21 +216,22 @@ def build_stage_graph(strategy: str | DeploymentStrategy) -> list[tuple[str, str
         (STAGE_G3_CONSISTENCY, "G3"),
     ]
 
-    # Docker strategy evaluates G4-G6
+    if steps:
+        for index, step in enumerate(steps, start=1):
+            stage = {"github": STAGE_GITHUB_RELEASE, "vercel": STAGE_VERCEL_DEPLOY}.get(
+                str(step.get("kind")), f"{DELIVERY_STAGE_PREFIX}{index}"
+            )
+            if runs_by_itself(step) and (stage, None) not in stages:
+                stages.append((stage, None))
+        stages.append((STAGE_G7_VERIFICATION, "G7"))
+        return stages
+
     if strat in (
         DeploymentStrategy.DOCKER_ONLY.value,
         DeploymentStrategy.DOCKER_GITHUB_VERCEL.value,
         DeploymentStrategy.DOCKER_GITHUB.value,
-        "docker_only",
-        "docker",
     ):
-        stages.extend(
-            [
-                (STAGE_G4_BUILD, "G4"),
-                (STAGE_G5_APPLY, "G5"),
-                (STAGE_G6_WORKLOAD, "G6"),
-            ]
-        )
+        stages.append((f"{DELIVERY_STAGE_PREFIX}1", None))
 
     # GitHub release operational stage
     if strat in (
@@ -344,6 +396,7 @@ class AutonomousDeploymentService:
                     request.github_config.target_branch = "main"
                     request.github_config.base_branch = "main"
 
+        steps = await self._plan_of(session, project_id=project_id, request=request)
         payload_hash = canonical_payload_hash(request)
 
         if request.idempotency_key:
@@ -372,8 +425,11 @@ class AutonomousDeploymentService:
                     ),
                 )
 
+        await _has_a_place(session, project_id=project_id, environment_id=request.environment_id, steps=steps or [])
         strat = request.strategy.value if isinstance(request.strategy, DeploymentStrategy) else str(request.strategy)
         config_dict = request.model_dump(mode="json", exclude={"idempotency_key"}, exclude_none=True)
+        if steps:
+            config_dict["plan_steps"] = steps
 
         run_id = uuid.uuid4()
         run = AutonomousDeployment(
@@ -395,7 +451,7 @@ class AutonomousDeploymentService:
         )
         session.add(run)
 
-        stage_defs = build_stage_graph(request.strategy)
+        stage_defs = build_stage_graph(request.strategy, steps)
         stages: list[AutonomousDeploymentStage] = []
         for pos, (stage_name, gate_id) in enumerate(stage_defs, start=1):
             stage = AutonomousDeploymentStage(
@@ -459,6 +515,80 @@ class AutonomousDeploymentService:
                         ),
                     ) from None
             raise
+
+    async def adopt_plan(self, session: AsyncSession, run: AutonomousDeployment) -> list[AutonomousDeploymentStage]:
+        """Give a run that made its own plan the stages of that plan. What was already done stays as it is.
+
+        A run started without a plan has the stages its strategy names. Once the engineer has planned it, those stages
+        would build and start something else than what was planned.
+        """
+        existing = (
+            (
+                await session.execute(
+                    select(AutonomousDeploymentStage)
+                    .where(AutonomousDeploymentStage.run_id == run.id)
+                    .order_by(AutonomousDeploymentStage.position)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        done = [stage for stage in existing if stage.status != "pending"]
+        for stage in existing:
+            if stage.status == "pending":
+                await session.delete(stage)
+        await session.flush()
+        kept = {stage.stage_name for stage in done}
+        stages = list(done)
+        for name, gate in build_stage_graph("plan", plan_steps(run)):
+            if name in kept:
+                continue
+            stage = AutonomousDeploymentStage(
+                id=uuid.uuid4(),
+                run_id=run.id,
+                stage_name=name,
+                gate_id=gate,
+                position=len(stages) + 1,
+                status="pending",
+                progress_pct=0,
+                stage_metadata={},
+            )
+            session.add(stage)
+            stages.append(stage)
+        run.strategy = DeploymentStrategy.PLAN.value
+        await session.flush()
+        await session.refresh(run, attribute_names=["stages"])
+        await session.commit()
+        return stages
+
+    async def _plan_of(
+        self, session: AsyncSession, *, project_id: uuid.UUID, request: CreateAutonomousRunRequest
+    ) -> list[dict[str, Any]]:
+        """The delivery steps of the plan a run is started from, once it is certain the run can carry them out."""
+        if request.plan_id is None:
+            return []
+        plan = await load_plan(session, plan_id=request.plan_id)
+        if plan is None or plan.project_id != project_id:
+            raise problem("plan-absent", detail="That deployment plan does not belong to this project.")
+        if included_files(plan.files) and not plan.reached("briefed"):
+            raise problem("plan-not-ready", detail="Generate the prompt first; the files are written from it.")
+        steps = [{**step.model_dump(mode="json"), "missing": missing_files(step, plan.files)} for step in plan.delivery]
+        if request.step is not None:
+            if request.step >= len(steps):
+                raise problem("plan-invalid", detail=f"The plan has {len(steps)} step(s).")
+            for index, step in enumerate(steps):
+                step["not_asked"] = index != request.step
+        kinds = {step["kind"] for step in steps if runs_by_itself(step)}
+        if not kinds:
+            raise problem(
+                "plan-not-ready",
+                detail="No step of this plan can run by itself: each is done by hand or needs a file that is off.",
+            )
+        if "github" in kinds and request.github_config is None:
+            raise problem("plan-invalid", detail="The plan commits to GitHub. Choose the repository first.")
+        if "vercel" in kinds and request.vercel_config is None:
+            raise problem("plan-invalid", detail="The plan deploys to Vercel. Choose the Vercel project first.")
+        return steps
 
     async def get_run(
         self,
@@ -532,7 +662,12 @@ class AutonomousDeploymentService:
             attempt_number=source_run.attempt_number + 1,
             status="pending",
             strategy=source_run.strategy,
-            configuration=copy.deepcopy(source_run.configuration),
+            # What the earlier attempt learned stays with the plan. How often it tried belongs to that attempt.
+            configuration={
+                k: v
+                for k, v in copy.deepcopy(source_run.configuration or {}).items()
+                if k not in ("recovery_attempts", "source_preparation")
+            },
             progress_pct=0,
             payload_hash=source_run.payload_hash,
             idempotency_key=None,
@@ -544,7 +679,7 @@ class AutonomousDeploymentService:
         )
         session.add(retry_run)
 
-        stage_defs = build_stage_graph(source_run.strategy)
+        stage_defs = build_stage_graph(source_run.strategy, plan_steps(source_run))
         stages: list[AutonomousDeploymentStage] = []
         for pos, (stage_name, gate_id) in enumerate(stage_defs, start=1):
             stage = AutonomousDeploymentStage(

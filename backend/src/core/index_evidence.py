@@ -25,6 +25,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .plan_contract import waived_findings
+
 #: The files whose BODIES the score depends on, as SQL LIKE patterns against a lowercased path.
 #:
 #: A path alone cannot answer "is this a multi-stage build" or "does this container run as non-root";
@@ -182,6 +184,9 @@ class IndexEvidence(BaseModel):
 
     dependency_specifiers: tuple[tuple[str, str, bool], ...] = ()
 
+    #: Findings the project's deployment plan has no use for, each with the reason. See `waived_findings`.
+    not_needed: Mapping[str, str] = Field(default_factory=dict)
+
     model_config = {"frozen": True}
 
 
@@ -263,10 +268,19 @@ async def load_index_evidence(session: AsyncSession, *, project_id: uuid.UUID) -
         for row in validation_rows
     )
 
+    decided = await session.execute(
+        text(
+            "SELECT left_out FROM deployment_plans WHERE project_id = :project_id "
+            "AND stage IN ('proposed', 'chosen', 'briefed', 'generated') ORDER BY created_at DESC LIMIT 1"
+        ),
+        {"project_id": project_id},
+    )
+
     return IndexEvidence(
         paths=tuple(paths),
         contents=contents,
         redaction_counts=redaction_counts,
         dependency_specifiers=specifiers,
         artifact_validations=validations,
+        not_needed=waived_findings(decided.scalar_one_or_none() or []),
     )

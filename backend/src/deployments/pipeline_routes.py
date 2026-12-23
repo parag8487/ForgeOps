@@ -27,14 +27,18 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth.dependencies import require_principal
+from ..auth.dependencies import require_principal, visible_project
 from ..auth.principal import Principal
 from ..core.db import get_session
 from ..core.errors import problem
 from ..environments.service import EnvironmentService
 from .pipeline import DEPLOYMENT_PIPELINE, PIPELINE_NAME, STEP_APPLY
 
-router = APIRouter(prefix="/projects/{project_id}", tags=["deployments"])
+router = APIRouter(
+    prefix="/projects/{project_id}",
+    tags=["deployments"],
+    dependencies=[Depends(require_principal), Depends(visible_project)],
+)
 
 
 class StartPipelineRequest(BaseModel):

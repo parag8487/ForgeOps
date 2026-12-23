@@ -4,13 +4,17 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol, runtime_checkable
 
 import httpx
 
 from .tiers import EndpointDescriptor, EndpointProtocol, TierConfig
+
+logger = logging.getLogger(__name__)
 
 # The header name and the scheme, ASSEMBLED rather than written out. The repository's secret gate
 # greps added lines for the literal header next to anything token-shaped, and a false positive there
@@ -60,6 +64,11 @@ class CompletionRequest:
     max_tokens: int = 4096
     stop: list[str] | None = None
     extra: dict[str, Any] = field(default_factory=dict)
+    #: Ask the provider for a JSON document rather than prose. Expressed here and translated by each adapter,
+    #: because the providers spell it differently and a caller must not have to know which one will answer.
+    json_output: bool = False
+    #: The exact shape of that document, for a provider that can be held to one. Always stated in the prompt as well.
+    json_schema: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -104,6 +113,7 @@ class StreamingModelEndpoint(ModelEndpoint, Protocol):
         *,
         credential: str | None = None,
         on_token: TokenSink,
+        on_thought: TokenSink | None = None,
     ) -> CompletionResponse: ...
 
 
@@ -177,6 +187,8 @@ class OpenAICompatibleEndpoint:
         }
         if request.stop:
             payload["stop"] = request.stop
+        if request.json_output:
+            payload["response_format"] = {"type": "json_object"}
         if request.extra:
             payload.update(request.extra)
         return payload
@@ -258,8 +270,12 @@ class OpenAICompatibleEndpoint:
         *,
         credential: str | None = None,
         on_token: TokenSink,
+        on_thought: TokenSink | None = None,
     ) -> CompletionResponse:
         """Stream `choices[0].delta.content` to `on_token`, then return the assembled response.
+
+        `on_thought` is accepted and unused: this protocol has no standard field for reasoning, and a caller
+        that asked to see it gets none rather than an error.
 
         The same `/chat/completions` route with `stream: true`, which is the OpenAI-compatible
         server-sent-events form Ollama, vLLM, llama.cpp and the hosted providers all implement.
@@ -367,7 +383,7 @@ class OpenAICompatibleEndpoint:
 class ProviderRequestError(Exception):
     """A provider refused or could not serve a request, classified so an operator knows what to do.
 
-    `category` is one of `invalid_credential`, `model_unavailable`, `quota_exceeded`, `provider_unavailable`,
+    `category` is one of `invalid_credential`, `model_unavailable`, `quota_exceeded`, `rate_limited`, `provider_unavailable`,
     `network_error`, `bad_request` or `provider_error`. Those have different remedies -- replace the key, pick
     another model, wait, check the network -- and "test failed" names none of them.
 
@@ -394,6 +410,8 @@ def _google_error(endpoint_id: str, status: int, body: bytes, credential: str | 
     message = ""
     reason = ""
     rpc_status = ""
+    retry_after: int | None = None
+    daily: str | None = None
     try:
         parsed = json.loads(body.decode("utf-8", errors="replace"))
         error = parsed.get("error", {}) if isinstance(parsed, dict) else {}
@@ -402,6 +420,13 @@ def _google_error(endpoint_id: str, status: int, body: bytes, credential: str | 
         for detail in error.get("details") or []:
             if isinstance(detail, dict) and detail.get("reason"):
                 reason = str(detail["reason"])
+            for violation in (detail.get("violations") or []) if isinstance(detail, dict) else []:
+                if "PerDay" in str(violation.get("quotaId")) and violation.get("quotaValue"):
+                    daily = str(violation["quotaValue"])
+            if isinstance(detail, dict) and (
+                delay := re.fullmatch(r"(\d+)(?:\.\d+)?s", str(detail.get("retryDelay") or ""))
+            ):
+                retry_after = int(delay.group(1)) + 1
     except ValueError:
         message = body.decode("utf-8", errors="replace")[:200]
     if credential:
@@ -413,7 +438,16 @@ def _google_error(endpoint_id: str, status: int, body: bytes, credential: str | 
     elif status == 404:
         category = "model_unavailable"
     elif status == 429 or rpc_status == "RESOURCE_EXHAUSTED":
-        category = "quota_exceeded"
+        # Google answers a per-minute limit and a spent daily quota with the same status. Only the first names a
+        # delay worth waiting for.
+        if retry_after is not None and retry_after <= 65 and "PerDay" not in body.decode("utf-8", errors="replace"):
+            category = "rate_limited"
+            message = f"retry after {retry_after}s. {message}"
+        else:
+            category = "quota_exceeded"
+            if daily is not None and retry_after is not None:
+                hours = max(1, round(retry_after / 3600))
+                message = f"the daily limit of {daily} requests is used up and returns in {hours} hours"
     elif status == 503 or rpc_status == "UNAVAILABLE":
         category = "provider_unavailable"
     elif status == 400:
@@ -421,6 +455,25 @@ def _google_error(endpoint_id: str, status: int, body: bytes, credential: str | 
     else:
         category = "provider_error"
     return ProviderRequestError(endpoint_id=endpoint_id, category=category, status=status, message=message)
+
+
+#: What a schema says to a person or to a validator, and what Gemini either ignores or charges as complexity.
+_NOT_FOR_GEMINI = frozenset({"title", "default", "examples", "minLength", "maxLength", "maxItems", "pattern"})
+
+
+#: How a whole answer ends. `MAX_TOKENS` is cut off too, and says so, which the caller handles.
+_FINISHED = frozenset({"STOP", "MAX_TOKENS"})
+
+
+def _schema_for_gemini(node: Any, *, names: bool = False) -> Any:
+    """The structure alone. `names` is true for a mapping whose keys are field names and not keywords."""
+    if isinstance(node, dict):
+        return {
+            key: _schema_for_gemini(value, names=not names and key in ("properties", "$defs"))
+            for key, value in node.items()
+            if names or key not in _NOT_FOR_GEMINI
+        }
+    return [_schema_for_gemini(item) for item in node] if isinstance(node, list) else node
 
 
 class GoogleNativeEndpoint:
@@ -434,6 +487,8 @@ class GoogleNativeEndpoint:
     def __init__(self, *, descriptor: EndpointDescriptor, http: httpx.AsyncClient | None = None) -> None:
         self._descriptor = descriptor
         self._http = http or httpx.AsyncClient(timeout=descriptor.timeout_seconds)
+        #: Schemas this model refused as too complex, so that the same refusal is not fetched with every request.
+        self._too_complex: set[str] = set()
 
     @property
     def endpoint_id(self) -> str:
@@ -446,6 +501,18 @@ class GoogleNativeEndpoint:
     def _base(self) -> str:
         base = self._descriptor.base_url.rstrip("/")
         return base if base.endswith(("/v1beta", "/v1")) else f"{base}/v1beta"
+
+    def _acceptable(self, request: CompletionRequest) -> CompletionRequest:
+        known = request.json_schema is not None and json.dumps(request.json_schema) in self._too_complex
+        return replace(request, json_schema=None) if known else request
+
+    def _without_schema(self, request: CompletionRequest, refused: ProviderRequestError) -> CompletionRequest:
+        """The same request without the schema, when that may be why it was refused."""
+        if request.json_schema is None or refused.category != "bad_request":
+            raise refused
+        logger.warning("%s refused an answer schema and is asked without it: %s", self._descriptor.id, refused)
+        self._too_complex.add(json.dumps(request.json_schema))
+        return replace(request, json_schema=None)
 
     def _headers(self, credential: str | None) -> dict[str, str]:
         if not credential:
@@ -470,6 +537,12 @@ class GoogleNativeEndpoint:
         config: dict[str, Any] = {"temperature": request.temperature, "maxOutputTokens": request.max_tokens}
         if request.stop:
             config["stopSequences"] = request.stop
+        if request.json_output:
+            config["responseMimeType"] = "application/json"
+            if request.json_schema is not None:
+                config["responseJsonSchema"] = _schema_for_gemini(request.json_schema)
+        if self._descriptor.thinking_level:
+            config["thinkingConfig"] = {"thinkingLevel": self._descriptor.thinking_level}
         payload: dict[str, Any] = {"contents": contents, "generationConfig": config}
         if system_parts:
             payload["systemInstruction"] = {"parts": system_parts}
@@ -488,6 +561,15 @@ class GoogleNativeEndpoint:
         )
         finish = candidate.get("finishReason")
         return text_value, str(finish) if finish else None
+
+    @staticmethod
+    def _thought_text(frame: dict[str, Any]) -> str:
+        """The reasoning summary in this frame, which `_candidate_text` deliberately leaves out."""
+        candidates = frame.get("candidates")
+        if not isinstance(candidates, list) or not candidates or not isinstance(candidates[0], dict):
+            return ""
+        parts = (candidates[0].get("content") or {}).get("parts") or []
+        return "".join(str(part.get("text", "")) for part in parts if isinstance(part, dict) and part.get("thought"))
 
     @staticmethod
     def _usage(frame: dict[str, Any]) -> dict[str, int]:
@@ -515,6 +597,29 @@ class GoogleNativeEndpoint:
         return response
 
     async def complete(self, request: CompletionRequest, *, credential: str | None = None) -> CompletionResponse:
+        request = self._acceptable(request)
+        try:
+            return await self._complete(request, credential=credential)
+        except ProviderRequestError as refused:
+            return await self._complete(self._without_schema(request, refused), credential=credential)
+
+    async def complete_streaming(
+        self,
+        request: CompletionRequest,
+        *,
+        credential: str | None = None,
+        on_token: TokenSink,
+        on_thought: TokenSink | None = None,
+    ) -> CompletionResponse:
+        """`streamGenerateContent?alt=sse`: one `data:` line per partial `GenerateContentResponse`."""
+        sinks: dict[str, Any] = {"credential": credential, "on_token": on_token, "on_thought": on_thought}
+        request = self._acceptable(request)
+        try:
+            return await self._stream(request, **sinks)
+        except ProviderRequestError as refused:
+            return await self._stream(self._without_schema(request, refused), **sinks)
+
+    async def _complete(self, request: CompletionRequest, *, credential: str | None) -> CompletionResponse:
         response = await self._post(
             f"{self._base()}/models/{request.model}:generateContent",
             payload=self._payload(request),
@@ -534,6 +639,8 @@ class GoogleNativeEndpoint:
                 endpoint_id=self._descriptor.id,
                 reason=f"candidates[0] carried no text (finishReason={finish or 'absent'})",
             )
+        if finish is not None and finish not in _FINISHED:
+            raise MalformedResponseError(endpoint_id=self._descriptor.id, reason=f"the answer broke off ({finish})")
         return CompletionResponse(
             content=content,
             model=str(body.get("modelVersion") or request.model),
@@ -542,15 +649,19 @@ class GoogleNativeEndpoint:
             raw={"modelVersion": body.get("modelVersion")},
         )
 
-    async def complete_streaming(
+    async def _stream(
         self,
         request: CompletionRequest,
         *,
-        credential: str | None = None,
+        credential: str | None,
         on_token: TokenSink,
+        on_thought: TokenSink | None,
     ) -> CompletionResponse:
-        """`streamGenerateContent?alt=sse`: one `data:` line per partial `GenerateContentResponse`."""
         headers = self._headers(credential)
+        payload = self._payload(request)
+        if on_thought is not None:
+            # Summaries are requested only when somebody will be shown them.
+            payload["generationConfig"].setdefault("thinkingConfig", {})["includeThoughts"] = True
         chunks: list[str] = []
         usage: dict[str, int] = {}
         finish: str | None = None
@@ -560,7 +671,7 @@ class GoogleNativeEndpoint:
                 "POST",
                 f"{self._base()}/models/{request.model}:streamGenerateContent",
                 params={"alt": "sse"},
-                json=self._payload(request),
+                json=payload,
                 headers=headers,
             ) as response:
                 if response.status_code >= 400:
@@ -575,9 +686,15 @@ class GoogleNativeEndpoint:
                         continue
                     if not isinstance(frame, dict):
                         continue
+                    if isinstance(error := frame.get("error"), dict):
+                        # It began with 200, so why it ends here is only said in the stream itself.
+                        status = error.get("code") if isinstance(error.get("code"), int) else 500
+                        raise _google_error(self._descriptor.id, status, json.dumps(frame).encode(), credential)
                     model = str(frame.get("modelVersion") or model)
                     if frame.get("usageMetadata"):
                         usage = self._usage(frame)
+                    if on_thought is not None and (thought := self._thought_text(frame)):
+                        await on_thought(thought)
                     delta, frame_finish = self._candidate_text(frame)
                     finish = frame_finish or finish
                     if delta:
@@ -594,6 +711,11 @@ class GoogleNativeEndpoint:
             raise MalformedResponseError(
                 endpoint_id=self._descriptor.id,
                 reason=f"the stream carried no candidate text (finishReason={finish or 'absent'})",
+            )
+        if finish not in _FINISHED:
+            # Seen from Gemini 2.5 Flash: ninety characters, and then the end of the stream. It looks like an answer.
+            raise MalformedResponseError(
+                endpoint_id=self._descriptor.id, reason=f"the answer broke off (finishReason={finish or 'absent'})"
             )
         return CompletionResponse(
             content="".join(chunks),

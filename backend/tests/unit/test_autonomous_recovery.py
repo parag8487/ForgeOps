@@ -1,28 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Unit tests for Autonomous Deployment Orchestrator Stage 6:
-Cancellation Settlement, Compensation Rollback & Recovery Sweeper.
-
-Tests:
-1. CancellationSettlement:
-   - Tracks active child subprocesses and asyncio tasks for runs.
-   - Graceful SIGTERM cancellation when process exits within grace period.
-   - Escalation to SIGKILL when process does not terminate within grace period.
-   - Task cancellation for registered asyncio tasks.
-   - Terminal cancelled state, completed_at, and outbox event emission.
-   - Pipeline cancellation settlement integration.
-2. CompensationRollback:
-   - Strategy-specific rollback cleans up Docker containers labeled with `forgeops.run_id = :run_id`.
-   - Successful rollback marks run status = 'rolled_back' and preserves primary_error.
-   - Rollback failure preserves both primary_error and compensation_error separately with status = 'failed'.
-   - Pipeline failure path triggers compensation rollback when enabled.
-3. AutonomousRecoverySweeper:
-   - Finds runs with expired leases (lease_expires_at < now() - 60s).
-   - Atomically claims expired runs with incremented fence_token and new lease.
-   - Reconciles exact operation identities (GitHub commit SHA, Docker container labels, Vercel deployment ID).
-   - Ignores active leases (future expiry and within 60s grace period).
-   - Ignores terminal runs ('succeeded', 'failed', 'cancelled', 'rolled_back').
-   - Handles reconciliation failures by marking run failed.
-"""
+"""Cancelling a run, and carrying on with one whose worker stopped."""
 
 from __future__ import annotations
 
@@ -42,24 +19,20 @@ from src.deployments.autonomous_models import (
     AutonomousDeploymentStage,
 )
 from src.deployments.autonomous_recovery import (
+    MAX_RESUMES,
     AutonomousRecoverySweeper,
     CancellationSettlement,
-    CompensationRollback,
+    resume_stopped_runs,
 )
 from src.deployments.autonomous_schemas import (
     DeploymentStrategy,
 )
 from src.deployments.autonomous_service import (
     STAGE_G1_BLUEPRINT,
-    STAGE_G4_BUILD,
-    STAGE_G5_APPLY,
-    STAGE_G6_WORKLOAD,
-    STAGE_GITHUB_RELEASE,
     build_stage_graph,
 )
 from src.deployments.autonomous_worker import (
     AutonomousWorker,
-    run_pipeline,
 )
 
 # ===========================================================================
@@ -504,388 +477,82 @@ class TestCancellationSettlement:
 # ===========================================================================
 
 
-class TestCompensationRollback:
-    """Verifies strategy-specific rollback, Docker cleanup, and dual error preservation."""
-
-    @pytest.mark.asyncio
-    async def test_docker_cleanup_success_marks_rolled_back(self) -> None:
-        """When compensation rollback succeeds: cleans up Docker containers, marks status='rolled_back',
-        and preserves primary_error with compensation_error=None.
-        """
-        session = MockAsyncSession()
-        run = await _create_test_run(session, strategy=DeploymentStrategy.DOCKER_GITHUB, status="failed")
-
-        cleaned_ids: list[str] = []
-
-        async def _mock_docker_cleanup(run_id: str) -> list[str]:
-            cleaned_ids.append(f"container-for-{run_id}")
-            return [f"container-for-{run_id}"]
-
-        rollback = CompensationRollback(docker_cleanup_fn=_mock_docker_cleanup)
-
-        primary_err = {
-            "stage_name": STAGE_G5_APPLY,
-            "gate_id": "G5",
-            "message": "Container startup timeout",
-        }
-
-        rolled_back_run = await rollback.execute_rollback(
-            session,
-            run=run,
-            primary_error=primary_err,
-        )
-
-        assert rolled_back_run.status == "rolled_back"
-        assert rolled_back_run.primary_error == primary_err
-        assert rolled_back_run.compensation_error is None
-        assert rolled_back_run.completed_at is not None
-        assert len(cleaned_ids) == 1
-
-        # Assert outbox event emitted
-        outbox_events = [o for o in session.outbox if o.run_id == run.id and o.event_type == "run_rolled_back"]
-        assert len(outbox_events) == 1
-        assert outbox_events[0].payload["status"] == "rolled_back"
-        assert outbox_events[0].payload["primary_error"] == primary_err
-
-    @pytest.mark.asyncio
-    async def test_docker_cleanup_failure_preserves_both_errors_with_failed_status(self) -> None:
-        """When compensation rollback fails: marks status='failed', preserves primary_error,
-        and records compensation_error.
-        """
-        session = MockAsyncSession()
-        run = await _create_test_run(session, strategy=DeploymentStrategy.DOCKER_GITHUB, status="failed")
-
-        async def _failing_docker_cleanup(run_id: str, context: Any = None) -> list[str]:
-            raise ConnectionError("Docker daemon unreachable on socket /var/run/docker.sock")
-
-        rollback = CompensationRollback(docker_cleanup_fn=_failing_docker_cleanup)
-
-        primary_err = {
-            "stage_name": STAGE_G6_WORKLOAD,
-            "gate_id": "G6",
-            "message": "Workload readiness probe failed: 503 Service Unavailable",
-        }
-
-        failed_run = await rollback.execute_rollback(
-            session,
-            run=run,
-            primary_error=primary_err,
-        )
-
-        # Status must remain 'failed' because rollback failed
-        assert failed_run.status == "failed"
-
-        # Primary error preserved
-        assert failed_run.primary_error == primary_err
-
-        # Compensation error recorded
-        assert failed_run.compensation_error is not None
-        assert "unreachable" in failed_run.compensation_error["message"]
-        assert failed_run.compensation_error["stage"] == "compensation_rollback"
-
-        # Both errors exist in database
-        assert failed_run.primary_error is not None and failed_run.compensation_error is not None
-
-        # Outbox event emitted for failure with dual errors
-        outbox_events = [o for o in session.outbox if o.run_id == run.id and o.event_type == "run_failed"]
-        assert len(outbox_events) == 1
-        assert outbox_events[0].payload["status"] == "failed"
-        assert outbox_events[0].payload["compensation_error"] is not None
-
-    @pytest.mark.asyncio
-    async def test_non_docker_strategy_rollback_marks_rolled_back(self) -> None:
-        """For github_only strategy, rollback cleanly transitions to rolled_back without docker calls."""
-        session = MockAsyncSession()
-        run = await _create_test_run(session, strategy=DeploymentStrategy.GITHUB_ONLY, status="failed")
-
-        docker_called = False
-
-        async def _mock_docker_cleanup(run_id: str, context: Any = None) -> list[str]:
-            nonlocal docker_called
-            docker_called = True
-            return []
-
-        rollback = CompensationRollback(docker_cleanup_fn=_mock_docker_cleanup)
-
-        primary_err = {"stage_name": STAGE_GITHUB_RELEASE, "message": "GitHub API error"}
-        rolled_back_run = await rollback.execute_rollback(session, run=run, primary_error=primary_err)
-
-        assert rolled_back_run.status == "rolled_back"
-        assert docker_called is False
-        assert rolled_back_run.primary_error == primary_err
-
-    @pytest.mark.asyncio
-    async def test_pipeline_failure_triggers_rollback_when_enabled(self) -> None:
-        """Worker pipeline automatically triggers compensation rollback when rollback_on_failure=True."""
-        session = MockAsyncSession()
-        run = await _create_test_run(session, strategy=DeploymentStrategy.DOCKER_GITHUB)
-
-        cleaned_containers: list[str] = []
-
-        async def _mock_cleanup(run_id: str) -> list[str]:
-            cleaned_containers.append(f"c-{run_id}")
-            return [f"c-{run_id}"]
-
-        # Context triggers G4 build failure and specifies rollback
-        failed_run = await run_pipeline(
-            session,
-            run_id=run.id,
-            worker_id="test-worker-fail-rollback",
-            context={
-                "fail_g4": True,
-                "docker_cleanup": _mock_cleanup,
-                "rollback_on_failure": True,
-            },
-        )
-
-        assert failed_run.status == "rolled_back"
-        assert failed_run.primary_error is not None
-        assert failed_run.primary_error["stage_name"] == STAGE_G4_BUILD
-        assert len(cleaned_containers) == 1
-
-
 # ===========================================================================
 # 3. Autonomous Recovery Sweeper Tests
 # ===========================================================================
 
 
-class TestAutonomousRecoverySweeper:
-    """Verifies crash recovery: sweeping expired leases (> 60s), fence_token increments,
-    operation identity reconciliation, and ignoring active/terminal runs.
-    """
+class _Dispatcher:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, dict[str, Any]]] = []
 
-    @pytest.mark.asyncio
-    async def test_sweeper_finds_expired_runs_and_increments_fence_token(self) -> None:
-        """Sweeper finds runs in running/pending whose lease expired > 60s ago,
-        claims them with incremented fence_token, and reconciles state.
-        """
-        session = MockAsyncSession()
-        now = datetime.now(UTC)
+    async def enqueue(self, task: str, payload: dict[str, Any]) -> None:
+        self.sent.append((task, payload))
 
-        # Run with lease expired 90 seconds ago (> 60s threshold)
-        expired_run = await _create_test_run(
-            session,
-            strategy=DeploymentStrategy.DOCKER_GITHUB,
-            status="running",
-            fence_token=1,
-            lease_expires_at=now - timedelta(seconds=90),
-            worker_id="crashed-worker",
-        )
 
-        sweeper = AutonomousRecoverySweeper(sweeper_id="recovery-sweeper-1")
+async def _stopped(session: MockAsyncSession, **state: Any) -> AutonomousDeployment:
+    """A run whose worker has not been heard of for ninety seconds."""
+    lost = {"status": "running", "fence_token": 1, "worker_id": "gone"} | state
+    return await _create_test_run(session, lease_expires_at=datetime.now(UTC) - timedelta(seconds=90), **lost)
 
-        swept = await sweeper.sweep(session)
 
-        assert len(swept) == 1
-        assert swept[0].id == expired_run.id
+class TestRunsWhoseWorkerStopped:
+    async def test_another_worker_carries_on_and_can_claim_the_run(self) -> None:
+        session, dispatcher = MockAsyncSession(), _Dispatcher()
+        run = await _stopped(session)
+        run.current_stage = "deliver_1"
+        assert [r.id for r in await AutonomousRecoverySweeper().sweep(session, dispatcher=dispatcher)] == [run.id]
 
-        # Fence token must have incremented (1 -> 2)
-        assert swept[0].fence_token == 2
-        assert swept[0].worker_id == "recovery-sweeper-1"
-        assert swept[0].dispatch_status == "recovered"
-        # Lease extended
-        assert swept[0].lease_expires_at > now
+        assert dispatcher.sent == [
+            ("autonomous_deploy_run", {"run_id": str(run.id), "project_id": str(run.project_id)})
+        ]
+        assert run.fence_token == 2, "whatever the old worker still tries is refused"
+        assert run.lease_expires_at is None and run.worker_id is None, "a lease held here would lock the new worker out"
+        assert run.status == "running" and run.configuration["resumed"] == 1
+        event = next(o for o in session.outbox if o.event_type == "run_recovered")
+        assert "goes on from deliver_1" in event.payload["message"]
 
-    @pytest.mark.asyncio
-    async def test_sweeper_ignores_active_leases(self) -> None:
-        """Runs with active leases or leases expired less than 60s ago are ignored."""
-        session = MockAsyncSession()
-        now = datetime.now(UTC)
+    async def test_a_run_that_was_never_picked_up_is_sent_again(self) -> None:
+        session, dispatcher = MockAsyncSession(), _Dispatcher()
+        run = await _create_test_run(session, status="running", fence_token=0, lease_expires_at=None, worker_id=None)
+        run.dispatch_requested_at = datetime.now(UTC) - timedelta(seconds=90)
+        await AutonomousRecoverySweeper().sweep(session, dispatcher=dispatcher)
+        assert len(dispatcher.sent) == 1
+        await AutonomousRecoverySweeper().sweep(session, dispatcher=dispatcher)
+        assert len(dispatcher.sent) == 1, "it was only just sent, so it is given time"
 
-        # 1. Run with active lease in the future
-        active_run = await _create_test_run(
-            session,
-            status="running",
-            fence_token=1,
-            lease_expires_at=now + timedelta(seconds=20),
-            worker_id="live-worker",
-        )
+    async def test_a_run_that_stops_every_worker_is_ended(self) -> None:
+        session, dispatcher = MockAsyncSession(), _Dispatcher()
+        run = await _stopped(session)
+        run.current_stage, run.stages[0].status = run.stages[0].stage_name, "running"
+        run.configuration = {**run.configuration, "resumed": MAX_RESUMES}
+        await AutonomousRecoverySweeper().sweep(session, dispatcher=dispatcher)
+        assert dispatcher.sent == [] and run.status == "failed" and "stopped 4 times" in run.error_summary
+        assert run.stages[0].status == "failed" and {s.status for s in run.stages[1:]} == {"skipped"}
 
-        # 2. Run with lease expired only 15 seconds ago (within 60s grace period)
-        grace_run = await _create_test_run(
-            session,
-            status="running",
-            fence_token=5,
-            lease_expires_at=now - timedelta(seconds=15),
-            worker_id="recently-timed-out-worker",
-        )
+    async def test_a_run_that_was_being_cancelled_is_cancelled(self) -> None:
+        session, dispatcher = MockAsyncSession(), _Dispatcher()
+        run = await _stopped(session, status="cancelling")
+        await AutonomousRecoverySweeper().sweep(session, dispatcher=dispatcher)
+        assert run.status == "cancelled" and dispatcher.sent == []
 
-        sweeper = AutonomousRecoverySweeper(sweeper_id="recovery-sweeper-1")
-        swept = await sweeper.sweep(session)
+    async def test_a_living_worker_and_a_finished_run_are_left_alone(self) -> None:
+        session, dispatcher, now = MockAsyncSession(), _Dispatcher(), datetime.now(UTC)
+        for seconds in (20, -15):
+            await _create_test_run(session, status="running", lease_expires_at=now + timedelta(seconds=seconds))
+        for status in ("succeeded", "failed", "cancelled", "rolled_back"):
+            await _create_test_run(session, status=status, lease_expires_at=now - timedelta(seconds=120))
+        assert await AutonomousRecoverySweeper().sweep(session, dispatcher=dispatcher) == []
 
-        assert swept == []
-        assert active_run.fence_token == 1
-        assert grace_run.fence_token == 5
+    async def test_one_failed_look_is_not_the_last_one(self) -> None:
+        looks = 0
 
-    @pytest.mark.asyncio
-    async def test_sweeper_ignores_terminal_runs(self) -> None:
-        """Terminal runs ('succeeded', 'failed', 'cancelled', 'rolled_back') with expired leases are ignored."""
-        session = MockAsyncSession()
-        now = datetime.now(UTC)
+        def broken() -> Any:
+            nonlocal looks
+            looks += 1
+            raise ConnectionError("the database is restarting")
 
-        terminal_statuses = ["succeeded", "failed", "cancelled", "rolled_back"]
-        for st in terminal_statuses:
-            await _create_test_run(
-                session,
-                status=st,
-                fence_token=1,
-                lease_expires_at=now - timedelta(seconds=120),
-            )
-
-        sweeper = AutonomousRecoverySweeper(sweeper_id="recovery-sweeper-1")
-        swept = await sweeper.sweep(session)
-
-        assert swept == []
-
-    @pytest.mark.asyncio
-    async def test_sweeper_reconciles_exact_operation_identities(self) -> None:
-        """Reconciliation verifies Docker container labels, GitHub commit SHA, and Vercel deployment ID."""
-        session = MockAsyncSession()
-        now = datetime.now(UTC)
-
-        run = await _create_test_run(
-            session,
-            strategy=DeploymentStrategy.DOCKER_GITHUB_VERCEL,
-            status="running",
-            fence_token=1,
-            lease_expires_at=now - timedelta(seconds=100),
-        )
-
-        sweeper = AutonomousRecoverySweeper(sweeper_id="recovery-sweeper-1")
-
-        reconciled_docker = False
-        reconciled_github = False
-        reconciled_vercel = False
-
-        async def _docker_rec(run_id: Any, ctx: Any) -> dict[str, Any]:
-            nonlocal reconciled_docker
-            reconciled_docker = True
-            return {"container_id": f"cont-{run_id}", "status": "running"}
-
-        async def _gh_rec(r: Any, ctx: Any) -> dict[str, Any]:
-            nonlocal reconciled_github
-            reconciled_github = True
-            return {"commit_sha": "sha_recovered_123", "branch": "main"}
-
-        async def _v_rec(r: Any, ctx: Any) -> dict[str, Any]:
-            nonlocal reconciled_vercel
-            reconciled_vercel = True
-            return {"deployment_id": "dpl_recovered_456", "status": "ready"}
-
-        recon_result = await sweeper.reconcile_run(
-            session,
-            run,
-            context={
-                "docker_reconciler": _docker_rec,
-                "github_reconciler": _gh_rec,
-                "vercel_reconciler": _v_rec,
-            },
-        )
-
-        assert recon_result.reconciled is True
-        assert recon_result.docker_status == "verified"
-        assert recon_result.github_status == "verified"
-        assert recon_result.vercel_status == "verified"
-        assert reconciled_docker is True
-        assert reconciled_github is True
-        assert reconciled_vercel is True
-
-    @pytest.mark.asyncio
-    async def test_sweeper_reconciliation_failure_marks_run_failed(self) -> None:
-        """When external reconciliation reveals missing or failed resources, run is marked failed."""
-        session = MockAsyncSession()
-        now = datetime.now(UTC)
-
-        await _create_test_run(
-            session,
-            strategy=DeploymentStrategy.DOCKER_GITHUB,
-            status="running",
-            fence_token=1,
-            lease_expires_at=now - timedelta(seconds=100),
-        )
-
-        sweeper = AutonomousRecoverySweeper(sweeper_id="recovery-sweeper-1")
-
-        # Context forces Docker reconciliation failure (container disappeared)
-        swept = await sweeper.sweep(
-            session,
-            context={"fail_docker_reconciliation": True},
-        )
-
-        assert len(swept) == 1
-        failed_run = swept[0]
-        assert failed_run.status == "failed"
-        assert failed_run.error_summary is not None
-        assert "reconciliation failed" in failed_run.error_summary.lower()
-        assert failed_run.primary_error is not None
-        assert failed_run.completed_at is not None
-
-    @pytest.mark.asyncio
-    async def test_sweeper_recovers_crashed_run_before_task_enqueueing(self) -> None:
-        """Regression test for crash window between start commit and task enqueue.
-
-        Simulates:
-        1. Run transitioned to 'running' with dispatch_status='enqueued'.
-        2. Backend crashes before task enqueueing completes (lease_expires_at IS NULL, fence_token=0).
-        3. Sweeper discovers orphaned run (dispatch_requested_at > 60s ago).
-        4. Sweeper claims custody, increments fence_token (0 -> 1), reconciles state,
-           re-enqueues execution to task dispatcher, and emits run_recovered event.
-        """
-        session = MockAsyncSession()
-        now = datetime.now(UTC)
-
-        # 1. Run committed to DB but process crashed before worker claim/enqueue
-        run = await _create_test_run(
-            session,
-            strategy=DeploymentStrategy.DOCKER_GITHUB,
-            status="running",
-            fence_token=0,
-            lease_expires_at=None,
-            worker_id=None,
-        )
-        run.dispatch_status = "enqueued"
-        run.dispatch_requested_at = now - timedelta(seconds=90)
-        run.started_at = now - timedelta(seconds=90)
-
-        # 2. Mock task dispatcher to capture re-enqueue
-        dispatched_tasks: list[tuple[str, dict[str, Any]]] = []
-
-        class MockDispatcher:
-            async def enqueue(self, task_name: str, payload: dict[str, Any]) -> None:
-                dispatched_tasks.append((task_name, payload))
-
-        mock_dispatcher = MockDispatcher()
-        sweeper = AutonomousRecoverySweeper(sweeper_id="recovery-sweeper-crash-window")
-
-        # 3. Find expired/orphaned runs
-        expired_runs = await sweeper.find_expired_runs(session)
-        assert len(expired_runs) == 1
-        assert expired_runs[0].id == run.id
-
-        # 4. Execute sweep
-        swept = await sweeper.sweep(
-            session,
-            context={"task_dispatcher": mock_dispatcher},
-        )
-
-        assert len(swept) == 1
-        recovered_run = swept[0]
-        assert recovered_run.id == run.id
-        assert recovered_run.fence_token == 1
-        assert recovered_run.worker_id == "recovery-sweeper-crash-window"
-        assert recovered_run.dispatch_status == "recovered"
-        assert recovered_run.lease_expires_at is not None
-        assert recovered_run.lease_expires_at > now
-
-        # Verify task was re-enqueued to dispatcher
-        assert len(dispatched_tasks) == 1
-        task_name, payload = dispatched_tasks[0]
-        assert task_name == "autonomous_deploy_run"
-        assert payload["run_id"] == str(run.id)
-        assert payload["project_id"] == str(run.project_id)
-
-        # Verify run_recovered outbox event emitted
-        outbox_events = [o for o in session.outbox if o.run_id == run.id and o.event_type == "run_recovered"]
-        assert len(outbox_events) == 1
-        assert outbox_events[0].payload["fence_token"] == 1
-        assert outbox_events[0].payload["dispatch_status"] == "recovered"
+        task = asyncio.create_task(resume_stopped_runs(broken, _Dispatcher(), every_seconds=0))
+        while looks < 3:
+            await asyncio.sleep(0)
+        task.cancel()

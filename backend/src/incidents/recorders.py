@@ -1,24 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The recorders other domains file incidents through. Phase 2 §2.11.
+"""What other domains write into the incidents. Phase 2 §2.11.
 
-WHY THIS FILE EXISTS RATHER THAN CALLERS IMPORTING `ingestion` DIRECTLY. `deployments` may not import
-`incidents` -- `check-chokepoint` enforces it and is right to, since the two domains have no other business
-together. Each caller therefore depends on a narrow Protocol declared in ITS OWN module, and this file holds
-the implementations. Composition happens once, in the app factory.
-
-WHY ANY OF THIS MATTERS: an ingestion path with no production caller is the defect this project keeps
-finding. `DeploymentService.complete` had none. `record_command_result`'s failure branch could not run.
-`evaluate_policy` took an argument nobody passed. So ingestion is wired to the sites that already fail --
-`DeploymentService.fail`, which is reached only when the agent ran a command and it failed -- rather than
-waiting for a future feed. A test drives that real chain and reads the row back.
+No domain imports another. Each caller declares the narrow Protocol it needs, this file implements them, and the app
+factory puts the two together.
 """
 
 from __future__ import annotations
 
+import json
 import uuid
+from collections.abc import Mapping, Sequence
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..core.incident_port import Conclusion, EvidenceRecord
 from .ingestion import from_circuit_breaker, from_deployment_failure, ingest
 
 
@@ -52,6 +48,25 @@ class DeploymentIncidents:
             ),
         )
 
+    async def record_deployment_success(self, session: AsyncSession, *, deployment_id: uuid.UUID) -> None:
+        """Close what this deployment put right: the open failures of the same delivery in the same environment.
+
+        One plan can deliver several things, and one of them working says nothing about another, so within a plan the
+        title has to agree. What a newer plan delivers replaces what the older one tried. Not committed here either.
+        """
+        await session.execute(
+            text(
+                "UPDATE incidents SET resolved_at = now() FROM deployments works, deployments failed "
+                "WHERE works.id = :id AND incidents.project_id = works.project_id AND incidents.resolved_at IS NULL "
+                "AND incidents.source = 'deployment_failure' AND incidents.origin_id = failed.id::text "
+                "AND failed.environment_id = works.environment_id "
+                "AND failed.delivery->>'kind' IS NOT DISTINCT FROM works.delivery->>'kind' "
+                "AND (failed.plan_id IS DISTINCT FROM works.plan_id "
+                "OR failed.delivery->>'title' IS NOT DISTINCT FROM works.delivery->>'title')"
+            ),
+            {"id": deployment_id},
+        )
+
     async def record_breaker_opened(
         self,
         session: AsyncSession,
@@ -69,4 +84,69 @@ class DeploymentIncidents:
         await ingest(
             session,
             from_circuit_breaker(project_id=project_id, environment=environment, failures=failures),
+        )
+
+
+class IncidentConclusions:
+    """Keeps what the engineer found with the incident it is about. Satisfies `core.incident_port.ConclusionRecorder`."""
+
+    async def record_conclusion(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        source: Mapping[str, str],
+        conclusion: Conclusion | None,
+        evidence: Sequence[EvidenceRecord],
+        model: str,
+    ) -> None:
+        """An earlier conclusion stays in the record, because a later one may rest on more. Not committed here."""
+        incident_id = (
+            await session.execute(
+                text(
+                    "SELECT id FROM incidents WHERE project_id = :project AND (id::text = :incident "
+                    "OR (origin_kind = 'deployment' AND origin_id = :deployment)) ORDER BY last_seen_at DESC LIMIT 1"
+                ),
+                {
+                    "project": project_id,
+                    "incident": source.get("incident_id"),
+                    "deployment": source.get("deployment_id"),
+                },
+            )
+        ).scalar_one_or_none()
+        if incident_id is None:
+            return
+        for record in evidence:
+            await session.execute(
+                text(
+                    "INSERT INTO incident_evidence (id, incident_id, kind, reachable, summary, detail) "
+                    "VALUES (:id, :incident, :kind, :reachable, :summary, CAST(:detail AS jsonb))"
+                ),
+                {
+                    "id": uuid.uuid4(),
+                    "incident": incident_id,
+                    "kind": record.kind,
+                    "reachable": record.reachable,
+                    "summary": record.summary,
+                    "detail": json.dumps(record.detail, default=str),
+                },
+            )
+        found = conclusion or Conclusion(problem="", location="")
+        await session.execute(
+            text(
+                "INSERT INTO incident_analyses (id, incident_id, state, problem, location, fix, evidence_reachable, "
+                "evidence_consulted, model, served_from) VALUES (:id, :incident, :state, :problem, :location, :fix, "
+                ":reachable, :consulted, :model, 'provider')"
+            ),
+            {
+                "id": uuid.uuid4(),
+                "incident": incident_id,
+                "state": "analysed" if conclusion is not None else "inconclusive",
+                "problem": found.problem,
+                "location": found.location,
+                "fix": found.fix,
+                "reachable": sum(record.reachable for record in evidence),
+                "consulted": len(evidence),
+                "model": model[:128],
+            },
         )

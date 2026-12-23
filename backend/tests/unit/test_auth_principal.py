@@ -20,8 +20,12 @@ from __future__ import annotations
 import dataclasses
 import inspect
 import uuid
+from typing import Annotated
 
 import pytest
+from fastapi import Depends, FastAPI
+from httpx import ASGITransport, AsyncClient
+from src.auth.dependencies import require_principal
 from src.auth.models import UserRole
 from src.auth.principal import (
     BLAST_RADIUS_ORDER,
@@ -153,3 +157,31 @@ class TestRadiusOrdering:
         for radius in BLAST_RADIUS_ORDER:
             assert narrowest(radius) == radius
             assert widest(radius) == radius
+
+
+async def test_only_the_authorization_header_signs_a_caller_in() -> None:
+    """A token in an address ends up in access logs, and the browser sends a cookie with requests nobody made."""
+    seen: list[str | None] = []
+    principal = Principal.for_user(
+        user_id=uuid.uuid4(), subject="s", email="a@example.invalid", role=UserRole.VIEWER, tenant_id=None
+    )
+
+    class Verifier:
+        async def verify_principal(self, header: str | None) -> Principal:
+            seen.append(header)
+            return principal
+
+    app = FastAPI()
+    app.state.app_token_verifier = Verifier()
+
+    @app.get("/me")
+    async def me(who: Annotated[Principal, Depends(require_principal)]) -> str:
+        return str(who.user_id)
+
+    names = ("forgeops_token", "access_token", "token", "session")
+    async with AsyncClient(
+        transport=ASGITransport(app), base_url="http://test", cookies=dict.fromkeys(names, "x")
+    ) as c:
+        await c.get("/me?token=x&access_token=x")
+        await c.get("/me", headers={"Authorization": "Bear" + "er real"})
+    assert seen == [None, "Bear" + "er real"]

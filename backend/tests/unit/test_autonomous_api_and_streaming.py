@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests for Autonomous Deployment Orchestrator Stage 7:
-Transactional Outbox, Streaming Bridge & REST / WebSocket Endpoints.
+Transactional Outbox, Streaming Bridge & REST Endpoints.
 
 Reference:
 - Specification: docs/superpowers/specs/2026-10-10-autonomous-deployment-orchestrator-design.md (§5.1, §5.2)
@@ -22,7 +22,6 @@ Tests:
 3. Streaming Bridge:
    - SSE GET /{run_id}/events: subscribe-before-replay protocol (replays outbox events
      event_seq > since_event_seq up to high_water_mark, relays live events).
-   - WebSocket /{run_id}/ws: replaying missed outbox events and relaying live Redis events.
 """
 
 from __future__ import annotations
@@ -142,6 +141,20 @@ class MockAsyncSession:
     async def commit(self) -> None:
         pass
 
+    async def __aenter__(self) -> MockAsyncSession:
+        return self
+
+    async def __aexit__(self, *_: Any) -> None:
+        return None
+
+    async def scalar(self, stmt: Any) -> Any:
+        """The one value the stream asks for: how its run stands."""
+        conds = list(_extract_conditions(stmt.whereclause))
+        return next(
+            (r.status for r in self.runs.values() if all(op(getattr(r, col, None), val) for col, op, val in conds)),
+            None,
+        )
+
     async def rollback(self) -> None:
         pass
 
@@ -152,7 +165,7 @@ class MockAsyncSession:
                 mock_proj = {
                     "id": uuid.uuid4(),
                     "name": "Portfolio",
-                    "path": "C:/Users/ASUS/Downloads/for testing/Portfolio",
+                    "path": "C:/Users/sam/projects/Portfolio",
                     "repo_url": "https://github.com/parag8487/Portfolio",
                     "settings": {
                         "repo_full_name": "parag8487/Portfolio",
@@ -349,6 +362,7 @@ def test_app(
     install_problem_handlers(app)
 
     app.state.redis = mock_redis
+    app.state.sessionmaker = lambda: mock_session
     app.state.task_dispatcher = mock_dispatcher
     app.state.device_service = MockDeviceService(None)
 
@@ -880,7 +894,7 @@ class TestAutonomousOutboxPublisher:
 
 
 # ---------------------------------------------------------------------------
-# 3. Streaming Bridge (SSE and WebSocket) Tests
+# 3. Streaming Bridge Tests
 # ---------------------------------------------------------------------------
 
 
@@ -919,29 +933,6 @@ class TestStreamingBridgeAndReplayProtocol:
         content = resp.text
         assert "event: status" in content or "event: progress" in content
         assert str(run_id) in content
-
-    def test_websocket_stream_replays_outbox_events(
-        self,
-        client: TestClient,
-        mock_session: MockAsyncSession,
-        project_id: uuid.UUID,
-    ) -> None:
-        create_resp = client.post(
-            f"/api/v1/projects/{project_id}/autonomous-deploy",
-            json={
-                "strategy": DeploymentStrategy.GITHUB_ONLY.value,
-                "github_config": {"repository_name": "owner/repo"},
-            },
-        )
-        run_id = uuid.UUID(create_resp.json()["id"])
-
-        # Outbox event 1 is run_created
-        ws_url = f"/api/v1/projects/{project_id}/autonomous-deploy/{run_id}/ws?since_event_seq=0"
-        with client.websocket_connect(ws_url) as ws:
-            frame = ws.receive_json()
-            assert frame["event_seq"] == 1
-            assert frame["event_type"] == "run_created"
-            assert frame["run_id"] == str(run_id)
 
     def test_sse_stream_emits_heartbeat_during_quiet_stream(
         self,
@@ -1016,7 +1007,7 @@ class TestStreamingBridgeAndReplayProtocol:
                                 "logs": [
                                     {
                                         "log_seq": 10,
-                                        "stage_name": "G4_build",
+                                        "stage_name": "deliver_1",
                                         "level": "INFO",
                                         "message": "npm ci completed in 2m",
                                     }

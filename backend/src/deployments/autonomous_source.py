@@ -26,12 +26,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 from src.core.logging import redact_secrets
 
-from .autonomous_gates import resolve_workspace_path
+from .readiness import resolve_workspace_path
 
 if TYPE_CHECKING:
     from .autonomous_models import AutonomousDeployment
@@ -326,6 +327,14 @@ async def clone_repository_to_workspace(
         return False, None, f"Git clone error: {_sanitize(str(exc))}"
 
 
+def _is_secret_file(name: str) -> bool:
+    """The agent's own rule (`fileops/blocklist.go`): `.env*` except the committed examples, and `*.pem`."""
+    lowered = name.lower()
+    if name in (".env.example", ".env.sample", ".env.template"):
+        return False
+    return lowered == ".env" or lowered.startswith(".env.") or lowered.endswith(".pem")
+
+
 def scan_workspace_to_report(workspace_path: Path) -> Any:
     """Walks the workspace directory and constructs a canonical ScanReportIn.
 
@@ -341,8 +350,12 @@ def scan_workspace_to_report(workspace_path: Path) -> Any:
         ScanFrameworkIn,
         ScanInventoryIn,
         ScanReportIn,
+        ScanSkippedIn,
     )
+    from src.secrets.redaction import redact_source
 
+    # NAMED, not "every directory starting with a dot": that rule hid `.github/workflows`, so a project with a
+    # pipeline was told it had none and offered a second one.
     ignored_dirs = {
         ".git",
         "node_modules",
@@ -358,9 +371,27 @@ def scan_workspace_to_report(workspace_path: Path) -> Any:
         "vendor",
         ".idea",
         ".vscode",
+        ".cache",
+        ".forgeops-rollback",
+        ".gradle",
+        ".hypothesis",
+        ".mypy_cache",
+        ".nox",
+        ".nuxt",
+        ".parcel-cache",
+        ".pnpm-store",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".svelte-kit",
+        ".terraform",
+        ".tox",
+        ".vercel",
+        ".yarn",
+        "coverage",
     }
 
     files: list[ScanFileIn] = []
+    skipped: list[ScanSkippedIn] = []
     manifests_found: list[str] = []
     package_managers: list[str] = []
     frameworks: list[ScanFrameworkIn] = []
@@ -390,7 +421,7 @@ def scan_workspace_to_report(workspace_path: Path) -> Any:
 
     if workspace_path.exists() and workspace_path.is_dir():
         for root, dirs, filenames in os.walk(workspace_path):
-            dirs[:] = [d for d in dirs if d not in ignored_dirs and not d.startswith(".")]
+            dirs[:] = [d for d in dirs if d not in ignored_dirs]
 
             for fname in filenames:
                 full_path = Path(root) / fname
@@ -405,16 +436,23 @@ def scan_workspace_to_report(workspace_path: Path) -> Any:
                 except Exception:
                     continue
 
+                if _is_secret_file(fname):
+                    skipped.append(ScanSkippedIn(path=rel_path, size_bytes=size, reason="secret file, never read"))
+                    continue
                 if size > 1_048_576:
+                    skipped.append(ScanSkippedIn(path=rel_path, size_bytes=size, reason="larger than 1 MB"))
                     continue
 
                 try:
                     content_bytes = full_path.read_bytes()
-                    content_str = content_bytes.decode("utf-8", errors="replace")
-                except Exception:
+                except OSError:
                     continue
-
-                chash = hashlib.sha256(content_bytes).hexdigest()
+                if b"\x00" in content_bytes:
+                    skipped.append(ScanSkippedIn(path=rel_path, size_bytes=size, reason="binary"))
+                    continue
+                # Redacted BEFORE it is hashed, as the agent does: the stored hash describes the stored text.
+                content_str, redactions = redact_source(content_bytes.decode("utf-8", errors="replace"))
+                chash = hashlib.sha256(content_str.encode("utf-8") if redactions else content_bytes).hexdigest()
                 suffix = full_path.suffix.lower()
                 lang = ext_to_lang.get(suffix)
                 if not lang:
@@ -447,6 +485,7 @@ def scan_workspace_to_report(workspace_path: Path) -> Any:
                         last_modified=mtime,
                         language=lang,
                         content=content_str,
+                        redaction_count=redactions,
                         chunks=chunks,
                     )
                 )
@@ -561,6 +600,7 @@ def scan_workspace_to_report(workspace_path: Path) -> Any:
         total_size_bytes=total_bytes,
         frameworks=frameworks,
         package_managers=sorted(list(set(package_managers))),
+        skipped=skipped,
     )
 
     inv_hash_src = "|".join(sorted(f.path for f in files))
@@ -578,6 +618,22 @@ def scan_workspace_to_report(workspace_path: Path) -> Any:
     )
 
 
+async def _scanned_by_agent(session: AsyncSession, run: AutonomousDeployment, context: Any) -> str | None:
+    """Have the agent scan the project. None when it did, otherwise why it did not."""
+    from .plan_client import PlanStepError
+    from .plan_delivery import engineer
+
+    try:
+        async with engineer(session, run, context, stage="source_preparation") as helper:
+            await helper.client.scan(run.project_id)
+    except (PlanStepError, httpx.HTTPError, RuntimeError) as error:
+        logger.info("the agent did not scan project %s: %s", run.project_id, error)
+        return str(error)
+    # The scan was stored by another transaction, which this one cannot see yet.
+    await session.commit()
+    return None
+
+
 async def establish_codebase_index(
     session: AsyncSession,
     *,
@@ -587,15 +643,10 @@ async def establish_codebase_index(
     fence_token: int | None = None,
     context: Any = None,
 ) -> tuple[bool, str | None]:
-    """Establishes canonical codebase indexing for the source workspace.
+    """Make sure the index describes the project as it is now.
 
-    Dual-path execution:
-    1. If an active paired agent is available and reachable, dispatches the canonical
-       agent scan via GovernanceChokepoint / agent device and awaits completion.
-    2. If no paired agent is active (or in direct local execution / test environment),
-       runs the canonical workspace directory scanner, parses manifests and frameworks,
-       and persists the scan report via persist_scan_report into file_tree and file_contents.
-    3. Asserts that the canonical index is non-empty and tied to the target project.
+    The agent scans, because it reads the project where it is, exactly as the Scan button does. When it cannot, and this
+    server can read the folder itself, the folder is scanned here.
     """
     ctx = context or {}
     from .autonomous_gates import _get_ctx, _is_simulation_mode
@@ -616,7 +667,7 @@ async def establish_codebase_index(
                 session,
                 run_id=run.id,
                 stage_name="source_preparation",
-                entries=[("Initiating codebase indexing for project source workspace...", "INFO")],
+                entries=[("Reading the project as it is now", "INFO")],
                 fence_token=fence_token,
             )
 
@@ -630,41 +681,16 @@ async def establish_codebase_index(
     except Exception:
         pass
 
-    agent_live, _ = await check_agent_accessibility(session, run.project_id)
-    chokepoint = _get_ctx(context, "governance_chokepoint")
-    principal = _get_ctx(context, "principal")
-    agent_scanned = False
-
-    if agent_live and chokepoint and principal and not _get_ctx(context, "force_local_scan", False):
-        try:
-            if service and fence_token:
-                with contextlib.suppress(Exception):
-                    await service.append_logs(
-                        session,
-                        run_id=run.id,
-                        stage_name="source_preparation",
-                        entries=[("Dispatching scan.full to paired agent device...", "INFO")],
-                        fence_token=fence_token,
-                    )
-            await chokepoint.read_inventory(
-                session,
-                project_id=run.project_id,
-                principal=principal,
-                operation="scan.full",
-                args={"project_id": str(run.project_id)},
-                timeout_seconds=60.0,
-            )
-            agent_scanned = True
-        except Exception as scan_err:
-            logger.warning("Agent scan dispatch failed, falling back to local workspace scanner: %s", scan_err)
-
-    if not agent_scanned:
+    refused: str | None = None
+    if not _get_ctx(context, "force_local_scan", False):
+        refused = await _scanned_by_agent(session, run, context)
+    if refused is not None or _get_ctx(context, "force_local_scan", False):
         try:
             from src.analysis.indexer import persist_scan_report
 
             resolved_index_ws = resolve_workspace_path(workspace_path)
-            if not resolved_index_ws.exists():
-                return False, f"Workspace path '{resolved_index_ws}' does not exist on disk."
+            if not resolved_index_ws.is_dir():
+                return False, f"the agent could not scan the project: {refused}"
 
             report = scan_workspace_to_report(resolved_index_ws)
             if not report.files:
@@ -683,6 +709,7 @@ async def establish_codebase_index(
             logger.error("Failed persisting local scan report: %s", idx_err)
             return False, f"Codebase indexing failed: {idx_err}"
 
+    count = 0
     try:
         ft_check = await session.execute(
             text("SELECT count(*) FROM file_tree WHERE project_id = :p"),
@@ -700,7 +727,7 @@ async def establish_codebase_index(
                 session,
                 run_id=run.id,
                 stage_name="source_preparation",
-                entries=[("Codebase indexing verified: canonical index populated for project.", "INFO")],
+                entries=[(f"Read {count} files", "INFO")],
                 fence_token=fence_token,
             )
 
@@ -767,7 +794,7 @@ async def prepare_source_workspace(
         session,
         run_id=run.id,
         stage_name="source_preparation",
-        entries=[("Starting source preparation preflight...", "INFO")],
+        entries=[("Looking for the project", "INFO")],
         fence_token=fence_token,
     )
 
@@ -901,9 +928,11 @@ async def prepare_source_workspace(
     is_valid_on_disk = resolved_ws.exists() and resolved_ws.is_dir()
     is_mock_env = "Mock" in type(session).__name__ and not ctx.get("force_disk_check", False)
 
-    # Case A: If valid workspace already exists on disk and is not awaiting initial clone
+    # The agent reads and writes the project where it is, so this server does not have to be able to. Only a project that
+    # still has to be cloned needs more.
+    readable, unread = is_valid_on_disk or is_mock_env, ""
     if (
-        (is_valid_on_disk or is_mock_env)
+        (readable or (agent_ok and not is_sim))
         and not ctx.get("force_clone", False)
         and clone_state not in ("awaiting_clone", "cloning")
     ):
@@ -915,7 +944,7 @@ async def prepare_source_workspace(
             fence_token=fence_token,
             context=context,
         )
-        if not idx_ok:
+        if not idx_ok and readable:
             return await _fail_source_prep(
                 session,
                 run=run,
@@ -924,25 +953,27 @@ async def prepare_source_workspace(
                 error_message=f"Codebase indexing failed: {idx_err}",
                 status_code="indexing_failed",
             )
+        if idx_ok:
+            _mark_source_ready(
+                run,
+                source_prep,
+                workspace_path=str(resolved_ws) if readable else effective_workspace,
+                readable_here=readable,
+            )
+            await session.flush()
 
-        _mark_source_ready(run, source_prep, workspace_path=str(resolved_ws))
-        await session.flush()
-
-        await service.append_logs(
-            session,
-            run_id=run.id,
-            stage_name="source_preparation",
-            entries=[
-                (
-                    f"Source ready: Reusing verified workspace at '{resolved_ws}' "
-                    f"for repository '{repo_full_name or project_name}' (branch: '{configured_branch}').",
-                    "INFO",
-                )
-            ],
-            fence_token=fence_token,
-        )
-        await session.commit()
-        return SourcePreparationResult(passed=True, status="source_ready", details=source_prep)
+            where = "" if readable else " The agent works on it there; this server cannot read that folder."
+            await service.append_logs(
+                session,
+                run_id=run.id,
+                stage_name="source_preparation",
+                entries=[(f"The project '{project_name}' at '{effective_workspace}' was read again.{where}", "INFO")],
+                fence_token=fence_token,
+            )
+            await session.commit()
+            return SourcePreparationResult(passed=True, status="source_ready", details=source_prep)
+        # Neither of the two can read it. What is left is a repository to clone.
+        unread = f" The agent said: {idx_err}"
 
     # 4c. If clone_state is 'cloning', inspect prior clone change sets to reconcile stale state safely
     if clone_state == "cloning" and not ctx.get("force_clone", False):
@@ -1106,7 +1137,7 @@ async def prepare_source_workspace(
                 session,
                 run_id=run.id,
                 stage_name="source_preparation",
-                entries=[("Verifying workspace checkout, directory contents, and revision...", "INFO")],
+                entries=[("Looking at what was fetched", "INFO")],
                 fence_token=fence_token,
             )
             # Clear clone_state from project settings
@@ -1195,7 +1226,7 @@ async def prepare_source_workspace(
                 fence_token=fence_token,
                 error_message=(
                     f"Source workspace path '{effective_workspace}' does not exist on disk, "
-                    f"and no Git repository is configured for project '{project_name or run.project_id}'."
+                    f"and no Git repository is configured for project '{project_name or run.project_id}'.{unread}"
                 ),
                 status_code="source_not_found",
                 details={"workspace_path": effective_workspace},
@@ -1258,7 +1289,7 @@ async def prepare_source_workspace(
             workspace_path=run_scoped_ws,
             service=service,
             fence_token=fence_token,
-            context=context,
+            context={**ctx, "force_local_scan": True},
         )
         if not idx_ok:
             return await _fail_source_prep(
@@ -1376,7 +1407,7 @@ async def prepare_source_workspace(
         session,
         run_id=run.id,
         stage_name="source_preparation",
-        entries=[("Verifying workspace checkout, directory structure, and branch revision...", "INFO")],
+        entries=[("Looking at what was fetched", "INFO")],
         fence_token=fence_token,
     )
 

@@ -117,3 +117,18 @@ def openai_style_key() -> str:
 def anthropic_style_key() -> str:
     """An `sk-ant-`-prefixed key long enough to match the redaction pattern."""
     return "sk-ant-" + "testonlynotarealsecret0000"
+
+
+def aws_access_key_id() -> str:
+    """The shape of an AWS access key id, which a scanner knows by its first letters."""
+    return "AK" + "IA" + "EXAMPLE" * 2
+
+
+def github_token(filler: str = "a") -> str:
+    """A classic GitHub token's shape: its prefix, and 36 characters after it."""
+    return "_".join(("ghp", filler * 36))
+
+
+def google_key() -> str:
+    """A Google API key's shape: its prefix, and 35 characters after it."""
+    return "".join(("AI", "za", "SyA1234567890abcdefghijklmnopqrstuvwx"[:35]))

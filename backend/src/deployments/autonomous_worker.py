@@ -1,15 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Autonomous Deployment Orchestrator Durable Worker & Fencing Token Management (Phase 4).
+"""Carries an automatic run from its first stage to its last, and survives losing the worker it runs on.
 
-Implements:
-1. AutonomousWorker:
-   - Atomic claim query (`claim_run`) with fence_token increment, worker custody, and lease expiry.
-   - Routine heartbeats (`heartbeat`) extending active leases without token increment.
-   - Guarded updates (`guarded_update`) asserting fence_token and active lease, raising WorkerFencingLostError.
-   - Stage transitions (`transition_stage`) updating stage state, monotonic run progress, and outbox emission.
-   - Cooperative cancellation check (`check_cancellation`).
-   - Monotonic progress calculation (`calculate_progress`) based on strategy weights.
-2. WorkerFencingLostError: Halts stale workers immediately upon lease expiration or epoch preemption.
+One worker holds a run at a time: it claims a lease with a rising token and renews it, and every change it makes is
+refused once another worker has claimed the run. A stage that fails is diagnosed and repaired a few times
+(`plan_delivery.py`) before the run ends as failed.
 """
 
 from __future__ import annotations
@@ -24,16 +18,17 @@ from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 from src.core.logging import redact_secrets
 
 from .autonomous_credentials import resolve_deployment_credentials
 from .autonomous_gates import (
-    GATE_EVALUATORS,
-    STAGE_EVALUATORS,
     GateResult,
+    _is_simulation_mode,
+    stage_evaluator,
 )
 from .autonomous_models import (
     AutonomousDeployment,
@@ -41,23 +36,14 @@ from .autonomous_models import (
     AutonomousDeploymentStage,
 )
 from .autonomous_outbox import AutonomousOutboxPublisher
-from .autonomous_recovery import (
-    CancellationSettlement,
-    CompensationRollback,
-)
-from .autonomous_schemas import DeploymentStrategy
+from .autonomous_recovery import CancellationSettlement
 from .autonomous_service import (
-    STAGE_G1_BLUEPRINT,
-    STAGE_G2_ARTIFACT,
-    STAGE_G3_CONSISTENCY,
-    STAGE_G4_BUILD,
-    STAGE_G5_APPLY,
-    STAGE_G6_WORKLOAD,
     STAGE_G7_VERIFICATION,
-    STAGE_GITHUB_RELEASE,
-    STAGE_VERCEL_DEPLOY,
     AutonomousDeploymentService,
+    plan_steps,
+    what_happens,
 )
+from .plan_delivery import MAX_REPAIRS, continue_from, repair_failure, stored_variables
 
 logger = logging.getLogger(__name__)
 
@@ -73,53 +59,6 @@ NON_CLAIMABLE_STATUSES: tuple[str, ...] = (
 )
 
 CLAIMABLE_STATUSES: tuple[str, ...] = ("pending", "running")
-
-DEFAULT_STRATEGY_WEIGHTS: dict[str, dict[str, float]] = {
-    DeploymentStrategy.DOCKER_ONLY.value: {
-        STAGE_G1_BLUEPRINT: 15.0,
-        STAGE_G2_ARTIFACT: 15.0,
-        STAGE_G3_CONSISTENCY: 15.0,
-        STAGE_G4_BUILD: 20.0,
-        STAGE_G5_APPLY: 20.0,
-        STAGE_G6_WORKLOAD: 10.0,
-        STAGE_G7_VERIFICATION: 5.0,
-    },
-    DeploymentStrategy.DOCKER_GITHUB_VERCEL.value: {
-        STAGE_G1_BLUEPRINT: 10.0,
-        STAGE_G2_ARTIFACT: 10.0,
-        STAGE_G3_CONSISTENCY: 10.0,
-        STAGE_G4_BUILD: 15.0,
-        STAGE_G5_APPLY: 15.0,
-        STAGE_G6_WORKLOAD: 15.0,
-        STAGE_GITHUB_RELEASE: 10.0,
-        STAGE_VERCEL_DEPLOY: 10.0,
-        STAGE_G7_VERIFICATION: 5.0,
-    },
-    DeploymentStrategy.DOCKER_GITHUB.value: {
-        STAGE_G1_BLUEPRINT: 10.0,
-        STAGE_G2_ARTIFACT: 10.0,
-        STAGE_G3_CONSISTENCY: 10.0,
-        STAGE_G4_BUILD: 15.0,
-        STAGE_G5_APPLY: 15.0,
-        STAGE_G6_WORKLOAD: 15.0,
-        STAGE_GITHUB_RELEASE: 15.0,
-        STAGE_G7_VERIFICATION: 10.0,
-    },
-    DeploymentStrategy.GITHUB_ONLY.value: {
-        STAGE_G1_BLUEPRINT: 20.0,
-        STAGE_G2_ARTIFACT: 20.0,
-        STAGE_G3_CONSISTENCY: 20.0,
-        STAGE_GITHUB_RELEASE: 30.0,
-        STAGE_G7_VERIFICATION: 10.0,
-    },
-    DeploymentStrategy.VERCEL_ONLY.value: {
-        STAGE_G1_BLUEPRINT: 20.0,
-        STAGE_G2_ARTIFACT: 20.0,
-        STAGE_G3_CONSISTENCY: 20.0,
-        STAGE_VERCEL_DEPLOY: 30.0,
-        STAGE_G7_VERIFICATION: 10.0,
-    },
-}
 
 
 class WorkerFencingLostError(Exception):
@@ -146,63 +85,41 @@ def _get_ctx(context: Any, key: str, default: Any = None) -> Any:
     return getattr(context, key, default)
 
 
-def calculate_progress(
-    stages: Sequence[AutonomousDeploymentStage | dict[str, Any]],
-    strategy: str | DeploymentStrategy,
-) -> int:
-    """Calculates monotonic progress percentage across stages based on strategy weights.
-
-    Formula:
-        Progress = sum(W_i * StageProgress_i / 100)
-
-    Guarantees:
-    - 100% is achievable only when G7 final verification succeeds.
-    - If G7 has not succeeded, progress is capped at 99%.
-    - Succeeded or skipped stages contribute 100% of their weight.
-    - Running stages contribute their reported progress_pct proportionally.
-    """
+def calculate_progress(stages: Sequence[AutonomousDeploymentStage | dict[str, Any]]) -> int:
+    """How far a run is, each stage counting the same. 100 only once the final verification has succeeded."""
     if not stages:
         return 0
 
-    strat_key = strategy.value if isinstance(strategy, DeploymentStrategy) else str(strategy)
-    weights = DEFAULT_STRATEGY_WEIGHTS.get(strat_key)
-    if weights is None:
-        equal_weight = 100.0 / len(stages)
-        weights = {}
-        for s in stages:
-            s_name = s.get("stage_name") if isinstance(s, dict) else getattr(s, "stage_name", "")
-            weights[s_name] = equal_weight
+    def read(stage: Any, name: str) -> Any:
+        return stage.get(name) if isinstance(stage, dict) else getattr(stage, name, None)
 
-    total_progress: float = 0.0
-    g7_succeeded = False
-
-    for s in stages:
-        name = s.get("stage_name") if isinstance(s, dict) else getattr(s, "stage_name", "")
-        status = s.get("status") if isinstance(s, dict) else getattr(s, "status", "")
-        pct = s.get("progress_pct", 0) if isinstance(s, dict) else getattr(s, "progress_pct", 0)
-        gate_id = s.get("gate_id") if isinstance(s, dict) else getattr(s, "gate_id", None)
-
-        w = weights.get(name, 100.0 / len(stages))
-
+    done = 0.0
+    for stage in stages:
+        status = read(stage, "status")
         if status == "succeeded":
-            effective_pct = 100.0
-        elif status == "skipped":
-            effective_pct = 0.0
-        elif status == "running":
-            effective_pct = float(max(0, min(pct, 100)))
-        else:
-            effective_pct = float(max(0, min(pct, 100)))
+            done += 100.0
+        elif status != "skipped":
+            done += max(0, min(int(read(stage, "progress_pct") or 0), 100))
+    verified = any(read(s, "stage_name") == STAGE_G7_VERIFICATION and read(s, "status") == "succeeded" for s in stages)
+    return 100 if verified else min(int(round(done / len(stages))), 99)
 
-        total_progress += w * (effective_pct / 100.0)
 
-        if (name == STAGE_G7_VERIFICATION or gate_id == "G7") and status == "succeeded":
-            g7_succeeded = True
+#: A renewal that cannot have the row at once gives up and is tried again at the next tick.
+_LOCK_PATIENCE = "3s"
 
-    calculated = int(round(total_progress))
 
-    if g7_succeeded:
-        return 100
-    return min(calculated, 99)
+async def _be_brief(session: AsyncSession) -> None:
+    if isinstance(session, AsyncSession):
+        await session.execute(text(f"SET LOCAL lock_timeout = '{_LOCK_PATIENCE}'"))
+
+
+def _note_lease(run: Any, lease: datetime) -> None:
+    """Remember a lease that was renewed in the database already. Assigning it would mark the object as changed, and its own
+    session would write it once more and hold the row until its next commit, while the next renewal waits for that row."""
+    if isinstance(run, AutonomousDeployment):
+        set_committed_value(run, "lease_expires_at", lease)
+    else:
+        run.lease_expires_at = lease
 
 
 @contextlib.asynccontextmanager
@@ -215,6 +132,7 @@ async def _heartbeat_session_context(session: AsyncSession, context: Any = None)
     sm = _get_ctx(context, "sessionmaker")
     if sm is not None and callable(sm):
         async with sm() as hb_session:
+            await _be_brief(hb_session)
             yield hb_session
         return
 
@@ -222,6 +140,7 @@ async def _heartbeat_session_context(session: AsyncSession, context: Any = None)
     if bind is not None and hasattr(bind, "connect") and type(bind).__name__ == "AsyncEngine":
         hb_sm = async_sessionmaker(bind, expire_on_commit=False)
         async with hb_sm() as hb_session:
+            await _be_brief(hb_session)
             yield hb_session
         return
 
@@ -305,7 +224,7 @@ class PipelineHeartbeat:
                     self.renewal_count += 1
                     self.last_renewal_at = datetime.now(UTC)
                     if self.run is not None:
-                        self.run.lease_expires_at = datetime.now(UTC) + timedelta(seconds=LEASE_DURATION_SECONDS)
+                        _note_lease(self.run, datetime.now(UTC) + timedelta(seconds=LEASE_DURATION_SECONDS))
                 else:
                     self.heartbeat_error = WorkerFencingLostError(
                         f"Worker fence lost for run {self.run_id} (fence_token={self.fence_token}). "
@@ -341,7 +260,7 @@ class PipelineHeartbeat:
                         self.renewal_count += 1
                         self.last_renewal_at = datetime.now(UTC)
                         if self.run is not None:
-                            self.run.lease_expires_at = datetime.now(UTC) + timedelta(seconds=LEASE_DURATION_SECONDS)
+                            _note_lease(self.run, datetime.now(UTC) + timedelta(seconds=LEASE_DURATION_SECONDS))
                     else:
                         logger.error(
                             "Heartbeat renewal rejected for run %s (fence_token=%s): Lease lost or token superseded.",
@@ -374,12 +293,10 @@ class AutonomousWorker:
         worker_id: str | None = None,
         session: AsyncSession | None = None,
         cancellation_settlement: CancellationSettlement | None = None,
-        rollback_handler: CompensationRollback | None = None,
     ) -> None:
         self.worker_id = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
         self.session = session
         self.cancellation_settlement = cancellation_settlement or CancellationSettlement()
-        self.rollback_handler = rollback_handler or CompensationRollback()
 
     calculate_progress = staticmethod(calculate_progress)
 
@@ -565,7 +482,7 @@ class AutonomousWorker:
                     if not inspect.iscoroutine(vals) and not hasattr(vals, "__await__"):
                         for obj in vals:
                             if isinstance(obj, AutonomousDeployment) and getattr(obj, "id", None) == target_run_id:
-                                obj.lease_expires_at = new_lease
+                                _note_lease(obj, new_lease)
                 except Exception:
                     pass
             await session.flush()
@@ -781,7 +698,7 @@ class AutonomousWorker:
             stage.error_message = redact_secrets(error_message) if isinstance(error_message, str) else error_message
 
         # 5. Recompute monotonic run progress using strategy weights
-        new_run_progress = self.calculate_progress(run.stages, run.strategy)
+        new_run_progress = self.calculate_progress(run.stages)
         run.progress_pct = max(run.progress_pct, new_run_progress)
 
         if status == "running" and run.status == "pending":
@@ -918,42 +835,12 @@ class AutonomousWorker:
             **kwargs,
         )
 
-    async def execute_rollback(
-        self,
-        *args: Any,
-        run: AutonomousDeployment | None = None,
-        run_id: uuid.UUID | str | None = None,
-        primary_error: dict[str, Any] | None = None,
-        context: Any = None,
-        **kwargs: Any,
-    ) -> AutonomousDeployment:
-        """Executes compensation rollback using CompensationRollback."""
-        session: AsyncSession
-        if args:
-            session, consumed = self._resolve_session(args[0])
-            if consumed and len(args) > 1 and run_id is None:
-                run_id = args[1]
-        elif self.session is not None:
-            session = self.session
-        else:
-            raise ValueError("AsyncSession must be provided.")
-
-        return await self.rollback_handler.execute_rollback(
-            session,
-            run=run,
-            run_id=run_id,
-            primary_error=primary_error,
-            context=context,
-            **kwargs,
-        )
-
     async def run_pipeline(
         self,
         *args: Any,
         run_id: uuid.UUID | str | None = None,
         worker_id: str | None = None,
         context: Any = None,
-        rollback_on_failure: bool = False,
         **kwargs: Any,
     ) -> AutonomousDeployment:
         """Executes the strategy-aware gate and stage pipeline for an autonomous deployment."""
@@ -979,8 +866,6 @@ class AutonomousWorker:
             run_id=run_id,
             worker_id=worker_id or self.worker_id,
             context=context if context is not None else kwargs.get("context"),
-            rollback_on_failure=rollback_on_failure or kwargs.get("rollback_on_failure", False),
-            rollback_handler=self.rollback_handler,
             cancellation_settlement=self.cancellation_settlement,
             sessionmaker=kwargs.get("sessionmaker"),
         )
@@ -1002,8 +887,6 @@ async def run_pipeline(
     run_id: uuid.UUID | str,
     worker_id: str | None = None,
     context: Any = None,
-    rollback_on_failure: bool = False,
-    rollback_handler: CompensationRollback | None = None,
     cancellation_settlement: CancellationSettlement | None = None,
     redis: Any | None = None,
     sessionmaker: Any | None = None,
@@ -1016,7 +899,7 @@ async def run_pipeline(
     - Periodic cooperative cancellation checks.
     - Stage transitions through running -> succeeded or failed.
     - Sanitized log appending using AutonomousDeploymentService.append_logs.
-    - Strategy-aware stage omission (e.g. G4-G6 omitted for github_only / vercel_only).
+    - One stage for each delivery step of the plan (`autonomous_service.build_stage_graph`).
     - Pipeline halt on gate failure: marks stage 'failed', run 'failed',
       records error_summary and primary_error, leaving subsequent stages in 'pending'.
     - On full completion: marks run 'succeeded', progress_pct=100, completed_at=now().
@@ -1024,11 +907,9 @@ async def run_pipeline(
     target_run_id = uuid.UUID(str(run_id)) if isinstance(run_id, str) else run_id
     effective_worker_id = worker_id or f"worker-{uuid.uuid4().hex[:8]}"
     cancel_settler = cancellation_settlement or CancellationSettlement()
-    comp_rollback = rollback_handler or CompensationRollback()
     worker = AutonomousWorker(
         worker_id=effective_worker_id,
         cancellation_settlement=cancel_settler,
-        rollback_handler=comp_rollback,
     )
     service = AutonomousDeploymentService()
 
@@ -1070,6 +951,7 @@ async def run_pipeline(
             }
     except Exception as exc:
         logger.debug("Credential resolution failed in worker: %s", exc)
+    exec_ctx.setdefault("stored_variables", stored_variables)
     context = exec_ctx
     if sessionmaker is not None and isinstance(context, dict):
         context["sessionmaker"] = sessionmaker
@@ -1192,7 +1074,7 @@ async def run_pipeline(
             stage_name="initial_readiness",
             entries=[
                 (
-                    f"Initial Readiness Baseline (R0): {r0_result.score}/100 - {r0_result.explanation}",
+                    f"Before the deployment the project scores {r0_result.score} out of 100",
                     "INFO",
                 )
             ],
@@ -1250,7 +1132,7 @@ async def run_pipeline(
                 session,
                 run_id=target_run_id,
                 stage_name=stage.stage_name,
-                entries=[f"Starting stage {stage.stage_name}..."],
+                entries=[what_happens(stage.stage_name, (run.configuration or {}).get("plan_steps"))],
                 fence_token=fence_token,
             )
             with contextlib.suppress(Exception):
@@ -1280,9 +1162,8 @@ async def run_pipeline(
                         await worker.heartbeat(session, run_id=target_run_id, fence_token=fence_token)
 
                 # Locate stage or gate evaluator
-                evaluator = STAGE_EVALUATORS.get(stage.stage_name)
-                if evaluator is None and stage.gate_id:
-                    evaluator = GATE_EVALUATORS.get(stage.gate_id)
+                context["stage_name"] = stage.stage_name
+                evaluator = stage_evaluator(stage.stage_name, stage.gate_id)
 
                 if evaluator is not None:
                     if inspect.iscoroutinefunction(evaluator):
@@ -1331,7 +1212,7 @@ async def run_pipeline(
                     session,
                     run_id=target_run_id,
                     stage_name=stage.stage_name,
-                    entries=[(f"Stage {stage.stage_name} succeeded: {message}", "INFO")],
+                    entries=[(message, "INFO")],
                     fence_token=fence_token,
                 )
                 # Transition stage to succeeded
@@ -1350,275 +1231,103 @@ async def run_pipeline(
                 with contextlib.suppress(Exception):
                     await session.commit()
                 stage_idx += 1
+                if stage.stage_name == "G2_artifact" and run.strategy != "plan" and plan_steps(run):
+                    stages = await service.adopt_plan(session, run)
             else:
-                # Check G8 conditional AI recovery
+                # A failure is diagnosed from its exact output and repaired, a few times. What only a person can do ends
+                # the run with that said. A provider still building, or a user who cancelled, is not a failure to repair.
                 cfg = run.configuration or {}
-                rec_attempts = stage_recovery_attempts.get(stage.stage_name, int(cfg.get("recovery_attempts", 0)))
-                enable_g8 = bool(cfg.get("enable_ai_recovery", True))
-
-                is_provider_timeout = (
+                still_building = stage.stage_name in ("vercel_deploy", "github_release") and (
                     bool(details.get("is_provider_timeout"))
                     or bool(details.get("timed_out"))
-                    or details.get("provider_build_error") is False
                     or details.get("ready_state") in ("BUILDING", "INITIALIZING", "ANALYZING", "DEPLOYING")
-                ) and stage.stage_name in ("vercel_deploy", "github_release")
-
-                is_cancellation = (
-                    bool(details.get("cancelled"))
-                    or bool(details.get("cancelled_by_operator"))
-                    or getattr(run, "status", None) in ("cancelling", "cancelled")
                 )
-
-                if is_provider_timeout:
-                    await service.append_logs(
+                cancelled = bool(details.get("cancelled") or details.get("cancelled_by_operator")) or getattr(
+                    run, "status", None
+                ) in ("cancelling", "cancelled")
+                attempts = stage_recovery_attempts.get(stage.stage_name, 0)
+                repairable = (
+                    bool(cfg.get("enable_ai_recovery", True))
+                    and stage.stage_name not in ("G1_blueprint", "G2_artifact")
+                    and not still_building
+                    and not cancelled
+                    and not _is_simulation_mode(session, run, context)
+                    and attempts < MAX_REPAIRS
+                )
+                if repairable:
+                    stage_recovery_attempts[stage.stage_name] = attempts + 1
+                    heartbeat_mgr.assert_ownership()
+                    repair = await repair_failure(
                         session,
-                        run_id=target_run_id,
-                        stage_name=stage.stage_name,
-                        entries=[
-                            (
-                                f"Stage '{stage.stage_name}' polling window elapsed while provider state is "
-                                f"'{details.get('ready_state', 'BUILDING')}'. Bypassing AI code recovery "
-                                "because no local manifest or compiler error occurred.",
-                                "WARN",
-                            )
-                        ],
-                        fence_token=fence_token,
-                    )
-                elif is_cancellation:
-                    logger.info("Stage '%s' cancelled; bypassing AI recovery.", stage.stage_name)
-                elif enable_g8 and rec_attempts < 3:
-                    rec_attempts += 1
-                    stage_recovery_attempts[stage.stage_name] = rec_attempts
-                    cfg["recovery_attempts"] = rec_attempts
-                    run.configuration = {**cfg}
-                    try:
-                        session.add(run)
-                        await worker.guarded_update(
-                            session,
-                            run_id=target_run_id,
-                            fence_token=fence_token,
-                            values={"configuration": run.configuration},
-                        )
-                    except Exception:
-                        with contextlib.suppress(Exception):
-                            await session.rollback()
-                        session.add(run)
-                        await worker.guarded_update(
-                            session,
-                            run_id=target_run_id,
-                            fence_token=fence_token,
-                            values={"configuration": run.configuration},
-                        )
-                    with contextlib.suppress(Exception):
-                        await session.commit()
-
-                    try:
-                        from src.diagnostics.bundle import DiagnosticBundle
-                        from src.recovery.ai_resolver import resolve_failure_with_ai_async
-                    except ImportError:
-                        from backend.src.diagnostics.bundle import DiagnosticBundle
-                        from backend.src.recovery.ai_resolver import (
-                            resolve_failure_with_ai_async,
-                        )
-
-                    ws_resolved = resolve_workspace_path(workspace_dir_val)
-
-                    container_st = details.get("container_state") or {}
-                    if not isinstance(container_st, dict):
-                        container_st = {}
-                    if "container_running" in details and "container_running" not in container_st:
-                        container_st["container_running"] = details["container_running"]
-                    if "Running" not in container_st and "container_running" in details:
-                        container_st["Running"] = details["container_running"]
-                    if "ExitCode" not in container_st and "exit_code" in details:
-                        container_st["ExitCode"] = details["exit_code"]
-
-                    bundle = DiagnosticBundle(
-                        gate_identifier=stage.gate_id or stage.stage_name,
+                        run,
                         stage=stage.stage_name,
-                        command_line=str(details.get("command", "") or details.get("command_line", "")),
-                        exit_code=int(details.get("exit_code", 1)),
-                        attempt_count=rec_attempts,
-                        stdout=str(details.get("stdout", "")),
-                        stderr=str(details.get("stderr", message or "")),
-                        error_classification=str(details.get("error_classification", "DETERMINISTIC")),
-                        container_state=container_st,
-                    )
-                    plan = await resolve_failure_with_ai_async(
-                        bundle,
-                        current_iteration=rec_attempts,
-                        workspace_path=ws_resolved,
-                        session=session,
-                        run=run,
+                        details=dict(details) if isinstance(details, dict) else {},
+                        message=message or f"Stage '{stage.stage_name}' failed.",
+                        workspace_path=resolve_workspace_path(workspace_dir_val),
                         context=context,
                     )
-
                     heartbeat_mgr.assert_ownership()
-                    if plan.status == "PROPOSED":
-                        has_manifest_remedies = bool(plan.suggested_manifests)
-                        has_blueprint_remedies = bool(
-                            plan.updated_blueprint is not None
-                            and plan.updated_blueprint != getattr(bundle, "blueprint", None)
+                    run.outbox_sequence_counter += 1
+                    session.add(
+                        AutonomousDeploymentOutbox(
+                            run_id=run.id,
+                            event_seq=run.outbox_sequence_counter,
+                            event_type="recovery_attempted",
+                            payload={
+                                "run_id": str(run.id),
+                                "stage_name": stage.stage_name,
+                                "iteration": attempts + 1,
+                                "status": "repaired" if repair.retry else "stopped",
+                                "root_cause": repair.diagnosis.get("cause"),
+                                "operator_message": repair.message,
+                            },
+                            status="pending",
                         )
-
-                        from .autonomous_gates import _is_simulation_mode
-
-                        is_sim = _is_simulation_mode(session, run, context)
-
-                        manifests_differ = False
-                        if has_manifest_remedies and ws_resolved and ws_resolved.exists():
-                            for m_path, m_content in plan.suggested_manifests.items():
-                                cur_file = ws_resolved / m_path
-                                if not cur_file.exists():
-                                    manifests_differ = True
-                                    break
-                                try:
-                                    cur_content = cur_file.read_text(encoding="utf-8", errors="replace")
-                                    if cur_content.strip() != m_content.strip():
-                                        manifests_differ = True
-                                        break
-                                except Exception:
-                                    manifests_differ = True
-                                    break
-                        elif has_manifest_remedies:
-                            manifests_differ = True
-
-                        if not has_blueprint_remedies and (
-                            not has_manifest_remedies or (not manifests_differ and not is_sim)
-                        ):
-                            halt_reason = (
-                                "IDENTICAL_MANIFEST_PROPOSED" if has_manifest_remedies else "NO_ACTIONABLE_REMEDY"
-                            )
-                            halt_msg = (
-                                f"G8 AI Recovery halted ({plan.root_cause_category}): Proposed recovery manifests are identical to existing workspace manifests. "
-                                f"Halting to prevent ineffective retry loop."
-                                if has_manifest_remedies
-                                else f"G8 AI Recovery halted ({plan.root_cause_category}): No automated remediation manifests or configuration remedies available. "
-                                f"Halting to prevent ineffective retry loop: {plan.operator_message}"
-                            )
-                            await service.append_logs(
-                                session,
-                                run_id=target_run_id,
-                                stage_name=stage.stage_name,
-                                entries=[(halt_msg, "WARN")],
-                                fence_token=fence_token,
-                            )
-                            details["g8_recovery_halted"] = True
-                            details["g8_halt_reason"] = halt_reason
-                            details["g8_root_cause"] = plan.root_cause_category
-                            stage.stage_metadata = {
-                                **(stage.stage_metadata or {}),
-                                "g8_recovery_halted": True,
-                                "g8_halt_reason": halt_reason,
-                                "g8_root_cause": plan.root_cause_category,
-                            }
-                        else:
-                            await service.append_logs(
-                                session,
-                                run_id=target_run_id,
-                                stage_name=stage.stage_name,
-                                entries=[
-                                    (
-                                        f"G8 AI Recovery (Iteration {rec_attempts}/3): {plan.root_cause_category} - {plan.operator_message}",
-                                        "WARN",
-                                    )
-                                ],
-                                fence_token=fence_token,
-                            )
-
-                            heartbeat_mgr.assert_ownership()
-                            # Apply suggested manifests safely to workspace
-                            ws_resolved = resolve_workspace_path(workspace_dir_val)
-                            if plan.suggested_manifests and ws_resolved.exists():
-                                try:
-                                    from src.deployments.autonomous_gates import _apply_run_local_artifacts
-                                except ImportError:
-                                    from backend.src.deployments.autonomous_gates import _apply_run_local_artifacts
-                                try:
-                                    _apply_run_local_artifacts(
-                                        ws_resolved, plan.suggested_manifests, run_id=target_run_id
-                                    )
-                                except Exception as apply_exc:
-                                    logger.warning("G8 recovery could not apply manifests safely: %s", apply_exc)
-
-                            # Evaluate and persist R_recN checkpoint
-                            r_rec_result = await capture_authoritative_readiness_checkpoint(
-                                session=session,
-                                run=run,
-                                checkpoint_type="recovery_recheck",
-                                assessment_version=rec_attempts,
-                                reusable_dockerfile=None,
-                                workspace_path=ws_resolved,
-                                context=context,
-                            )
-                            with contextlib.suppress(Exception):
-                                run.outbox_sequence_counter += 1
-                                session.add(
-                                    AutonomousDeploymentOutbox(
-                                        run_id=run.id,
-                                        event_seq=run.outbox_sequence_counter,
-                                        event_type="recovery_attempted",
-                                        payload={
-                                            "run_id": str(run.id),
-                                            "stage_name": stage.stage_name,
-                                            "iteration": rec_attempts,
-                                            "status": plan.status,
-                                            "root_cause": plan.root_cause_category,
-                                            "operator_message": plan.operator_message,
-                                            "recovery_score": r_rec_result.score,
-                                        },
-                                        status="pending",
-                                    )
-                                )
-                                await session.flush()
-                                await _drain_outbox()
-
-                            await service.append_logs(
-                                session,
-                                run_id=target_run_id,
-                                stage_name=stage.stage_name,
-                                entries=[
-                                    (
-                                        f"Retrying stage {stage.stage_name} after applying G8 AI recovery remedies (Iteration {rec_attempts})",
-                                        "INFO",
-                                    )
-                                ],
-                                fence_token=fence_token,
-                            )
-                            heartbeat_mgr.assert_ownership()
-                            # Retry current stage without incrementing stage_idx
-                            with contextlib.suppress(Exception):
-                                await session.commit()
-                            continue
-                    else:
-                        details["g8_recovery_halted"] = True
-                        details["g8_halt_reason"] = plan.status
-                        details["g8_root_cause"] = plan.root_cause_category
-                        stage.stage_metadata = {
-                            **(stage.stage_metadata or {}),
-                            "g8_recovery_halted": True,
-                            "g8_halt_reason": plan.status,
-                            "g8_root_cause": plan.root_cause_category,
-                        }
+                    )
+                    await session.flush()
+                    await _drain_outbox()
+                    if repair.retry:
+                        await capture_authoritative_readiness_checkpoint(
+                            session=session,
+                            run=run,
+                            checkpoint_type="recovery_recheck",
+                            assessment_version=sum(stage_recovery_attempts.values()),
+                            workspace_path=resolve_workspace_path(workspace_dir_val),
+                            context=context,
+                        )
+                        run.primary_error = None
                         await service.append_logs(
                             session,
                             run_id=target_run_id,
                             stage_name=stage.stage_name,
                             entries=[
                                 (
-                                    f"G8 AI Recovery halted ({plan.status}): {plan.operator_message}",
-                                    "ERROR",
+                                    "Repaired. Trying again: "
+                                    f"{what_happens(stage.stage_name, (run.configuration or {}).get('plan_steps'))} "
+                                    f"(repair {attempts + 1} of {MAX_REPAIRS})",
+                                    "INFO",
                                 )
                             ],
                             fence_token=fence_token,
                         )
+                        with contextlib.suppress(Exception):
+                            await session.commit()
+                        # Whatever had been delivered from a file that is different now is delivered again first.
+                        changed = [str(c["path"]) for c in repair.diagnosis.get("changes") or []]
+                        stage_idx = continue_from(run, stages, stage_idx, changed)
+                        for again in stages[stage_idx:]:
+                            if again.status == "succeeded":
+                                again.status = "pending"
+                        continue
+                    message = f"{message.rstrip('. ')}. {repair.message}".strip()
+                    details = {**(details if isinstance(details, dict) else {}), "diagnosis": repair.diagnosis}
 
                 # Append failure log
                 await service.append_logs(
                     session,
                     run_id=target_run_id,
                     stage_name=stage.stage_name,
-                    entries=[(f"Stage {stage.stage_name} failed: {message}", "ERROR")],
+                    entries=[(message, "ERROR")],
                     fence_token=fence_token,
                 )
                 # Transition stage to failed
@@ -1687,20 +1396,6 @@ async def run_pipeline(
                 session.add(outbox)
                 await session.flush()
                 await _drain_outbox()
-
-                should_rollback = (
-                    rollback_on_failure
-                    or _get_ctx(context, "rollback_on_failure", False)
-                    or _get_ctx(context, "enable_rollback", False)
-                    or bool((run.configuration or {}).get("auto_rollback", False))
-                )
-                if should_rollback:
-                    return await comp_rollback.execute_rollback(
-                        session,
-                        run=run,
-                        primary_error=run.primary_error,
-                        context=context,
-                    )
 
                 await session.flush()
                 with contextlib.suppress(Exception):

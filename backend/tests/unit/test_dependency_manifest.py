@@ -199,3 +199,109 @@ class TestTheChecksNameSpecificPackages:
         check = self._checks()["no_unused_declared_packages"]
         assert not check.generatable
         assert "loaded by name" in check.blocked_because
+
+
+def _undeclared(ecosystem: str, files: dict[str, str], *imports: tuple[str, str]) -> tuple[str, ...]:
+    facts = reconcile(
+        ecosystem=ecosystem,
+        paths=tuple(files),
+        contents=files,
+        specifiers=[(path, specifier, False) for path, specifier in imports],
+    )
+    assert facts is not None
+    return facts.undeclared
+
+
+class TestAPackageIsNotAlwaysImportedUnderItsOwnName:
+    """The first live run told the owner of a working ML service that `scikit-learn` was missing, because the code imports
+    `sklearn`. A finding that is wrong costs more trust than ten right ones earn."""
+
+    @pytest.mark.parametrize(
+        ("declared", "imported"),
+        [
+            ("scikit-learn", "sklearn.ensemble"),
+            ("PyYAML", "yaml"),
+            ("Pillow", "PIL.Image"),
+            ("opencv-python-headless", "cv2"),
+            ("python-dotenv", "dotenv"),
+            ("psycopg2-binary", "psycopg2.extras"),
+            ("google-cloud-storage", "google.cloud.storage"),
+            ("azure-storage-blob", "azure.storage.blob"),
+            ("beautifulsoup4", "bs4"),
+            ("PyJWT", "jwt"),
+            ("djangorestframework", "rest_framework"),
+            ("sentence_transformers", "sentence_transformers"),
+            ("onnxruntime-gpu", "onnxruntime"),
+        ],
+    )
+    def test_python(self, declared: str, imported: str) -> None:
+        assert _undeclared("python", {"requirements.txt": f"{declared}==1.0\n"}, ("app.py", imported)) == ()
+
+    def test_what_comes_with_the_language_is_no_dependency(self) -> None:
+        python = [
+            ("app.py", name) for name in ("ast", "email.message", "gzip", "contextvars", "__future__", "distutils.core")
+        ]
+        assert _undeclared("python", {"requirements.txt": "flask==3\n"}, *python) == ()
+        node = [("a.ts", name) for name in ("node:test", "node:sqlite", "fs/promises", "worker_threads")]
+        assert _undeclared("node", {"package.json": '{"dependencies": {"next": "16.0.0"}}'}, *node) == ()
+
+    def test_what_a_package_brings_with_it_is_there(self) -> None:
+        body = {"requirements.txt": "fastapi==0.116.1\npandas==2.3.1\n"}
+        assert _undeclared("python", body, ("app.py", "pydantic"), ("app.py", "numpy"), ("app.py", "starlette")) == ()
+        locked = body | {"uv.lock": '[[package]]\nname = "rich"\nversion = "1"\n'}
+        assert _undeclared("python", locked, ("app.py", "rich.console"), ("app.py", "flask")) == ("flask",)
+
+    def test_go_imports_packages_of_a_module_and_its_own(self) -> None:
+        body = "module example.com/links\n\ngo 1.24\n\nrequire github.com/go-chi/chi/v5 v5.2.2\n"
+        used = ("github.com/go-chi/chi/v5/middleware", "github.com/go-chi/chi/v5", "example.com/links/internal/store")
+        assert _undeclared("go", {"go.mod": body}, *(("main.go", name) for name in used)) == ()
+        assert _undeclared("go", {"go.mod": body}, ("main.go", "github.com/lib/pq")) == ("github.com/lib/pq",)
+
+    def test_node_aliases_workspaces_and_frameworks(self) -> None:
+        files = {
+            "package.json": '{"name": "shop", "workspaces": ["packages/*"], "devDependencies": {"typescript": "5.9.0"}}',
+            "packages/web/package.json": '{"name": "@shop/web", "dependencies": {"next": "16.0.0", "react-dom": "19.0.0"}}',
+            "packages/ui/package.json": '{"name": "@shop/ui", "peerDependencies": {"react": "19.0.0"}}',
+            "packages/web/tsconfig.json": '{\n  // where our own things are\n  "compilerOptions": {"paths": {"components/*": ["./src/*"],}}\n}',
+        }
+        fine = (
+            "@/lib/api",
+            "~/styles",
+            "#db",
+            "next/link",
+            "react-dom/client",
+            "react",
+            "@shop/ui/button",
+            "components/nav",
+            "server-only",
+        )
+        assert _undeclared("node", files, *(("packages/web/app/page.tsx", name) for name in fine)) == ()
+        assert _undeclared("node", files, ("packages/web/app/page.tsx", "lodash/get")) == ("lodash",)
+
+    def test_every_manifest_of_a_repository_counts(self) -> None:
+        files = {"api/requirements.txt": "flask==3.0\n", "worker/requirements/base.txt": "celery==5.4\n", "api/requirements-dev.txt": "pytest==8.3\n"}  # fmt: skip
+        used = (("api/app.py", "flask"), ("worker/tasks.py", "celery"), ("api/test_app.py", "pytest"))
+        assert _undeclared("python", files, *used) == ()
+
+
+class TestUnusedIsSaidOnlyOfWhatNothingMentions:
+    def _unused(self, ecosystem: str, files: dict[str, str], *imports: tuple[str, str]) -> tuple[str, ...]:
+        facts = reconcile(
+            ecosystem=ecosystem, paths=tuple(files), contents=files, specifiers=[(p, s, False) for p, s in imports]
+        )
+        assert facts is not None
+        return facts.unused
+
+    def test_a_command_or_a_setting_uses_a_package_too(self) -> None:
+        files = {
+            "requirements.txt": "fastapi==1\nuvicorn==1\ngunicorn==1\nasyncpg==1\nboto3==1\nscikit-learn==1\n",
+            "README.md": "Run `uvicorn app:app`.\n",
+            "Procfile": "web: gunicorn app:app\n",
+            "settings.py": 'URL = "postgresql+asyncpg://db"\n',
+        }
+        used = (("app.py", "fastapi"), ("app.py", "sklearn.svm"))
+        assert self._unused("python", files, *used) == ("boto3",)
+
+    def test_tools_are_not_expected_to_be_imported(self) -> None:
+        body = '{"scripts": {"start": "next start"}, "dependencies": {"next": "1", "left-pad": "1", "@types/node": "1"}, "devDependencies": {"typescript": "1", "eslint": "1"}}'
+        assert self._unused("node", {"package.json": body}, ("a.ts", "react")) == ("left-pad",)

@@ -26,7 +26,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth.dependencies import require_principal
+from ..auth.dependencies import require_principal, visible_project
 from ..core.db import get_session
 from ..core.errors import problem
 from ..core.sse import SSE_MEDIA_TYPE, SSEEventType, format_event
@@ -34,7 +34,7 @@ from ..core.sse import SSE_MEDIA_TYPE, SSEEventType, format_event
 router = APIRouter(
     prefix="/api/v1/projects/{project_id}/deployments",
     tags=["deployments"],
-    dependencies=[Depends(require_principal)],
+    dependencies=[Depends(require_principal), Depends(visible_project)],
 )
 
 #: Must match `websocket.hub._PROGRESS_CHANNEL`. Duplicated rather than imported because `hub` is a
@@ -42,19 +42,22 @@ router = APIRouter(
 #: `test_deployment_logs.py`, which asserts the strings are equal.
 PROGRESS_CHANNEL = "forgeops:sse:command:{command_id}"
 
-#: How long to wait for a frame before emitting a keep-alive comment. Proxies drop an idle connection and
-#: a deployment can legitimately be silent for minutes while an image pulls.
-_IDLE_SECONDS = 15.0
+#: How often a silent deployment is asked whether it has ended, and how often a proxy is shown that the stream lives. A
+#: deployment can be silent for minutes while an image pulls.
+_LOOK_SECONDS = 2.0
+_KEEP_ALIVE_SECONDS = 15.0
 
-#: The whole stream's bound. A deployment's own operation timeout is 15 minutes, so a stream outliving
-#: that is watching something that can no longer be running.
-_MAX_STREAM_SECONDS = 20 * 60
+#: The whole stream's bound, longer than the agent's own limit for a deployment.
+_MAX_STREAM_SECONDS = 60 * 60
+
+#: A deployment in one of these has not ended.
+_OPEN = frozenset({"planning", "pending_approval", "applying"})
 
 
 async def _deployment_row(session: AsyncSession, project_id: uuid.UUID, deployment_id: uuid.UUID) -> Any:
     result = await session.execute(
         text(
-            "SELECT d.id, d.status, d.change_set_id, c.command_id "
+            "SELECT d.id, d.status, d.change_set_id, coalesce(c.command_id, d.command_id) AS command_id "
             "FROM deployments d LEFT JOIN change_sets c ON c.id = d.change_set_id "
             "WHERE d.id = :id AND d.project_id = :project"
         ),
@@ -105,45 +108,52 @@ async def deployment_logs(
             detail="no Redis client is composed, so agent progress cannot be subscribed to",
         )
 
+    sessionmaker = request.app.state.sessionmaker
+    await session.commit()  # gives the request's connection back; the stream outlives this function
+
+    async def status_now() -> str:
+        """Read in a session of its own: this stream may stay open for most of an hour."""
+        async with sessionmaker() as own:
+            current = await _deployment_row(own, project_id, deployment_id)
+        return str(current["status"]) if current else "unknown"
+
     async def stream() -> AsyncGenerator[bytes]:
+        def frame(event: SSEEventType, data: Any) -> bytes:
+            return format_event(event, data).encode()
+
         pubsub = redis.pubsub()
         await pubsub.subscribe(PROGRESS_CHANNEL.format(command_id=command_id))
-        # The status is sent FIRST, so a client that connects mid-deployment knows where it joined rather
-        # than inferring it from the first log line.
-        yield format_event(SSEEventType.STATUS, {"deployment_id": str(deployment_id), "status": row["status"]}).encode()
+        # First, so a client that connects in the middle knows where it joined.
+        status = await status_now()
+        yield frame(SSEEventType.STATUS, {"deployment_id": str(deployment_id), "status": status})
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + _MAX_STREAM_SECONDS
+        started = looked = shown = loop.time()
         try:
-            while loop.time() < deadline:
+            while status in _OPEN and loop.time() - started < _MAX_STREAM_SECONDS:
                 if await request.is_disconnected():
-                    break
-                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=_IDLE_SECONDS)
-                if message is None:
-                    # A comment frame, not a `log` event: a keep-alive that looked like output would put
-                    # blank lines in an operator's log every fifteen seconds.
+                    return
+                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=_LOOK_SECONDS)
+                if message is not None:
+                    raw = message.get("data")
+                    try:
+                        payload = json.loads(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
+                    except (TypeError, ValueError):
+                        yield frame(SSEEventType.ERROR, {"detail": "an unreadable progress frame arrived"})
+                        continue
+                    yield frame(SSEEventType.LOG, payload.get("data", payload))
+                    shown = loop.time()
+                elif loop.time() - shown > _KEEP_ALIVE_SECONDS:
+                    # A comment, because a keep-alive that looked like output would put blank lines in the log.
                     yield b": keep-alive\n\n"
-                    continue
-                raw = message.get("data")
-                if isinstance(raw, bytes):
-                    raw = raw.decode("utf-8", "replace")
-                try:
-                    payload = json.loads(raw)
-                except (TypeError, ValueError):
-                    # Unparsable frames are reported as errors rather than dropped: silence here would be
-                    # indistinguishable from a deployment that produced no output.
-                    yield format_event(SSEEventType.ERROR, {"detail": "an unreadable progress frame arrived"}).encode()
-                    continue
-                yield format_event(SSEEventType.LOG, payload.get("data", payload)).encode()
+                    shown = loop.time()
+                if message is None or loop.time() - looked > _LOOK_SECONDS:
+                    status, looked = await status_now(), loop.time()
         finally:
             with contextlib.suppress(Exception):
                 await pubsub.unsubscribe()
                 await pubsub.close()
-        # WHICH WAY IT SETTLED, read fresh rather than remembered from the top of the stream.
-        settled = await _deployment_row(session, project_id, deployment_id)
-        yield format_event(
-            SSEEventType.COMPLETE,
-            {"deployment_id": str(deployment_id), "status": settled["status"] if settled else "unknown"},
-        ).encode()
+        if status not in _OPEN:
+            yield frame(SSEEventType.COMPLETE, {"deployment_id": str(deployment_id), "status": status})
 
     return StreamingResponse(
         stream(),

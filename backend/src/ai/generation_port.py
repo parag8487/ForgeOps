@@ -15,6 +15,9 @@ how a run ends with the database refusing `L1_exact` after everything else succe
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from collections.abc import Sequence
 from typing import Any
 
 from ..core.model_port import ModelCompletion, TokenSink
@@ -22,6 +25,8 @@ from ..secrets.redaction import RedactedPrompt
 from .routing.endpoints import CompletionRequest
 from .routing.router import ModelRouter, RoutingOutcome
 from .routing.tiers import ModelTier, TierConfig
+
+logger = logging.getLogger(__name__)
 
 #: Routing's vocabulary on the left, the database's on the right.
 _TO_SERVED_FROM: dict[str, str] = {
@@ -93,11 +98,11 @@ class RoutedArtifactModel:
         asking that provider; a hit would answer without calling it and the run could not prove the choice
         was honoured.
 
-        GEMINI GETS A LARGER OUTPUT BUDGET. Gemini 3.x reasons before answering and its reasoning tokens
+        GEMINI GETS ITS WHOLE OUTPUT BUDGET. Gemini 3.x reasons before answering and its reasoning tokens
         count against `maxOutputTokens`; at Ollama's 4096 a multi-file artifact set was cut off mid-file.
         """
         descriptor = self._router._tier_config.endpoints[endpoint_id]
-        max_tokens = 32768 if descriptor.protocol.value == "google_native" else self._max_tokens
+        max_tokens = 65_536 if descriptor.protocol.value == "google_native" else self._max_tokens
         return RoutedArtifactModel(
             router=self._router,
             tier=self._tier,
@@ -107,6 +112,10 @@ class RoutedArtifactModel:
             pinned_endpoint_id=endpoint_id,
             pinned_provider=descriptor.provider,
         )
+
+    def first_available(self, endpoint_ids: Sequence[str]) -> FirstAvailableModel:
+        """These endpoints in order, the next asked only when the one before it could not answer."""
+        return FirstAvailableModel([self.pinned_to(endpoint_id) for endpoint_id in endpoint_ids])
 
     def endpoint_choices(self, extra_endpoint_ids: list[str]) -> list[dict[str, Any]]:
         """What the Manual Generation page may offer: this tier's own chain, then each listed endpoint.
@@ -184,6 +193,9 @@ class RoutedArtifactModel:
         on_token: TokenSink | None = None,
         may_serve_from_cache: bool = True,
         store_in_cache: bool = True,
+        json_output: bool = False,
+        json_schema: dict[str, Any] | None = None,
+        on_thought: TokenSink | None = None,
     ) -> ModelCompletion:
         """Route one completion, streaming to `on_token` when the endpoint supports it."""
         request = CompletionRequest(
@@ -191,6 +203,8 @@ class RoutedArtifactModel:
             messages=[{"role": "user", "content": str(prompt)}],
             temperature=self._temperature,
             max_tokens=self._max_tokens,
+            json_output=json_output,
+            json_schema=json_schema,
         )
         try:
             result = await self._router.complete(
@@ -201,6 +215,7 @@ class RoutedArtifactModel:
                 may_serve_from_cache=may_serve_from_cache and self._pinned_endpoint_id is None,
                 store_in_cache=store_in_cache,
                 only_endpoint=self._pinned_endpoint_id,
+                **({"on_thought": on_thought} if on_thought is not None else {}),
             )
         except Exception as exc:  # noqa: BLE001 - reported as a failed completion, not a crash
             # The router classifies per-endpoint failures into attempt records; an exception
@@ -233,6 +248,8 @@ class RoutedArtifactModel:
             endpoint_id=result.endpoint_id,
             usage=result.usage,
             streamed=result.streamed,
+            # `length` is the OpenAI spelling and `max_tokens` Gemini's.
+            truncated=(result.finish_reason or "") in {"length", "max_tokens"},
         )
 
     async def remember(self, *, prompt: RedactedPrompt, content: str) -> None:
@@ -252,6 +269,154 @@ class RoutedArtifactModel:
     def _cache_params(self) -> dict[str, object]:
         """The cache-key params. ONE definition, used by both the lookup and the store."""
         return {"temperature": self._temperature, "max_tokens": self._max_tokens}
+
+
+class FirstAvailableModel:
+    """Several hosted models presented as one, for a request that did not pick a model.
+
+    One that is silent for a while keeps its place in the provider's queue while the next one is asked as well: whoever
+    begins first answers, and the others are stopped. One that begins and then falls silent, or that thinks on and on, goes
+    on in the background. When it ends first after all, its answer counts, and when another one is quicker, one that was
+    silent gets a moment more: it was asked first because it is the better one, and its work is paid for. A model that
+    answered is asked first from then on. A model the user picked never goes through here.
+    """
+
+    def __init__(
+        self,
+        ports: Sequence[RoutedArtifactModel],
+        *,
+        patience_seconds: float = 40.0,
+        stall_seconds: float = 60.0,
+        think_seconds: float = 120.0,
+        grace_seconds: float = 30.0,
+    ) -> None:
+        if not ports:
+            raise ValueError("at least one model is needed")
+        self._ports = list(ports)
+        #: How long a model may say nothing at all, not even a thought, before another one is asked as well.
+        self._patience = patience_seconds
+        #: How long one that writes its answer may pause.
+        self._stall = stall_seconds
+        #: How long one may think before it writes, aloud or in silence. A large task takes the better ones over a minute.
+        self._think = think_seconds
+        #: How much longer than a quicker one a better one may take that had begun before it.
+        self._grace = grace_seconds
+
+    @property
+    def tier_name(self) -> str:
+        return self._ports[0].tier_name
+
+    @property
+    def model_name(self) -> str:
+        return self._ports[0].model_name
+
+    @property
+    def pinned_endpoint_id(self) -> str | None:
+        return None
+
+    def pinned_to(self, endpoint_id: str) -> RoutedArtifactModel:
+        return self._ports[0].pinned_to(endpoint_id)
+
+    def endpoint_choices(self, extra_endpoint_ids: list[str]) -> list[dict[str, Any]]:
+        return self._ports[0].endpoint_choices(extra_endpoint_ids)
+
+    async def complete(self, **request: Any) -> ModelCompletion:
+        waiting, reasons = list(self._ports), []
+        asked: dict[asyncio.Future[ModelCompletion], RoutedArtifactModel] = {}
+        speaker: RoutedArtifactModel | None = None
+        begun = asyncio.Event()
+        clock = asyncio.get_running_loop().time
+        last_word = began = clock()
+        rank = {port: place for place, port in enumerate(self._ports)}
+        has_begun: set[RoutedArtifactModel] = set()
+        writing: set[RoutedArtifactModel] = set()
+        musing: set[RoutedArtifactModel] = set()
+        sinks = {name: request[name] for name in ("on_token", "on_thought") if request.get(name) is not None}
+        # Without a sink there is nothing to hear, so only a whole answer counts, and that takes longer.
+        patience = self._patience if sinks else self._patience * 2
+
+        def heard_from(port: RoutedArtifactModel, name: str, sink: TokenSink) -> TokenSink:
+            async def heard(text: str) -> None:
+                nonlocal speaker, last_word, began
+                if name == "on_token":
+                    writing.add(port)
+                elif port in musing:
+                    return
+                if speaker is None:
+                    speaker, began = port, clock()
+                    has_begun.add(port)
+                    begun.set()
+                if speaker is port:
+                    last_word = clock()
+                    await sink(text)
+
+            return heard
+
+        def ask_next() -> None:
+            port = waiting.pop(0)
+            own = {name: heard_from(port, name, sink) for name, sink in sinks.items()}
+            asked[asyncio.ensure_future(port.complete(**{**request, **own}))] = port
+
+        ask_next()
+        try:
+            while asked:
+                sign = asyncio.ensure_future(begun.wait())
+                listening = {*asked} if speaker is not None else {*asked, sign}
+                limit, until = None, 0.0
+                if waiting and speaker is None:
+                    limit = patience
+                elif waiting:
+                    until = last_word + self._stall if speaker in writing else began + self._think
+                    limit = max(until - clock(), 0.0)
+                done, _ = await asyncio.wait(listening, timeout=limit, return_when=asyncio.FIRST_COMPLETED)
+                sign.cancel()
+                if speaker is not None and waiting and not done and clock() >= until:
+                    if speaker not in writing and clock() - last_word < self._stall:
+                        musing.add(speaker)
+                        if (think := sinks.get("on_thought")) is not None:
+                            await think(
+                                "\n\n**This does not come to an end, so I am asking another model as well.**\n\n"
+                            )
+                    speaker = None
+                    begun.clear()
+                for call in [c for c, port in asked.items() if speaker not in (None, port) and port not in has_begun]:
+                    call.cancel()
+                    del asked[call]
+                ended = [call for call in done if call in asked]
+                for call in ended:
+                    port, result = asked.pop(call), call.result()
+                    if result.ok and result.content:
+                        silent = has_begun - musing
+                        better = {c for c, other in asked.items() if other in silent and rank[other] < rank[port]}
+                        if better:
+                            in_time, _ = await asyncio.wait(better, timeout=self._grace)
+                            for one in sorted(in_time, key=lambda c: rank[asked[c]]):
+                                if one.result().ok and one.result().content:
+                                    port, result = asked[one], one.result()
+                                    break
+                        self._ports.remove(port)
+                        self._ports.insert(0, port)
+                        return result
+                    reasons += result.failure_reasons
+                    logger.info(
+                        "%s did not answer: %s", port.pinned_endpoint_id, "; ".join(result.failure_reasons)[:300]
+                    )
+                    if port is speaker:
+                        speaker = None
+                        begun.clear()
+                if speaker is None and waiting and (ended or not done):
+                    ask_next()
+            return ModelCompletion(ok=False, failure_reasons=tuple(reasons) or ("no model returned an answer",))
+        finally:
+            for call in asked:
+                call.cancel()
+
+    def put_last(self) -> None:
+        """The model that answered last did not answer usefully, so another one is asked first the next time."""
+        self._ports.append(self._ports.pop(0))
+
+    async def remember(self, *, prompt: RedactedPrompt, content: str) -> None:
+        await self._ports[0].remember(prompt=prompt, content=content)
 
 
 def build_artifact_model(

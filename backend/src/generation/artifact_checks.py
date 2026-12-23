@@ -43,7 +43,7 @@ import fnmatch
 import json
 import posixpath
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Final
 
 import yaml
@@ -295,6 +295,17 @@ def validate_kubernetes(content: str) -> list[str]:
         return [f"Kubernetes manifest {reason}"]
     if not documents:
         return ["Kubernetes manifest declares no object"]
+    documents = [
+        item
+        for document in documents
+        for item in (
+            document["items"]
+            if isinstance(document, Mapping)
+            and document.get("kind") == "List"
+            and isinstance(document.get("items"), list)
+            else [document]
+        )
+    ]
 
     findings: list[str] = []
     for index, document in enumerate(documents, start=1):
@@ -467,32 +478,102 @@ def _env_value(environment: Any, key: str) -> str | None:
     return None
 
 
-#: Which checker applies to which artifact, chosen by path. A path this does not recognise is checked
-#: as YAML when it looks like YAML and left alone otherwise — inventing a checker for an unknown file
-#: would block artifacts for failing rules nobody wrote.
-_BY_EXACT_PATH: Final[dict[str, Any]] = {
-    "Dockerfile": validate_dockerfile,
-    "docker-compose.yml": validate_compose,
-    "docker-compose.yaml": validate_compose,
-    "Chart.yaml": validate_helm_chart_metadata,
+_DOCKERFILE_NAME: Final = re.compile(r"(?:^|/)(?:[\w.-]*dockerfile[\w.-]*|containerfile[\w.-]*)$", re.IGNORECASE)
+_COMPOSE_NAME: Final = re.compile(r"(?:^|/)(?:docker-)?compose(?:[._-][\w.-]+)?\.ya?ml$", re.IGNORECASE)
+_FIRST_FROM: Final = re.compile(r"\A(?:\s*(?:#[^\n]*|ARG\s[^\n]*)?\n)*\s*FROM\s+\S+", re.IGNORECASE)
+
+
+#: Files that look like cluster objects and are the settings of a tool: kustomize, kubelet, kind, k3d, skaffold, kubeadm.
+_TOOL_SETTINGS: Final = re.compile(
+    r"\.config\.k8s\.io/|^(?:skaffold|kind\.x-k8s\.io|k3d\.io|kubeadm\.k8s\.io|audit\.k8s\.io)/"
+)
+_KUSTOMIZATION: Final = frozenset({"kustomization.yaml", "kustomization.yml", "kustomization"})
+
+
+def artifact_kind(path: str, content: str = "") -> str | None:
+    """What a file IS, from its content, using its name only where the name is a rule of the tool that reads it.
+
+    A project may call its image definition `ops/api.image`. Judging by name would leave that file unchecked, which reads
+    exactly like a file that passed.
+    """
+    normalised = path.replace("\\", "/").removeprefix("./")
+    name = normalised.rsplit("/", 1)[-1].lower()
+    if name.endswith(".dockerignore"):
+        return "dockerignore"
+    if _DOCKERFILE_NAME.search(normalised):
+        return "dockerfile"
+    if name == "chart.yaml":
+        return "chart"
+    if name in _KUSTOMIZATION:
+        return "kustomization"
+    if "/.github/workflows/" in f"/{normalised}":
+        return "workflow"
+    if name.endswith((".tf", ".tofu")):
+        return "opentofu"
+    if name.endswith((".json", ".jsonc")):
+        return "json"
+    if name.endswith(".toml"):
+        return "toml"
+    if name.endswith((".yaml", ".yml", ".tpl")):
+        if "/templates/" in f"/{normalised}" and ("{{" in content or name.endswith(".tpl")):
+            return "helm_template"
+        documents, _reason = _load_documents(content)
+        first = next((d for d in documents or [] if isinstance(d, Mapping)), None)
+        if first is not None and "apiVersion" in first and "kind" in first:
+            settings = first["kind"] == "Config" or _TOOL_SETTINGS.search(str(first["apiVersion"]))
+            return "yaml" if settings else "kubernetes"
+        if _COMPOSE_NAME.search(normalised) or (first is not None and isinstance(first.get("services"), Mapping)):
+            return "compose"
+        if normalised.startswith(("k8s/", "kubernetes/")) or "/k8s/" in normalised:
+            return "kubernetes"
+        return "yaml"
+    if _FIRST_FROM.match(content):
+        return "dockerfile"
+    return None
+
+
+_CHECKERS: Final[dict[str, Any]] = {
+    "dockerfile": validate_dockerfile,
+    "compose": validate_compose,
+    "chart": validate_helm_chart_metadata,
+    "workflow": validate_github_workflow,
+    "kubernetes": validate_kubernetes,
+    "opentofu": validate_opentofu,
 }
 
 
-def checker_for(path: str) -> Any | None:
-    """Return the checker for one artifact path, or None when nothing applies."""
-    normalised = path.replace("\\", "/")
-    if normalised in _BY_EXACT_PATH:
-        return _BY_EXACT_PATH[normalised]
-    tail = normalised.rsplit("/", 1)[-1]
-    if tail in _BY_EXACT_PATH:
-        return _BY_EXACT_PATH[tail]
-    if "/.github/workflows/" in f"/{normalised}":
-        return validate_github_workflow
-    if normalised.startswith("k8s/") or "/k8s/" in normalised:
-        return validate_kubernetes
-    if normalised.endswith(".tf"):
-        return validate_opentofu
-    return None
+def checker_for(path: str, content: str = "") -> Any | None:
+    """Return the checker for one artifact, or None when nothing applies."""
+    return _CHECKERS.get(artifact_kind(path, content) or "")
+
+
+def logical_dockerfile(content: str) -> str:
+    """The Dockerfile as Docker reads it: continued lines joined, comments and here-document bodies removed.
+
+    The checks below look at one line at a time, so without this a `RUN` split over three lines hides two of them.
+    """
+    lines: list[str] = []
+    pending = ""
+    ending: str | None = None
+    for raw in content.splitlines():
+        if ending is not None:
+            if raw.strip() == ending:
+                ending = None
+            continue
+        stripped = raw.strip()
+        if stripped.startswith("#") or (pending and not stripped):
+            continue
+        if stripped.endswith("\\"):
+            pending += stripped[:-1].rstrip() + " "
+            continue
+        line = pending + stripped if pending else raw.rstrip()
+        pending = ""
+        lines.append(line)
+        if opened := re.search(r"<<-?[\"']?(\w+)[\"']?", line):
+            ending = opened.group(1)
+    if pending:
+        lines.append(pending.rstrip())
+    return "\n".join(lines) + "\n"
 
 
 def _extract_dockerfile_container_ports(content: str) -> set[int]:
@@ -721,8 +802,7 @@ def _check_k8s_service_and_workload_consistency(files: Sequence[Any]) -> list[st
     for artifact in files:
         path = getattr(artifact, "path", "")
         content = getattr(artifact, "content", "")
-        norm = path.replace("\\", "/")
-        if not (norm.startswith("k8s/") or "/k8s/" in norm or norm.endswith((".yaml", ".yml"))):
+        if artifact_kind(path, content) != "kubernetes":
             continue
         docs, reason = _load_documents(content)
         if not docs or reason is not None:
@@ -811,19 +891,17 @@ def validate_cross_artifact_consistency(files: Sequence[Any]) -> list[str]:
     for artifact in files:
         path = getattr(artifact, "path", "")
         content = getattr(artifact, "content", "")
-        norm = path.replace("\\", "/")
+        kind = artifact_kind(path, content)
 
-        if norm == "Dockerfile" or norm.endswith("/Dockerfile"):
+        if kind == "dockerfile":
             df_ports = _extract_dockerfile_container_ports(content)
             if df_ports:
                 dockerfiles[path] = df_ports
-        elif norm in ("docker-compose.yml", "docker-compose.yaml") or norm.endswith(
-            ("/docker-compose.yml", "/docker-compose.yaml")
-        ):
+        elif kind == "compose":
             specs = _extract_compose_service_specs(content)
             if specs:
                 compose_specs[path] = specs
-        elif norm.startswith("k8s/") or "/k8s/" in norm or norm.endswith((".yaml", ".yml")):
+        elif kind == "kubernetes":
             kp_ports = _extract_k8s_workload_ports(content)
             if kp_ports:
                 k8s_workloads[path] = kp_ports
@@ -1077,8 +1155,15 @@ def dockerfile_script_findings(dockerfile: str, existing: Mapping[str, str]) -> 
     return findings
 
 
-def dockerfile_missing_copy_sources(dockerfile: str, existing: Mapping[str, str]) -> list[str]:
-    """`COPY`/`ADD` sources from the build context that do not exist in the project.
+def in_context(paths: Iterable[str], context: str) -> list[str]:
+    """`paths` as Docker sees them from the build context `context`, leaving out what is outside it."""
+    base = posixpath.normpath(context.replace("\\", "/")).strip("/") if context.strip("./") else ""
+    cleaned = (p.replace("\\", "/").removeprefix("./") for p in paths)
+    return [p[len(base) + 1 :] if base else p for p in cleaned if not base or p.lower().startswith(base.lower() + "/")]
+
+
+def dockerfile_missing_copy_sources(dockerfile: str, existing: Iterable[str]) -> list[str]:
+    """`COPY`/`ADD` sources that do not exist among `existing`, the paths of the build context.
 
     `COPY package.json yarn.lock ./` in a project that has package-lock.json fails the build on the missing
     file. Sources copied from another stage (`--from`), URLs, variables and the whole context are not judged.
@@ -1103,7 +1188,7 @@ def dockerfile_missing_copy_sources(dockerfile: str, existing: Mapping[str, str]
             operands = flags_removed.split()
         for source in operands[:-1]:
             clean = source.removeprefix("./").rstrip("/")
-            if clean in ("", ".") or "://" in clean or "$" in clean:
+            if clean in ("", ".") or "://" in clean or "$" in clean or clean.startswith("<<"):
                 continue
             target = clean.lower()
             if any(c in target for c in "*?["):
@@ -1113,11 +1198,6 @@ def dockerfile_missing_copy_sources(dockerfile: str, existing: Mapping[str, str]
             if not matched:
                 findings.append(f"'{stripped}' copies '{source}', which does not exist in the project")
     return findings
-
-
-_COMPOSE_NAMES: Final[frozenset[str]] = frozenset(
-    {"docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"}
-)
 
 
 def compose_missing_dockerfiles(files: Sequence[Any], existing: Mapping[str, str]) -> list[str]:
@@ -1132,7 +1212,7 @@ def compose_missing_dockerfiles(files: Sequence[Any], existing: Mapping[str, str
     findings: list[str] = []
     for artifact in files:
         path = str(getattr(artifact, "path", "")).replace("\\", "/")
-        if path.rsplit("/", 1)[-1].lower() not in _COMPOSE_NAMES:
+        if artifact_kind(path, artifact.content) != "compose":
             continue
         try:
             document = yaml.safe_load(artifact.content) or {}
@@ -1161,18 +1241,32 @@ def compose_missing_dockerfiles(files: Sequence[Any], existing: Mapping[str, str
     return findings
 
 
-def validate_artifacts(files: Sequence[Any], existing: Mapping[str, str] | None = None) -> list[str]:
+def default_contexts(path: str) -> tuple[str, ...]:
+    """Where a Dockerfile nobody builds explicitly may be built from: the project, or its own directory."""
+    directory = path.replace("\\", "/").rpartition("/")[0]
+    return (".", directory) if directory else (".",)
+
+
+def validate_artifacts(
+    files: Sequence[Any],
+    existing: Mapping[str, str] | None = None,
+    *,
+    contexts: Mapping[str, Sequence[str]] | None = None,
+) -> list[str]:
     """Check every generated artifact that has a checker, and report every finding.
 
     EVERY finding rather than the first: a repair iteration is handed this list, and telling a model
     about one problem at a time turns a single repair into three.
+
+    `contexts` says which directories each Dockerfile is built from. A source has to exist in at least one of them.
     """
     findings: list[str] = []
+    images = {a.path: logical_dockerfile(a.content) for a in files if artifact_kind(a.path, a.content) == "dockerfile"}
     for artifact in files:
-        checker = checker_for(artifact.path)
+        checker = checker_for(artifact.path, artifact.content)
         if checker is None:
             continue
-        for finding in checker(artifact.content):
+        for finding in checker(images.get(artifact.path, artifact.content)):
             findings.append(f"{artifact.path}: {finding}")
     findings.extend(validate_cross_artifact_consistency(files))
     findings.extend(compose_missing_dockerfiles(files, existing or {}))
@@ -1180,16 +1274,18 @@ def validate_artifacts(files: Sequence[Any], existing: Mapping[str, str] | None 
     if existing:
         # THE DOCKERFILE MUST BUILD THIS PROJECT. Without this the gate accepted a Python Dockerfile for a Node
         # project, because each of its instructions was individually valid (2026-11-02).
-        for artifact in files:
-            if checker_for(getattr(artifact, "path", "")) is not validate_dockerfile:
-                continue
-            mismatch = dockerfile_runtime_mismatch(artifact.content, list(existing))
+        available = [*existing, *(str(a.path) for a in files)]
+        for path, body in images.items():
+            mismatch = dockerfile_runtime_mismatch(body, list(existing))
             if mismatch:
-                findings.append(f"{artifact.path}: {mismatch}")
-            findings.extend(f"{artifact.path}: {f}" for f in dockerfile_script_findings(artifact.content, existing))
-            findings.extend(
-                f"{artifact.path}: {f}" for f in dockerfile_missing_copy_sources(artifact.content, existing)
-            )
+                findings.append(f"{path}: {mismatch}")
+            findings.extend(f"{path}: {f}" for f in dockerfile_script_findings(body, existing))
+            per_context = [
+                dockerfile_missing_copy_sources(body, in_context(available, context))
+                for context in (contexts or {}).get(path) or default_contexts(path)
+            ]
+            fewest = min(per_context, key=len)
+            findings.extend(f"{path}: {f}" for f in fewest)
         # A PATH WITH A SPACE, judged against the project's REAL paths rather than guessed from token counts:
         # an unquoted `COPY live classroom/ ./` is two sources to Docker. Flagged only when the joined
         # operands name a path that actually exists with a space in it.
@@ -1197,9 +1293,9 @@ def validate_artifacts(files: Sequence[Any], existing: Mapping[str, str] | None 
         spaced_dirs = {"/".join(p.split("/")[: i + 1]) for p in spaced for i in range(p.count("/") + 1)}
         spaced_prefixes = {d for d in spaced_dirs if " " in d}
         for artifact in files:
-            if checker_for(getattr(artifact, "path", "")) is not validate_dockerfile:
+            if artifact.path not in images:
                 continue
-            for line in artifact.content.splitlines():
+            for line in images[artifact.path].splitlines():
                 copy = re.match(r"(?i)^\s*(COPY|ADD)\s+(.*)$", line)
                 if not copy or copy.group(2).lstrip().startswith("["):
                     continue
@@ -1229,9 +1325,8 @@ def validate_artifacts(files: Sequence[Any], existing: Mapping[str, str] | None 
 
         if ws_dirs:
             for artifact in files:
-                norm_p = getattr(artifact, "path", "").replace("\\", "/")
-                if norm_p == "Dockerfile" or norm_p.endswith("/Dockerfile"):
-                    df_lines = str(getattr(artifact, "content", "")).splitlines()
+                if artifact.path in images:
+                    df_lines = images[artifact.path].splitlines()
                     install_idx = -1
                     copied_workspaces: set[str] = set()
                     copied_all = False

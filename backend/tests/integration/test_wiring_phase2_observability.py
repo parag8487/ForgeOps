@@ -17,6 +17,7 @@ import uuid
 
 import pytest
 from fastapi import FastAPI
+from src.core.incident_port import Conclusion
 
 from .wiring import wires
 
@@ -62,6 +63,21 @@ class TestTheDeploymentIncidentRecorderIsComposed:
         assert recorder is not None
         service = production_app.state.deployment_service
         assert service._incidents is recorder  # noqa: SLF001 - the wiring IS the assertion
+
+
+@wires("incident_conclusions")
+class TestWhatTheEngineerFindsIsKept:
+    @pytest.mark.asyncio
+    async def test_a_failure_without_an_incident_is_no_error(self, production_app: FastAPI, conn) -> None:
+        """Most failures are looked into where they happened, and not every one of them was filed."""
+        await production_app.state.incident_conclusions.record_conclusion(
+            conn,
+            project_id=uuid.uuid4(),
+            source={"deployment_id": str(uuid.uuid4())},
+            conclusion=Conclusion(problem="p", location="l"),
+            evidence=[],
+            model="m",
+        )
 
 
 @wires("memory_port")

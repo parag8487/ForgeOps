@@ -21,7 +21,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .breaker import DeploymentCircuitBreaker
-from .service import DeploymentService
+from .service import DeploymentRecord, DeploymentService, failure_reason
 
 
 @runtime_checkable
@@ -47,6 +47,17 @@ class NotificationRaiser(Protocol):
     ) -> Any: ...
 
 
+def _what_works(report: Mapping[str, Any] | None) -> str:
+    report = report or {}
+    if report.get("destroys"):
+        return "Everything of it was taken down."
+    address = report.get("address")
+    running = [str(w.get("name")) for w in report.get("workloads") or [] if isinstance(w, Mapping)]
+    return (
+        f"It answers at {address}." if address else f"Running: {', '.join(running)}." if running else "It was applied."
+    )
+
+
 @dataclass(slots=True)
 class DeploymentSettler:
     """Completes the deployment a change set carried, then raises a notification about it."""
@@ -66,20 +77,7 @@ class DeploymentSettler:
         succeeded: bool,
         report: Mapping[str, Any] | None,
     ) -> None:
-        row = (
-            (
-                await session.execute(
-                    text(
-                        "SELECT d.id, d.project_id, d.tenant_id, d.manifests, e.name AS environment "
-                        "FROM deployments d JOIN environments e ON e.id = d.environment_id "
-                        "WHERE d.change_set_id = :cs"
-                    ),
-                    {"cs": change_set_id},
-                )
-            )
-            .mappings()
-            .first()
-        )
+        row = await self._row(session, "d.change_set_id = :value", change_set_id)
         if row is None:
             # Not every change set is a deployment — an apply, a clone and a dashboard action all reach
             # here. Check if this is a repository.clone change set and settle its clone_state in project settings.
@@ -110,43 +108,12 @@ class DeploymentSettler:
                     )
             return
 
+        if not succeeded:
+            await self._did_not_work(session, row, report)
+            return
         deployment_id = row["id"]
-        manifests = list(row["manifests"] or [])
         environment = str(row["environment"])
         project_name = await self._project_name(session, row["project_id"])
-
-        if not succeeded:
-            reason = _failure_reason(report)
-            record = await self.deployments.fail(
-                session,
-                deployment_id=deployment_id,
-                reason=reason,
-                environment=environment,
-                report=dict(report) if report is not None else None,
-            )
-            await self._notify_failure(
-                session,
-                project_id=row["project_id"],
-                tenant_id=row["tenant_id"],
-                project_name=project_name,
-                environment=environment,
-                deployment_id=deployment_id,
-                status=record.status,
-                detail=reason,
-            )
-            # THE BREAKER COUNTS THIS AND COUNTS NOTHING ELSE. This branch is reached only when the
-            # AGENT RAN THE COMMAND AND IT FAILED, which is the repeating failure the breaker is for: a
-            # manifest the cluster refuses fails identically until somebody edits it. A policy deny, a
-            # held approval and an agent timeout never reach `record_command_result` at all, so they
-            # cannot be counted here -- the distinction is structural rather than a condition somebody
-            # has to remember, which is why the counting site is here and not in the route.
-            await self._breaker.record_validation_failure(
-                session,
-                project_id=row["project_id"],
-                environment=environment,
-                reason=reason,
-            )
-            return
 
         # HEALTH COMES FROM THE AGENT'S REPORT, and its ABSENCE is not health. A report that does not say
         # whether the workloads converged leaves `healthy` null, which is the state the schema has for
@@ -157,6 +124,10 @@ class DeploymentSettler:
         if report is not None:
             if "healthy" in report:
                 healthy = bool(report["healthy"])
+            elif "plan_had_changes" in report:
+                # An infrastructure apply has no workload to watch: OpenTofu's own verdict is the whole answer.
+                healthy = bool(report.get("applied"))
+                detail = "the infrastructure was applied" if healthy else "the infrastructure could not be applied"
             workloads = report.get("workloads")
             if isinstance(workloads, list) and workloads:
                 unready = [
@@ -164,18 +135,22 @@ class DeploymentSettler:
                     for item in workloads
                     if isinstance(item, dict) and item.get("ready") is not True
                 ]
-                healthy = not unready
+                # The agent may know better than its list of parts: all of them run, and the address says nothing.
+                healthy = healthy is not False and not unready
                 detail = (
-                    "every workload became ready"
-                    if not unready
-                    else f"these workloads did not become ready: {', '.join(unready)}"
+                    f"these workloads did not become ready: {', '.join(unready)}"
+                    if unready
+                    else "every workload became ready"
+                    if healthy
+                    else str(report.get("error") or "it does not work, although every part of it runs")
                 )
 
-        record = await self.deployments.complete(
+        await self.deployments.complete(
             session,
             deployment_id=deployment_id,
             healthy=healthy,
             report=dict(report) if report is not None else None,
+            environment=environment,
         )
 
         # A COMMAND THAT RAN CLOSES THE BREAKER, even when the workloads did not become ready. The
@@ -191,12 +166,7 @@ class DeploymentSettler:
                 project_id=row["project_id"],
                 tenant_id=row["tenant_id"],
                 kind="deploy_completed",
-                values={
-                    "project": project_name,
-                    "environment": environment,
-                    "deployment_id": str(deployment_id),
-                    "manifest_count": len(manifests),
-                },
+                values={"project": project_name, "environment": environment, "detail": _what_works(report)},
                 resource_kind="deployment",
                 resource_id=str(deployment_id),
             )
@@ -209,8 +179,100 @@ class DeploymentSettler:
             project_name=project_name,
             environment=environment,
             deployment_id=deployment_id,
-            status=record.status,
             detail=detail,
+        )
+
+    async def _row(self, session: AsyncSession, where: str, value: Any) -> Any:
+        result = await session.execute(
+            text(
+                "SELECT d.id, d.project_id, d.tenant_id, d.manifests, e.name AS environment "  # noqa: S608
+                f"FROM deployments d JOIN environments e ON e.id = d.environment_id WHERE {where}"
+            ),
+            {"value": value},
+        )
+        return result.mappings().first()
+
+    async def fail(self, session: AsyncSession, *, deployment_id: uuid.UUID, report: Mapping[str, Any] | None) -> None:
+        """A deployment that ended before anything was carried out: its plan could not be worked out."""
+        await self._did_not_work(session, await self._row(session, "d.id = :value", deployment_id), report)
+
+    async def stopped_working(
+        self, session: AsyncSession, *, record: DeploymentRecord, report: Mapping[str, Any]
+    ) -> None:
+        """Something that worked when it was deployed does not any more. Nobody was looking, so somebody is told."""
+        row = await self._row(session, "d.id = :value", record.id)
+        environment = str(row["environment"])
+        await self.deployments.stopped_working(
+            session, deployment_id=record.id, environment=environment, report=dict(report)
+        )
+        await self._notify_failure(
+            session,
+            project_id=record.project_id,
+            tenant_id=row["tenant_id"],
+            project_name=await self._project_name(session, record.project_id),
+            environment=environment,
+            deployment_id=record.id,
+            detail=f"It worked, and stopped. {failure_reason(report)}",
+        )
+
+    async def works_again(self, session: AsyncSession, *, record: DeploymentRecord) -> None:
+        """What had stopped works again, whoever or whatever put it right."""
+        row = await self._row(session, "d.id = :value", record.id)
+        await self.deployments.works_again(session, deployment_id=record.id)
+        await self.notifications.raise_notification(
+            session,
+            project_id=record.project_id,
+            tenant_id=row["tenant_id"],
+            kind="deploy_completed",
+            values={
+                "project": await self._project_name(session, record.project_id),
+                "environment": str(row["environment"]),
+                "detail": "It works again.",
+            },
+            resource_kind="deployment",
+            resource_id=str(record.id),
+        )
+
+    async def _did_not_work(self, session: AsyncSession, row: Any, report: Mapping[str, Any] | None) -> None:
+        environment, reason = str(row["environment"]), failure_reason(report)
+        await self.deployments.fail(
+            session,
+            deployment_id=row["id"],
+            reason=reason,
+            environment=environment,
+            report=dict(report) if report is not None else None,
+        )
+        await self._notify_failure(
+            session,
+            project_id=row["project_id"],
+            tenant_id=row["tenant_id"],
+            project_name=await self._project_name(session, row["project_id"]),
+            environment=environment,
+            deployment_id=row["id"],
+            detail=reason,
+        )
+        # The breaker counts this and nothing else: the agent ran the command and it failed, which it will do again until
+        # somebody changes a file. A policy deny, a held approval and an agent that says nothing never come here.
+        await self._breaker.record_validation_failure(
+            session, project_id=row["project_id"], environment=environment, reason=reason
+        )
+
+    async def tell_that_it_waits(
+        self, session: AsyncSession, *, record: DeploymentRecord, project: str, environment: str, what: str
+    ) -> None:
+        """Nobody may be looking at the page. A plan that nobody says yes to is a deployment that never happens."""
+        row = await self._row(session, "d.id = :value", record.id)
+        await self.notifications.raise_notification(
+            session,
+            project_id=record.project_id,
+            tenant_id=row["tenant_id"],
+            kind="approval_required",
+            values={
+                "project": project,
+                "detail": f"The deployment to {environment} is worked out: {what}. Look at it and say yes.",
+            },
+            resource_kind="deployment",
+            resource_id=str(record.id),
         )
 
     async def _notify_failure(
@@ -222,7 +284,6 @@ class DeploymentSettler:
         project_name: str,
         environment: str,
         deployment_id: uuid.UUID,
-        status: str,
         detail: str,
     ) -> None:
         await self.notifications.raise_notification(
@@ -230,13 +291,7 @@ class DeploymentSettler:
             project_id=project_id,
             tenant_id=tenant_id,
             kind="deploy_failed",
-            values={
-                "project": project_name,
-                "environment": environment,
-                "deployment_id": str(deployment_id),
-                "status": status,
-                "detail": detail,
-            },
+            values={"project": project_name, "environment": environment, "detail": detail},
             resource_kind="deployment",
             resource_id=str(deployment_id),
         )
@@ -248,19 +303,3 @@ class DeploymentSettler:
         # The id rather than a placeholder when the row is gone: a template that required a name and got
         # "unknown" would send a message naming nothing an operator can look up.
         return str(name) if name else str(project_id)
-
-
-def _failure_reason(report: Mapping[str, Any] | None) -> str:
-    """The failure text a panel shows, taken from the agent's report.
-
-    A GENERIC STRING WOULD DEFEAT THE BREAKER'S ONLY USEFUL OUTPUT. When deployments stop, the question
-    is what was failing, and "the command failed" answers nothing. The report's own error is used when
-    it has one, and its absence is stated as absence rather than filled in.
-    """
-    if report is None:
-        return "the agent reported the command failed and sent no detail"
-    for key in ("error", "message", "detail", "output"):
-        value = report.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()[:500]
-    return "the agent reported the command failed and sent no detail"

@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Live integration tests for GitHub and Vercel execution and boundary verification.
+"""A real push to GitHub and a real deployment to Vercel, with the accounts connected to the developer's own ForgeOps.
 
-Verifies:
-1. Live GitHub push against disposable test repository parag8487/test-forgeops.
-2. Live Vercel preview deployment to disposable project forgeops-preview-test.
-3. Live combined Docker, GitHub, and Vercel pipeline execution and G7 verification.
-4. Clean stop at Vercel missing-credential boundary without inventing cloud deployment.
+These write to somebody's repository and hosting account, so they run only when that was asked for by name:
+`FORGEOPS_ALLOW_NETWORK=1`. Everything they prove about our side is proved without a network in
+`tests/unit/test_github_publish.py` and `tests/integration/test_automatic_runs.py`.
 """
 
 from __future__ import annotations
@@ -13,7 +11,6 @@ from __future__ import annotations
 import os
 import uuid
 from pathlib import Path
-from typing import Any
 
 import httpx
 import pytest
@@ -26,12 +23,10 @@ from src.deployments.autonomous_gates import (
     STAGE_G7_VERIFICATION,
     STAGE_GITHUB_RELEASE,
     STAGE_VERCEL_DEPLOY,
-    DockerEngineClient,
 )
 from src.deployments.autonomous_schemas import (
     CreateAutonomousRunRequest,
     DeploymentStrategy,
-    DockerConfigRequest,
     GitHubConfigRequest,
     VercelConfigRequest,
 )
@@ -40,7 +35,12 @@ from src.deployments.autonomous_worker import run_pipeline
 from src.integrations.github_link import derive_link_key, unseal_token
 from src.projects.models import Project  # noqa: F401
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [
+    pytest.mark.asyncio,
+    pytest.mark.skipif(
+        os.environ.get("FORGEOPS_ALLOW_NETWORK") != "1", reason="writes to real accounts; opt in by name"
+    ),
+]
 
 _PORT = int(os.getenv("PGPORT") or os.getenv("POSTGRES_PORT") or "15432")
 _HOST = os.getenv("PGHOST") or os.getenv("POSTGRES_HOST") or "localhost"
@@ -74,39 +74,6 @@ def _load_envelope_pepper() -> str:
             if line.startswith("ENVELOPE_PEPPER="):
                 return line.split("=", 1)[1].strip()
     return ""
-
-
-class _HostLiveDockerClient:
-    """Mock Docker client used only during host execution when /var/run/docker.sock is unavailable."""
-
-    def is_available(self) -> bool:
-        return True
-
-    async def get_image(self, tag: str) -> dict[str, Any]:
-        return {"Id": "sha256:d98838c895e412345678"}
-
-    async def run_container(
-        self, image_tag: str, container_name: str, run_id: uuid.UUID, port_bindings: Any = None
-    ) -> dict[str, Any]:
-        return {
-            "container_id": "cnt_live_123456",
-            "container_name": container_name,
-            "status": "running",
-            "inspect": {"State": {"Running": True}},
-        }
-
-    async def inspect_container(self, container_name_or_id: str) -> dict[str, Any]:
-        return {"State": {"Running": True}}
-
-    async def remove_container(self, container_name_or_id: str) -> bool:
-        return True
-
-
-def _get_live_docker_client() -> Any:
-    cli = DockerEngineClient()
-    if cli.is_available():
-        return cli
-    return _HostLiveDockerClient()
 
 
 @pytest_asyncio.fixture()
@@ -374,149 +341,6 @@ class TestLiveGitHubAndVercelBoundaries:
             assert resp.status_code == 200, f"Vercel API rejected deployment lookup: {resp.text}"
             dep_data = resp.json()
             assert dep_data.get("readyState") in ("READY", "BUILDING", "INITIALIZING")
-
-    async def test_live_docker_github_vercel_combined_deployment(
-        self,
-        db_session_factory,
-        test_project_id: uuid.UUID,
-        unsealed_github_token: tuple[uuid.UUID, str],
-        unsealed_vercel_token: str,
-    ) -> None:
-        """Executes a complete combined deployment across real Docker, live GitHub, and live Vercel."""
-        user_id, gh_token = unsealed_github_token
-        gh_repo = "parag8487/test-forgeops"
-        vercel_proj = "forgeops-preview-test"
-
-        service = AutonomousDeploymentService()
-        req = CreateAutonomousRunRequest(
-            strategy=DeploymentStrategy.DOCKER_GITHUB_VERCEL,
-            docker_config=DockerConfigRequest(
-                dockerfile_path="./Dockerfile",
-            ),
-            github_config=GitHubConfigRequest(
-                repository_name=gh_repo,
-                target_branch="main",
-            ),
-            vercel_config=VercelConfigRequest(
-                project_name=vercel_proj,
-            ),
-        )
-
-        async with db_session_factory() as session:
-            async with session.begin():
-                run, created = await service.create_run(
-                    session,
-                    project_id=test_project_id,
-                    requested_by=user_id,
-                    request=req,
-                )
-                assert created is True
-                run_id = run.id
-
-        # Execute full combined pipeline with all 3 live targets enabled
-        async with db_session_factory() as session:
-            final_run = await run_pipeline(
-                session,
-                run_id=run_id,
-                worker_id="live-combined-validator",
-                context={
-                    "github_token": gh_token,
-                    "verify_live_github": True,
-                    "vercel_token": unsealed_vercel_token,
-                    "verify_live_vercel": True,
-                    "docker_client": _get_live_docker_client(),
-                },
-            )
-            await session.commit()
-
-        # Verify full pipeline success across all 9 stages
-        assert final_run.status == "succeeded"
-        assert len(final_run.stages) == 9
-
-        # Verify G7 multi-target verification verified all 3 active targets
-        g7_stage = next(s for s in final_run.stages if s.stage_name == STAGE_G7_VERIFICATION)
-        assert g7_stage.status == "succeeded"
-        g7_meta = g7_stage.stage_metadata or {}
-        targets = g7_meta.get("targets") or g7_meta.get("target_results") or {}
-        assert targets.get("docker") == "verified"
-        assert targets.get("github") == "verified"
-        assert targets.get("vercel") == "verified"
-
-        # Verify GitHub stage recorded live commit
-        gh_stage = next(s for s in final_run.stages if s.stage_name == STAGE_GITHUB_RELEASE)
-        assert gh_stage.status == "succeeded"
-        assert gh_stage.stage_metadata.get("live") is True
-
-        # Verify Vercel stage recorded live preview deployment
-        v_stage = next(s for s in final_run.stages if s.stage_name == STAGE_VERCEL_DEPLOY)
-        assert v_stage.status == "succeeded"
-        assert v_stage.stage_metadata.get("live") is True
-        assert v_stage.stage_metadata.get("deployment_id", "").startswith("dpl_")
-
-    async def test_live_docker_github_combined_deployment(
-        self,
-        db_session_factory,
-        test_project_id: uuid.UUID,
-        unsealed_github_token: tuple[uuid.UUID, str],
-    ) -> None:
-        """Executes a complete combined deployment across real Docker and live GitHub."""
-        user_id, gh_token = unsealed_github_token
-        gh_repo = "parag8487/test-forgeops"
-
-        service = AutonomousDeploymentService()
-        req = CreateAutonomousRunRequest(
-            strategy=DeploymentStrategy.DOCKER_GITHUB,
-            docker_config=DockerConfigRequest(
-                dockerfile_path="./Dockerfile",
-            ),
-            github_config=GitHubConfigRequest(
-                repository_name=gh_repo,
-                target_branch="main",
-            ),
-        )
-
-        async with db_session_factory() as session:
-            async with session.begin():
-                run, created = await service.create_run(
-                    session,
-                    project_id=test_project_id,
-                    requested_by=user_id,
-                    request=req,
-                )
-                assert created is True
-                run_id = run.id
-
-        # Execute full combined pipeline with real Docker and live GitHub enabled
-        async with db_session_factory() as session:
-            final_run = await run_pipeline(
-                session,
-                run_id=run_id,
-                worker_id="live-docker-github-validator",
-                context={
-                    "github_token": gh_token,
-                    "verify_live_github": True,
-                    "docker_client": _get_live_docker_client(),
-                },
-            )
-            await session.commit()
-
-        # Verify full pipeline success across all 8 stages
-        assert final_run.status == "succeeded"
-        assert len(final_run.stages) == 8
-
-        # Verify G7 multi-target verification verified docker and github, vercel not applicable
-        g7_stage = next(s for s in final_run.stages if s.stage_name == STAGE_G7_VERIFICATION)
-        assert g7_stage.status == "succeeded"
-        g7_meta = g7_stage.stage_metadata or {}
-        targets = g7_meta.get("targets") or g7_meta.get("target_results") or {}
-        assert targets.get("docker") == "verified"
-        assert targets.get("github") == "verified"
-        assert targets.get("vercel") == "not_applicable"
-
-        # Verify GitHub stage recorded live commit
-        gh_stage = next(s for s in final_run.stages if s.stage_name == STAGE_GITHUB_RELEASE)
-        assert gh_stage.status == "succeeded"
-        assert gh_stage.stage_metadata.get("live") is True
 
     async def test_vercel_unconfigured_credentials_boundary(
         self,

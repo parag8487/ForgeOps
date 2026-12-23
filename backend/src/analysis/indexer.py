@@ -123,6 +123,14 @@ class ScanFrameworkIn(BaseModel):
     version: str = Field(default="", max_length=64)
 
 
+class ScanSkippedIn(BaseModel):
+    """A file that exists and was not read, so that "too large to read" is never mistaken for "not there"."""
+
+    path: str = Field(min_length=1, max_length=1024)
+    size_bytes: int = Field(default=0, ge=0)
+    reason: str = Field(default="", max_length=128)
+
+
 class ScanInventoryIn(BaseModel):
     languages: list[str] = Field(default_factory=list)
     manifests: list[str] = Field(default_factory=list)
@@ -135,6 +143,8 @@ class ScanInventoryIn(BaseModel):
     #: being empty as well makes evident.
     frameworks: list[ScanFrameworkIn] = Field(default_factory=list)
     package_managers: list[str] = Field(default_factory=list)
+    #: Binary, oversized and secret files. Defaulted, so an agent that does not report them is still accepted.
+    skipped: list[ScanSkippedIn] = Field(default_factory=list)
 
 
 class ScanValidationIn(BaseModel):
@@ -385,7 +395,9 @@ def build_embedder(settings: Any) -> tuple[ChunkEmbedder | None, str]:
     their own — they are what the readiness score and path search read — and the reason
     travels to the caller so "no vectors" is a stated outcome rather than a silent one.
     """
-    backend = getattr(settings, "embedding_backend", "voyage")
+    backend = getattr(settings, "embedding_backend", "none")
+    if backend == "none":
+        return None, "semantic vectors are switched off (EMBEDDING_BACKEND=none)"
     if backend == "voyage":
         secret = getattr(settings, "llm_key_voyage", None)
         key = secret.get_secret_value() if hasattr(secret, "get_secret_value") else str(secret or "")
@@ -912,6 +924,10 @@ def _inventory_document(inventory: ScanInventoryIn) -> dict[str, Any]:
             truncated.append(field)
             values = values[:MAX_PERSISTED_INVENTORY_ENTRIES]
         document[field] = values
+    skipped = sorted(inventory.skipped, key=lambda item: -item.size_bytes)
+    if len(skipped) > MAX_PERSISTED_INVENTORY_ENTRIES:
+        truncated.append("skipped")
+    document["skipped"] = [item.model_dump() for item in skipped[:MAX_PERSISTED_INVENTORY_ENTRIES]]
     if truncated:
         document["truncated_fields"] = sorted(truncated)
     return document

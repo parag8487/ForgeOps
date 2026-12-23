@@ -1,37 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A modification may not remove a property the file it replaces already satisfied.
+"""What a rewrite would remove from the file it replaces.
 
-THE FAILURE THIS EXISTS FOR. A user scored a project at 90, followed the recommendation the product
-itself printed, generated, approved, and scored again: **85**. The drop was honest. Generation had
-replaced a 1301-byte `k8s/deployment.yaml` — pinned image, CPU and memory requests and limits,
-liveness and readiness probes, `runAsNonRoot` — with a 345-byte one that had none of them:
+A user once scored a project at 90, generated what the product recommended, approved it, and scored 85. A 1301-byte
+Deployment with a pinned image, resource limits and probes had been replaced by a 345-byte one with none of them. It was
+valid YAML and a legal Deployment; it was only worse, and nothing asked that question.
 
-    image: test-3:latest        (was demo-service:1.0.0)
-    no resources                (was limits and requests for cpu and memory)
-    no probes                   (was livenessProbe and readinessProbe)
-    no securityContext          (was runAsNonRoot, runAsUser 10001)
-
-Three readiness checks flipped from pass to fail and `orchestration` fell from 275/275 to 195/275.
-The scoring was the only part of that sequence which behaved correctly.
-
-WHY THE EXISTING GATE DID NOT CATCH IT. §11.5.5's gate asks "is this document well formed and the
-right shape". The 345-byte Deployment is valid YAML and a legal Deployment. It is not malformed; it
-is *worse*, and "worse than what is already on disk" was a question nothing asked.
-
-WHY THIS IS A GATE AND NOT A BETTER PROMPT. The prompt is also improved, and it will still sometimes
-be ignored — D-105 measured a model complying with everything it was told and still omitting the one
-thing that mattered. A prompt changes the odds; a gate changes the outcome. This is the half that
-makes "the score cannot go down because of an approved change set" a property rather than a hope.
-
-HOW IT REPORTS. Findings use the same `"{path}: ..."` prefix the rest of the gate uses, so the
-existing per-file machinery (D-106) applies unchanged: while an attempt remains the model is told what
-it dropped and can put it back, and on the last attempt the offending artifact alone is withheld while
-its siblings are delivered.
-
-WHAT IT DELIBERATELY DOES NOT DO. It does not require an artifact to IMPROVE anything, and it does not
-judge a `create` — a file that did not exist cannot have lost a property. It only refuses to trade a
-satisfied property for an unsatisfied one, which is the narrowest rule that makes the score monotone
-under approval.
+So each property a file has now and would lose is named: to the writer, who puts it back unless the prompt decided against
+it, and to the user, who sees it before approving. A property the file never had is not a loss, and a new file has nothing
+to lose.
 """
 
 from __future__ import annotations
@@ -176,52 +152,6 @@ def regression_findings(
             findings.append(
                 f"{path}: this rewrite would remove {description}. "
                 f"The file on disk satisfies `{check_id}` and the replacement does not, so approving "
-                f"it would lower the readiness score. Modify the existing file instead of replacing "
-                f"it: keep every block it already has and change only what the instruction named."
+                f"it would lower the readiness score. Keep it, unless the prompt decided against it."
             )
     return tuple(findings)
-
-
-#: What to tell a model to keep, per guarded property, phrased as an instruction rather than a label.
-#:
-#: THE OTHER HALF OF THE GATE. `regression_findings` refuses a rewrite that drops one of these; this
-#: tells the model not to drop it in the first place. Without it the guard alone produces a stalemate:
-#: the model keeps emitting the same wholesale rewrite, the gate keeps withholding it, and the checks
-#: it was supposed to fix stay exactly where they were. The score stops falling and never rises.
-#:
-#: `_preserve_notes` in the prompt compiler already protected comment blocks and named build stages -
-#: the two things a regeneration visibly destroys. It said nothing about the SEMANTIC properties the
-#: readiness score actually measures, which is what the reported regression dropped.
-PRESERVE_INSTRUCTIONS: Final[Mapping[str, str]] = {
-    "kubernetes_resource_limits_declared": (
-        "keep the existing `resources:` block on every container, with both `limits` and `requests` for cpu and memory"
-    ),
-    "kubernetes_probes_declared": "keep the existing `livenessProbe` and `readinessProbe` on every container",
-    "kubernetes_image_tags_pinned": "keep the existing image tag exactly as it is; do not change it to `latest`",
-    "kubernetes_containers_unprivileged": "keep every container unprivileged; do not add `privileged: true`",
-    "kubernetes_manifests_well_formed": "keep every field the existing Kubernetes objects declare",
-    "dockerfile_no_baked_secrets": "do not introduce any hard-coded credential",
-    "dockerfile_healthcheck_present": "keep the existing `HEALTHCHECK` instruction",
-    "dockerfile_base_image_pinned": "keep the base image pinned exactly as it is",
-}
-
-
-def properties_to_preserve(path: str, body: str) -> tuple[str, ...]:
-    """Instructions for every guarded property `body` already satisfies.
-
-    Read off the file rather than assumed, so a Deployment with no probes is not told to keep probes
-    it does not have — which would be an instruction to invent something, and the compiler's whole
-    contract is that it states facts.
-    """
-    if not body.strip():
-        return ()
-    notes: list[str] = []
-    for check_id, guard, _description in GUARDED_PROPERTIES:
-        try:
-            if guard(path, body):
-                instruction = PRESERVE_INSTRUCTIONS.get(check_id)
-                if instruction:
-                    notes.append(instruction)
-        except Exception:  # noqa: BLE001 - a validator that cannot read the file has nothing to assert
-            continue
-    return tuple(notes)

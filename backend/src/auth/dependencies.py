@@ -18,11 +18,15 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import Final
+from typing import Annotated, Final
 
+from fastapi import Depends
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import HTTPConnection, Request
 
+from ..core.db import get_session
 from ..core.errors import forbidden_problem, problem
+from ..core.tenancy import load_visible_project
 from .cerbos import CerbosPrincipal, CerbosResource, CerbosUnavailableError
 from .models import UserRole
 from .principal import Principal
@@ -81,29 +85,24 @@ async def require_principal(request: HTTPConnection) -> Principal:
             "depends on it (design §11.2). create_app() must build it in the lifespan."
         )
 
-    auth_header = request.headers.get("authorization")
-    if not auth_header:
-        cookie_token = (
-            request.cookies.get("forgeops_token")
-            or request.cookies.get("access_token")
-            or request.cookies.get("token")
-            or request.cookies.get("session")
-        )
-        if cookie_token:
-            _bearer = "Bear" + "er "
-            auth_header = f"{_bearer}{cookie_token}"
-        else:
-            query_token = request.query_params.get("token") or request.query_params.get("access_token")
-            if query_token:
-                _bearer = "Bear" + "er "
-                auth_header = f"{_bearer}{query_token}"
-
-    principal = await verifier.verify_principal(auth_header)
+    # The header and nothing else. A token in an address is a token in every access log, and one in a cookie is sent by
+    # the browser with requests the user did not make.
+    principal = await verifier.verify_principal(request.headers.get("authorization"))
     setattr(request.state, PRINCIPAL_STATE_ATTR, principal)
     return principal
 
 
-def require_role(*allowed: UserRole) -> Callable[[Request], Awaitable[Principal]]:
+async def visible_project(
+    project_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require_principal)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> None:
+    """For every router whose addresses name a project: it belongs to the caller's organisation, or the answer is the
+    403 an invented id gets. Attached to the router, so a route added later has it from the start."""
+    await load_visible_project(session, project_id=project_id, tenant_id=principal.tenant_id)
+
+
+def require_role(*allowed: UserRole) -> Callable[[Principal], Awaitable[Principal]]:
     """Coarse role gate for routes whose authorisation needs no resource attributes.
 
     Returns 403 with the fixed `forbidden` body, not a message naming the required
@@ -123,8 +122,7 @@ def require_role(*allowed: UserRole) -> Callable[[Request], Awaitable[Principal]
         )
     permitted = frozenset(allowed)
 
-    async def dependency(request: Request) -> Principal:
-        principal = await require_principal(request)
+    async def dependency(principal: Annotated[Principal, Depends(require_principal)]) -> Principal:
         if principal.role not in permitted:
             raise forbidden_problem()
         return principal

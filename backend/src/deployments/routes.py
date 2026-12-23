@@ -27,18 +27,21 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth.dependencies import require_principal
+from ..auth.dependencies import require_principal, visible_project
 from ..auth.principal import Principal
 from ..core.db import get_session
 from ..core.errors import problem
+from ..core.plan_contract import DeliveryStep, missing_files
+from ..core.plan_store import PlanState, load_plan
 from ..environments.service import EnvironmentService
 from .breaker import CircuitOpenError, DeploymentCircuitBreaker
+from .infrastructure import InfrastructurePlans
 from .service import DeploymentRecord, DeploymentService
 
 router = APIRouter(
     prefix="/api/v1/projects/{project_id}/deployments",
     tags=["deployments"],
-    dependencies=[Depends(require_principal)],
+    dependencies=[Depends(require_principal), Depends(visible_project)],
 )
 
 
@@ -57,7 +60,13 @@ class DeploymentRequest(BaseModel):
     #: for without changing a default that suits everything else.
     health_timeout_seconds: int = Field(default=0, ge=0, le=600)
     reason: str = Field(default="", max_length=500)
+    #: Whoever asks has read what happens and confirms it by asking, so no second question follows. It does not answer for
+    #: an environment that asks for a confirmation, nor for a step that costs money.
     auto_approve: bool = Field(default=False)
+    #: Deliver one step of a plan. The files, the ports and the way of delivering them all come from the plan, and are
+    #: the same whether the user pressed the button or the automatic worker did.
+    plan_id: uuid.UUID | None = None
+    step: int = Field(default=0, ge=0, le=32)
 
 
 async def _detect_k8s_manifests(session: AsyncSession, *, project_id: uuid.UUID) -> list[str]:
@@ -156,6 +165,8 @@ def _as_json(record: DeploymentRecord) -> dict[str, Any]:
         "cluster_context": record.cluster_context,
         "namespace": record.namespace,
         "report": record.report,
+        "plan_id": str(record.plan_id) if record.plan_id else None,
+        "delivery": record.delivery,
         "created_at": record.created_at,
         "completed_at": record.completed_at,
     }
@@ -200,6 +211,10 @@ async def request_deployment(
             ),
         )
 
+    if body.plan_id is not None and await _repaired_since_failure(session, plan_id=body.plan_id):
+        # The breaker stops the same files from failing again. These are not the same files.
+        await DeploymentCircuitBreaker().record_success(session, project_id=project_id, environment=environment.name)
+
     # THE BREAKER IS CHECKED BEFORE ANYTHING IS CREATED. 2.2. Repeated validation failures against one
     # environment fail the same way every time until the manifests change, and each retry costs an
     # approval, a signed envelope, an agent round trip and a governance row. Refusing here -- before the
@@ -219,6 +234,12 @@ async def request_deployment(
                     f"{refused.retry_after_seconds} second(s)."
                 ),
             ) from refused
+
+    plan, step = await _plan_step(session, project_id=project_id, body=body)
+    if step is not None:
+        return await _deliver_step(
+            request, session, principal, environment=environment, plan=plan, step=step, body=body
+        )
 
     manifests = [m.strip() for m in body.manifests if m.strip()]
     if not manifests:
@@ -259,7 +280,7 @@ async def request_deployment(
         environment_name=environment.name,
         # The value the whole of §2.1 exists to produce. Passed explicitly because `governance/` may not
         # import `environments/`; enforced there, discovered here.
-        environment_requires_approval=False if body.auto_approve else environment.requires_approval,
+        environment_requires_approval=environment.requires_approval,
         manifests=list(record.manifests),
         cluster_context=record.cluster_context,
         namespace=record.namespace,
@@ -288,6 +309,192 @@ async def request_deployment(
         # STATED EXPLICITLY, so a client does not infer it from the outcome string. Three mechanisms can
         # demand a human and the audit reason names which; this is the fact a UI needs.
         "requires_approval": submission.status == "pending_approval",
+        "environment": environment.name,
+    }
+
+
+#: How a plan's step travels to the agent. `github` and `vercel` are carried out by the platform's own services, and a
+#: `manual` step by the user.
+_AGENT_STEPS = frozenset({"docker", "compose", "kubernetes", "helm", "opentofu"})
+
+
+async def _plan_step(
+    session: AsyncSession, *, project_id: uuid.UUID, body: DeploymentRequest
+) -> tuple[PlanState, DeliveryStep | None]:
+    if body.plan_id is None:
+        return None, None  # type: ignore[return-value]
+    plan = await load_plan(session, plan_id=body.plan_id)
+    if plan is None or plan.project_id != project_id:
+        raise problem("plan-absent", detail="That deployment plan does not belong to this project.")
+    if body.step >= len(plan.delivery):
+        raise problem(
+            "deployment-invalid",
+            detail=f"The plan has {len(plan.delivery)} step(s), and step {body.step + 1} is not one of them.",
+        )
+    step = plan.delivery[body.step]
+    if step.kind not in _AGENT_STEPS:
+        raise problem(
+            "deployment-invalid",
+            detail=f"'{step.title}' is not delivered by the agent, so there is nothing to start here.",
+        )
+    if missing := missing_files(step, plan.files):
+        raise problem(
+            "deployment-invalid",
+            detail=f"'{step.title}' needs {', '.join(missing)}, which is switched off in the plan.",
+        )
+    return plan, step
+
+
+async def _repaired_since_failure(session: AsyncSession, *, plan_id: uuid.UUID) -> bool:
+    """Whether files were written for this plan after its last deployment failed."""
+    row = (
+        await session.execute(
+            text(
+                "SELECT (SELECT max(finished_at) FROM generation_runs WHERE plan_id = :p AND status = 'accepted') > "
+                "(SELECT max(completed_at) FROM deployments WHERE plan_id = :p AND status IN ('failed', 'degraded'))"
+            ),
+            {"p": plan_id},
+        )
+    ).scalar_one_or_none()
+    return bool(row)
+
+
+async def _deliver_step(
+    request: Request,
+    session: AsyncSession,
+    principal: Principal,
+    *,
+    environment: Any,
+    plan: PlanState,
+    step: DeliveryStep,
+    body: DeploymentRequest,
+) -> dict[str, Any]:
+    """Ask governance for one step of a plan, and record it whatever the answer is."""
+    settings = step.settings
+    directory = (settings.directory or "").strip("/")
+    files = [*step.files]
+    if step.kind == "helm" and not files:
+        files = [f"{directory}/Chart.yaml"]
+    delivery = {
+        "kind": step.kind,
+        "title": step.title,
+        "step": body.step,
+        **settings.model_dump(exclude_none=True, exclude_defaults=True, exclude={"namespace"}),
+    }
+    if step.kind == "opentofu":
+        delivery |= {"directory": directory, "var_files": [f for f in step.files if f.endswith(".tfvars")]}
+        files = [directory or "."]
+    return await deliver(
+        request,
+        session,
+        principal,
+        project_id=plan.project_id,
+        environment=environment,
+        delivery=delivery,
+        files=files,
+        plan_id=plan.id,
+        cluster_context=body.cluster_context or environment.k8s_context,
+        namespace=body.namespace or settings.namespace,
+        health_timeout_seconds=body.health_timeout_seconds,
+        reason=body.reason or f"{step.title} for {environment.name}",
+        auto_approve=body.auto_approve,
+    )
+
+
+async def deliver(
+    request: Request,
+    session: AsyncSession,
+    principal: Principal,
+    *,
+    project_id: uuid.UUID,
+    environment: Any,
+    delivery: dict[str, Any],
+    files: list[str],
+    plan_id: uuid.UUID | None,
+    cluster_context: str | None,
+    namespace: str | None,
+    reason: str,
+    health_timeout_seconds: int = 0,
+    auto_approve: bool = False,
+) -> dict[str, Any]:
+    """Start one delivery, whether it is new, an earlier version again, or taking one down."""
+    if delivery["kind"] == "opentofu":
+        if (
+            delivery.get("cloud") == "aws"
+            and await request.app.state.cloud_accounts.where(session, environment_id=environment.id) is None
+        ):
+            raise problem(
+                "cloud-needed",
+                detail=f"'{delivery['title']}' goes to AWS. Choose the account and the region for {environment.name} first.",
+            )
+        record = await _infrastructure(request).start(
+            session,
+            principal=principal,
+            project_id=project_id,
+            environment=environment,
+            directory=files[0],
+            delivery=delivery,
+            plan_id=plan_id,
+        )
+        # Nobody has to approve that something is worked out. It changes nothing.
+        return _started(record, environment)
+    service = _service(request)
+    record = await service.create(
+        session,
+        project_id=project_id,
+        environment_id=environment.id,
+        tenant_id=principal.tenant_id,
+        manifests=files,
+        cluster_context=cluster_context,
+        namespace=namespace,
+        requested_by=principal.user_id if principal.kind == "user" else None,
+        plan_id=plan_id,
+        delivery=delivery,
+    )
+    submission = await request.app.state.governance_chokepoint.deploy_manifests(
+        session,
+        project_id=project_id,
+        principal=principal,
+        deployment_id=record.id,
+        environment_name=environment.name,
+        environment_requires_approval=environment.requires_approval,
+        manifests=list(record.manifests),
+        cluster_context=record.cluster_context,
+        namespace=record.namespace,
+        health_timeout_seconds=health_timeout_seconds,
+        reason=reason,
+        auto_approve=auto_approve,
+        delivery=delivery,
+    )
+    await service.attach_change_set(
+        session,
+        deployment_id=record.id,
+        change_set_id=submission.change_set_id,
+        status="applying" if submission.status == "applying" else "pending_approval",
+    )
+    await session.commit()
+    return {
+        **_started(await service.read(session, deployment_id=record.id), environment),
+        "outcome": submission.outcome,
+        "blast_radius_score": submission.blast_radius_score,
+        "blast_radius_verdict": submission.blast_radius_verdict,
+        "requires_approval": submission.status == "pending_approval",
+    }
+
+
+def _infrastructure(request: Request) -> InfrastructurePlans:
+    return request.app.state.infrastructure_plans  # type: ignore[no-any-return]
+
+
+def _started(record: DeploymentRecord, environment: Any) -> dict[str, Any]:
+    """What a request to deploy answers with."""
+    return {
+        "deployment": _as_json(record),
+        "change_set_id": str(record.change_set_id) if record.change_set_id else None,
+        "outcome": record.status,
+        "blast_radius_score": 0,
+        "blast_radius_verdict": "",
+        "requires_approval": False,
         "environment": environment.name,
     }
 
@@ -330,11 +537,19 @@ async def rollback_target(
     return {"target": _as_json(target), "reason": "the newest deployment whose workloads converged"}
 
 
-@router.get("/{deployment_id}")
-async def read_deployment(
+async def own_deployment(
     project_id: uuid.UUID,
     deployment_id: uuid.UUID,
     request: Request,
     session: Annotated[AsyncSession, Depends(get_session)],
-) -> dict[str, Any]:
-    return _as_json(await _service(request).read(session, deployment_id=deployment_id))
+) -> DeploymentRecord:
+    """The deployment an address names, when it belongs to the project it names. The project has been checked by then."""
+    record = await _service(request).read(session, deployment_id=deployment_id)
+    if record.project_id != project_id:
+        raise problem("deployment-absent", detail=f"no deployment {deployment_id}")
+    return record
+
+
+@router.get("/{deployment_id}")
+async def read_deployment(record: Annotated[DeploymentRecord, Depends(own_deployment)]) -> dict[str, Any]:
+    return _as_json(record)

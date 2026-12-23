@@ -53,13 +53,11 @@ from src.deployments.autonomous_models import (
 )
 from src.deployments.autonomous_recovery import (
     CancellationSettlement,
-    CompensationRollback,
 )
 from src.deployments.autonomous_routes import router as autonomous_router
 from src.deployments.autonomous_schemas import (
     CreateAutonomousRunRequest,
     DeploymentStrategy,
-    DockerConfigRequest,
     GitHubConfigRequest,
     VercelConfigRequest,
 )
@@ -69,9 +67,6 @@ from src.deployments.autonomous_service import (
     STAGE_G1_BLUEPRINT,
     STAGE_G2_ARTIFACT,
     STAGE_G3_CONSISTENCY,
-    STAGE_G4_BUILD,
-    STAGE_G5_APPLY,
-    STAGE_G6_WORKLOAD,
     STAGE_G7_VERIFICATION,
     STAGE_GITHUB_RELEASE,
     STAGE_VERCEL_DEPLOY,
@@ -254,6 +249,20 @@ class MockAsyncSession:
     async def commit(self) -> None:
         pass
 
+    async def __aenter__(self) -> MockAsyncSession:
+        return self
+
+    async def __aexit__(self, *_: Any) -> None:
+        return None
+
+    async def scalar(self, stmt: Any) -> Any:
+        """The one value the stream asks for: how its run stands."""
+        conds = list(_extract_conditions(stmt.whereclause))
+        return next(
+            (r.status for r in self.runs.values() if all(op(getattr(r, col, None), val) for col, op, val in conds)),
+            None,
+        )
+
     async def rollback(self) -> None:
         pass
 
@@ -293,7 +302,7 @@ class MockAsyncSession:
                 mock_proj = {
                     "id": uuid.uuid4(),
                     "name": "Portfolio",
-                    "path": "C:/Users/ASUS/Downloads/for testing/Portfolio",
+                    "path": "C:/Users/sam/projects/Portfolio",
                     "repo_url": "https://github.com/parag8487/Portfolio",
                     "settings": {
                         "repo_full_name": "parag8487/Portfolio",
@@ -503,24 +512,18 @@ def _build_test_request(
         project_name="acme-web-preview",
         production_deploy=True,
     )
-    docker_cfg = DockerConfigRequest(
-        port_bindings={"8080": 8080},
-        environment_overrides={"ENVIRONMENT": "production"},
-    )
 
     if strategy == DeploymentStrategy.DOCKER_GITHUB_VERCEL:
         return CreateAutonomousRunRequest(
             strategy=strategy,
             github_config=gh_cfg,
             vercel_config=vercel_cfg,
-            docker_config=docker_cfg,
             idempotency_key=idempotency_key,
         )
     elif strategy == DeploymentStrategy.DOCKER_GITHUB:
         return CreateAutonomousRunRequest(
             strategy=strategy,
             github_config=gh_cfg,
-            docker_config=docker_cfg,
             idempotency_key=idempotency_key,
         )
     elif strategy == DeploymentStrategy.GITHUB_ONLY:
@@ -584,6 +587,7 @@ def test_app(
     install_problem_handlers(app)
 
     app.state.redis = mock_redis
+    app.state.sessionmaker = lambda: mock_session
     app.state.task_dispatcher = mock_dispatcher
     app.state.device_service = MockDeviceService(None)
 
@@ -610,8 +614,8 @@ class TestE2EDeploymentLifecycles:
     @pytest.mark.asyncio
     async def test_e2e_lifecycle_docker_github_vercel(self) -> None:
         """Full lifecycle for docker_github_vercel:
-        - 9 stages: G1-G6, GitHub Release, Vercel Deploy, G7 Verification.
-        - G7 verifies all 3 targets (Docker, GitHub, Vercel).
+        - 7 stages: G1-G3, one delivery by the agent, GitHub, Vercel, G7.
+        - G7 verifies all 3 targets.
         - Settles to succeeded with progress_pct == 100.
         """
         session = MockAsyncSession()
@@ -623,7 +627,7 @@ class TestE2EDeploymentLifecycles:
         run, created = await service.create_run(session, project_id=project_id, requested_by=user_id, request=req)
         assert created is True
         assert run.status == "pending"
-        assert len(run.stages) == 9
+        assert len(run.stages) == 7
 
         # Execute full pipeline
         completed_run = await run_pipeline(session, run_id=run.id, worker_id="worker-dgv-1")
@@ -632,15 +636,13 @@ class TestE2EDeploymentLifecycles:
         assert completed_run.progress_pct == 100
         assert completed_run.completed_at is not None
 
-        # Verify all 9 stages succeeded
+        # Every stage succeeded
         stage_names = [s.stage_name for s in completed_run.stages]
         assert stage_names == [
             STAGE_G1_BLUEPRINT,
             STAGE_G2_ARTIFACT,
             STAGE_G3_CONSISTENCY,
-            STAGE_G4_BUILD,
-            STAGE_G5_APPLY,
-            STAGE_G6_WORKLOAD,
+            "deliver_1",
             STAGE_GITHUB_RELEASE,
             STAGE_VERCEL_DEPLOY,
             STAGE_G7_VERIFICATION,
@@ -651,7 +653,7 @@ class TestE2EDeploymentLifecycles:
         # Inspect G7 Verification node metadata
         g7_stage = next(s for s in completed_run.stages if s.stage_name == STAGE_G7_VERIFICATION)
         targets_dgv = g7_stage.stage_metadata.get("targets", {})
-        assert targets_dgv.get("docker") == "verified"
+        assert targets_dgv.get("agent") == "verified"
         assert targets_dgv.get("github") == "verified"
         assert targets_dgv.get("vercel") == "verified"
 
@@ -663,8 +665,8 @@ class TestE2EDeploymentLifecycles:
     @pytest.mark.asyncio
     async def test_e2e_lifecycle_docker_github(self) -> None:
         """Full lifecycle for docker_github:
-        - 8 stages: Vercel Deploy omitted.
-        - G7 verifies Docker + GitHub; Vercel marked not_applicable.
+        - 6 stages: Vercel Deploy omitted.
+        - G7 verifies the agent's delivery and GitHub; Vercel marked not_applicable.
         - Settles to succeeded with progress_pct == 100.
         """
         session = MockAsyncSession()
@@ -675,7 +677,7 @@ class TestE2EDeploymentLifecycles:
         req = _build_test_request(DeploymentStrategy.DOCKER_GITHUB)
         run, created = await service.create_run(session, project_id=project_id, requested_by=user_id, request=req)
         assert created is True
-        assert len(run.stages) == 8
+        assert len(run.stages) == 6
         assert STAGE_VERCEL_DEPLOY not in [s.stage_name for s in run.stages]
 
         completed_run = await run_pipeline(session, run_id=run.id, worker_id="worker-dg-1")
@@ -687,14 +689,14 @@ class TestE2EDeploymentLifecycles:
         # G7 target verification
         g7_stage = next(s for s in completed_run.stages if s.stage_name == STAGE_G7_VERIFICATION)
         targets_dg = g7_stage.stage_metadata.get("targets", {})
-        assert targets_dg.get("docker") == "verified"
+        assert targets_dg.get("agent") == "verified"
         assert targets_dg.get("github") == "verified"
         assert targets_dg.get("vercel") == "not_applicable"
 
     @pytest.mark.asyncio
     async def test_e2e_lifecycle_github_only(self) -> None:
         """Full lifecycle for github_only:
-        - 5 stages: Docker stages G4-G6 and Vercel Deploy omitted.
+        - 5 stages: nothing is delivered by the agent or by Vercel.
         - G7 verifies GitHub; Docker and Vercel marked not_applicable.
         - Settles to succeeded with progress_pct == 100.
         """
@@ -716,9 +718,7 @@ class TestE2EDeploymentLifecycles:
             STAGE_GITHUB_RELEASE,
             STAGE_G7_VERIFICATION,
         ]
-        assert STAGE_G4_BUILD not in stage_names
-        assert STAGE_G5_APPLY not in stage_names
-        assert STAGE_G6_WORKLOAD not in stage_names
+        assert "deliver_1" not in stage_names
         assert STAGE_VERCEL_DEPLOY not in stage_names
 
         completed_run = await run_pipeline(session, run_id=run.id, worker_id="worker-gh-1")
@@ -730,7 +730,7 @@ class TestE2EDeploymentLifecycles:
         g7_stage = next(s for s in completed_run.stages if s.stage_name == STAGE_G7_VERIFICATION)
         targets_gh = g7_stage.stage_metadata.get("targets", {})
         assert targets_gh.get("github") == "verified"
-        assert targets_gh.get("docker") == "not_applicable"
+        assert targets_gh.get("agent") == "not_applicable"
         assert targets_gh.get("vercel") == "not_applicable"
 
     @pytest.mark.asyncio
@@ -758,7 +758,7 @@ class TestE2EDeploymentLifecycles:
             STAGE_VERCEL_DEPLOY,
             STAGE_G7_VERIFICATION,
         ]
-        assert STAGE_G4_BUILD not in stage_names
+        assert "deliver_1" not in stage_names
         assert STAGE_GITHUB_RELEASE not in stage_names
 
         completed_run = await run_pipeline(session, run_id=run.id, worker_id="worker-vo-1")
@@ -770,7 +770,7 @@ class TestE2EDeploymentLifecycles:
         g7_stage = next(s for s in completed_run.stages if s.stage_name == STAGE_G7_VERIFICATION)
         targets_vo = g7_stage.stage_metadata.get("targets", {})
         assert targets_vo.get("vercel") == "verified"
-        assert targets_vo.get("docker") == "not_applicable"
+        assert targets_vo.get("agent") == "not_applicable"
         assert targets_vo.get("github") == "not_applicable"
 
 
@@ -798,7 +798,7 @@ class TestE2ECancellationSettlement:
 
         # Worker starts pipeline and marks current stage running
         run.status = "running"
-        run.stages[3].status = "running"  # STAGE_G4_BUILD
+        run.stages[3].status = "running"  # "deliver_1"
         run.stages[3].started_at = datetime.now(UTC)
 
         # Register active mock child subprocess
@@ -857,111 +857,6 @@ class TestE2ECancellationSettlement:
 # ===========================================================================
 # 3. Compensation Rollback
 # ===========================================================================
-
-
-class TestE2ECompensationRollback:
-    """Verifies strategy-specific rollback, Docker cleanup, and dual error preservation."""
-
-    @pytest.mark.asyncio
-    async def test_e2e_compensation_rollback_cleans_docker_containers_and_settles_rolled_back(
-        self,
-    ) -> None:
-        """Failure during Docker deployment triggers compensation rollback:
-        - Cleans up Docker containers labeled forgeops.run_id = :run_id.
-        - Preserves primary_error.
-        - Settles run to 'rolled_back'.
-        - Emits 'run_rolled_back' outbox event.
-        """
-        session = MockAsyncSession()
-        service = AutonomousDeploymentService()
-        project_id = uuid.uuid4()
-        user_id = uuid.uuid4()
-
-        req = _build_test_request(DeploymentStrategy.DOCKER_GITHUB)
-        run, _ = await service.create_run(session, project_id=project_id, requested_by=user_id, request=req)
-
-        cleaned_containers: list[str] = []
-
-        async def custom_cleanup(rid: Any) -> list[str]:
-            rid_str = str(rid)
-            container_id = f"docker-container-{rid_str[:8]}"
-            cleaned_containers.append(container_id)
-            return [container_id]
-
-        comp_rollback = CompensationRollback(docker_cleanup_fn=custom_cleanup)
-
-        # Run pipeline with fail_g4 override and rollback_on_failure=True
-        rolled_back_run = await run_pipeline(
-            session,
-            run_id=run.id,
-            worker_id="worker-rollback-1",
-            context={"fail_g4": True},
-            rollback_on_failure=True,
-            rollback_handler=comp_rollback,
-        )
-
-        # Assertions
-        assert rolled_back_run.status == "rolled_back"
-        assert rolled_back_run.completed_at is not None
-        assert len(cleaned_containers) == 1
-        assert str(run.id)[:8] in cleaned_containers[0]
-
-        # Primary error preserved
-        assert rolled_back_run.primary_error is not None
-        assert rolled_back_run.primary_error["stage_name"] == STAGE_G4_BUILD
-        assert rolled_back_run.primary_error["gate_id"] == "G4"
-        assert rolled_back_run.compensation_error is None
-
-        # Subsequent stages remained pending
-        stages_by_name = {s.stage_name: s for s in rolled_back_run.stages}
-        assert stages_by_name[STAGE_G4_BUILD].status == "failed"
-        assert stages_by_name[STAGE_G5_APPLY].status in ("pending", "skipped")
-        assert stages_by_name[STAGE_G6_WORKLOAD].status in ("pending", "skipped")
-        assert stages_by_name[STAGE_G7_VERIFICATION].status in ("pending", "skipped")
-
-        # Outbox event
-        outbox_event = next((o for o in session.outbox if o.event_type == "run_rolled_back"), None)
-        assert outbox_event is not None
-        assert outbox_event.payload["status"] == "rolled_back"
-
-    @pytest.mark.asyncio
-    async def test_e2e_compensation_rollback_failure_preserves_both_errors(self) -> None:
-        """When compensation rollback fails:
-        - Run status settles to 'failed'.
-        - Both primary_error AND compensation_error are recorded separately.
-        """
-        session = MockAsyncSession()
-        service = AutonomousDeploymentService()
-        project_id = uuid.uuid4()
-        user_id = uuid.uuid4()
-
-        req = _build_test_request(DeploymentStrategy.DOCKER_GITHUB_VERCEL)
-        run, _ = await service.create_run(session, project_id=project_id, requested_by=user_id, request=req)
-
-        async def failing_cleanup(rid: Any) -> list[str]:
-            raise RuntimeError("Docker daemon unreachable during container cleanup")
-
-        comp_rollback = CompensationRollback(docker_cleanup_fn=failing_cleanup)
-
-        failed_run = await run_pipeline(
-            session,
-            run_id=run.id,
-            worker_id="worker-rollback-fail",
-            context={"fail_g5": True},
-            rollback_on_failure=True,
-            rollback_handler=comp_rollback,
-        )
-
-        assert failed_run.status == "failed"
-        assert failed_run.completed_at is not None
-
-        # Primary error preserved
-        assert failed_run.primary_error is not None
-        assert failed_run.primary_error["stage_name"] == STAGE_G5_APPLY
-
-        # Compensation error recorded
-        assert failed_run.compensation_error is not None
-        assert "Docker daemon unreachable" in failed_run.compensation_error["message"]
 
 
 # ===========================================================================
@@ -1144,34 +1039,6 @@ class TestE2EStreamReconnectionAndOutboxReplay:
         assert '"event_seq":1' not in body and '"event_seq": 1' not in body
         assert '"event_seq":2' not in body and '"event_seq": 2' not in body
 
-    def test_e2e_client_deduplication_and_gap_free_sequencing(
-        self,
-        client: TestClient,
-        mock_session: MockAsyncSession,
-        project_id: uuid.UUID,
-    ) -> None:
-        """WebSocket stream delivers events with monotonic sequence numbers,
-        enabling client deduplication where seen_seq >= event_seq.
-        """
-        create_resp = client.post(
-            f"/api/v1/projects/{project_id}/autonomous-deploy",
-            json={
-                "strategy": DeploymentStrategy.VERCEL_ONLY.value,
-                "vercel_config": {"project_name": "acme-preview"},
-            },
-        )
-        run_id = uuid.UUID(create_resp.json()["id"])
-
-        ws_url = f"/api/v1/projects/{project_id}/autonomous-deploy/{run_id}/ws?since_event_seq=0"
-        with client.websocket_connect(ws_url) as ws:
-            frame = ws.receive_json()
-            assert frame["event_seq"] == 1
-            assert frame["event_type"] == "run_created"
-
-            # Client seen cursor advances to 1
-            seen_cursor = frame["event_seq"]
-            assert seen_cursor == 1
-
 
 # ===========================================================================
 # 6. Log 5,000-line Cap & Single Truncation Notice
@@ -1203,7 +1070,7 @@ class TestE2ELogCapAndTruncationNotice:
         count_1 = await service.append_logs(
             session,
             run_id=run.id,
-            stage_name=STAGE_G4_BUILD,
+            stage_name="deliver_1",
             entries=lines_batch_1,
             fence_token=0,
         )
@@ -1215,7 +1082,7 @@ class TestE2ELogCapAndTruncationNotice:
         count_2 = await service.append_logs(
             session,
             run_id=run.id,
-            stage_name=STAGE_G5_APPLY,
+            stage_name="deliver_2",
             entries=lines_batch_2,
             fence_token=0,
         )
@@ -1305,7 +1172,7 @@ class TestE2ESecretRedaction:
         await service.append_logs(
             session,
             run_id=run.id,
-            stage_name=STAGE_G4_BUILD,
+            stage_name="deliver_1",
             entries=raw_logs,
             fence_token=0,
         )
@@ -1375,12 +1242,12 @@ class TestE2EImmutableRetryChaining:
         req = _build_test_request(DeploymentStrategy.DOCKER_GITHUB)
         run1, _ = await service.create_run(session, project_id=project_id, requested_by=user_id, request=req)
 
-        # Execute run 1 and force failure at G4
+        # Execute run 1 and force a failure
         await run_pipeline(
             session,
             run_id=run1.id,
             worker_id="worker-retry-test-1",
-            context={"fail_g4": True},
+            context={"fail_g3": True},
         )
         assert run1.status == "failed"
         assert run1.attempt_number == 1

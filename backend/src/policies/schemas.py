@@ -1,25 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+"""What the Policies page sends and gets."""
+
+from __future__ import annotations
+
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from ..core.rule_port import Situation
 from .opa import PROJECT_PARAMETER_KEYS
 
+MAX_RULE_CHARS = 20_000
 
-def _validated_parameters(value: dict[str, Any]) -> dict[str, Any]:
-    """Reject parameter keys the governance bundle does not read.
 
-    REFUSED RATHER THAN DROPPED, and that is the whole point. `policies.opa._project_parameters`
-    filters to `PROJECT_PARAMETER_KEYS` on the way to OPA, so an unknown key was already harmless —
-    but harmless is not the same as honest. A caller who stores `blocked_days` (the bundle reads
-    `blocked_weekdays`) would get a 201, see their policy listed as enabled, and have it restrict
-    nothing, which is exactly the class of silent non-enforcement FR-32 was failing on. A 422 naming
-    the accepted keys turns a typo into an error message instead of a false sense of protection.
-
-    The type of each value is left to the bundle, which is the thing that reads it. Asserting shapes
-    here would be a second schema to keep in step with the Rego, and the two would drift.
-    """
+def _known_parameters(value: dict[str, Any]) -> dict[str, Any]:
+    """Refused rather than dropped: a misspelled `blocked_days` would be kept, look as if it counted, and restrict nothing."""
     unknown = sorted(set(value) - set(PROJECT_PARAMETER_KEYS))
     if unknown:
         raise ValueError(
@@ -30,33 +27,36 @@ def _validated_parameters(value: dict[str, Any]) -> dict[str, Any]:
 
 
 class PolicyCreate(BaseModel):
-    name: str = Field(..., max_length=200)
-    engine: str = Field(default="rego", max_length=16)
-    rego_rules: str
-    enabled: bool = Field(default=True)
-    template_id: str | None = Field(default=None, max_length=64)
-    #: The values this policy's rules read (FR-32, FR-33). Validated against the closed set the bundle
-    #: actually consults, so a caller cannot store a parameter that will be silently ignored and then
-    #: reasonably believe their policy is in force.
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=200)
+    #: What it does, in plain words.
+    description: str = Field(default="", max_length=2000)
+    #: Empty for one that only gives values to ForgeOps' own rules.
+    rego_rules: str = Field(default="", max_length=MAX_RULE_CHARS)
+    enabled: bool = True
+    #: Values for ForgeOps' own rules, such as the weekdays on which nothing is deployed.
     parameters: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("parameters")
     @classmethod
     def _only_keys_the_bundle_reads(cls, value: dict[str, Any]) -> dict[str, Any]:
-        return _validated_parameters(value)
+        return _known_parameters(value)
 
 
 class PolicyUpdate(BaseModel):
-    name: str | None = Field(default=None, max_length=200)
-    rego_rules: str | None = None
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=2000)
+    rego_rules: str | None = Field(default=None, max_length=MAX_RULE_CHARS)
     enabled: bool | None = None
-    template_id: str | None = Field(default=None, max_length=64)
     parameters: dict[str, Any] | None = None
 
     @field_validator("parameters")
     @classmethod
     def _only_keys_the_bundle_reads(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
-        return None if value is None else _validated_parameters(value)
+        return None if value is None else _known_parameters(value)
 
 
 class PolicyRead(BaseModel):
@@ -64,63 +64,58 @@ class PolicyRead(BaseModel):
     project_id: uuid.UUID | None
     tenant_id: uuid.UUID | None
     name: str
+    description: str
     engine: str
     rego_rules: str
     enabled: bool
-    template_id: str | None
-    #: Returned so the screen can show what a policy actually restricts. A policy list that shows a
-    #: name and an enabled flag cannot answer "which weekday does this block?", which is the only
-    #: question a reader has.
     parameters: dict[str, Any] = Field(default_factory=dict)
-    #: Present so a list can be ordered and a stale row recognised. The columns have existed since
-    #: revision `0005`; the response model simply never carried them, which is why a policy screen
-    #: could not tell a rule written this morning from one written in July.
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
 
 class PolicyPage(BaseModel):
-    """A keyset page of policies, newest first.
-
-    Shaped exactly like `ProjectPage` and `AuditPage`: a list plus the cursor that fetches the next
-    page, `None` on the last one. Keyset over `(created_at, id)` rather than `OFFSET`, for the reason
-    `projects/routes.py` gives — an offset shifts as rows are inserted, so a client paging while
-    policies are authored sees duplicates or gaps.
-    """
+    """Newest first. `next_cursor` fetches the next page, and is None on the last one."""
 
     policies: list[PolicyRead]
     next_cursor: str | None = None
 
 
-class PolicyTemplateRead(BaseModel):
-    id: str
-    name: str
-    description: str
-    rego_rules: str
-    parameters: dict[str, Any]
+class FileFate(BaseModel):
+    path: str = Field(min_length=1, max_length=500)
+    action: Literal["create", "update", "delete"] = "update"
 
 
-class DryRunInput(BaseModel):
-    input: dict[str, Any]
+class Example(BaseModel):
+    """One situation a rule is tried in, given the way a person would tell it."""
+
+    operation: str = Field(max_length=64)
+    environment: str | None = Field(default=None, max_length=64)
+    now: datetime | None = None
+    files: list[FileFate] = Field(default_factory=list, max_length=50)
+    role: Literal["admin", "developer", "viewer"] = "developer"
+
+    def situation(self, now: datetime) -> Situation:
+        return Situation(
+            operation=self.operation,
+            environment=self.environment or None,
+            now=(self.now or now).isoformat(),
+            files=tuple((one.path, one.action) for one in self.files),
+            role=self.role,
+        )
 
 
-class DryRunResult(BaseModel):
-    """The outcome of a real OPA evaluation.
+class TryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-    `decision` used to be the whole body, and when the `opa` binary was absent the route
-    SYNTHESISED one — `"allow" if input["action"] == "allow_me" else "deny"` — so a security surface
-    answered with a verdict no policy engine had computed. There is now no path that returns this
-    model without OPA having produced the value; a missing binary is `503 dryrun-unavailable`.
+    rego_rules: str = Field(max_length=MAX_RULE_CHARS)
+    examples: list[Example] = Field(min_length=1, max_length=20)
 
-    `rule` and `evaluated_with` exist so the answer is attributable. A decision with no statement of
-    what produced it is indistinguishable from the fabricated one it replaces.
-    """
 
-    decision: str
-    #: The Rego query that was evaluated, verbatim.
-    rule: str
-    #: The evaluator's own version string, e.g. `opa 1.4.2`. Read from the binary, never assumed.
-    evaluated_with: str
-    #: True when OPA returned no value for the query at all — a policy that does not define the
-    #: decision rule for this input. Distinct from an explicit `deny`, and the UI says so.
-    undefined: bool = False
+class Tried(BaseModel):
+    #: allow, deny, require_approval or require_second_person. None when the rule says nothing, which counts as a refusal.
+    decision: str | None
+    reason: str = ""
+
+
+class TryResult(BaseModel):
+    answers: list[Tried]

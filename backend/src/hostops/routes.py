@@ -37,7 +37,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth.dependencies import require_principal
+from ..auth.dependencies import require_principal, visible_project
 from ..auth.principal import Principal
 from ..core.db import get_session
 from ..core.errors import problem
@@ -61,7 +61,7 @@ router = APIRouter(
     tags=["host-operations"],
     # DENY BY DEFAULT AT THE ROUTER, not per handler. A route added later inherits the principal
     # requirement rather than needing somebody to remember it.
-    dependencies=[Depends(require_principal)],
+    dependencies=[Depends(require_principal), Depends(visible_project)],
 )
 
 #: How long a read may take before the caller is told the agent said nothing.
@@ -77,7 +77,7 @@ def _chokepoint(request: Request) -> GovernanceChokepoint:
         request.app.state, "governance_chokepoint", None
     )
     if resolved is None:
-        raise problem("dependency-unavailable", detail="the governance chokepoint is not composed yet")
+        raise problem("dependency-unavailable", detail="ForgeOps is still starting. Try again in a moment.")
     return resolved  # type: ignore[no-any-return]
 
 

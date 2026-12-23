@@ -4,11 +4,8 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import uuid
-from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from sqlalchemy import URL, select, text
@@ -18,9 +15,7 @@ from src.deployments.autonomous_models import (
     AutonomousDeployment,
     ReadinessCheckpoint,
 )
-from src.deployments.autonomous_schemas import DeploymentStrategy
 from src.deployments.readiness import (
-    ReadinessAnalyzer,
     ReadinessCheckpointConflictError,
     ReadinessDirtyCacheConflictError,
     save_readiness_checkpoint,
@@ -32,143 +27,6 @@ pytestmark = [pytest.mark.mandatory]
 # ---------------------------------------------------------------------------
 # ReadinessAnalyzer Tests
 # ---------------------------------------------------------------------------
-
-
-def test_analyzer_nodejs_nextjs_initial_readiness(tmp_path: Path):
-    """Verifies R0 initial readiness assessment on a Node.js Next.js application."""
-    pkg_json = tmp_path / "package.json"
-    pkg_json.write_text(
-        json.dumps(
-            {
-                "name": "sample-next-app",
-                "dependencies": {"next": "^14.0.0", "react": "^18.0.0"},
-                "scripts": {"start": "next start", "build": "next build"},
-            }
-        ),
-        encoding="utf-8",
-    )
-    (tmp_path / ".env.example").write_text("PORT=3000\n", encoding="utf-8")
-
-    analyzer = ReadinessAnalyzer()
-    res = analyzer.analyze(
-        tmp_path,
-        strategy=DeploymentStrategy.DOCKER_GITHUB_VERCEL,
-        checkpoint_type="initial_readiness",
-        assessment_version=1,
-    )
-
-    assert res.status in ("ready", "needs_remediation")
-    assert res.score is not None
-    assert res.score >= 80
-    assert res.detected_stack == "nodejs_nextjs"
-    assert "package.json" in res.artifacts_detected
-    assert res.dimension_scores["configuration"] == 25
-    assert res.dimension_scores["environment"] == 25
-    assert res.dimension_scores["workload_integrity"] == 25
-    # For R0 Dockerfile not present yet is a warning, not a fatal blocker
-    assert len(res.blockers) == 0
-
-
-def test_analyzer_docker_post_generation_readiness_requires_dockerfile(tmp_path: Path):
-    """Verifies that R1 post_generation_readiness fails if Dockerfile is missing."""
-    pkg_json = tmp_path / "package.json"
-    pkg_json.write_text(
-        json.dumps(
-            {
-                "name": "sample-app",
-                "dependencies": {"express": "^4.18.0"},
-                "scripts": {"start": "node index.js"},
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    analyzer = ReadinessAnalyzer()
-    # R1 post_generation_readiness without Dockerfile
-    res = analyzer.analyze(
-        tmp_path,
-        strategy=DeploymentStrategy.DOCKER_GITHUB,
-        checkpoint_type="post_generation_readiness",
-        assessment_version=1,
-    )
-
-    assert res.status == "unready"
-    assert any("Missing required Dockerfile" in b for b in res.blockers)
-    assert res.dimension_scores["artifacts"] == 0
-
-    # Now add Dockerfile
-    (tmp_path / "Dockerfile").write_text("FROM node:20-alpine\n", encoding="utf-8")
-    res2 = analyzer.analyze(
-        tmp_path,
-        strategy=DeploymentStrategy.DOCKER_GITHUB,
-        checkpoint_type="post_generation_readiness",
-        assessment_version=1,
-        baseline_checkpoint=res,  # compare delta
-    )
-
-    assert res2.status == "ready"
-    assert res2.score is not None and res2.score >= 80
-    assert res2.score_delta is not None and res2.score_delta > 0
-    assert len(res2.resolved_blockers) >= 1
-
-
-def test_analyzer_python_fastapi_project(tmp_path: Path):
-    """Verifies assessment for Python FastAPI project."""
-    (tmp_path / "requirements.txt").write_text("fastapi==0.110.0\nuvicorn==0.28.0\n", encoding="utf-8")
-    (tmp_path / "main.py").write_text("from fastapi import FastAPI\napp = FastAPI()\n", encoding="utf-8")
-
-    analyzer = ReadinessAnalyzer()
-    res = analyzer.analyze(
-        tmp_path,
-        strategy=DeploymentStrategy.GITHUB_ONLY,
-        checkpoint_type="initial_readiness",
-        assessment_version=1,
-    )
-
-    assert res.status == "ready"
-    assert res.score is not None and res.score >= 80
-    assert res.detected_stack == "python_fastapi"
-    assert res.dimension_scores["configuration"] == 25
-
-
-def test_analyzer_detects_committed_secrets(tmp_path: Path):
-    """Verifies that committing a secret produces a fatal blocker and 0 environment score."""
-    (tmp_path / "requirements.txt").write_text("requests==2.31.0\n", encoding="utf-8")
-    armour = "".join(["-" * 5, "BE", "GIN RSA PRIV", "ATE KEY", "-" * 5])
-    (tmp_path / "config.py").write_text(
-        f"API_{'KEY'} = '{armour}\\nMIIEowIBAAKCAQEA0...'\\n",
-        encoding="utf-8",
-    )
-
-    analyzer = ReadinessAnalyzer()
-    res = analyzer.analyze(
-        tmp_path,
-        strategy=DeploymentStrategy.GITHUB_ONLY,
-        checkpoint_type="initial_readiness",
-        assessment_version=1,
-    )
-
-    assert res.status == "unready"
-    assert any("Hardcoded sensitive secret pattern detected" in b for b in res.blockers)
-    assert res.dimension_scores["environment"] == 0
-
-
-def test_analyzer_handles_fatal_exception_with_null_score(tmp_path: Path):
-    """Verifies that unhandled assessment crashes set status to assessment_failed and score to NULL."""
-    analyzer = ReadinessAnalyzer()
-
-    with patch.object(analyzer, "_execute_analysis", side_effect=RuntimeError("Disk I/O hardware failure")):
-        res = analyzer.analyze(
-            tmp_path,
-            strategy=DeploymentStrategy.DOCKER_GITHUB_VERCEL,
-            checkpoint_type="initial_readiness",
-            assessment_version=1,
-        )
-
-        assert res.status == "assessment_failed"
-        assert res.score is None  # Score MUST be NULL on failure per specification!
-        assert res.assessment_error == "Disk I/O hardware failure"
-        assert any("Readiness assessment crashed" in b for b in res.blockers)
 
 
 # ---------------------------------------------------------------------------

@@ -65,21 +65,15 @@ class NotificationTemplate:
 TEMPLATES: Final[dict[str, NotificationTemplate]] = {
     "deploy_completed": NotificationTemplate(
         kind="deploy_completed",
-        subject="{project}: deployment to {environment} converged",
-        body=(
-            "Deployment {deployment_id} to {environment} applied {manifest_count} manifest(s) and every "
-            "workload became ready."
-        ),
-        required=("project", "environment", "deployment_id", "manifest_count"),
+        subject="{project}: the deployment to {environment} works",
+        body="{detail}",
+        required=("project", "environment", "detail"),
     ),
     "deploy_failed": NotificationTemplate(
         kind="deploy_failed",
-        subject="{project}: deployment to {environment} did not converge",
-        body=(
-            "Deployment {deployment_id} to {environment} finished as {status}. The objects may be in the "
-            "cluster; what did not happen is that the workloads became ready. Detail: {detail}"
-        ),
-        required=("project", "environment", "deployment_id", "status", "detail"),
+        subject="{project}: the deployment to {environment} does not work",
+        body="{detail}",
+        required=("project", "environment", "detail"),
     ),
     "policy_violated": NotificationTemplate(
         kind="policy_violated",
@@ -89,9 +83,9 @@ TEMPLATES: Final[dict[str, NotificationTemplate]] = {
     ),
     "approval_required": NotificationTemplate(
         kind="approval_required",
-        subject="{project}: a change is waiting for approval",
-        body="Change set {change_set_id} needs a human before it can proceed: {detail}",
-        required=("project", "change_set_id", "detail"),
+        subject="{project}: something is waiting for your yes",
+        body="{detail}",
+        required=("project", "detail"),
     ),
     "self_healed": NotificationTemplate(
         kind="self_healed",

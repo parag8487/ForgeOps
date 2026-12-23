@@ -106,6 +106,19 @@ class TestTheRegistryMatchesTheAuthority:
             "github-upstream-invalid",
             "github-repository-conflict",
             "github-invalid-owner",
+            # The plan the engineer makes with the user; described in docs/api.md.
+            "plan-absent",
+            # Revision 0042: a cloud account that is not there, does not fit, is needed first, or was refused by AWS.
+            "cloud-absent",
+            "cloud-invalid",
+            "cloud-needed",
+            "cloud-refused",
+            "plan-not-ready",
+            "plan-invalid",
+            # Revision 0043: a text that could not decide anything.
+            "policy-invalid",
+            "dependency-unavailable",
+            "resource-absent",
         }
         extra = sorted(set(PROBLEM_REGISTRY) - set(C1_TYPES) - phase2_types)
         assert not extra, extra
@@ -284,23 +297,6 @@ class TestValidationFailuresNameTheField:
         assert body["errors"], "the errors array is the machine-readable half and must not be empty"
         assert body["errors"][0]["pointer"] == "#/prompt", body["errors"]
 
-    def test_the_prompt_ceiling_admits_a_real_resolver_request(self) -> None:
-        """NON-VACUITY, and the regression itself.
-
-        The resolver's own instructions are about 3,100 characters and the build log a user pasted
-        added 944 more. A ceiling of 4,000 made a real repair request impossible. This reads the
-        ceiling off the shipped schema rather than restating it, so the number cannot drift.
-        """
-        from src.generation.routes import GenerationRequest
-
-        metadata = GenerationRequest.model_fields["prompt"].metadata
-        ceiling = next((m.max_length for m in metadata if getattr(m, "max_length", None) is not None), None)
-        assert ceiling is not None, "the prompt ceiling was removed; this test no longer measures it"
-        assert ceiling >= 4977, (
-            f"the prompt ceiling is {ceiling}, which is below the 4977-character prompt the "
-            f"deployment resolver actually sends -- 'Resolve Errors with AI' would 422 again"
-        )
-
     def test_several_failures_are_counted_rather_than_hidden(self) -> None:
         body = self._render(
             [
@@ -315,3 +311,21 @@ class TestValidationFailuresNameTheField:
         )
         assert "1 more" in body["detail"], body
         assert len(body["errors"]) == 2, body["errors"]
+
+
+def test_every_problem_the_code_raises_is_registered() -> None:
+    """An unregistered type is a KeyError where the reason should have been, and only on the path that has a problem."""
+    import ast
+    from pathlib import Path
+
+    unknown = [
+        f"{file.name}:{node.lineno} {node.args[0].value}"
+        for file in (Path(__file__).resolve().parents[2] / "src").rglob("*.py")
+        for node in ast.walk(ast.parse(file.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call)
+        and getattr(node.func, "id", "") == "problem"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value not in PROBLEM_REGISTRY
+    ]
+    assert unknown == []

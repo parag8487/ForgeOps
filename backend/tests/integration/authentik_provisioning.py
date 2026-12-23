@@ -243,6 +243,16 @@ class AuthentikApi:
         )
         return str(pk)
 
+    def close_user(self, username: str) -> None:
+        """Nobody signs in with this account any more, if there is one."""
+        found = self._results(self._http.get("/api/v3/core/users/", params={"username": username}), "user list")
+        for row in found:
+            if row["username"] == username:
+                self._ok(
+                    self._http.patch(f"/api/v3/core/users/{row['pk']}/", json={"is_active": False}),
+                    f"closing {username}",
+                )
+
     def ensure_provider_and_application(self) -> None:
         apps = self._results(self._http.get("/api/v3/core/applications/", params={"slug": APP_SLUG}), "app list")
         if apps:

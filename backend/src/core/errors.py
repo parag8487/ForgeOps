@@ -130,6 +130,8 @@ PROBLEM_REGISTRY: Final[dict[str, ProblemSpec]] = {
     "policy-denied": ProblemSpec(403, "Policy denied"),
     "policy-bundle-stale": ProblemSpec(409, "Policy bundle stale"),
     "governance-policy-undefined": ProblemSpec(503, "Governance policy undefined"),
+    # A text that does not compile, reaches out of OPA, or stays silent about something. Says which line.
+    "policy-invalid": ProblemSpec(422, "This cannot be a rule"),
     # ─── Approval and change sets (§1.6) ─────────────────────────────────────
     "approval-required": ProblemSpec(202, "Approval required"),
     "approval-forbidden": ProblemSpec(403, "Approval forbidden"),
@@ -142,9 +144,15 @@ PROBLEM_REGISTRY: Final[dict[str, ProblemSpec]] = {
     # ─── Generation (§1.5) ───────────────────────────────────────────────────
     "iteration-bound-exhausted": ProblemSpec(200, "Iteration bound exhausted"),
     "generation-unavailable": ProblemSpec(503, "Generation unavailable"),
+    # The deployment plan the engineer makes with the user.
+    "plan-absent": ProblemSpec(404, "No such deployment plan"),
+    "plan-not-ready": ProblemSpec(409, "The deployment plan is not ready for that"),
+    "plan-invalid": ProblemSpec(422, "The deployment plan request is not valid"),
     # ─── Secrets (§1.8) ──────────────────────────────────────────────────────
     "secret-redaction-failed": ProblemSpec(422, "Secret redaction failed"),
     "secret-store-unavailable": ProblemSpec(503, "Secret store unavailable"),
+    "dependency-unavailable": ProblemSpec(503, "Something ForgeOps needs is not available"),
+    "resource-absent": ProblemSpec(404, "No such resource"),
     # ─── Indexing and analysis (§1.3) ────────────────────────────────────────
     "project-embedding-backend-locked": ProblemSpec(409, "Embedding backend locked"),
     "index-version-conflict": ProblemSpec(409, "Index version conflict"),
@@ -190,6 +198,12 @@ PROBLEM_REGISTRY: Final[dict[str, ProblemSpec]] = {
     "deployment-absent": ProblemSpec(404, "No such deployment"),
     "deployment-invalid": ProblemSpec(422, "The deployment request is not valid"),
     "deployment-conflict": ProblemSpec(409, "The deployment has already settled"),
+    # Revision 0042. An account that belongs to somebody else is as absent as one that never was. `cloud-refused` carries
+    # AWS's own reason, and is no 502: what has to change is the login that was sent.
+    "cloud-absent": ProblemSpec(404, "No such cloud account"),
+    "cloud-invalid": ProblemSpec(422, "That does not work with this cloud account"),
+    "cloud-needed": ProblemSpec(409, "A cloud account is needed first"),
+    "cloud-refused": ProblemSpec(422, "AWS did not accept that"),
     # 2.2. A 503 because the request is well formed and would ordinarily be accepted: the service is
     # declining to attempt it after repeated validation failures. A 422 would blame the manifests in
     # THIS request, which is not what happened.
@@ -207,8 +221,7 @@ PROBLEM_REGISTRY: Final[dict[str, ProblemSpec]] = {
     # A 422: the payload is well formed JSON that names no repository, so there is nothing to record.
     # Recording it anyway would put an entry in the history that matches no Application.
     "argocd-webhook-unrecognised": ProblemSpec(422, "The webhook payload names no repository"),
-    # A 422: the render request omits a field its kind requires, which is a caller error and not a
-    # server one -- an ApplicationSet with no environments generates no Applications.
+    # Not raised any more: the route that filled in ready-made manifests is gone. Clients may still know the name.
     "argocd-manifest-incomplete": ProblemSpec(422, "The manifest request is missing a required field"),
     # 2.10's three. `monitoring-query-unknown` is a 422 rather than a 404 because the caller named a
     # query that does not exist in a fixed catalogue -- the request is malformed, not the resource

@@ -265,8 +265,8 @@ class TieredSemanticCache:
         THE CONTRACT VERSION IS PART OF THE KEY, and it is here because its absence was a correctness
         bug rather than a tidiness one.
 
-        The key was model + prompt + params. So an entry stored before a fix to the prompt compiler, the
-        parse contract, the validator set or the template library was returned forever afterwards for an
+        The key was model + prompt + params. So an entry stored before a fix to the prompt, the answer
+        format or the rules a file is judged by was returned forever afterwards for an
         unchanged repository: the improvement could not take effect, and the only way to see the new
         behaviour was to delete `ai:cache:*` by hand - which is exactly what had to be done, twice, to
         observe a fix that had already shipped. A cache that survives a correctness fix silently undoes

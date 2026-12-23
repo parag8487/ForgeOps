@@ -1,0 +1,13 @@
+# Ruff configuration. `line-length` and the rule set are a starting point; widen or narrow them to
+# match the project rather than silencing individual findings inline.
+line-length = 120
+target-version = "py311"
+
+[lint]
+select = ["E", "F", "W", "I", "UP", "B", "S"]
+# S101 is `assert` used outside tests. Tests are excluded below instead of disabling the rule, so a
+# stray assert in application code is still reported.
+ignore = []
+
+[lint.per-file-ignores]
+"tests/*" = ["S101"]

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Unit tests for scoped automated governance approval and artifact materialization."""
+"""An automatic run may approve the files of its own plan and nothing else, and goes on only when they are in place."""
 
 from __future__ import annotations
 
@@ -10,402 +10,191 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from src.core.errors import ProblemException, problem
+from src.deployments import autonomous_governance
 from src.deployments.autonomous_governance import (
     ApprovalScopeError,
     MaterializationError,
     approve_and_materialize_generation_change_set,
 )
 
+DOCKERFILE = "FROM node:22-slim\nCMD ['node', 'server.js']\n"
 
-class MockMappingResult:
-    def __init__(self, rows: list[dict[str, Any]]) -> None:
+
+class _Rows:
+    def __init__(self, rows: list[Any]) -> None:
         self._rows = rows
 
-    def first(self) -> dict[str, Any] | None:
+    def first(self) -> Any:
         return self._rows[0] if self._rows else None
 
-    def all(self) -> list[dict[str, Any]]:
+    def all(self) -> list[Any]:
         return list(self._rows)
 
+    def mappings(self) -> _Rows:
+        return self
 
-class MockQueryResult:
-    def __init__(self, rows: list[dict[str, Any]]) -> None:
-        self._rows = rows
+    def scalars(self) -> _Rows:
+        return self
 
-    def mappings(self) -> MockMappingResult:
-        return MockMappingResult(self._rows)
-
-    def scalars(self):
-        class _Scalars:
-            def __init__(self, r):
-                self._r = r
-
-            def first(self):
-                return self._r[0] if self._r else None
-
-            def all(self):
-                return list(self._r)
-
-        return _Scalars(self._rows)
+    def scalar_one_or_none(self) -> Any:
+        return self.first()
 
 
-class MockGovernanceSession:
-    def __init__(
-        self,
-        change_set: dict[str, Any] | None,
-        items: list[dict[str, Any]] | None = None,
-    ) -> None:
+class _Session:
+    """Answers the few statements the approval asks. `statuses` is what the change set becomes, one per look."""
+
+    def __init__(self, change_set: dict[str, Any] | None, items: dict[str, str], statuses: list[str]) -> None:
         self.change_set = change_set
-        self.items = items or []
-        self.added = []
+        self.items = [{"file_path": path, "action": "create", "new_content": body} for path, body in items.items()]
+        self.statuses = statuses
+        self.updates: list[str] = []
 
-    def add(self, entity: Any) -> None:
-        self.added.append(entity)
+    def add(self, entity: Any) -> None: ...
 
-    async def flush(self) -> None:
-        pass
+    async def flush(self) -> None: ...
 
-    async def commit(self) -> None:
-        pass
+    async def commit(self) -> None: ...
 
-    async def rollback(self) -> None:
-        pass
-
-    async def execute(self, stmt: Any, params: Any = None, **kwargs: Any) -> MockQueryResult:
-        sql = str(getattr(stmt, "text", stmt))
-        if "FROM change_sets" in sql:
-            if self.change_set is not None:
-                return MockQueryResult([self.change_set])
-            return MockQueryResult([])
-        if "FROM change_items" in sql:
-            return MockQueryResult(self.items)
-        if "FROM users" in sql:
-            # For get_or_create_autonomous_service_user
-            return MockQueryResult([])
-        return MockQueryResult([])
+    async def execute(self, statement: Any, params: Any = None, **_: Any) -> _Rows:
+        sql = str(getattr(statement, "text", statement))
+        if sql.startswith("UPDATE change_sets"):
+            self.updates.append(sql)
+        elif sql.startswith("SELECT status FROM change_sets"):
+            return _Rows([self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]])
+        elif "FROM change_sets" in sql:
+            return _Rows([self.change_set] if self.change_set else [])
+        elif "FROM change_items" in sql:
+            return _Rows(self.items)
+        elif "FROM audit_events" in sql:
+            return _Rows(["the disk is full"])
+        return _Rows([])
 
 
-@pytest.mark.asyncio
-async def test_approval_rejects_missing_change_set(tmp_path: Path):
-    session = MockGovernanceSession(change_set=None)
-    with pytest.raises(ApprovalScopeError, match="not found"):
-        await approve_and_materialize_generation_change_set(
-            session,
-            chokepoint=MagicMock(),
-            change_set_id=uuid.uuid4(),
-            generation_run_id=uuid.uuid4(),
-            run_id=uuid.uuid4(),
-            project_id=uuid.uuid4(),
-            tenant_id=uuid.uuid4(),
-            initiating_user_id=uuid.uuid4(),
-            workspace_dir=tmp_path,
-        )
-
-
-@pytest.mark.asyncio
-async def test_approval_rejects_unmatched_project(tmp_path: Path):
-    cs_id = uuid.uuid4()
-    gen_id = uuid.uuid4()
-    proj_a = uuid.uuid4()
-    proj_b = uuid.uuid4()
-    tenant = uuid.uuid4()
-    cs = {
-        "id": cs_id,
-        "project_id": proj_a,
-        "tenant_id": tenant,
-        "status": "pending_approval",
-        "version": 1,
-        "origin": "generation",
-        "generation_run_id": gen_id,
-    }
-    session = MockGovernanceSession(change_set=cs)
-    with pytest.raises(ApprovalScopeError, match="does not match run project"):
-        await approve_and_materialize_generation_change_set(
-            session,
-            chokepoint=MagicMock(),
-            change_set_id=cs_id,
-            generation_run_id=gen_id,
-            run_id=uuid.uuid4(),
-            project_id=proj_b,
-            tenant_id=tenant,
-            initiating_user_id=uuid.uuid4(),
-            workspace_dir=tmp_path,
-        )
-
-
-@pytest.mark.asyncio
-async def test_approval_rejects_unmatched_tenant(tmp_path: Path):
-    cs_id = uuid.uuid4()
-    gen_id = uuid.uuid4()
-    proj = uuid.uuid4()
-    tenant_a = uuid.uuid4()
-    tenant_b = uuid.uuid4()
-    cs = {
-        "id": cs_id,
-        "project_id": proj,
-        "tenant_id": tenant_a,
-        "status": "pending_approval",
-        "version": 1,
-        "origin": "generation",
-        "generation_run_id": gen_id,
-    }
-    session = MockGovernanceSession(change_set=cs)
-    with pytest.raises(ApprovalScopeError, match="does not match run tenant"):
-        await approve_and_materialize_generation_change_set(
-            session,
-            chokepoint=MagicMock(),
-            change_set_id=cs_id,
-            generation_run_id=gen_id,
-            run_id=uuid.uuid4(),
-            project_id=proj,
-            tenant_id=tenant_b,
-            initiating_user_id=uuid.uuid4(),
-            workspace_dir=tmp_path,
-        )
-
-
-@pytest.mark.asyncio
-async def test_approval_rejects_unmatched_generation_run(tmp_path: Path):
-    cs_id = uuid.uuid4()
-    gen_a = uuid.uuid4()
-    gen_b = uuid.uuid4()
-    proj = uuid.uuid4()
-    tenant = uuid.uuid4()
-    cs = {
-        "id": cs_id,
-        "project_id": proj,
-        "tenant_id": tenant,
-        "status": "pending_approval",
-        "version": 1,
-        "origin": "generation",
-        "generation_run_id": gen_a,
-    }
-    session = MockGovernanceSession(change_set=cs)
-    with pytest.raises(ApprovalScopeError, match="does not match current run"):
-        await approve_and_materialize_generation_change_set(
-            session,
-            chokepoint=MagicMock(),
-            change_set_id=cs_id,
-            generation_run_id=gen_b,
-            run_id=uuid.uuid4(),
-            project_id=proj,
-            tenant_id=tenant,
-            initiating_user_id=uuid.uuid4(),
-            workspace_dir=tmp_path,
-        )
-
-
-@pytest.mark.asyncio
-async def test_approval_rejects_non_generation_origin(tmp_path: Path):
-    cs_id = uuid.uuid4()
-    gen_id = uuid.uuid4()
-    proj = uuid.uuid4()
-    tenant = uuid.uuid4()
-    cs = {
-        "id": cs_id,
-        "project_id": proj,
-        "tenant_id": tenant,
-        "status": "pending_approval",
-        "version": 1,
-        "origin": "manual",
-        "generation_run_id": gen_id,
-    }
-    session = MockGovernanceSession(change_set=cs)
-    with pytest.raises(ApprovalScopeError, match="is not 'generation'"):
-        await approve_and_materialize_generation_change_set(
-            session,
-            chokepoint=MagicMock(),
-            change_set_id=cs_id,
-            generation_run_id=gen_id,
-            run_id=uuid.uuid4(),
-            project_id=proj,
-            tenant_id=tenant,
-            initiating_user_id=uuid.uuid4(),
-            workspace_dir=tmp_path,
-        )
-
-
-@pytest.mark.asyncio
-async def test_approval_rejects_k8s_artifacts_in_docker_only(tmp_path: Path):
-    cs_id = uuid.uuid4()
-    gen_id = uuid.uuid4()
-    proj = uuid.uuid4()
-    tenant = uuid.uuid4()
-    cs = {
-        "id": cs_id,
-        "project_id": proj,
-        "tenant_id": tenant,
-        "status": "pending_approval",
-        "version": 1,
-        "origin": "generation",
-        "generation_run_id": gen_id,
-    }
-    items = [
-        {
-            "file_path": "k8s/deployment.yaml",
-            "action": "create",
-            "new_content": "apiVersion: apps/v1",
-            "new_hash": "abc",
+class _Case:
+    def __init__(self, tmp_path: Path) -> None:
+        self.workspace = tmp_path / "app"
+        self.change_set = {
+            "id": uuid.uuid4(),
+            "project_id": uuid.uuid4(),
+            "tenant_id": uuid.uuid4(),
+            "status": "pending_approval",
+            "version": 2,
+            "origin": "generation",
+            "generation_run_id": uuid.uuid4(),
         }
-    ]
-    session = MockGovernanceSession(change_set=cs, items=items)
-    with pytest.raises(ApprovalScopeError, match="forbids Kubernetes/IaC"):
+        self.asked = dict(self.change_set)
+        self.items = {"Dockerfile": DOCKERFILE}
+        self.allowed = ["Dockerfile"]
+        self.statuses = ["applying", "applied"]
+        self.missing = False
+        self.chokepoint = MagicMock(approve=AsyncMock())
+        self.run_id, self.user_id = uuid.uuid4(), uuid.uuid4()
+        self.session: _Session
+
+    async def approve(self, **options: Any) -> None:
+        self.session = _Session(None if self.missing else self.change_set, self.items, self.statuses)
         await approve_and_materialize_generation_change_set(
-            session,
-            chokepoint=MagicMock(),
-            change_set_id=cs_id,
-            generation_run_id=gen_id,
-            run_id=uuid.uuid4(),
-            project_id=proj,
-            tenant_id=tenant,
-            initiating_user_id=uuid.uuid4(),
-            workspace_dir=tmp_path,
-            strategy="docker_only",
+            self.session,  # type: ignore[arg-type]
+            chokepoint=self.chokepoint,
+            change_set_id=self.asked["id"],
+            generation_run_id=self.asked["generation_run_id"],
+            run_id=self.run_id,
+            project_id=self.asked["project_id"],
+            tenant_id=self.asked["tenant_id"],
+            initiating_user_id=self.user_id,
+            workspace_dir=self.workspace,
+            allowed_files=self.allowed,
+            **options,
         )
 
 
-@pytest.mark.asyncio
-async def test_materialization_path_traversal_refused(tmp_path: Path):
-    cs_id = uuid.uuid4()
-    gen_id = uuid.uuid4()
-    proj = uuid.uuid4()
-    tenant = uuid.uuid4()
-    cs = {
-        "id": cs_id,
-        "project_id": proj,
-        "tenant_id": tenant,
-        "status": "pending_approval",
-        "version": 1,
-        "origin": "generation",
-        "generation_run_id": gen_id,
-    }
-    items = [{"file_path": "../../etc/passwd", "action": "create", "new_content": "bad", "new_hash": "abc"}]
-    session = MockGovernanceSession(change_set=cs, items=items)
-    chokepoint = MagicMock()
-    chokepoint.approve = AsyncMock()
+@pytest.fixture
+def case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> _Case:
+    monkeypatch.setattr(autonomous_governance.asyncio, "sleep", AsyncMock())
+    return _Case(tmp_path)
 
+
+async def test_a_change_set_that_does_not_exist_is_not_approved(case: _Case) -> None:
+    case.missing = True
+    with pytest.raises(ApprovalScopeError, match="not found"):
+        await case.approve()
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "reason"),
+    [
+        ("project_id", uuid.uuid4(), "does not match run project"),
+        ("tenant_id", uuid.uuid4(), "does not match run tenant"),
+        ("generation_run_id", uuid.uuid4(), "does not match current run"),
+        ("origin", "manual", "is not 'generation'"),
+        ("status", "applied", "is not 'pending_approval'"),
+    ],
+)
+async def test_a_change_set_from_anywhere_else_is_not_approved(
+    case: _Case, column: str, value: Any, reason: str
+) -> None:
+    case.change_set[column] = value
+    with pytest.raises(ApprovalScopeError, match=reason):
+        await case.approve()
+    case.chokepoint.approve.assert_not_awaited()
+
+
+async def test_a_file_the_plan_does_not_name_is_not_approved(case: _Case) -> None:
+    case.items["k8s/deployment.yaml"] = "apiVersion: apps/v1\n"
+    with pytest.raises(ApprovalScopeError, match="does not name: k8s/deployment.yaml"):
+        await case.approve()
+    case.chokepoint.approve.assert_not_awaited()
+
+
+async def test_the_files_are_approved_by_the_service_account_and_put_in_place(case: _Case) -> None:
+    await case.approve(needs_agent=True)
+
+    assert (case.workspace / "Dockerfile").read_bytes() == DOCKERFILE.encode()
+    assert [p.name for p in case.workspace.rglob("*")] == ["Dockerfile"], "nothing nobody asked for is written"
+    call = case.chokepoint.approve.await_args.kwargs
+    assert call["change_set_id"] == case.change_set["id"] and call["expected_version"] == 2
+    assert call["principal"].kind == "service" and call["principal"].tenant_id == case.change_set["tenant_id"]
+    comment = json.loads(call["comment"])
+    assert comment["autonomous_run_id"] == str(case.run_id) and comment["initiating_user_id"] == str(case.user_id)
+    assert comment["files"] == ["Dockerfile"]
+
+
+async def test_a_file_that_is_already_there_is_left_alone(case: _Case) -> None:
+    case.workspace.mkdir()
+    existing = case.workspace / "Dockerfile"
+    existing.write_bytes(DOCKERFILE.replace("\n", "\r\n").encode())
+    await case.approve()
+    assert b"\r\n" in existing.read_bytes(), "the agent wrote it the way this computer writes files"
+
+
+async def test_a_path_outside_the_project_is_refused(case: _Case) -> None:
+    case.items, case.allowed = {"../../etc/passwd": "bad"}, ["../../etc/passwd"]
     with pytest.raises(MaterializationError, match="Path traversal attempt"):
-        await approve_and_materialize_generation_change_set(
-            session,
-            chokepoint=chokepoint,
-            change_set_id=cs_id,
-            generation_run_id=gen_id,
-            run_id=uuid.uuid4(),
-            project_id=proj,
-            tenant_id=tenant,
-            initiating_user_id=uuid.uuid4(),
-            workspace_dir=tmp_path,
-            strategy="docker_only",
-        )
+        await case.approve()
 
 
-@pytest.mark.asyncio
-async def test_successful_approval_and_materialization(tmp_path: Path):
-    cs_id = uuid.uuid4()
-    gen_id = uuid.uuid4()
-    proj = uuid.uuid4()
-    tenant = uuid.uuid4()
-    init_user = uuid.uuid4()
-    run_id = uuid.uuid4()
-
-    cs = {
-        "id": cs_id,
-        "project_id": proj,
-        "tenant_id": tenant,
-        "status": "pending_approval",
-        "version": 2,
-        "origin": "generation",
-        "generation_run_id": gen_id,
-    }
-    items = [
-        {"file_path": "Dockerfile", "action": "create", "new_content": "FROM node:20-alpine\n", "new_hash": "h1"},
-        {
-            "file_path": "docker-compose.yml",
-            "action": "create",
-            "new_content": "services:\n  app:\n    build: .\n",
-            "new_hash": "h2",
-        },
-    ]
-    session = MockGovernanceSession(change_set=cs, items=items)
-    chokepoint = MagicMock()
-    chokepoint.approve = AsyncMock()
-
-    await approve_and_materialize_generation_change_set(
-        session,
-        chokepoint=chokepoint,
-        change_set_id=cs_id,
-        generation_run_id=gen_id,
-        run_id=run_id,
-        project_id=proj,
-        tenant_id=tenant,
-        initiating_user_id=init_user,
-        workspace_dir=tmp_path,
-        strategy="docker_only",
-    )
-
-    # Verify files created in workspace
-    assert (tmp_path / "Dockerfile").read_text(encoding="utf-8") == "FROM node:20-alpine\n"
-    assert (tmp_path / "docker-compose.yml").read_text(encoding="utf-8") == "services:\n  app:\n    build: .\n"
-    assert (tmp_path / ".forgeops" / "provenance.json").exists()
-
-    # Verify chokepoint.approve was called with correct parameters
-    chokepoint.approve.assert_awaited_once()
-    _, kwargs = chokepoint.approve.await_args
-    assert kwargs["change_set_id"] == cs_id
-    assert kwargs["expected_version"] == 2
-    assert kwargs["principal"].kind == "service"
-    assert kwargs["principal"].tenant_id == tenant
-    parsed_comment = json.loads(kwargs["comment"])
-    assert parsed_comment["autonomous_run_id"] == str(run_id)
-    assert parsed_comment["initiating_user_id"] == str(init_user)
-    assert parsed_comment["strategy"] == "docker_only"
+async def test_the_reason_an_agent_could_not_write_the_files_is_reported(case: _Case) -> None:
+    case.statuses = ["applying", "applying", "rolled_back"]
+    with pytest.raises(MaterializationError, match="the disk is full"):
+        await case.approve(needs_agent=True)
+    assert not case.workspace.exists()
 
 
-@pytest.mark.asyncio
-async def test_device_not_connected_delivery_refusal_succeeds_materialization(tmp_path: Path):
-    from src.core.errors import problem
+async def test_an_agent_that_is_away_stops_only_a_run_that_needs_it(case: _Case) -> None:
+    case.chokepoint.approve.side_effect = problem("device-not-connected", detail="device has no live agent session")
+    case.statuses = ["approved"]
+    with pytest.raises(MaterializationError, match="not connected"):
+        await case.approve(needs_agent=True)
+    assert not case.workspace.exists()
 
-    cs_id = uuid.uuid4()
-    gen_id = uuid.uuid4()
-    proj = uuid.uuid4()
-    tenant = uuid.uuid4()
-    init_user = uuid.uuid4()
-    run_id = uuid.uuid4()
+    await case.approve(needs_agent=False)
+    assert (case.workspace / "Dockerfile").read_text(encoding="utf-8") == DOCKERFILE
+    assert case.session.updates, "the change set is settled, because no agent will do it"
 
-    cs = {
-        "id": cs_id,
-        "project_id": proj,
-        "tenant_id": tenant,
-        "status": "pending_approval",
-        "version": 1,
-        "origin": "generation",
-        "generation_run_id": gen_id,
-    }
-    items = [
-        {"file_path": "Dockerfile", "action": "create", "new_content": "FROM node:20-alpine\n", "new_hash": "h1"},
-    ]
-    session = MockGovernanceSession(change_set=cs, items=items)
-    chokepoint = MagicMock()
-    chokepoint.approve = AsyncMock(
-        side_effect=problem(
-            "device-not-connected",
-            detail="device has no live agent session",
-        )
-    )
 
-    await approve_and_materialize_generation_change_set(
-        session,
-        chokepoint=chokepoint,
-        change_set_id=cs_id,
-        generation_run_id=gen_id,
-        run_id=run_id,
-        project_id=proj,
-        tenant_id=tenant,
-        initiating_user_id=init_user,
-        workspace_dir=tmp_path,
-        strategy="docker_only",
-    )
-
-    # Materialization must still complete successfully
-    assert (tmp_path / "Dockerfile").read_text(encoding="utf-8") == "FROM node:20-alpine\n"
-    assert (tmp_path / ".forgeops" / "provenance.json").exists()
+async def test_any_other_refusal_ends_the_run(case: _Case) -> None:
+    case.chokepoint.approve.side_effect = problem("policy-denied", detail="a policy forbids this file")
+    with pytest.raises(ProblemException, match="Policy denied"):
+        await case.approve()
+    assert not case.workspace.exists()

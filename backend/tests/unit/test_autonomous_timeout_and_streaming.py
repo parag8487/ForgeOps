@@ -6,12 +6,10 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from src.core.config import Settings
-from src.deployments.autonomous_gates import evaluate_g4_build
 from src.deployments.autonomous_models import (
     AutonomousDeployment,
 )
@@ -210,78 +208,3 @@ class TestWorkerTaskTimeoutAndFencing:
             assert res["status"] == "running"
             assert db_run.status == "running"
             assert db_run.error_summary is None
-
-
-class TestIncrementalG4LogStreaming:
-    """Verifies incremental log batching and outbox draining during G4 Docker build."""
-
-    @pytest.mark.asyncio
-    async def test_logs_flushed_and_drained_incrementally(self, tmp_path: Any) -> None:
-        run_id = uuid.uuid4()
-        run = AutonomousDeployment(
-            id=run_id,
-            project_id=uuid.uuid4(),
-            status="running",
-            strategy=DeploymentStrategy.DOCKER_ONLY.value,
-            fence_token=1,
-            configuration={"source_preparation": {"workspace_path": str(tmp_path)}},
-        )
-
-        (tmp_path / "Dockerfile").write_text("FROM alpine\nRUN echo hello\n", encoding="utf-8")
-
-        mock_session = AsyncMock()
-        mock_redis = AsyncMock()
-        mock_publisher = AsyncMock()
-
-        # Simulated Docker client calling log_callback with 25 distinct lines
-        class MockDockerClient:
-            def socket_status(self) -> tuple[bool, str | None]:
-                return True, None
-
-            async def build_image_from_context(
-                self,
-                workspace_path: Any,
-                image_tag: str,
-                log_callback: Any = None,
-                build_info: dict[str, Any] | None = None,
-            ) -> tuple[bool, str]:
-                if log_callback:
-                    for i in range(25):
-                        await log_callback(f"Build step {i + 1}")
-                if build_info is not None:
-                    build_info["image_id"] = "sha256:test12345"
-                    build_info["build_mode"] = "built"
-                return True, "Image built successfully"
-
-        mock_service = AsyncMock()
-        mock_service.append_logs = AsyncMock(return_value=[])
-
-        context = {
-            "docker_client": MockDockerClient(),
-            "workspace_dir": str(tmp_path),
-            "fence_token": 1,
-            "redis": mock_redis,
-            "outbox_publisher": mock_publisher,
-        }
-
-        with patch(
-            "src.deployments.autonomous_gates.AutonomousDeploymentService", autospec=True, return_value=mock_service
-        ):
-            result = await evaluate_g4_build(mock_session, run, context)
-
-        assert result.passed is True
-        assert result.status == "succeeded"
-
-        # Verify append_logs was called multiple times in batches rather than once for all 25 lines
-        assert mock_service.append_logs.call_count >= 2
-
-        # Verify all 25 lines were passed across the batches
-        all_appended_lines: list[str] = []
-        for call in mock_service.append_logs.call_args_list:
-            all_appended_lines.extend(call.kwargs["entries"])
-        assert len(all_appended_lines) == 25
-        assert all_appended_lines[0] == "Build step 1"
-        assert all_appended_lines[-1] == "Build step 25"
-
-        # Verify drain_run_events was called for each flushed batch
-        assert mock_publisher.drain_run_events.call_count == mock_service.append_logs.call_count

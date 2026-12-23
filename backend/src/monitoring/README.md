@@ -1,6 +1,6 @@
-# `src/monitoring` — structural placeholder
+# `src/monitoring`
 
-Required by the PRD §8 layout, deferred out of Phase 0.
+What was measured. `queries.py` is the list of questions that may be asked of Prometheus or Mimir, `reader.py` asks them, and
+`incident_evidence.py` collects what was measured around an incident. `telemetry.py` sends ForgeOps' own traces.
 
-- **Owning future phase:** Phase 2 (Observe, Troubleshoot & Self-Heal).
-- **Phase 0 rule (design §1.3):** structural artifact only. No `__init__.py`, no package docstring module, no importable Python module of any kind.
+Without `FORGEOPS_PROMETHEUS_URL` the pages say that nothing is measured. They never invent a value.

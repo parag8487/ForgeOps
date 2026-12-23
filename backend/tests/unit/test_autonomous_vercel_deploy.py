@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import uuid
 from pathlib import Path
@@ -11,21 +10,29 @@ from typing import Any
 
 import httpx
 import pytest
-from src.deployments.autonomous_gates import (
-    STAGE_VERCEL_DEPLOY,
+from src.deployments.autonomous_gates import STAGE_VERCEL_DEPLOY, execute_github_release, execute_vercel_deploy
+from src.deployments.autonomous_schemas import DeploymentStrategy
+from src.deployments.workspace_files import (
     WorkspacePackagingError,
     check_ignored_path,
     collect_workspace_files,
     compute_file_sha1,
     detect_vercel_framework,
-    execute_github_release,
-    execute_vercel_deploy,
     resolve_application_root,
     scan_workspace_manifest,
 )
-from src.deployments.autonomous_schemas import DeploymentStrategy
 
 from tests.unit.test_autonomous_gates import MockAsyncSession, _create_test_run
+
+
+@pytest.fixture(autouse=True)
+def nobody_is_against_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What the rules say about publishing is the subject of `test_publishing_permission.py`."""
+
+    async def allowed(*_: Any, **__: Any) -> None:
+        return None
+
+    monkeypatch.setattr("src.deployments.autonomous_gates.permission_to_publish", allowed)
 
 
 def _create_sample_workspace(tmp_path: Path) -> Path:
@@ -558,12 +565,12 @@ async def test_workspace_packaging_error_halts_github_and_vercel_safely(tmp_path
     res_gh = await execute_github_release(
         session,
         run,
-        context={"workspace_path": str(ws), "github_token": "fake_token"},
+        context={"workspace_path": str(ws), "github_token": "fake_token", "live": True},
     )
     assert res_gh.passed is False
     assert res_gh.status == "failed"
-    assert "GitHub release halted" in res_gh.message or "huge.dat" in res_gh.message
-    assert res_gh.details.get("error") == "workspace_packaging_error"
+    assert "huge.dat" in res_gh.message
+    assert res_gh.details.get("user_must") is True, "no repair makes a file smaller"
 
     # 2. Vercel deploy halts safely without making HTTP requests
     res_v = await execute_vercel_deploy(
@@ -656,42 +663,6 @@ async def test_vercel_deploy_omits_project_settings_when_framework_is_none(tmp_p
         assert res.status == "succeeded"
         # projectSettings MUST be omitted when framework is None
         assert "projectSettings" not in captured_payload
-
-
-@pytest.mark.asyncio
-async def test_vercel_deploy_rejects_inline_environment_variables_securely(tmp_path: Path) -> None:
-    """Vercel deploy rejects inline environment variables with actionable guidance without leaking secrets."""
-    ws = _create_sample_workspace(tmp_path)
-    session = MockAsyncSession()
-    run = await _create_test_run(
-        session,
-        DeploymentStrategy.VERCEL_ONLY,
-        config_overrides={
-            "dry_run": False,
-            "simulation_mode": False,
-            "vercel_config": {
-                "environment_variables": {
-                    "SUPER_SECRET_KEY": "super_secret_value_12345",
-                    "DATABASE_PASSWORD": "db_password_xyz987",
-                }
-            },
-        },
-    )
-
-    res = await execute_vercel_deploy(
-        session,
-        run,
-        context={"vercel_token": "valid_tok", "workspace_path": str(ws)},
-    )
-    assert res.passed is False
-    assert res.status == "failed"
-    # Actionable guidance must list variable names
-    assert "DATABASE_PASSWORD" in res.message
-    assert "SUPER_SECRET_KEY" in res.message
-    # Secret values must NEVER be leaked
-    assert "super_secret_value_12345" not in res.message
-    assert "db_password_xyz987" not in res.message
-    assert "Project Environment Variables API" in res.message
 
 
 @pytest.mark.asyncio
@@ -1039,68 +1010,6 @@ async def test_vercel_file_upload_cancellation_during_streaming(tmp_path: Path) 
         assert "cancelled by operator" in res.message.lower()
 
 
-@pytest.mark.asyncio
-async def test_docker_context_disk_storage_temp_tarball_and_cleanup(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """DockerEngineClient.build_image_from_context uses disk storage tarball and unlinks temp file upon completion."""
-    import tarfile
-
-    from src.deployments.autonomous_gates import DockerEngineClient
-
-    ws = tmp_path / "docker_service"
-    ws.mkdir()
-    (ws / "Dockerfile").write_text('FROM alpine\nCMD ["echo", "ok"]\n', encoding="utf-8")
-    (ws / "app.py").write_text("print('running')\n", encoding="utf-8")
-    (ws / ".dockerignore").write_text("ignore.me\n", encoding="utf-8")
-    (ws / "ignore.me").write_text("should not be included", encoding="utf-8")
-
-    captured_tar_bytes = bytearray()
-    content_length_header = None
-
-    class MockDockerDaemonTransport(httpx.AsyncBaseTransport):
-        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-            nonlocal content_length_header
-            assert request.headers.get("Content-Type") == "application/x-tar"
-            content_length_header = request.headers.get("Content-Length")
-            body = await request.aread()
-            captured_tar_bytes.extend(body)
-            stream_json = json.dumps({"stream": "Successfully built sha256:dckr12345\n"}) + "\n"
-            return httpx.Response(200, text=stream_json)
-
-    client = DockerEngineClient(uds="fake_sock")
-    monkeypatch.setattr(client, "socket_status", lambda: (True, None))
-
-    real_async_client = httpx.AsyncClient
-
-    def _mock_async_client_factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        kwargs["transport"] = MockDockerDaemonTransport()
-        return real_async_client(*args, **kwargs)
-
-    monkeypatch.setattr(httpx, "AsyncClient", _mock_async_client_factory)
-
-    build_info: dict[str, Any] = {}
-    success, msg = await client.build_image_from_context(
-        workspace_path=ws,
-        image_tag="testapp:v1",
-        build_info=build_info,
-    )
-
-    assert success is True
-    assert "built successfully" in msg
-    assert content_length_header is not None
-    assert int(content_length_header) == len(captured_tar_bytes)
-
-    # Verify tar structure without in-memory leaks
-    import io
-
-    with tarfile.open(fileobj=io.BytesIO(captured_tar_bytes), mode="r") as tar:
-        names = tar.getnames()
-        assert "Dockerfile" in names
-        assert "app.py" in names
-        assert "ignore.me" not in names
-
-
 def test_provider_limits_and_forgeops_safety_policies_reported_distinctly(tmp_path: Path) -> None:
     """Size and count errors explicitly label provider-enforced constraints vs ForgeOps safety policies."""
     ws = tmp_path / "policy_test"
@@ -1412,58 +1321,6 @@ async def test_vercel_genuinely_transitions_to_error(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_explicit_cancellation_vs_task_timeout(tmp_path: Path) -> None:
-    """Distinguishes genuine operator cancellation from background task timeout."""
-    from src.diagnostics.bundle import DiagnosticBundle
-    from src.recovery.ai_resolver import resolve_failure_with_ai_async
-
-    bundle = DiagnosticBundle(
-        gate_identifier="vercel_deploy",
-        stage="vercel_deploy",
-        command_line="vercel_deploy",
-        exit_code=1,
-        attempt_count=1,
-        stdout="",
-        stderr="Timeout",
-        error_classification="TRANSIENT",
-        container_state={},
-    )
-
-    class MockCancelledTransport(httpx.AsyncBaseTransport):
-        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-            raise asyncio.CancelledError()
-
-    async with httpx.AsyncClient(transport=MockCancelledTransport()) as client:
-        # Case A: Operator requested cancellation
-        plan_user = await resolve_failure_with_ai_async(
-            bundle,
-            current_iteration=1,
-            workspace_path=tmp_path,
-            session=MockAsyncSession(),
-            run=None,
-            context={"cancellation_requested": True},
-            client=client,
-        )
-        assert plan_user.status == "HALTED_CLIENT_CANCELLED"
-        assert plan_user.root_cause_category == "CLIENT_CANCELLED"
-        assert "cancelled by client / operator" in plan_user.operator_message.lower()
-
-        # Case B: Internal task timeout (no cancellation requested)
-        plan_timeout = await resolve_failure_with_ai_async(
-            bundle,
-            current_iteration=1,
-            workspace_path=tmp_path,
-            session=MockAsyncSession(),
-            run=None,
-            context={},
-            client=client,
-        )
-        assert plan_timeout.status == "HALTED_TASK_TIMEOUT"
-        assert plan_timeout.root_cause_category == "TASK_TIMEOUT"
-        assert "task timeout or background shutdown" in plan_timeout.operator_message.lower()
-
-
-@pytest.mark.asyncio
 async def test_vercel_polling_transient_errors_and_rate_limiting(tmp_path: Path) -> None:
     """Polling handles transient 502/503 errors and 429 rate-limiting with Retry-After backoff."""
     ws = _create_sample_workspace(tmp_path)
@@ -1635,3 +1492,92 @@ async def test_g7_verification_follows_internal_redirects_and_rejects_sso() -> N
         assert res.passed is True
         assert res.details["targets"]["vercel"] == "verified"
         assert stage_v.stage_metadata.get("verified_url") == "https://test-app.vercel.app"
+
+
+class _Vercel(httpx.AsyncBaseTransport):
+    """The project and variable routes of Vercel's API, and a deployment that is ready at once."""
+
+    def __init__(self, *, project_exists: bool = False, refuse: dict[str, Any] | None = None) -> None:
+        self.project_exists, self.refuse = project_exists, refuse
+        self.order: list[str] = []
+        self.variables: list[dict[str, Any]] = []
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        path, body = request.url.path, await request.aread()
+        if path == "/v2/files":
+            return httpx.Response(200, json={})
+        self.order.append(f"{request.method} {path}")
+        if path == "/v9/projects/test-project" and not self.project_exists:
+            return httpx.Response(404, json={"error": {"code": "not_found", "message": "Project not found"}})
+        if path == "/v11/projects":
+            self.project_exists = True
+        if path == "/v10/projects/test-project/env":
+            assert request.url.params["upsert"] == "true"
+            self.variables = json.loads(body)
+            if self.refuse:
+                return httpx.Response(201, json={"created": [], "failed": [{"error": self.refuse}]})
+            return httpx.Response(201, json={"created": self.variables, "failed": []})
+        if "/deployments" in path:
+            return httpx.Response(200, json={"id": "dpl_1", "url": "shop.vercel.app", "readyState": "READY"})
+        return httpx.Response(200, json={"id": "prj_1"})
+
+
+async def _with_variables(tmp_path: Path, vercel: _Vercel, variables: dict[str, str]) -> Any:
+    session = MockAsyncSession()
+    run = await _create_test_run(
+        session,
+        DeploymentStrategy.VERCEL_ONLY,
+        config_overrides={
+            "dry_run": False,
+            "simulation_mode": False,
+            "vercel_config": {"project_name": "test-project", "production_deploy": True},
+        },
+    )
+
+    async def stored(*_: Any) -> dict[str, str]:
+        return variables
+
+    async with httpx.AsyncClient(transport=vercel) as client:
+        return await execute_vercel_deploy(
+            session,
+            run,
+            context={
+                "vercel_token": "valid_tok",
+                "workspace_path": str(_create_sample_workspace(tmp_path)),
+                "http_client": client,
+                "stored_variables": stored,
+            },
+        )
+
+
+async def test_the_project_has_its_variables_before_its_first_build(tmp_path: Path) -> None:
+    vercel = _Vercel()
+    result = await _with_variables(tmp_path, vercel, {"DATABASE_URL": "postgres://db/shop", "MODE": "live"})
+    assert result.passed is True, result.message
+    assert vercel.order[:4] == [
+        "GET /v9/projects/test-project",
+        "POST /v11/projects",
+        "POST /v10/projects/test-project/env",
+        "POST /v13/deployments",
+    ]
+    assert vercel.variables[0] == {
+        "key": "DATABASE_URL",
+        "value": "postgres://db/shop",
+        "type": "encrypted",
+        "target": ["production", "preview"],
+    }
+    assert "postgres://" not in json.dumps(result.details)
+
+
+async def test_a_variable_vercel_did_not_store_stops_the_deployment(tmp_path: Path) -> None:
+    vercel = _Vercel(project_exists=True, refuse={"code": "bad", "message": "postgres://db/shop is not allowed"})
+    result = await _with_variables(tmp_path, vercel, {"DATABASE_URL": "postgres://db/shop"})
+    assert result.passed is False and "DATABASE_URL" in result.message
+    assert "postgres://" not in result.message + json.dumps(result.details)
+    assert not any("deployments" in call for call in vercel.order)
+
+
+async def test_a_project_without_variables_is_deployed_as_before(tmp_path: Path) -> None:
+    vercel = _Vercel()
+    assert (await _with_variables(tmp_path, vercel, {})).passed is True
+    assert not any("projects" in call for call in vercel.order)

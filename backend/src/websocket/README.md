@@ -1,8 +1,7 @@
-# `src/websocket` — structural placeholder
+# `src/websocket`
 
-Required by the PRD §8 layout, deferred out of Phase 0.
+The connection of an agent. `hub.py` accepts one after checking its certificate and its token, delivers signed commands to it,
+and passes on what it answers. `routes.py` is the one WebSocket route.
 
-- **Owning future phase:** Phase 1 (JSON-RPC 2.0 over WSS hub, agent pairing and heartbeat).
-- **Phase 0 rule (design §1.3):** structural artifact only. No `__init__.py`, no package docstring module, no importable Python module of any kind.
-
-Phase 0 ships only the agent-side outbound transport mechanics (`agent/internal/connection/`, design §10.5).
+The agent connects out, so nothing on the user's computer has to be reachable. A command whose agent has gone away is ended as
+failed instead of staying "in progress" for ever.

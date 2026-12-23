@@ -5,7 +5,7 @@ Reference:
 - Specification: docs/superpowers/specs/2026-10-10-autonomous-deployment-orchestrator-design.md (§5.1, §5.2)
 - Plan: docs/superpowers/plans/2026-10-10-autonomous-deployment-orchestrator.md (Stage 7)
 
-Provides REST endpoints, Server-Sent Events (SSE) streaming, and WebSocket streaming:
+Provides REST endpoints and Server-Sent Events (SSE) streaming:
 1. `POST /api/v1/projects/{project_id}/autonomous-deploy`: Create run (201 new, 200 idempotent repeat, 409 conflict).
 2. `GET /api/v1/projects/{project_id}/autonomous-deploy/{run_id}`: Authoritative snapshot with agent pairing status.
 3. `POST /api/v1/projects/{project_id}/autonomous-deploy/{run_id}/start`:
@@ -17,7 +17,6 @@ Provides REST endpoints, Server-Sent Events (SSE) streaming, and WebSocket strea
 6. `GET /api/v1/projects/{project_id}/autonomous-deploy/{run_id}/logs`: Cursor-paginated logs.
 7. `GET /api/v1/projects/{project_id}/autonomous-deploy/{run_id}/events`:
    SSE stream with outbox replay and live Redis events.
-8. `WebSocket /api/v1/projects/{project_id}/autonomous-deploy/{run_id}/ws`: WebSocket stream with cookie/header auth.
 """
 
 from __future__ import annotations
@@ -33,20 +32,17 @@ from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request, WebSocket, WebSocketDisconnect, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import JSONResponse, StreamingResponse
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.websockets import WebSocketState
 
-from ..auth.dependencies import require_principal
+from ..auth.dependencies import require_principal, visible_project
 from ..auth.principal import Principal
 from ..core.db import get_session
 from ..core.errors import ProblemException, problem
 from ..core.sse import SSE_MEDIA_TYPE, SSEEventType, format_event
-from .autonomous_models import (
-    AutonomousDeploymentOutbox,
-)
+from .autonomous_models import AutonomousDeployment, AutonomousDeploymentOutbox
 from .autonomous_outbox import AutonomousOutboxPublisher, get_autonomous_event_channel
 from .autonomous_recovery import CancellationSettlement
 from .autonomous_schemas import (
@@ -62,11 +58,16 @@ logger = logging.getLogger(__name__)
 router = APIRouter(
     prefix="/api/v1/projects/{project_id}/autonomous-deploy",
     tags=["autonomous-deploy"],
-    dependencies=[Depends(require_principal)],
+    dependencies=[Depends(require_principal), Depends(visible_project)],
 )
 
 _IDLE_KEEP_ALIVE_SECONDS = float(os.getenv("FORGEOPS_SSE_KEEPALIVE_SECONDS", "15.0"))
 _MAX_STREAM_TIMEOUT_SECONDS = 3600.0
+#: How often a live stream looks at the database, for an event the message broker lost.
+_LOOK_SECONDS = 5.0
+_LAST_EVENTS = ("run_succeeded", "run_failed", "run_cancelled", "run_completed")
+#: A run in one of these states does nothing any more.
+_ENDED = ("succeeded", "failed", "cancelled", "rolled_back")
 
 
 async def _check_agent_connected(
@@ -605,11 +606,21 @@ async def get_logs(
     )
 
 
+def _wire(event: AutonomousDeploymentOutbox) -> dict[str, Any]:
+    return {
+        "event_seq": event.event_seq,
+        "event_type": event.event_type,
+        "payload": event.payload,
+        "run_id": str(event.run_id),
+        "created_at": event.created_at.isoformat() if event.created_at else None,
+    }
+
+
 @router.get(
     "/{run_id}/events",
     response_class=StreamingResponse,
     responses={200: {"content": {SSE_MEDIA_TYPE: {}}}},
-    summary="Real-time Server-Sent Events (SSE) streaming with outbox replay and live Redis relay",
+    summary="What happens in a run, from the beginning or from `since_event_seq` on, as it happens",
 )
 async def stream_events(
     project_id: uuid.UUID,
@@ -620,117 +631,86 @@ async def stream_events(
     since_event_seq: int = Query(default=0, ge=0),
     max_events: int | None = Query(default=None, ge=1),
 ) -> StreamingResponse:
-    """Stream outbox events over SSE using the subscribe-before-replay protocol."""
-    service = AutonomousDeploymentService()
-    run = await service.get_run(session, project_id=project_id, run_id=run_id)
+    """The stored events, then the live ones, until the run is over.
+
+    Listening starts before the stored ones are read, so none falls in between. The database is asked again every few
+    seconds in a session of its own: a page may stay open for an hour, and must neither keep a connection for that long
+    nor wait for a last event that got lost.
+    """
+    run = await AutonomousDeploymentService().get_run(session, project_id=project_id, run_id=run_id)
     if run is None:
         raise problem(
             "deployment-absent",
             detail=f"Autonomous deployment run '{run_id}' not found in project '{project_id}'.",
         )
-
     redis = getattr(request.app.state, "redis", None)
     if redis is None:
         raise problem(
             "pipeline-engine-absent",
             detail="Redis client is not configured; real-time event streaming is unavailable.",
         )
+    sessionmaker = request.app.state.sessionmaker
+    await session.commit()  # gives the request's connection back; the stream outlives this function
+
+    async def stored(after: int) -> tuple[str, list[AutonomousDeploymentOutbox]]:
+        """How the run stands, and the events since. The state first, so its last event cannot be missed."""
+        async with sessionmaker() as own:
+            state = await own.scalar(select(AutonomousDeployment.status).where(AutonomousDeployment.id == run_id))
+            events = await own.execute(
+                select(AutonomousDeploymentOutbox)
+                .where(AutonomousDeploymentOutbox.run_id == run_id, AutonomousDeploymentOutbox.event_seq > after)
+                .order_by(AutonomousDeploymentOutbox.event_seq.asc())
+            )
+            return str(state), list(events.scalars().all())
 
     async def sse_generator() -> AsyncGenerator[bytes]:
+        def frame(data: dict[str, Any]) -> bytes:
+            return format_event(_map_event_type_to_sse(str(data.get("event_type", "status"))), data).encode("utf-8")
+
         channel = get_autonomous_event_channel(run_id)
         pubsub = redis.pubsub()
         await pubsub.subscribe(channel)
-
-        # 1. Emit an initial transport keepalive comment to flush HTTP headers immediately
+        # A comment, so the headers go out and the page knows it is connected.
         yield b": keep-alive\n\n"
-
-        # 2. Determine PostgreSQL high-water mark
-        hwm_stmt = select(func.max(AutonomousDeploymentOutbox.event_seq)).where(
-            AutonomousDeploymentOutbox.run_id == run_id
-        )
-        hwm_result = await session.execute(hwm_stmt)
-        high_water_mark = hwm_result.scalar() or 0
-
-        # 3. Replay historical events from PostgreSQL
-        replay_stmt = (
-            select(AutonomousDeploymentOutbox)
-            .where(
-                AutonomousDeploymentOutbox.run_id == run_id,
-                AutonomousDeploymentOutbox.event_seq > since_event_seq,
-                AutonomousDeploymentOutbox.event_seq <= high_water_mark,
-            )
-            .order_by(AutonomousDeploymentOutbox.event_seq.asc())
-        )
-        replay_result = await session.execute(replay_stmt)
-        historical_events = list(replay_result.scalars().all())
-
-        seen_event_seq = since_event_seq
-        emitted_count = 0
-        for ev in historical_events:
-            sse_type = _map_event_type_to_sse(ev.event_type)
-            data_dict = {
-                "event_seq": ev.event_seq,
-                "event_type": ev.event_type,
-                "payload": ev.payload,
-                "run_id": str(ev.run_id),
-                "created_at": ev.created_at.isoformat() if ev.created_at else None,
-            }
-            yield format_event(sse_type, data_dict).encode("utf-8")
-            seen_event_seq = max(seen_event_seq, ev.event_seq)
-            emitted_count += 1
-            if max_events is not None and emitted_count >= max_events:
-                await pubsub.unsubscribe(channel)
-                await pubsub.close()
-                return
-
-        # 4. Stream live events from Redis pub/sub with periodic keep-alive comments
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + _MAX_STREAM_TIMEOUT_SECONDS
-
+        started = looked = shown = loop.time()
+        seen, sent, look = since_event_seq, 0, True
         try:
-            while loop.time() < deadline:
+            while loop.time() - started < _MAX_STREAM_TIMEOUT_SECONDS:
+                if look:
+                    state, events = await stored(seen)
+                    looked = loop.time()
+                    for event in events:
+                        yield frame(_wire(event))
+                        seen, sent, shown = event.event_seq, sent + 1, loop.time()
+                        if max_events is not None and sent >= max_events:
+                            return
+                    if state in _ENDED:
+                        return
                 if await request.is_disconnected():
-                    break
-
-                message = await pubsub.get_message(
-                    ignore_subscribe_messages=True,
-                    timeout=_IDLE_KEEP_ALIVE_SECONDS,
-                )
+                    return
+                message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=_LOOK_SECONDS)
+                look = message is None or loop.time() - looked > _LOOK_SECONDS
                 if message is None:
-                    # Emit transport heartbeat comment on idle timeout
-                    yield b": keep-alive\n\n"
+                    if loop.time() - shown > _IDLE_KEEP_ALIVE_SECONDS:
+                        yield b": keep-alive\n\n"
+                        shown = loop.time()
                     continue
-
-                raw_data = message.get("data")
-                if isinstance(raw_data, bytes):
-                    raw_data = raw_data.decode("utf-8", "replace")
-
+                raw = message.get("data")
                 try:
-                    event_data = json.loads(raw_data)
+                    data = json.loads(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
                 except (TypeError, ValueError):
                     yield format_event(
-                        SSEEventType.ERROR,
-                        {"detail": "Unreadable event frame received from message broker."},
+                        SSEEventType.ERROR, {"detail": "Unreadable event frame received from message broker."}
                     ).encode("utf-8")
                     continue
-
-                event_seq = event_data.get("event_seq", 0)
-                if event_seq <= seen_event_seq:
-                    continue  # Deduplicate already replayed frame
-
-                seen_event_seq = event_seq
-                ev_type = event_data.get("event_type", "status")
-                sse_type = _map_event_type_to_sse(ev_type)
-                yield format_event(sse_type, event_data).encode("utf-8")
-                emitted_count += 1
-
-                if max_events is not None and emitted_count >= max_events:
-                    break
-
-                if ev_type in ("run_succeeded", "run_failed", "run_cancelled", "run_completed"):
-                    break
-        except (asyncio.CancelledError, GeneratorExit):
-            pass
+                if data.get("event_seq", 0) <= seen:
+                    continue
+                seen, sent, shown = data["event_seq"], sent + 1, loop.time()
+                yield frame(data)
+                if max_events is not None and sent >= max_events:
+                    return
+                look = look or data.get("event_type") in _LAST_EVENTS
         finally:
             with contextlib.suppress(Exception):
                 await pubsub.unsubscribe(channel)
@@ -745,123 +725,3 @@ async def stream_events(
             "X-Accel-Buffering": "no",
         },
     )
-
-
-@router.websocket("/{run_id}/ws")
-async def websocket_events(
-    websocket: WebSocket,
-    project_id: uuid.UUID,
-    run_id: uuid.UUID,
-    principal: Annotated[Principal, Depends(require_principal)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-    since_event_seq: int = Query(default=0, ge=0),
-) -> None:
-    """WebSocket streaming endpoint replaying missed outbox events and relaying live events."""
-    service = AutonomousDeploymentService()
-    run = await service.get_run(session, project_id=project_id, run_id=run_id)
-    if run is None:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Run not found")
-        return
-
-    redis = getattr(websocket.app.state, "redis", None)
-    if redis is None:
-        await websocket.close(code=status.WS_1011_INTERNAL_ERROR, reason="Redis unavailable")
-        return
-
-    await websocket.accept()
-
-    channel = get_autonomous_event_channel(run_id)
-    pubsub = redis.pubsub()
-    await pubsub.subscribe(channel)
-
-    # 1. High-water mark query
-    hwm_stmt = select(func.max(AutonomousDeploymentOutbox.event_seq)).where(AutonomousDeploymentOutbox.run_id == run_id)
-    hwm_result = await session.execute(hwm_stmt)
-    high_water_mark = hwm_result.scalar() or 0
-
-    # 2. Replay historical events
-    replay_stmt = (
-        select(AutonomousDeploymentOutbox)
-        .where(
-            AutonomousDeploymentOutbox.run_id == run_id,
-            AutonomousDeploymentOutbox.event_seq > since_event_seq,
-            AutonomousDeploymentOutbox.event_seq <= high_water_mark,
-        )
-        .order_by(AutonomousDeploymentOutbox.event_seq.asc())
-    )
-    replay_result = await session.execute(replay_stmt)
-    historical_events = list(replay_result.scalars().all())
-
-    seen_event_seq = since_event_seq
-    for ev in historical_events:
-        data_dict = {
-            "event_seq": ev.event_seq,
-            "event_type": ev.event_type,
-            "payload": ev.payload,
-            "run_id": str(ev.run_id),
-            "created_at": ev.created_at.isoformat() if ev.created_at else None,
-        }
-        await websocket.send_json(data_dict)
-        seen_event_seq = max(seen_event_seq, ev.event_seq)
-
-    # 3. Stream live frames
-    async def listen_redis() -> None:
-        nonlocal seen_event_seq
-        while websocket.client_state == WebSocketState.CONNECTED:
-            message = await pubsub.get_message(
-                ignore_subscribe_messages=True,
-                timeout=_IDLE_KEEP_ALIVE_SECONDS,
-            )
-            if message is None:
-                await websocket.send_json({"event_type": "ping", "timestamp": datetime.now(UTC).isoformat()})
-                continue
-
-            raw_data = message.get("data")
-            if isinstance(raw_data, bytes):
-                raw_data = raw_data.decode("utf-8", "replace")
-
-            try:
-                event_data = json.loads(raw_data)
-            except (TypeError, ValueError):
-                continue
-
-            event_seq = event_data.get("event_seq", 0)
-            if event_seq <= seen_event_seq:
-                continue
-
-            seen_event_seq = event_seq
-            await websocket.send_json(event_data)
-
-            ev_type = event_data.get("event_type", "")
-            if ev_type in ("run_succeeded", "run_failed", "run_cancelled", "run_completed"):
-                break
-
-    async def listen_client() -> None:
-        while websocket.client_state == WebSocketState.CONNECTED:
-            try:
-                # Discard or handle client pings / ack frames
-                _ = await websocket.receive_text()
-            except WebSocketDisconnect:
-                break
-            except Exception:
-                break
-
-    redis_task = asyncio.create_task(listen_redis())
-    client_task = asyncio.create_task(listen_client())
-
-    done, pending = await asyncio.wait(
-        [redis_task, client_task],
-        return_when=asyncio.FIRST_COMPLETED,
-    )
-
-    for task in pending:
-        task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
-
-    with contextlib.suppress(Exception):
-        await pubsub.unsubscribe(channel)
-        await pubsub.close()
-
-    if websocket.client_state == WebSocketState.CONNECTED:
-        await websocket.close()

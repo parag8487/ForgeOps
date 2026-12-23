@@ -91,12 +91,10 @@ class TestTheCommittedBaselineIsComplete:
         """The fresh-clone guarantee: no committed `.env` needed (design §13.3)."""
         settings = get_settings(load_project_dotenv((".env.example",)))
         assert settings.oidc_app_audience == "forgeops-api"
-        # `bge_m3` since the self-hosted embedder landed. It is the backend a FRESH CLONE can
-        # actually reach -- `voyage` needs LLM_KEY_VOYAGE, `.env.example` ships that as
-        # `placeholder`, and with `voyage` selected every scan persisted the tree and the contents
-        # with `vectors_written = 0` while the HNSW index on `embeddings_local` never held a row.
-        # The same reasoning as GENERATION_TIER=self_hosted, which this file already asserts.
-        assert settings.embedding_backend == "bge_m3"
+        # What works on a new installation without a key, a download or a model server.
+        assert settings.embedding_backend == "none"
+        assert settings.secret_backend == "local"
+        assert settings.generation_default_endpoints.startswith("gemini-")
         assert settings.task_dispatcher == "arq"
 
     def test_the_app_audience_is_distinct_from_the_gateway_audience(self) -> None:
@@ -202,6 +200,7 @@ class TestBlastRadiusIsDemoted:
             envelope_pepper="change-me-locally",
             internal_ca_cert_pem="pem",
             internal_ca_key_pem="pem",
+            local_secret_seal_key="change-me-locally",
         )
         assert settings.mcp_agent_blast_radius == "read_only"
 

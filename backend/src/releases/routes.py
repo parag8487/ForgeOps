@@ -18,19 +18,22 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth.dependencies import require_principal
+from ..auth.dependencies import require_principal, visible_project
 from ..auth.principal import Principal
 from ..core.db import get_session
 from ..core.errors import problem
+from ..deployments.live import go_back
+from ..deployments.routes import deliver
 from ..deployments.service import DeploymentRecord, DeploymentService
 from ..environments.service import EnvironmentService
 
 router = APIRouter(
     prefix="/api/v1/projects/{project_id}/releases",
     tags=["releases"],
-    dependencies=[Depends(require_principal)],
+    dependencies=[Depends(require_principal), Depends(visible_project)],
 )
 
 
@@ -187,6 +190,29 @@ async def promote(
             ),
         )
 
+    reason = body.reason or f"promotion from {source.name} to {target.name}"
+    if stable.delivery:
+        # What was tested is what goes on: the same images, and not another build of the code as it is today.
+        images = (stable.report or {}).get("images") or {}
+        same_place = stable.delivery.get("cloud") != "aws" or await _same_place(session, source.id, target.id)
+        return await deliver(
+            request,
+            session,
+            principal,
+            project_id=project_id,
+            environment=target,
+            delivery={
+                **{k: v for k, v in stable.delivery.items() if k not in {"versions", "went_back_to"}},
+                **({"versions": images} if images and same_place else {}),
+            },
+            files=list(stable.manifests),
+            plan_id=stable.plan_id,
+            cluster_context=target.k8s_context or stable.cluster_context,
+            namespace=stable.namespace,
+            health_timeout_seconds=body.health_timeout_seconds,
+            reason=reason,
+            auto_approve=True,
+        )
     return await _deploy(
         request,
         session,
@@ -195,8 +221,20 @@ async def promote(
         environment=target,
         manifests=list(stable.manifests),
         health_timeout_seconds=body.health_timeout_seconds,
-        reason=body.reason or f"promotion from {source.name} to {target.name}",
+        reason=reason,
     )
+
+
+async def _same_place(session: AsyncSession, one: uuid.UUID, other: uuid.UUID) -> bool:
+    """Whether two environments share an account and a region, and with them the registry their images are in."""
+    places = await session.execute(
+        text(
+            "SELECT count(DISTINCT (e.cloud_account_id, coalesce(e.cloud_region, a.region))) FROM environments e "
+            "LEFT JOIN cloud_accounts a ON a.id = e.cloud_account_id WHERE e.id IN (:one, :other)"
+        ),
+        {"one": one, "other": other},
+    )
+    return int(places.scalar_one()) == 1
 
 
 @router.post("/rollback", status_code=202, summary="Roll an environment back to a stable deployment")
@@ -251,6 +289,9 @@ async def rollback(
                 ),
             )
 
+    if (target.report or {}).get("images"):
+        # What it ran is still there, so that runs again. Deploying its files once more would build today's code.
+        return await go_back(target, request, principal, session)
     return await _deploy(
         request,
         session,

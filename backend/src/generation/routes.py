@@ -1,26 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The generation HTTP surface (design.md §1.5, §7.4, §11.5; criterion 10 steps 6-7).
+"""Runs: writing the files of an approved plan, and submitting them for approval.
 
-`backend/src/generation/` had twelve modules and no `routes.py`, so the whole pipeline — templates,
-renderers, the dry run, the rubric, the feedback loop, the `generation_runs` table from revision
-`0008` — was unreachable from a browser. That is what made §12.6 steps 6 and 7 unimplementable and
-what the `/generation` panel named as its reason for being blank.
-
-One endpoint, because `GenerationService` exposes one public method. Streaming, because §7.4's whole
-event vocabulary exists for this path and because the alternative — a request that blocks for the
-length of a generation and returns a blob — is what SSE was specified to avoid.
-
-**It does two things beyond streaming, and both are the point.**
-
-It persists a `GenerationRun` row, so a run leaves evidence with its token counts and `served_from`
-rather than existing only as bytes that went down a socket.
-
-And on success it **submits the artifacts to the governance chokepoint** as a change set with
-`origin='generation'` and `generation_run_id` set. That is the seam the schema was already built
-for: `CHANGE_SET_ORIGINS` contains `generation` and `change_sets.generation_run_id` is a real
-column, both unused because nothing generated anything over HTTP. Without it, generation would
-produce files that no approval surface could ever show — steps 6 and 7 would pass and step 8 would
-have nothing to render.
+A run takes a plan and nothing else. The prompt, the files, the model and the project all come from it, so the browser and
+the automatic worker cannot ask for different things. What the run writes goes to the governance chokepoint as a change
+set; nothing here touches a workspace.
 """
 
 from __future__ import annotations
@@ -32,7 +15,6 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncGenerator, Mapping, Sequence
-from dataclasses import replace
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request
@@ -43,39 +25,21 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.dependencies import require_principal
 from ..auth.principal import Principal
-from ..core import index_evidence
 from ..core.db import get_session
-from ..core.errors import ProblemException, forbidden_problem
-from ..core.readiness import ReadinessEngine
+from ..core.errors import forbidden_problem, problem
+from ..core.model_choice import choose_model, model_choices
+from ..core.needed_values import with_needed_values
+from ..core.plan_contract import PlannedFile, included_files, steps_that_can_run, waived_findings
+from ..core.plan_store import PlanState, load_plan, update_plan
+from ..core.project_dossier import ProjectDossier, load_project_dossier
+from ..core.repair_text import repair_situation
+from ..core.score_change import score_change
 from ..core.sse import SSE_MEDIA_TYPE, SSEEventType, format_event
+from ..core.tenancy import load_visible_project
 from ..governance.chokepoint import ChangeItemRequest, GovernanceChokepoint, MutationRequest
-from .prompt_compiler import CompiledPrompt, compile_prompt, compile_repair_prompts
-from .retrieval import retrieve_generation_context
-from .service import GenerationOutcome, GenerationService
+from .service import GenerationOutcome, GenerationService, WritingOrder
 
 logger = logging.getLogger(__name__)
-
-
-#: The two event types that end a stream (§7.4). Anything after one of these is unreachable by a
-#: client that closed on it, which is why exactly one may be emitted.
-_TERMINAL_EVENTS = frozenset({SSEEventType.COMPLETE.value, SSEEventType.ERROR.value})
-
-
-def nl_join(skill_file_text: str) -> str:
-    """Two blank lines and the skill file, so it reads as its own section rather than running on."""
-    return "\n\n" + skill_file_text
-
-
-def _is_terminal(frame: str) -> bool:
-    """True when an already-encoded SSE frame carries a terminal event.
-
-    Reads the wire form rather than tracking intent separately, so this cannot disagree with what
-    was actually sent — the mismatch between intent and wire is the class of bug that let three
-    invented event names ship.
-    """
-    head, _, _ = frame.partition("\n")
-    return head.removeprefix("event: ").strip() in _TERMINAL_EVENTS
-
 
 router = APIRouter(
     prefix="/api/v1/generation",
@@ -85,120 +49,16 @@ router = APIRouter(
 
 
 class GenerationRequest(BaseModel):
-    """What a caller asks to have generated."""
+    """Which plan to write files for."""
 
-    project_id: uuid.UUID
-    #: THE PROMPT CARRIES A BUILD LOG when this run is a repair, so the ceiling is sized for one.
-    #:
-    #: It was 4000, and that made "Resolve Errors with AI" fail with a 422 the user saw as
-    #: "One or more fields failed validation." — a message that names neither the field nor the
-    #: reason. Measured: the resolver's own instructions are 3133 characters, and the real failure
-    #: a user pasted was 944 more, so a genuine repair request was 4977 and could never be accepted.
-    #: The limit was set when the prompt was a sentence a human typed; it stopped being that when
-    #: the resolver started attaching the host's error output, and nothing moved with it.
-    #:
-    #: 16000 is not a licence to send anything: it is roughly 4k tokens, comfortably inside every
-    #: model's context, and large enough for a truncated build log (the agent caps what it returns)
-    #: plus the instructions. A prompt past it is a bug worth rejecting rather than silently
-    #: truncating, because a truncated log is a log with the cause cut out of it.
-    prompt: str = Field(min_length=1, max_length=16000)
-    #: Where the change is destined. Passed straight through to the chokepoint, and deliberately
-    #: not defaulted here: `approval.rego` answers `require_approval` when the member is absent, so
-    #: an omitted environment means a human reviews it rather than it auto-approving (finding 68).
+    model_config = {"extra": "forbid"}
+
+    plan_id: uuid.UUID
+    #: Rewrite only the files the newest diagnosis names, instead of the whole plan.
+    repair: bool = False
+    #: Where the change is destined. Passed straight to the chokepoint and not defaulted here: `approval.rego` answers
+    #: `require_approval` when it is absent, so leaving it out means a human reviews it.
     environment: str | None = Field(default=None, max_length=32)
-    #: The failing readiness checks this run should address, or `None` for every one that a generated
-    #: artifact can satisfy.
-    #:
-    #: PRD FR-89's shape: a user reads the readiness report, picks the findings they want acted on, and
-    #: gets a change set that addresses those and nothing else. Without it a run either fixes everything
-    #: it can — a large change set to review for one small complaint — or the user rewrites the whole
-    #: prompt by hand and loses the compiled facts.
-    #:
-    #: Not validated against the check table here. An id that matches no failing check simply selects
-    #: nothing, which is the same outcome as asking for a check that already passes; rejecting the
-    #: request would make a stale browser tab an error rather than a no-op.
-    target_checks: list[str] | None = Field(default=None, max_length=64)
-    target_strategy: str | None = Field(default=None, max_length=128)
-    #: The one endpoint to call, chosen on the Manual Generation page -- or None for the generation tier's
-    #: own chain (the local Ollama models). A pinned run calls that endpoint and NOTHING else: no cascade,
-    #: no cache, and no whole-run template fallback, so a failure is reported as the selected provider's.
-    endpoint_id: str | None = Field(default=None, max_length=100)
-
-
-def _service(request: Request) -> GenerationService:
-    """The generation service, wired to the model port the lifespan already composed.
-
-    The port is READ from `app.state` rather than constructed here, and that is the point of this
-    function existing at all. It used to be `return GenerationService()` — a service with no
-    provider path — so `backend/src/ai/routing/` was a complete six-tier cascade with a cache, per
-    endpoint breakers and a key resolver that generation never called. The only consumer was
-    `POST /api/v1/ai/complete`, which no product surface uses.
-
-    `app.state.artifact_model` and not `app.state.model_router`, because `src/generation/` may not
-    import `src.ai` (§2.2.1) and that ban is re-asserted by parsing rather than by a lint — the
-    first version of this function named `ai.routing.tiers.ModelTier` and the parse check refused
-    it. `ai/generation_port.py` builds the adapter; `core/model_port.py` is the only seam this
-    module knows.
-
-    Sharing the composed object rather than building a second one is load-bearing for a second
-    reason: the router behind it holds per-endpoint breaker state, and a private set would let
-    generation keep hammering an endpoint that `/ai/complete` had already opened the circuit on.
-
-    A MISSING PORT IS A CONFIGURATION, NOT AN ERROR
-    `_chokepoint` below raises when its collaborator is absent, because a generation run that
-    cannot be submitted for approval is not a run worth streaming. This one does not: a deployment
-    with no reachable endpoint still generates artifacts from the template path and records
-    `served_from='template'`, which is a true row. Refusing to serve would turn a degraded
-    configuration into an outage.
-    """
-    return GenerationService(model=getattr(request.app.state, "artifact_model", None))
-
-
-def _selectable_endpoint_ids(request: Request) -> list[str]:
-    raw = str(getattr(request.app.state.settings, "generation_selectable_endpoints", "") or "")
-    return [part.strip() for part in raw.split(",") if part.strip()]
-
-
-def _pinned_service(request: Request, body: GenerationRequest, default: GenerationService) -> GenerationService:
-    """The service for this request: the default chain, or a port pinned to the operator's choice.
-
-    Every refusal is a 422 naming the reason, raised before any run row exists: a selection that cannot be
-    honoured must never quietly become a run on a different provider.
-    """
-    if body.endpoint_id is None:
-        return default
-    base = getattr(request.app.state, "artifact_model", None)
-    if base is None or not hasattr(base, "pinned_to"):
-        raise ProblemException(
-            status=422,
-            type_suffix="model-unavailable",
-            title="Model selection is not available",
-            detail="This deployment has no model routing configured, so no model can be selected.",
-        )
-    allowed = _selectable_endpoint_ids(request)
-    choices = {choice["endpoint_id"]: choice for choice in base.endpoint_choices(allowed)}
-    choice = choices.get(body.endpoint_id)
-    if body.endpoint_id not in allowed or choice is None:
-        raise ProblemException(
-            status=422,
-            type_suffix="model-unavailable",
-            title="Unsupported model",
-            detail=(
-                f"'{body.endpoint_id}' is not a model the Manual Generation page can select. "
-                f"Selectable: {', '.join(allowed) or 'none'}, or omit the selection for the default."
-            ),
-        )
-    if not choice["available"]:
-        raise ProblemException(
-            status=422,
-            type_suffix="model-unavailable",
-            title="Selected model is not configured",
-            detail=(
-                f"'{body.endpoint_id}' cannot be called: {choice['reason'] or 'it is unavailable'}. "
-                "Configure it under Model Tiers, or select another model."
-            ),
-        )
-    return GenerationService(model=base.pinned_to(body.endpoint_id))
 
 
 def _progress(run_id: uuid.UUID, state: str, **extra: object) -> bytes:
@@ -207,16 +67,12 @@ def _progress(run_id: uuid.UUID, state: str, **extra: object) -> bytes:
 
 
 def _phase_description(outcome: GenerationOutcome) -> str:
-    """Which phase a run was in when it stopped, from the timings it had recorded so far."""
-    timings = outcome.timings
-    if "compile_seconds" not in timings:
-        return "preparing the project context"
-    attempts = sum(1 for key in timings if key.endswith("_model_seconds") and key.startswith("attempt_"))
-    if attempts == 0:
-        if any(key.endswith("_first_token_seconds") for key in timings):
-            return "the model was streaming its first answer"
-        return "waiting for the model's first token (model load and prompt evaluation)"
-    return f"the model was working on attempt {attempts + 1} after {attempts} completed attempt(s)"
+    """Which phase a run was in when it stopped, from what it had recorded so far."""
+    if "context_seconds" not in outcome.timings:
+        return "reading the project"
+    if not outcome.attempts:
+        return "the model was writing the files"
+    return f"the model was working on attempt {len(outcome.attempts) + 1} after {len(outcome.attempts)} finished attempt(s)"
 
 
 async def _abandon_run(
@@ -312,57 +168,43 @@ class GenerationEventEnvelope(BaseModel):
     )
 
 
-async def _load_project_for_generation(session: AsyncSession, project_id: uuid.UUID) -> Mapping[str, Any] | None:
-    """The project's name and settings, for naming the generated artifacts.
-
-    Returns None rather than raising when the row is absent: the run itself is already scoped by the
-    caller's authorisation, and `_render` documents what it falls back to. Failing the stream here
-    would turn a naming detail into a failed generation.
-    """
-    result = await session.execute(
-        text("SELECT name, path, repo_url, settings FROM projects WHERE id = :id"),
-        {"id": project_id},
+def _order_for(plan: PlanState, dossier: ProjectDossier, *, repair: bool, remembered: str = "") -> WritingOrder:
+    """What this run is asked to write: the approved files, or the ones the newest diagnosis says have to change."""
+    brief = (plan.brief or "") + (f"\n\n{remembered}" if remembered else "")
+    delivery = tuple(steps_that_can_run(plan.delivery, plan.files))
+    if not repair:
+        return WritingOrder(
+            brief=brief,
+            files=tuple(included_files(plan.files)),
+            dossier=dossier,
+            delivery=delivery,
+            drafts=plan.drafts,
+        )
+    changes = {str(c["path"]): str(c["why"]) for c in plan.history[-1].get("changes") or []}
+    known = {f.path: f for f in plan.files}
+    files = tuple(known.get(path) or PlannedFile(path=path, purpose=why[:500]) for path, why in changes.items())
+    return WritingOrder(
+        brief=brief,
+        files=files,
+        dossier=dossier,
+        delivery=delivery,
+        complaints={path: [why] for path, why in changes.items()},
+        previous={path: dossier.bodies[path] for path in changes if path in dossier.bodies},
+        situation=repair_situation(plan.history),
     )
-    row = result.mappings().first()
-    if row is None:
-        return None
-    data = dict(row)
-    inv_res = await session.execute(
-        text("SELECT inventory FROM analysis_reports WHERE project_id = :p ORDER BY created_at DESC LIMIT 1"),
-        {"p": project_id},
-    )
-    inv = inv_res.scalar_one_or_none() or {}
-    if not inv.get("manifests"):
-        with contextlib.suppress(Exception):
-            ft_res = await session.execute(
-                text(
-                    "SELECT path FROM file_tree WHERE project_id = :p AND ("
-                    "path LIKE '%package.json' OR path LIKE '%package-lock.json' OR "
-                    "path LIKE '%requirements.txt' OR path LIKE '%pyproject.toml' OR "
-                    "path LIKE '%go.mod' OR path LIKE '%Cargo.toml')"
-                ),
-                {"p": project_id},
-            )
-            found_manifests = [str(r[0]).replace("\\", "/") for r in ft_res.fetchall()]
-            if found_manifests:
-                inv = dict(inv)
-                inv["manifests"] = sorted(found_manifests)
-    data["inventory"] = inv
-    return data
 
 
 @router.post(
     "/runs",
-    summary="Generate deployment artifacts, streaming progress as SSE",
+    summary="Write the files of an approved plan, streaming progress as SSE",
     response_class=StreamingResponse,
     responses={
         200: {
             "model": GenerationEventEnvelope,
             "content": {SSE_MEDIA_TYPE: {}},
             "description": (
-                "An SSE stream of §7.4 events. The schema describes ONE frame, not the whole "
-                "body: frames arrive in the order status → token* → validation → complete, or "
-                "terminate early with a single error."
+                "An SSE stream of §7.4 events. The schema describes ONE frame, not the whole body: `status`, then "
+                "`progress`, `token` and `validation` in any number, then exactly one of `complete` or `error`."
             ),
         }
     },
@@ -372,38 +214,52 @@ async def create_generation_run(
     request: Request,
     principal: Annotated[Principal, Depends(require_principal)],
     session: Annotated[AsyncSession, Depends(get_session)],
-    service: Annotated[GenerationService, Depends(_service)],
 ) -> StreamingResponse:
-    """Stream one generation run, then persist it and submit its artifacts for approval.
+    """Stream one run, store it, and submit what it wrote for approval."""
+    plan = await load_plan(session, plan_id=body.plan_id)
+    await load_visible_project(
+        session, project_id=plan.project_id if plan is not None else uuid.UUID(int=0), tenant_id=principal.tenant_id
+    )
+    assert plan is not None  # an absent plan names a project nobody can see
+    if not plan.reached("briefed") or not plan.brief:
+        raise problem("plan-not-ready", detail="Generate the prompt first; the files are written from it.")
+    if body.repair and not (plan.history and plan.history[-1].get("changes")):
+        raise problem("plan-not-ready", detail="There is no diagnosis that names a file to change.")
+    if not body.repair and not included_files(plan.files):
+        raise problem("plan-not-ready", detail="The plan has no files to write.")
 
-    The frames are §12.6 step 7's sequence: `status`, one `token` per chunk, `validation`, then
-    `complete` — or `error` in place of `complete`, never neither.
-    """
+    paired = await session.execute(
+        text("SELECT 1 FROM agent_devices WHERE project_id = :p AND status = 'active' LIMIT 1"), {"p": plan.project_id}
+    )
+    if paired.first() is None:
+        # Said now rather than after the model has written everything: only the agent can put files into the project.
+        raise problem(
+            "device-not-connected",
+            detail="No ForgeOps agent is paired with this project, and the agent is what writes the files. Pair one, then write the files.",
+        )
+
+    state = request.app.state
+    # Resolved before the stream, so a model that cannot be called is a message on the page and not a failed run.
+    service = GenerationService(
+        model=choose_model(state, plan.endpoint_id), references=getattr(state, "reference_checker", None)
+    )
+    chokepoint = _chokepoint(request)
+    deadline_seconds = float(getattr(state.settings, "generation_run_deadline_seconds", 2400.0))
+    sessionmaker = getattr(state, "sessionmaker", None)
     run_id = uuid.uuid4()
     outcome = GenerationOutcome(run_id=run_id)
-    chokepoint = _chokepoint(request)
-    # Resolved BEFORE the stream, so a selection that cannot be honoured is a 422 the page can show next to
-    # the selector, rather than a run row that fails a second later.
-    service = _pinned_service(request, body, service)
-    deadline_seconds = float(getattr(request.app.state.settings, "generation_run_deadline_seconds", 2400.0))
-    sessionmaker = getattr(request.app.state, "sessionmaker", None)
 
     async def stream() -> AsyncGenerator[bytes]:
         started = time.monotonic()
-        # The row is inserted BEFORE the first frame, as `running`. A row written only on success
-        # would leave a crashed run with no trace at all, which is the opposite of what an
-        # evidence table is for.
-        await _insert_run(session, run_id=run_id, body=body, principal=principal, service=service)
+        # The row exists before the first frame, so a run that crashes still leaves a trace.
+        await _insert_run(session, run_id=run_id, plan=plan, principal=principal, service=service)
         finished = False
         inner = _run_stream(started)
-        deadline = started + deadline_seconds
         try:
-            # `wait_for(anext(...))` and not `asyncio.timeout` around the loop: a timeout scope that spans a
-            # `yield` can fire while this generator is suspended in the CLIENT's send, cancelling Starlette
-            # rather than the run. Each step of the inner generator runs as its own awaited unit, so the
-            # deadline cancels the model call that is actually late.
+            # `wait_for(anext(...))` and not a timeout around the loop: a scope that spans a `yield` can fire while this
+            # generator is suspended in the client's send, and would cancel the response rather than the run.
             while True:
-                remaining = deadline - time.monotonic()
+                remaining = started + deadline_seconds - time.monotonic()
                 if remaining <= 0:
                     raise TimeoutError
                 try:
@@ -413,300 +269,197 @@ async def create_generation_run(
                 yield chunk
             finished = True
         except TimeoutError:
-            # THE WHOLE-RUN DEADLINE. The per-endpoint timeouts multiply across attempts and failover, so
-            # without this a CPU-only run could stay `running` for two hours. The run ends as itself --
-            # `failed`, with the reason -- and the client gets the one terminal frame §7.4 requires.
-            reason = (
-                f"The run exceeded its {int(deadline_seconds)}s deadline while "
-                f"{_phase_description(outcome)}. On a CPU-only model server one attempt can take several "
-                "minutes; select a hosted model, or raise GENERATION_RUN_DEADLINE_SECONDS."
-            )
+            reason = f"The run was stopped after {int(deadline_seconds)} seconds while {_phase_description(outcome)}. Try again, or choose another model."
             await _abandon_run(sessionmaker, session, run_id=run_id, outcome=outcome, reason=reason, started=started)
             finished = True
             yield format_event(
-                SSEEventType.ERROR,
-                {"run_id": str(run_id), "state": "deadline_exceeded", "detail": reason},
-            ).encode("utf-8")
+                SSEEventType.ERROR, {"run_id": str(run_id), "state": "deadline_exceeded", "detail": reason}
+            ).encode()
         finally:
-            # The inner generator owns the in-flight model task; closing it cancels that task rather than
-            # leaving an orphaned provider call holding a CPU model server for minutes.
             with contextlib.suppress(Exception):
                 await inner.aclose()
             if not finished:
-                # THE CLIENT WENT AWAY, OR SOMETHING RAISED, mid-stream. Before this the row stayed
-                # `running` forever with no attempts recorded -- four such rows were found on 2026-11-01,
-                # indistinguishable from runs still working. Closed out on a fresh session, because the
-                # request's session may be the very thing that broke, and shielded so the cancellation
-                # that triggered this cannot also cancel the write that records it.
+                # The page was closed, or something raised. Shielded, so the cancellation that got us here cannot also
+                # cancel the write that records it.
+                reason = f"The run was abandoned while {_phase_description(outcome)}: the page was closed, or the server stopped it."
                 await asyncio.shield(
-                    _abandon_run(
-                        sessionmaker,
-                        session,
-                        run_id=run_id,
-                        outcome=outcome,
-                        reason=(
-                            "The run was abandoned before it finished (the browser closed the stream, or the "
-                            f"server raised) while {_phase_description(outcome)}. No artifacts were submitted."
-                        ),
-                        started=started,
-                    )
+                    _abandon_run(sessionmaker, session, run_id=run_id, outcome=outcome, reason=reason, started=started)
                 )
 
     async def _run_stream(started: float) -> AsyncGenerator[bytes]:
-        # THE SERVICE'S TERMINAL FRAME IS WITHHELD, and this route emits the single terminal frame
-        # itself. §7.4 permits exactly one, and it must be last.
-        #
-        # The earlier version forwarded everything the service produced and then appended its own
-        # frame describing what governance did — so a successful run emitted `complete` followed by
-        # `status`, and a refused submission emitted `complete` followed by `error`. The second is a
-        # second TERMINAL event, which Q-26 forbids: a client that closes on the first never learns
-        # the submission was refused, and one that reads to the end sees a run reported both accepted
-        # and failed.
-        #
-        # Only this function knows the real outcome, because the outcome includes whether the
-        # chokepoint accepted the artifacts. So the terminal frame belongs here.
-        withheld: str | None = None
-        yield format_event(
-            SSEEventType.STATUS,
-            {"run_id": str(run_id), "project_id": str(body.project_id), "state": "running"},
-        ).encode("utf-8")
-        yield _progress(run_id, "preparing_context")
-        phase_started = time.monotonic()
-        # The project row, so the rendered manifests name the REAL application. Loaded here because
-        # this is where the session lives; the service takes facts, not a database handle.
-        project_row = await _load_project_for_generation(session, body.project_id)
+        def end(event: SSEEventType, data: dict[str, Any]) -> bytes:
+            return format_event(event, {"run_id": str(run_id), "plan_id": str(plan.id), **data}).encode()
 
-        # FR-13's retrieval, ONCE per run rather than once per attempt.
-        #
-        # ONCE, not per attempt, for two reasons. The repair loop re-prompts with the validator's
-        # findings, and the codebase has not changed between attempts — so retrieving again would spend
-        # a hybrid search to get the same rows. And the cache key is computed over the prompt: context
-        # that varied between attempts would make attempt 2 of an identical request miss a cache entry
-        # attempt 1 had just written.
-        retrieval = await retrieve_generation_context(session, project_id=body.project_id, query=body.prompt)
-        # Persisted whether or not it found anything, because "we searched and the index held nothing
-        # relevant" and "we never searched" are different facts about a run.
-        outcome.retrieval = retrieval.as_record()
-        outcome.timings["context_seconds"] = round(time.monotonic() - phase_started, 3)
+        yield _progress(run_id, "reading_project")
+        dossier = await load_project_dossier(session, project_id=plan.project_id)
+        if dossier is None:
+            outcome.status, outcome.failure_reason = (
+                "failed",
+                "This project has not been scanned, so there is nothing to write files for.",
+            )
+            await _finish_run(session, run_id=run_id, outcome=outcome)
+            yield end(SSEEventType.ERROR, {"state": "failed", "detail": outcome.failure_reason})
+            return
+        remembered = await _remembered(request, session, plan.project_id)
+        await session.commit()  # nothing may hold a transaction open while the model thinks
+        outcome.timings["context_seconds"] = round(time.monotonic() - started, 3)
 
-        # THE COMPILED INSTRUCTION. Built here for the same reason the project row and the retrieval are
-        # loaded here: this is where the session lives, and `service.py` takes facts rather than a
-        # database handle.
-        yield _progress(run_id, "compiling_instruction")
-        phase_started = time.monotonic()
-        effective_strat = body.target_strategy or (
-            (project_row.get("settings") or {}).get("deployment_strategy") if project_row else None
-        )
-        compiled, existing_contents, repair_prompts = await _compile_generation_plan(
-            session,
-            project_id=body.project_id,
-            selected_check_ids=body.target_checks,
-            target_strategy=effective_strat,
-            # HOW MUCH OF THE PROJECT'S BUILD FILES TO QUOTE, by what the model can read. A hosted model takes
-            # a million tokens; the local CPU/GPU model runs in an 8K window that the plan already half fills.
-            build_inputs_chars=3_000 if service.attempted_tier in ("self_hosted", "template") else 40_000,
-        )
-        # RELOADED AFTER THE COMPILE, because the compile is what indexes a project scanned for the first
-        # time. The row loaded above predates that scan, so a freshly imported project reached the template
-        # fallback with an empty inventory and was described as Python (2026-11-02).
-        project_row = await _load_project_for_generation(session, body.project_id) or project_row
-        # 2.13: THIS PROJECT'S LEARNED PREFERENCES, injected into the instruction.
-        #
-        # After compilation and before recording, deliberately: the recorded prompt must be the text the
-        # model actually received, or the run cannot be judged from it.
-        memory_port = getattr(request.app.state, "memory_port", None)
-        if compiled is not None and memory_port is not None:
-            memory = await memory_port.memory_for_prompt(session, project_id=body.project_id)
-            if not memory.is_empty:
-                skill_file = nl_join(memory.content)
-                compiled = replace(compiled, text=compiled.text + skill_file)
-                # THE REPAIR PROMPTS GET IT TOO: a repair is a model call like any other, and the retry is
-                # the call that has to land.
-                repair_prompts = {
-                    path: replace(prompt, text=prompt.text + skill_file) for path, prompt in repair_prompts.items()
-                }
-                await memory_port.record_injection(session, project_id=body.project_id, memory=memory)
-        outcome.timings["compile_seconds"] = round(time.monotonic() - phase_started, 3)
-
-        # Persisted AND COMMITTED before the stream. It used to be written into the request's open
-        # transaction and committed only by `_finish_run`, after the model returned -- so for the
-        # minutes a CPU run takes, "Show the instruction" read NULL and said this run recorded none, and a
-        # run abandoned mid-stream rolled the instruction back and lost it for good.
-        #
-        # THE TEXT IS WHAT ATTEMPT 1 SENDS, byte for byte: the compiled plan PLUS the operator's own
-        # request section, redacted -- `service.opening_prompt` is the same function the attempt loop
-        # uses. A free-text run with no compiled plan now records its instruction too.
-        sent = service.opening_prompt(body.prompt, project=project_row, retrieval=retrieval, compiled=compiled)
-        await _record_compiled_prompt(session, run_id=run_id, compiled=compiled, sent_text=sent)
-        await session.commit()
-        yield _progress(run_id, "instruction_recorded")
-
-        async for frame in service.stream_generation(
-            body.project_id,
-            body.prompt,
-            outcome=outcome,
-            project=project_row,
-            retrieval=retrieval,
-            compiled=compiled,
-            repair_prompts=repair_prompts,
-            existing=existing_contents,
-        ):
-            if _is_terminal(frame):
-                withheld = frame
-                break
-            if frame.startswith(f"event: {SSEEventType.STATUS.value}\n"):
-                continue
+        order = _order_for(plan, dossier, repair=body.repair, remembered=remembered)
+        async for frame in service.write(order, outcome=outcome):
             yield frame.encode("utf-8")
 
-        try:
-            outcome.timings["total_seconds"] = round(time.monotonic() - started, 3)
-            await _finish_run(session, run_id=run_id, outcome=outcome)
-
-            if not outcome.validation_passed:
-                # The service's own terminal frame is the right answer here: it is an `error` naming the
-                # validation gate (or the pinned provider's failure), and nothing is submitted because
-                # nothing passed.
-                if withheld is not None:
-                    yield withheld.encode("utf-8")
-                return
-
-            # THE PRE-IMAGES, loaded before the submit because that is where the session lives.
-            preimages = await _editable_preimages(
-                session, project_id=body.project_id, paths=[f.path for f in outcome.files]
+        outcome.timings["total_seconds"] = round(time.monotonic() - started, 3)
+        await _finish_run(session, run_id=run_id, outcome=outcome)
+        if not outcome.validation_passed:
+            await update_plan(
+                session,
+                plan_id=plan.id,
+                drafts=outcome.drafts,
+                problem=outcome.failure_reason,
+                # A correction that failed leaves the plan with the files that are in the project.
+                generation_run_id=plan.generation_run_id if body.repair else run_id,
             )
+            await session.commit()
+            yield end(
+                SSEEventType.ERROR,
+                {
+                    "state": "failed",
+                    "detail": outcome.failure_reason or "The files could not be written.",
+                    "kept": sorted(outcome.drafts),
+                },
+            )
+            return
 
+        written = {f.path: f.content for f in outcome.files}
+        changed = {path: content for path, content in written.items() if dossier.bodies.get(path) != content}
+        await update_plan(
+            session,
+            plan_id=plan.id,
+            stage="generated",
+            drafts={},
+            problem=None,
+            generation_run_id=run_id,
+            # The files know what they have no value for. The plan was made before they were written.
+            delivery=with_needed_values(plan.delivery, {**dossier.bodies, **written}),
+            history=[*plan.history[:-1], plan.history[-1] | {"corrected_by": str(run_id)}]
+            if body.repair
+            else plan.history,
+        )
+        done = {
+            "files": list(written),
+            "notes": outcome.notes,
+            "dropped": outcome.dropped,
+            "reviewed": outcome.reviewed,
+            "completion_tokens": outcome.completion_tokens,
+            "endpoint_id": outcome.endpoint_id,
+            "timings": outcome.timings,
+            "readiness": score_change(
+                changed, paths=dossier.paths, bodies=dossier.bodies, not_needed=waived_findings(plan.left_out)
+            ).as_dict(),
+        }
+        if not changed:
+            await session.commit()
+            yield end(
+                SSEEventType.COMPLETE, {**done, "state": "unchanged", "change_set_id": None, "change_set_status": None}
+            )
+            return
+        try:
+            before = await _editable_preimages(session, project_id=plan.project_id, paths=list(changed))
             submission = await chokepoint.submit(
                 session,
                 MutationRequest(
-                    project_id=body.project_id,
-                    items=tuple(_change_item_for(f.path, f.content, preimages) for f in outcome.files),
-                    reason=f"generated from prompt: {body.prompt[:180]}",
+                    project_id=plan.project_id,
+                    items=tuple(_change_item_for(path, content, before) for path, content in changed.items()),
+                    reason=_reason(plan, repair=body.repair),
                     origin="generation",
                     generation_run_id=run_id,
                     environment=body.environment,
                 ),
                 principal=principal,
             )
-        except Exception as exc:  # noqa: BLE001 - surfaced to the client as the terminal frame
-            # A refusal by the chokepoint or persistence issue is surfaced to the client as the
-            # terminal frame, guaranteeing the stream never ends without a terminal event.
-            yield format_event(
-                SSEEventType.ERROR,
-                {
-                    "run_id": str(run_id),
-                    "detail": str(exc),
-                    "state": "submission_refused",
-                    "generated": [f.path for f in outcome.files],
-                },
-            ).encode("utf-8")
+        except Exception as error:  # noqa: BLE001 - a refusal is the end of the stream, never its silence
+            logger.warning("generation: run %s could not be submitted: %s", run_id, error)
+            detail = getattr(getattr(error, "problem", None), "detail", None) or str(error)
+            # The files are right and only their submission was refused, so the next run has nothing left to write.
+            await session.rollback()
+            stage = plan.stage if body.repair else "briefed"
+            await update_plan(session, plan_id=plan.id, stage=stage, drafts=written, problem=detail)
+            await session.commit()
+            yield end(SSEEventType.ERROR, {"state": "submission_refused", "detail": detail, "files": list(written)})
             return
-
-        # THE single terminal frame, carrying what governance did with the run. The change-set id is
-        # what §12.6 step 8 opens.
-        yield format_event(
+        yield end(
             SSEEventType.COMPLETE,
             {
-                "run_id": str(run_id),
+                **done,
                 "state": "accepted",
-                "files": [f.path for f in outcome.files],
-                "completion_tokens": outcome.completion_tokens,
                 "change_set_id": str(submission.change_set_id) if submission.change_set_id else None,
                 "change_set_status": submission.status,
                 "outcome": submission.outcome,
-                "endpoint_id": outcome.endpoint_id,
-                "timings": outcome.timings,
             },
-        ).encode("utf-8")
+        )
 
     return StreamingResponse(
         stream(),
         media_type=SSE_MEDIA_TYPE,
-        headers={
-            # Proxy buffering is what turns a working SSE endpoint into one that delivers
-            # everything at once on close, so it is disabled explicitly rather than assumed.
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-        },
+        # Proxy buffering turns a working stream into one that arrives all at once at the end.
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
+async def _remembered(request: Request, session: AsyncSession, project_id: uuid.UUID) -> str:
+    """What this project's owner has preferred before, for the writer to respect."""
+    port = getattr(request.app.state, "memory_port", None)
+    if port is None:
+        return ""
+    memory = await port.memory_for_prompt(session, project_id=project_id)
+    if memory.is_empty:
+        return ""
+    await port.record_injection(session, project_id=project_id, memory=memory)
+    return f"## What this project's owner has preferred before\n\n{memory.content}"
+
+
+def _reason(plan: PlanState, *, repair: bool) -> str:
+    if repair:
+        last = plan.history[-1]
+        chosen = [str(i.get("title")) for i in last.get("ideas") or [] if i.get("id") in (last.get("chosen") or [])]
+        return (f"change: {'; '.join(chosen)}" if chosen else f"repair: {last.get('cause', '')}")[:200]
+    goal = next((line for line in (plan.brief or "").splitlines() if line.strip() and not line.startswith("#")), "")
+    return f"written from the approved plan: {goal.strip()}"[:200]
+
+
 async def _insert_run(
-    session: AsyncSession,
-    *,
-    run_id: uuid.UUID,
-    body: GenerationRequest,
-    principal: Principal,
-    service: GenerationService,
+    session: AsyncSession, *, run_id: uuid.UUID, plan: PlanState, principal: Principal, service: GenerationService
 ) -> None:
-    """Record the attempt as `running`.
-
-    `served_from` AND `tier` ARE NOW BOUND PARAMETERS, WHICH IS THE POINT
-    They were SQL string literals: `'template'` and `'deterministic'`, written directly into the
-    INSERT text. So `generation_runs.served_from` could not record a provider call, a cache hit or
-    anything else regardless of what the pipeline did — and `SERVED_FROM` already contained
-    `('l1', 'l2', 'l3', 'provider', 'template')`, four of which were unreachable by construction.
-    `'deterministic'` is not a `ModelTier` at all.
-
-    `served_from='pending'` because this row is written BEFORE the first frame, and at that moment
-    the run has not been served from anywhere. `pending` was added to `SERVED_FROM` by revision
-    `0011` for exactly this state; the alternative was to state the path the service was about to
-    ATTEMPT, which is a claim about an outcome that has not happened and is wrong for every run
-    that crashes mid-stream. `_finish_run` overwrites it with what actually served the run.
-
-    The row is still inserted first, for the reason it always was: a row written only on success
-    would leave a crashed run with no trace, which is the opposite of what an evidence table is for.
-    """
+    """Record the run as `running`. `served_from` is `pending` until something has actually served it."""
     await session.execute(
         text(
-            "INSERT INTO generation_runs "
-            "(id, project_id, tenant_id, requested_by, status, iterations_used, served_from, tier, "
-            " prompt_tokens, completion_tokens, requested_endpoint_id, requested_model) "
-            "VALUES (:id, :project_id, :tenant_id, :requested_by, 'running', 0, :served_from, :tier, "
-            " 0, 0, :requested_endpoint_id, :requested_model)"
+            "INSERT INTO generation_runs (id, project_id, tenant_id, requested_by, status, iterations_used, served_from, tier, "
+            "prompt_tokens, completion_tokens, requested_endpoint_id, requested_model, plan_id) VALUES (:id, :project_id, :tenant_id, "
+            ":requested_by, 'running', 0, 'pending', :tier, 0, 0, :requested_endpoint_id, :requested_model, :plan_id)"
         ),
         {
             "id": run_id,
-            "project_id": body.project_id,
+            "project_id": plan.project_id,
             "tenant_id": principal.tenant_id,
             "requested_by": principal.user_id if principal.kind == "user" else None,
-            "served_from": "pending",
-            "tier": service.attempted_tier,
-            # What the operator ASKED FOR, beside what will answer (`endpoint_id`, written at the end).
-            "requested_endpoint_id": body.endpoint_id,
-            "requested_model": getattr(getattr(service, "_model", None), "model_name", None),
+            "tier": service.attempted_tier[:32],
+            # What was asked for, beside what will answer (`endpoint_id`, written at the end).
+            "requested_endpoint_id": plan.endpoint_id,
+            "requested_model": service.model_name,
+            "plan_id": plan.id,
         },
     )
     await session.commit()
 
 
 async def _finish_run(session: AsyncSession, *, run_id: uuid.UUID, outcome: GenerationOutcome) -> None:
-    """Close the row out with the real counts, origin and terminal status.
-
-    `served_from`, `tier`, `endpoint_id` and `iterations_used` are all written from the outcome the
-    stream filled in, so the row reports what happened rather than what the schema was seeded with.
-    A run served from L1 says `l1` and consumed zero iterations; a genuine model call says
-    `provider` and names the endpoint that answered; a template fallback says `template` and
-    carries status `template_fallback`, which distinguishes it from a deployment that never had a
-    provider path at all.
-    """
+    """Close the row with what happened: the attempts, the model that answered, the exact instruction, the advice."""
     await session.execute(
         text(
-            "UPDATE generation_runs SET status = :status, prompt_tokens = :prompt_tokens, "
-            "completion_tokens = :completion_tokens, served_from = :served_from, tier = :tier, "
-            "endpoint_id = :endpoint_id, iterations_used = :iterations_used, "
-            # FR-13. This column has existed since revision `0006` and was never written, so a run's
-            # grounding was unrecoverable after the request finished — which made "generated using RAG
-            # context" a claim with no record behind it.
-            "retrieval = CAST(:retrieval AS jsonb), "
-            # PER-ATTEMPT EVIDENCE, revision `0037`. A row that says `template_fallback` must be able to
-            # name which attempt failed and why -- and, because each record carries its duration, whether
-            # it was refused on its merits or cut off by a client budget. That distinction is what three
-            # investigations this cycle lacked.
-            "attempts = CAST(:attempts AS jsonb), timings = CAST(:timings AS jsonb), "
-            "failure_reason = :failure_reason, "
-            # THE TEXT ATTEMPT 1 ACTUALLY SENT overwrites the pre-stream record when the two differ, so the
-            # stored instruction is what the provider received even if a future change lets them drift.
-            "compiled_prompt = COALESCE(:sent_prompt, compiled_prompt), finished_at = now() "
+            "UPDATE generation_runs SET status = :status, prompt_tokens = :prompt_tokens, completion_tokens = :completion_tokens, "
+            "served_from = :served_from, tier = :tier, endpoint_id = :endpoint_id, iterations_used = :iterations_used, "
+            "attempts = CAST(:attempts AS jsonb), timings = CAST(:timings AS jsonb), rubric = CAST(:rubric AS jsonb), "
+            "failure_reason = :failure_reason, compiled_prompt = COALESCE(:sent_prompt, compiled_prompt), finished_at = now() "
             "WHERE id = :id"
         ),
         {
@@ -715,176 +468,17 @@ async def _finish_run(session: AsyncSession, *, run_id: uuid.UUID, outcome: Gene
             "prompt_tokens": outcome.prompt_tokens,
             "completion_tokens": outcome.completion_tokens,
             "served_from": outcome.served_from,
-            "tier": outcome.tier,
+            "tier": outcome.tier[:32],
             "endpoint_id": outcome.endpoint_id,
             "iterations_used": outcome.iterations_used,
-            # Serialised explicitly, and left NULL when retrieval was never attempted. Passing a dict
-            # to a JSONB parameter through `text()` leaves the driver to guess, and the guess differs
-            # between asyncpg and psycopg.
-            "retrieval": json.dumps(outcome.retrieval) if outcome.retrieval is not None else None,
             "attempts": json.dumps(outcome.attempts),
             "timings": json.dumps(outcome.timings),
+            "rubric": json.dumps({"notes": outcome.notes, "dropped": outcome.dropped, "reviewed": outcome.reviewed}),
             "failure_reason": outcome.failure_reason,
             "sent_prompt": outcome.sent_prompt,
         },
     )
     await session.commit()
-
-
-async def _compile_generation_plan(
-    session: AsyncSession,
-    *,
-    project_id: uuid.UUID,
-    selected_check_ids: list[str] | None,
-    target_strategy: str | None = None,
-    build_inputs_chars: int = 12_000,
-) -> tuple[CompiledPrompt | None, Mapping[str, str], dict[str, CompiledPrompt]]:
-    """Build the instruction from this project's own index and its failing checks.
-
-    Returns None when the project has never been scanned. That is deliberate rather than a fallback to a
-    generic prompt: with no index there are no facts, and a prompt built from no facts is exactly the
-    template-with-substitutions this compiler exists to replace. The service then uses the older
-    free-text path, which is honest about having nothing to ground itself in.
-    """
-    evidence = await index_evidence.load_index_evidence(session, project_id=project_id)
-    if not evidence.paths:
-        try:
-            proj_res = await session.execute(
-                text("SELECT path, tenant_id FROM projects WHERE id = :p"),
-                {"p": project_id},
-            )
-            proj_row = proj_res.mappings().first()
-            if proj_row and proj_row.get("path"):
-                from ..analysis.indexer import persist_scan_report
-                from ..deployments.autonomous_gates import resolve_workspace_path
-                from ..deployments.autonomous_source import scan_workspace_to_report
-
-                ws_path = resolve_workspace_path(proj_row["path"])
-                if ws_path.exists() and ws_path.is_dir():
-                    report = scan_workspace_to_report(ws_path)
-                    if report and getattr(report, "files", None):
-                        tenant_id = proj_row.get("tenant_id")
-                        await persist_scan_report(
-                            session,
-                            project_id=project_id,
-                            tenant_id=tenant_id,
-                            report=report,
-                            embedder=None,
-                            embedder_absent_reason="Direct workspace scan fallback for generation prompt compiler",
-                        )
-                        await session.flush()
-                        evidence = await index_evidence.load_index_evidence(session, project_id=project_id)
-        except Exception as scan_err:
-            logger.warning("Direct workspace scan fallback in _compile_generation_plan failed: %s", scan_err)
-
-    if not evidence.paths:
-        # No index: no facts to compile from, and no stored text to compare a rewrite against.
-        return None, {}, {}
-
-    inventory = (
-        await session.execute(
-            text("SELECT inventory FROM analysis_reports WHERE project_id = :p ORDER BY created_at DESC LIMIT 1"),
-            {"p": project_id},
-        )
-    ).scalar_one_or_none() or {}
-
-    if not inventory.get("manifests") and evidence.paths:
-        manifests_from_paths = [
-            p
-            for p in evidence.paths
-            if any(
-                p.endswith(m) or p == m
-                for m in (
-                    "package.json",
-                    "package-lock.json",
-                    "pnpm-lock.yaml",
-                    "yarn.lock",
-                    "requirements.txt",
-                    "pyproject.toml",
-                    "go.mod",
-                    "Cargo.toml",
-                    "pnpm-workspace.yaml",
-                )
-            )
-        ]
-        if manifests_from_paths:
-            inventory = dict(inventory)
-            inventory["manifests"] = sorted(manifests_from_paths)
-    # The project's own name, which is the fact that fills the one placeholder the findings table
-    # carries: a chart directory. Without it `charts/<name>/Chart.yaml` would reach the model verbatim
-    # and the model would either invent a name or write the angle brackets into the tree.
-    project_name = (
-        await session.execute(text("SELECT name FROM projects WHERE id = :p"), {"p": project_id})
-    ).scalar_one_or_none() or ""
-    report = ReadinessEngine().evaluate(evidence)
-    # THE CONTENTS TRAVEL WITH THE PROMPT, because the same index answers both questions: what to
-    # tell the model, and what each file it rewrites already satisfied. Loading the index twice would
-    # let the two drift apart between the compile and the gate.
-    return (
-        compile_prompt(
-            checks=report.checks,
-            paths=evidence.paths,
-            contents=evidence.contents,
-            inventory=inventory,
-            selected_check_ids=selected_check_ids,
-            project_name=str(project_name),
-            target_strategy=target_strategy,
-            build_inputs_chars=build_inputs_chars,
-        ),
-        evidence.contents,
-        # ONE PROMPT PER ARTIFACT, for the repair loop. Built here, from the SAME readiness report that
-        # produced the opening ask, so a repair cannot disagree with it about what is failing -- loading
-        # the index twice is how the compile and the gate drift apart.
-        compile_repair_prompts(
-            checks=report.checks,
-            paths=evidence.paths,
-            contents=evidence.contents,
-            inventory=inventory,
-            selected_check_ids=selected_check_ids,
-            project_name=str(project_name),
-            target_strategy=target_strategy,
-            build_inputs_chars=build_inputs_chars,
-        ),
-    )
-
-
-async def _record_compiled_prompt(
-    session: AsyncSession, *, run_id: uuid.UUID, compiled: CompiledPrompt | None, sent_text: str | None = None
-) -> None:
-    """Store the exact text the model was sent, so a run can be judged rather than guessed at.
-
-    A run used to be judged only by its output. When one produced a file in the wrong place there was no
-    way to tell whether the model had disobeyed a correct instruction or obeyed a bad one, and those two
-    faults have opposite fixes.
-
-    Nothing is written when no plan was compiled: `NULL` reads as "not recorded", which is true, and an
-    empty string would read as "the model was sent nothing", which is not.
-    """
-    if compiled is None:
-        if sent_text:
-            # A free-text run has no compiled plan, but it still sent an instruction, and "nothing was
-            # recorded" was false for it. The budget and check columns stay NULL: no plan, no budget.
-            await session.execute(
-                text("UPDATE generation_runs SET compiled_prompt = :text WHERE id = :id"),
-                {"id": run_id, "text": sent_text},
-            )
-        return
-    await session.execute(
-        text(
-            "UPDATE generation_runs SET compiled_prompt = :text, "
-            "prompt_token_estimate = :estimate, prompt_token_budget = :budget, "
-            "addressed_checks = CAST(:addressed AS jsonb), "
-            "deferred_checks = CAST(:deferred AS jsonb) WHERE id = :id"
-        ),
-        {
-            "id": run_id,
-            "text": sent_text if sent_text is not None else compiled.text,
-            "estimate": compiled.token_estimate,
-            "budget": compiled.token_budget,
-            "addressed": json.dumps(list(compiled.addressed_checks)),
-            "deferred": json.dumps(list(compiled.deferred_checks)),
-        },
-    )
 
 
 async def _editable_preimages(session: AsyncSession, *, project_id: uuid.UUID, paths: Sequence[str]) -> dict[str, str]:
@@ -998,6 +592,12 @@ class GenerationRunResponse(BaseModel):
     timings: dict[str, float] = Field(default_factory=dict)
     failure_reason: str | None = None
     attempts: list[dict[str, Any]] = Field(default_factory=list)
+    #: The plan the run wrote files for, and the advice that did not stop it.
+    plan_id: uuid.UUID | None = None
+    #: The change set its files were submitted as, and where that stands.
+    change_set_id: uuid.UUID | None = None
+    change_set_status: str | None = None
+    notes: list[dict[str, str]] = Field(default_factory=list)
     created_at: str | None = None
     finished_at: str | None = None
 
@@ -1021,7 +621,7 @@ async def read_generation_run(
                     "SELECT id, project_id, tenant_id, status, tier, endpoint_id, served_from, "
                     "iterations_used, prompt_tokens, completion_tokens, compiled_prompt, "
                     "prompt_token_estimate, prompt_token_budget, addressed_checks, deferred_checks, "
-                    "requested_endpoint_id, requested_model, timings, failure_reason, attempts, "
+                    "requested_endpoint_id, requested_model, timings, failure_reason, attempts, rubric, plan_id, "
                     "created_at, finished_at "
                     "FROM generation_runs WHERE id = :id"
                 ),
@@ -1033,8 +633,16 @@ async def read_generation_run(
     )
     if row is None or row["tenant_id"] != principal.tenant_id:
         raise forbidden_problem()
+    submitted = (
+        await session.execute(
+            text("SELECT id, status FROM change_sets WHERE generation_run_id = :id ORDER BY created_at DESC LIMIT 1"),
+            {"id": run_id},
+        )
+    ).one_or_none()
 
     return GenerationRunResponse(
+        change_set_id=submitted.id if submitted else None,
+        change_set_status=str(submitted.status) if submitted else None,
         id=row["id"],
         project_id=row["project_id"],
         status=str(row["status"]),
@@ -1058,6 +666,8 @@ async def read_generation_run(
         # Each attempt's verdict and duration, without any prompt text: the instruction is served once,
         # above, and nothing here can carry a header or credential.
         attempts=list(row["attempts"] or []),
+        plan_id=row["plan_id"],
+        notes=list((row["rubric"] or {}).get("notes") or []),
         created_at=row["created_at"].isoformat() if row["created_at"] else None,
         finished_at=row["finished_at"].isoformat() if row["finished_at"] else None,
     )
@@ -1075,14 +685,7 @@ class GenerationModelChoice(BaseModel):
     default: bool = False
 
 
-@router.get("/models", summary="The models a manual generation run may be pinned to")
+@router.get("/models", summary="The models a plan may be made with")
 async def list_generation_models(request: Request) -> list[GenerationModelChoice]:
-    """The default chain (local Ollama) plus each selectable endpoint, with whether it can be called now.
-
-    An unconfigured provider is LISTED as unavailable with its reason rather than omitted, so the page can
-    tell the operator what to fix instead of leaving them wondering why Gemini is missing.
-    """
-    base = getattr(request.app.state, "artifact_model", None)
-    if base is None or not hasattr(base, "endpoint_choices"):
-        return []
-    return [GenerationModelChoice(**choice) for choice in base.endpoint_choices(_selectable_endpoint_ids(request))]
+    """The automatic choice first, then each model that can be picked, with the reason when one cannot be called."""
+    return [GenerationModelChoice(**choice) for choice in model_choices(request.app.state)]

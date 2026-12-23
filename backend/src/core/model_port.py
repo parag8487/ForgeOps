@@ -27,7 +27,8 @@ so the two ends have one written contract rather than a convention.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import re
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
@@ -73,8 +74,86 @@ class ModelCompletion:
     usage: dict[str, int] | None = None
     #: True when the content reached the sink as it was produced rather than in one piece.
     streamed: bool = False
+    #: True when the provider stopped at its output limit. The content is then a PREFIX of an answer, and a
+    #: prefix of a file reads exactly like a file.
+    truncated: bool = False
     #: Why it failed, in the words the caller can quote back to the model.
     failure_reasons: tuple[str, ...] = field(default_factory=tuple)
+
+
+#: Failures that will be exactly the same a minute from now: a wrong key, a missing model, a spent daily quota.
+_LASTING_FAILURES: tuple[str, ...] = (
+    "invalid_credential",
+    "model_unavailable",
+    "quota_exceeded",
+    "bad_request",
+    "unknown_endpoint",
+)
+#: Failures that usually pass on their own.
+_PASSING_FAILURES: tuple[str, ...] = ("provider_unavailable", "network_error", "timeout", "timed out")
+_RETRY_AFTER = re.compile(r"retry after (\d+)s")
+
+
+def wait_before_retry(reasons: Sequence[str], turn: int) -> float | None:
+    """Seconds to wait before the same call may succeed, or None when repeating it cannot help.
+
+    Each reason is one model's. As long as one of them may still answer, the ones that cannot do not matter.
+    """
+    hopeful = [reason for reason in reasons if not any(category in reason for category in _LASTING_FAILURES)]
+    if reasons and not hopeful:
+        return None
+    joined = " ".join(hopeful)
+    if "rate_limited" in joined:
+        stated = _RETRY_AFTER.search(joined)
+        return min(float(stated.group(1)) + 1 if stated else 20.0 * turn, 65.0)
+    if any(category in joined.lower() for category in _PASSING_FAILURES):
+        return min(4.0 * 2 ** (turn - 1), 32.0)
+    # Something unrecognised: worth one more try, not a minute of them.
+    return 2.0 if turn == 1 else None
+
+
+#: How a failure begins when the model did answer, but never with what was asked for.
+UNUSABLE = "no usable JSON answer"
+#: The first one found is told, so what passes on its own stands before what does not.
+_REMEDIES = (
+    (
+        UNUSABLE,
+        "The AI model answered several times, and none of the answers could be used. Try again. If it happens again, choose another model.",
+    ),
+    ("invalid_credential", "The AI provider rejected its API key. Replace the key on the Models page and try again."),
+    (
+        "no credential is configured",
+        "No API key is saved for this AI provider. Add one on the Models page, or choose another model.",
+    ),
+    (
+        "provider_unavailable",
+        "The AI provider is overloaded right now. Try again in a minute, or choose another model.",
+    ),
+    ("rate_limited", "The AI provider is limiting how often it can be called. Wait a minute and try again."),
+    ("quota_exceeded", "The AI provider's quota is used up. Wait until it resets, or choose another model."),
+    ("model_unavailable", "The AI provider does not offer this model. Choose another model."),
+)
+
+
+_ALLOWANCE = re.compile(r"daily limit of (\d+) requests.*?returns in (\d+) hours", re.S)
+
+
+def plain_reason(failure: str | None) -> str:
+    """A provider failure in words that name the remedy.
+
+    Several models may have been asked, each with a reason of its own. The one that passes is the one worth telling, and
+    a spent allowance is told with its numbers, because nothing else explains why tomorrow is different.
+    """
+    text = failure or "The AI model returned nothing."
+    said = next((remedy for category, remedy in _REMEDIES if category in text), None)
+    if allowance := _ALLOWANCE.search(text):
+        limit, hours = allowance.groups()
+        spent = (
+            f"Google allows {limit} requests a day for each model with a free key, and today's are used up. They return "
+            f"in about {hours} hours. With billing switched on for the key there is no such limit."
+        )
+        said = spent if said is None or "quota" in said else f"{said} {spent}"
+    return said or text
 
 
 @runtime_checkable
@@ -126,6 +205,13 @@ class ArtifactModelPort(Protocol):
         # gate again and burning its whole attempt budget. Such a caller calls `remember` on the
         # content it accepted.
         store_in_cache: bool = True,
+        # Ask for a JSON document instead of prose. The adapter knows how its provider spells that.
+        json_output: bool = False,
+        # The document's JSON Schema, for a provider that can be held to one.
+        json_schema: dict[str, Any] | None = None,
+        # Receives the model's reasoning summary as it is produced, where the provider offers one. Separate
+        # from `on_token` because reasoning is shown to a person and must never reach an artifact parser.
+        on_thought: TokenSink | None = None,
     ) -> ModelCompletion: ...
 
     async def remember(self, *, prompt: RedactedPrompt, content: str) -> None:

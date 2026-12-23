@@ -235,13 +235,16 @@ PROJECT_CONFIG_KEYS: frozenset[str] = frozenset(
         "GENERATION_MAX_ITERATIONS",
         "JUDGE_TIER",
         "JUDGE_PROMPT_VERSION",
-        "TEMPLATE_LIBRARY_PATH",
         # Which of §11.7's six tiers a generation run routes to. Registered because generation
         # had no tier at all: `generation_runs.tier` was the SQL literal `'deterministic'`, a
         # value that is not a `ModelTier`, because nothing routed.
+        "GENERATION_DEFAULT_ENDPOINTS",
+        "EVERYDAY_ENDPOINTS",
         "GENERATION_TIER",
         # Governance, policy, audit (§1.7 §1.9 §1.10)
         "GOVERNANCE_POLICY_PACKAGE",
+        "AGENT_POLICIES_DIR",
+        "PUBLISH_FIRST_POLICY_BUNDLE",
         "POLICY_BUNDLE_REFRESH_SECONDS",
         "APPROVAL_TTL_SECONDS",
         "AUDIT_ADVISORY_LOCK_KEY",
@@ -571,7 +574,9 @@ class Settings(BaseSettings):
     chunk_overlap_tokens: int = Field(default=128, ge=0, le=512)
     summary_target_tokens: int = Field(default=1024, ge=256, le=4096)
     # Selects WHICH vector table is written; the two must never be mixed (D-48).
-    embedding_backend: Literal["voyage", "bge_m3"] = "voyage"
+    # "none" stores the files without vectors, which every part of the product works with. It is the default because the
+    # other two need a paid key or a model server on this computer.
+    embedding_backend: Literal["none", "voyage", "bge_m3"] = "none"
     embedding_model_id_local: str = Field(default="bge-m3")
     embedding_dims_local: int = Field(default=1024, ge=1)
     llm_key_voyage: SecretStr = Field(default=SecretStr(""))
@@ -588,7 +593,6 @@ class Settings(BaseSettings):
     generation_max_iterations: Literal[3] = 3
     judge_tier: str = Field(default="medium_value")
     judge_prompt_version: int = Field(default=1, ge=1)
-    template_library_path: str = Field(default="src/generation/templates")
     #: Which tier a generation run routes to (§11.5.4).
     #:
     #: A `Literal` rather than a free string, because an unknown tier makes
@@ -621,17 +625,29 @@ class Settings(BaseSettings):
     #: Endpoints, beyond the generation tier's own chain, that the Manual Generation page may pin a run to.
     #: Comma-separated endpoint ids from the tier configuration. Each is offered only while its credential
     #: is configured.
-    #: Ordered as the page lists them: the fastest measured first (2026-11-02), the newest and busiest last.
-    generation_selectable_endpoints: str = "gemini-2.5-flash,gemini-3.5-flash,gemini-3.8-flash"
+    #: Ordered as the page lists them.
+    generation_selectable_endpoints: str = "gemini-3.8-flash,gemini-3.6-flash,gemini-2.5-flash,gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-3.5-flash"
+    #: The models used when nobody picked one: the first that can answer does. Hosted, because a deployment is decided
+    #: from the whole project and a small local model cannot hold it. Empty means "use GENERATION_TIER's own chain",
+    #: which is how an installation without internet access runs entirely on its own model server.
+    generation_default_endpoints: str = "gemini-3.8-flash,gemini-3.6-flash,gemini-2.5-flash,gemini-3.5-flash-lite"
+    #: The models for small things nobody asked for by name: the engineer's remarks, explaining an incident, answering
+    #: from the documents. Small ones of their own, because a free Google key allows 20 requests a day for each model,
+    #: and a remark must never use up what a plan needs. Empty means the models above.
+    everyday_endpoints: str = "gemini-3.1-flash-lite,gemini-3.5-flash-lite"
 
     # ─── Phase 1 §1.7 §1.9 §1.10 governance, policy, audit ───────────────────
     governance_policy_package: str = Field(default="forgeops/governance")
+    #: The rules the agent evaluates. OPA is given the same folder, so both sides decide by the same ones.
+    agent_policies_dir: Path = Path("policies/agent")
+    #: Publish those rules to the agents when ForgeOps starts, if they are other ones than before.
+    publish_first_policy_bundle: bool = True
     policy_bundle_refresh_seconds: int = Field(default=300, ge=30)
     approval_ttl_seconds: int = Field(default=604_800, ge=60)
     audit_advisory_lock_key: str = Field(default="forgeops-audit")
 
     # ─── Phase 1 §1.8 secrets ────────────────────────────────────────────────
-    secret_backend: Literal["infisical", "local"] = "infisical"
+    secret_backend: Literal["infisical", "local"] = "local"
     local_secret_seal_key: SecretStr = Field(default=SecretStr(""))
     infisical_url: AnyHttpUrl = Field(default="http://infisical:8080")  # type: ignore[assignment]
     infisical_client_id: str = Field(default="")
@@ -704,6 +720,13 @@ class Settings(BaseSettings):
         """
         host = self.agent_connect_host or "localhost"
         return f"wss://{host}:{self.agent_tls_host_port}{AGENT_WS_PATH}"
+
+    @field_validator("agent_policies_dir")
+    @classmethod
+    def _beside_the_backend(cls, value: Path) -> Path:
+        """In a checkout the backend runs from `backend/`, and the rules are in the repository's root."""
+        beside = Path(__file__).resolve().parents[3] / value
+        return beside if not value.is_absolute() and not value.is_dir() and beside.is_dir() else value
 
     @field_validator("mcp_oidc_issuers")
     @classmethod

@@ -1,3 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The vault over its real routes and the real database. CI runs the same tests against a real Infisical too."""
+
+from __future__ import annotations
+
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -7,109 +12,121 @@ import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
-from src.auth.cerbos import CerbosPrincipal
 from src.auth.dependencies import require_principal
+from src.auth.models import UserRole
+from src.auth.principal import Principal
 from src.main import create_app
+from src.secrets.models import Secret
 
+from tests.integration.engineer_support import ensure_user
 from tests.integration.production_app import apply_committed_baseline_env, real_app_lifespan
 from tests.integration.wiring import wires
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.mandatory, pytest.mark.infisical]
 
+USER, TENANT = uuid.uuid4(), uuid.uuid4()
+INFISICAL = {k: os.environ[k] for k in os.environ if k.startswith("INFISICAL_")}
+
+
+def _caller(tenant: uuid.UUID) -> Principal:
+    return Principal.for_user(
+        user_id=USER, subject="vault-test", email="vault@example.invalid", role=UserRole.DEVELOPER, tenant_id=tenant
+    )
+
 
 @pytest_asyncio.fixture
-async def secrets_app(
-    monkeypatch: pytest.MonkeyPatch,
-    schema_at_head: str,
-) -> AsyncIterator[Any]:
-    initial_infisical_url = os.environ.get("INFISICAL_URL")
-    initial_backend = os.environ.get("SECRET_BACKEND")
-
+async def secrets_app(monkeypatch: pytest.MonkeyPatch, schema_at_head: str) -> AsyncIterator[Any]:
+    backend = os.environ.get("SECRET_BACKEND", "local")
     apply_committed_baseline_env(monkeypatch)
-
     monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("DATABASE_URL", schema_at_head)
-
-    if initial_backend == "infisical" or os.environ.get("SECRET_BACKEND") == "infisical":
-        monkeypatch.setenv("SECRET_BACKEND", "infisical")
-        target_url = initial_infisical_url or "http://localhost:8080"
-        if target_url == "http://infisical:8080":
-            target_url = "http://localhost:8080"
-        monkeypatch.setenv("INFISICAL_URL", target_url)
-        monkeypatch.setenv("INFISICAL_CLIENT_ID", os.environ.get("INFISICAL_CLIENT_ID", "ci-only"))
-        monkeypatch.setenv("INFISICAL_CLIENT_SECRET", os.environ.get("INFISICAL_CLIENT_SECRET", "ci-only"))
-    else:
-        monkeypatch.setenv("SECRET_BACKEND", "local")
-        monkeypatch.setenv("LOCAL_SECRET_SEAL_KEY", "01234567890123456789012345678901")
-
+    monkeypatch.setenv("SECRET_BACKEND", backend)
+    if backend == "infisical":
+        for name, value in INFISICAL.items():
+            monkeypatch.setenv(name, value)
     app = create_app()
-
-    def mock_principal() -> CerbosPrincipal:
-        return CerbosPrincipal(id="test-user", roles=["admin"])
-
-    app.dependency_overrides[require_principal] = mock_principal
-
+    app.dependency_overrides[require_principal] = lambda: _caller(TENANT)
     async with real_app_lifespan(app):
+        await ensure_user(app, user_id=USER, email="vault@example.invalid", subject="vault-test")
         yield app
-
-    app.dependency_overrides.clear()
-
-    engine = create_async_engine(schema_at_head)
-    try:
-        async with engine.begin() as conn:
-            await conn.execute(text("DELETE FROM secrets"))
-            await conn.execute(text("DELETE FROM projects"))
-    finally:
-        await engine.dispose()
 
 
 @pytest_asyncio.fixture
 async def client(secrets_app: Any) -> AsyncIterator[AsyncClient]:
-    transport = ASGITransport(app=secrets_app)
-    async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
-        yield ac
+    async with AsyncClient(transport=ASGITransport(app=secrets_app), base_url="http://testserver") as http:
+        yield http
+
+
+@pytest_asyncio.fixture
+async def project(client: AsyncClient) -> str:
+    created = await client.post(
+        "/api/v1/projects", json={"name": f"vault-{uuid.uuid4().hex[:6]}", "path": "/srv/vault", "settings": {}}
+    )
+    assert created.status_code == 201, created.text
+    return str(created.json()["id"])
+
+
+async def _value(app: Any, secret_id: str) -> str:
+    async with app.state.sessionmaker() as session:
+        secret = await session.get(Secret, uuid.UUID(secret_id))
+        return str(await app.state.secret_store.get_value(secret))
 
 
 @wires("secret_store")
-async def test_secrets_crud_round_trip(secrets_app: Any, client: AsyncClient, schema_at_head: str):
-    project_id = uuid.uuid4()
+async def test_a_value_is_stored_replaced_and_deleted_and_never_shown(
+    secrets_app: Any, client: AsyncClient, project: str
+) -> None:
+    body = {"project_id": project, "environment": "dev", "key": "DATABASE_URL", "value": "first-value"}
+    stored = await client.post("/api/v1/secrets", json=body)
+    assert stored.status_code == 200, stored.text
+    secret = stored.json()["id"]
+    assert await _value(secrets_app, secret) == "first-value"
 
-    engine = create_async_engine(schema_at_head)
-    async with engine.begin() as conn:
-        await conn.execute(
-            text("INSERT INTO projects (id, name, path) VALUES (:id, :name, :path)"),
-            {"id": project_id, "name": "Test Project", "path": "/test/project"},
+    again = await client.post("/api/v1/secrets", json=body | {"value": "second-value"})
+    assert again.status_code == 200 and again.json()["id"] == secret, "the same name is the same secret"
+    assert await _value(secrets_app, secret) == "second-value"
+    rotated = await client.patch(f"/api/v1/secrets/{secret}", json={"value": "third-value"})
+    assert rotated.status_code == 200 and await _value(secrets_app, secret) == "third-value"
+
+    listed = await client.get("/api/v1/secrets", params={"project_id": project})
+    assert [s["key"] for s in listed.json()] == ["DATABASE_URL"]
+    for shown in (stored, again, rotated, listed):
+        assert "-value" not in shown.text
+    async with secrets_app.state.sessionmaker() as session:
+        trail = (
+            (
+                await session.execute(
+                    text("SELECT action, reason, after_state::text AS state FROM audit_events WHERE resource_id = :s"),
+                    {"s": secret},
+                )
+            )
+            .mappings()
+            .all()
         )
-    await engine.dispose()
+    assert [row["action"] for row in trail] == ["secret.stored", "secret.replaced", "secret.replaced"]
+    assert not any("-value" in row["reason"] + row["state"] for row in trail)
 
-    # 1. POST
-    create_resp = await client.post(
-        "/api/v1/secrets",
-        json={"project_id": str(project_id), "environment": "dev", "key": "DATABASE_URL", "value": "supersecret"},
-    )
-    assert create_resp.status_code == 200, create_resp.text
-    data = create_resp.json()
-    secret_id = data["id"]
-    assert data["key"] == "DATABASE_URL"
-    assert "value" not in data
+    assert (await client.delete(f"/api/v1/secrets/{secret}")).status_code == 204
+    assert (await client.get("/api/v1/secrets", params={"project_id": project})).json() == []
 
-    # 2. GET
-    list_resp = await client.get(f"/api/v1/secrets?project_id={project_id}")
-    assert list_resp.status_code == 200
-    list_data = list_resp.json()
-    assert len(list_data) == 1
-    assert list_data[0]["id"] == secret_id
-    assert "value" not in list_data[0]
 
-    # 3. PATCH
-    patch_resp = await client.patch(f"/api/v1/secrets/{secret_id}", json={"value": "newsecret"})
-    assert patch_resp.status_code == 200
+async def test_another_tenants_secrets_cannot_be_seen_or_touched(
+    secrets_app: Any, client: AsyncClient, project: str
+) -> None:
+    body = {"project_id": project, "environment": "prod", "key": "TOKEN", "value": "ours"}
+    secret = (await client.post("/api/v1/secrets", json=body)).json()["id"]
+    secrets_app.dependency_overrides[require_principal] = lambda: _caller(uuid.uuid4())
+    answers = [
+        await client.get("/api/v1/secrets", params={"project_id": project}),
+        await client.post("/api/v1/secrets", json=body | {"value": "theirs"}),
+        await client.patch(f"/api/v1/secrets/{secret}", json={"value": "theirs"}),
+        await client.delete(f"/api/v1/secrets/{secret}"),
+    ]
+    assert [a.status_code for a in answers] == [403] * 4
+    assert await _value(secrets_app, secret) == "ours"
 
-    # 4. DELETE
-    delete_resp = await client.delete(f"/api/v1/secrets/{secret_id}")
-    assert delete_resp.status_code == 204
 
-    # Verify deletion
-    list_resp2 = await client.get(f"/api/v1/secrets?project_id={project_id}")
-    assert len(list_resp2.json()) == 0
+@pytest.mark.parametrize("wrong", [{"environment": "production"}, {"key": "HAS SPACE"}, {"key": "A=B"}, {"value": ""}])
+async def test_what_cannot_be_a_variable_is_refused(client: AsyncClient, project: str, wrong: dict[str, str]) -> None:
+    body = {"project_id": project, "environment": "dev", "key": "NAME", "value": "x"} | wrong
+    assert (await client.post("/api/v1/secrets", json=body)).status_code == 422

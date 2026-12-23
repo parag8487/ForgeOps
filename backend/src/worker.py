@@ -33,15 +33,13 @@ def _import_task_modules() -> None:
     imported nothing would start successfully and silently handle no jobs — a failure
     that looks like an idle queue rather than a broken deployment.
 
-    Phase 1 grows this list as the index, embedding, policy-bundle and generation tasks
-    land (tasks 9.3, 11.8, 11.9, 11.10, 13.8). The assertion in
+    The assertion in
     `tests/unit/test_tasks_arq.py` requires the worker's function set to equal the
     registry, so a handler added without being imported here fails the build.
     """
     from . import mcp  # noqa: F401 - registers the Phase 0 MCP tasks
     from .auth.models import User  # noqa: F401 - registers users table
     from .deployments import tasks as deployment_tasks  # noqa: F401 - registers autonomous_deploy_run
-    from .policies import tasks  # noqa: F401 - registers policy.bundle.publish
     from .projects.models import Project  # noqa: F401 - registers projects table
 
 

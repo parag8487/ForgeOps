@@ -67,6 +67,8 @@ class RoutingResult:
     usage: dict[str, int] | None = None
     #: True when the content reached the caller as it was produced rather than in one piece.
     streamed: bool = False
+    #: The provider's own reason for stopping, lower-cased. `None` on a cache hit.
+    finish_reason: str | None = None
 
 
 class ModelRouter:
@@ -121,6 +123,7 @@ class ModelRouter:
         may_serve_from_cache: bool = True,
         store_in_cache: bool = True,
         only_endpoint: str | None = None,
+        on_thought: TokenSink | None = None,
     ) -> RoutingResult:
         """Route a completion request through the tier cascade.
 
@@ -278,8 +281,11 @@ class ModelRouter:
                 streaming = on_token is not None and isinstance(endpoint, StreamingModelEndpoint)
                 if streaming:
                     assert on_token is not None  # narrowed by `streaming`
+                    # `on_thought` travels only when somebody asked to see the reasoning, so an adapter that
+                    # predates it keeps working.
+                    extra_sinks = {"on_thought": on_thought} if on_thought is not None else {}
                     response: CompletionResponse = await endpoint.complete_streaming(
-                        attempt_request, credential=credential, on_token=on_token
+                        attempt_request, credential=credential, on_token=on_token, **extra_sinks
                     )
                 else:
                     response = await endpoint.complete(attempt_request, credential=credential)
@@ -325,13 +331,15 @@ class ModelRouter:
                     staleness_seconds=0.0,
                     usage=dict(response.usage),
                     streamed=streaming,
+                    finish_reason=(response.finish_reason or "").lower() or None,
                 )
 
             except Exception as exc:
                 latency_ms = (time.perf_counter() - start) * 1000
 
-                # Record failure on breaker
-                if breaker:
+                # Record failure on breaker. A per-minute limit is not a broken endpoint: opening the breaker for it
+                # would turn a wait of seconds into a refusal of minutes.
+                if breaker and getattr(exc, "category", "") != "rate_limited":
                     breaker.record_failure()
 
                 # Appendix B P-02 distinguishes timeout and malformed_response from

@@ -31,12 +31,17 @@ through the real ASGI lifespan, so `app.state` holds the real composition.
 
 from __future__ import annotations
 
+import os
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Final
 
 import pytest
 from asgi_lifespan import LifespanManager
 from fastapi import FastAPI
+from src.auth.cerbos import CerbosClient
+
+from tests.support.roles import cerbos_from_the_policy_files
 
 # A port on the loopback interface that nothing listens on. Pointing the two
 # infrastructure DSNs here is a *transport* substitution, which §0.4.1 permits and
@@ -71,6 +76,8 @@ def apply_committed_baseline_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, s
     from src.core.config import load_project_dotenv
 
     baseline = load_project_dotenv((".env.example",))
+    # Whether a bundle is published is what many of these tests are about, so each publishes its own.
+    baseline["PUBLISH_FIRST_POLICY_BUNDLE"] = "false"
     for key, value in baseline.items():
         monkeypatch.setenv(key, value)
     return baseline
@@ -127,17 +134,25 @@ async def production_app(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[FastA
 LIFESPAN_STARTUP_TIMEOUT: Final = 60.0
 
 
-def real_app_lifespan(app: FastAPI) -> LifespanManager:
+@asynccontextmanager
+async def real_app_lifespan(app: FastAPI) -> AsyncIterator[LifespanManager]:
     """Run the real lifespan under a budget that reflects deliberately unreachable dependencies.
 
     Every integration fixture that boots `create_app()` goes through here, so the budget is stated once
     rather than defaulted differently in seventeen files.
+
+    Every request that changes something is put to Cerbos. Where the tests have one it is asked. Where they have none, and
+    the test has not named one itself, the same policy files answer without it.
     """
-    return LifespanManager(
-        app,
-        startup_timeout=LIFESPAN_STARTUP_TIMEOUT,
-        shutdown_timeout=LIFESPAN_STARTUP_TIMEOUT,
-    )
+    async with LifespanManager(
+        app, startup_timeout=LIFESPAN_STARTUP_TIMEOUT, shutdown_timeout=LIFESPAN_STARTUP_TIMEOUT
+    ) as manager:
+        if str(app.state.settings.cerbos_url).rstrip("/") == "http://cerbos:3592":
+            real = os.environ.get("FORGEOPS_TEST_CERBOS_URL", "").strip()
+            app.state.cerbos = (
+                CerbosClient(real, http=app.state.shared_http) if real else cerbos_from_the_policy_files()
+            )
+        yield manager
 
 
 def composed_state_names(app: FastAPI) -> frozenset[str]:

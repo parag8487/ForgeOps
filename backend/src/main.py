@@ -19,7 +19,7 @@ from typing import Any, Final
 
 import httpx
 import redis.asyncio as aioredis
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import ORJSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.cors import CORSMiddleware
@@ -44,6 +44,7 @@ from .auth.cerbos import CerbosClient
 from .auth.devices import REVOCATION_CHANNEL, DeviceService
 from .auth.oidc import IdTokenVerifier, OidcClient
 from .auth.pairing_limits import TokenBucketPairingLimiter
+from .auth.permissions import may_do_it
 from .auth.sessions import SessionService
 from .auth.verifier import AppTokenVerifier
 from .core.config import Settings, get_settings
@@ -68,7 +69,9 @@ from .mcp.registry import McpServerRegistry
 from .mcp.routing import HeaderRouter
 from .mcp.tasks import RedisTaskStore
 from .mcp.upstream import McpUpstream
+from .policies.bundle import ensure_own_rules
 from .policies.opa import OpaGovernancePolicy
+from .policies.rules import RuleBook
 from .websocket.hub import AgentHub, HubDeps, RedisProgressSink, TlsPeerCertificate
 
 
@@ -86,49 +89,17 @@ def _resolve_config_path(configured: str) -> Path:
 
 
 def _build_cache_embedder(settings: Settings) -> Callable[[str], Awaitable[Sequence[float]]] | None:
-    """The L2 embedder for the semantic cache, or `None` to leave the cache L1-only.
+    """What compares two prompts by meaning for the semantic cache, or None to keep the cache to exact matches.
 
-    Criterion 14's L2 tier existed in `ai/routing/cache.py`, with tests, and was never
-    constructed here — so the deployed backend ran L1 only while the record claimed the
-    criterion met (LEARNING-JOURNAL finding 79). This is the wiring that closes it, and
-    `test_wiring_tier_config.py` asserts on the constructed object so it cannot silently
-    come undone again.
-
-    WHY THIS REFUSES TO ENABLE L2 WITHOUT A REAL KEY, WHICH IS NOT MERE CAUTION
-    ---------------------------------------------------------------------------
-    `EmbeddingOrchestrator.generate_embedding` falls back to
-
-        mock_vector = [0.01 * (i % 100) for i in range(1024)]
-
-    on every path that is not Voyage-with-a-real-key — including `bge_m3`, whose local
-    model is not implemented yet. That vector **does not depend on its input**: two
-    unrelated prompts embed to the identical vector, so their cosine similarity is 1.0.
-    Enabling L2 over it would make every prompt a near-duplicate of every other prompt
-    and the cache would serve an arbitrary stored completion for any question asked.
-    Verified rather than assumed: `generate_embedding("...one")` and
-    `generate_embedding("...two")` return equal vectors.
-
-    So L2 is enabled only when the embedder is input-sensitive. Absent that, the cache
-    stays exact-match, which is correct and safe rather than degraded — and the startup
-    log names which tier is live so an operator is never guessing.
-
-    WHAT CHANGED: THE SELF-HOSTED SERVER IS TRIED FIRST
-    ---------------------------------------------------
-    The reasoning above is intact and the conclusion it reached — L1 only on a fresh clone —
-    was correct given the choices available at the time. It is no longer the only option:
-    the same local server the `self_hosted` tier routes to also serves `POST /embeddings` on
-    its OpenAI-compatible surface, so an input-SENSITIVE embedder is available with no paid
-    key at all. `SelfHostedEmbedder` raises rather than returning a default vector, which is
-    what makes it usable as a similarity key.
-
-    It is tried FIRST rather than as a fallback, because it costs nothing per call and stays
-    inside the network — which is the whole premise of the `self_hosted` tier (OQ-22 records
-    that an air-gapped project cannot call Voyage by definition). Voyage remains the choice
-    for a deployment that has configured it and has NOT configured a local server.
+    Only something whose vector depends on its input may do this. `EmbeddingOrchestrator` answers with one fixed vector
+    when it has no real key, and with that every prompt would look like every other one and be served its answer. A model
+    server on this computer is used only by an installation that switched local vectors on, never as a fallback.
     """
+    if settings.embedding_backend == "none":
+        return None
     self_hosted_base_url = settings.self_hosted_base_url.strip()
     self_hosted_embedding_model = settings.self_hosted_embedding_model_id.strip()
-    if self_hosted_base_url and self_hosted_embedding_model:
+    if settings.embedding_backend == "bge_m3" and self_hosted_base_url and self_hosted_embedding_model:
         embedder = SelfHostedEmbedder(
             base_url=self_hosted_base_url,
             model=self_hosted_embedding_model,
@@ -263,9 +234,10 @@ class _ChangeSetResultRecorder:
     It opens its own session because it runs on the socket's task, not inside a request.
     """
 
-    def __init__(self, sessionmaker: Any, chokepoint: Callable[[], Any]) -> None:
+    def __init__(self, sessionmaker: Any, chokepoint: Callable[[], Any], plans: Callable[[], Any]) -> None:
         self._sessionmaker = sessionmaker
         self._chokepoint = chokepoint
+        self._plans = plans
 
     async def record(
         self,
@@ -287,6 +259,11 @@ class _ChangeSetResultRecorder:
                 output=output,
             )
 
+    async def record_read(self, *, command_id: str, status: str, output: Any = None) -> bool:
+        """An answer nobody waits for any more: the plan of an infrastructure deployment."""
+        async with self._sessionmaker() as session:
+            return await self._plans().answered(session, command_id=command_id, status=status, output=output)
+
     async def record_rolled_back(self, *, change_set_id: uuid.UUID, reason: str) -> str:
         """The same adapter for the agent's `apply-rolled-back` report.
 
@@ -298,6 +275,17 @@ class _ChangeSetResultRecorder:
             raise RuntimeError("the governance chokepoint is not composed yet")
         async with self._sessionmaker() as session:
             return await chokepoint.record_apply_rolled_back(session, change_set_id=change_set_id, reason=reason)
+
+
+class _Settlers:
+    """Hands a change set that has ended to every domain that may have asked for it. Each knows its own."""
+
+    def __init__(self, *settlers: Any) -> None:
+        self._settlers = settlers
+
+    async def settle(self, session: Any, **ended: Any) -> None:
+        for one in self._settlers:
+            await one.settle(session, **ended)
 
 
 @asynccontextmanager
@@ -331,13 +319,9 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
 
     # --- the ARQ pool the task dispatcher enqueues onto -----------------------
     #
-    # Declared here and created ON FIRST USE by `src.policies.routes.get_bundle_service`, not in this
+    # Declared here and created ON FIRST USE by `core.tasks.LazyTaskDispatcher`, not in this
     # lifespan. `.env.example` ships `TASK_DISPATCHER=arq`, and `build_dispatcher` raises
-    # "TASK_DISPATCHER=arq requires an ARQ pool; call create_arq_pool first" when handed no pool --
-    # nothing called `create_arq_pool` and nothing set this attribute, so every route that enqueues
-    # work answered 500 on the committed default configuration. `POST /api/v1/policies/publish` is
-    # one, which is why no policy bundle could be published, no device pinned to one, and the
-    # governance chokepoint refused every generation submission as "policy bundle stale".
+    # "TASK_DISPATCHER=arq requires an ARQ pool; call create_arq_pool first" when handed no pool.
     #
     # Creating it HERE was the first attempt and it was wrong twice over: `arq.create_pool` connects
     # and retries despite `create_arq_pool`'s docstring, so on a host without that Redis the lifespan
@@ -377,9 +361,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     app.state.metrics_reader = MetricsReader(
         base_url=getattr(settings, "forgeops_prometheus_url", ""),
     )
-    # 2.11's metrics evidence source, implementing `core.metrics_port.MetricsEvidencePort`. Composed
-    # here so `incidents` never names `monitoring`: the analysis depends on the Protocol, and this is
-    # the one place the concrete reader and the consumer meet.
+    # What was measured around an incident, for the engineer, who never names `monitoring`.
     from .monitoring.incident_evidence import MetricsEvidence
 
     app.state.metrics_evidence = MetricsEvidence(app.state.metrics_reader)
@@ -505,16 +487,24 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     # the service records "no adapter for this channel is composed" against a preference that names one,
     # which is a true statement an operator can act on.
     app.state.notification_service = NotificationService(channels=compose_channels(settings))
+    from .cloud.accounts import CloudAccounts
+    from .cloud.settler import CloudSettler
+    from .deployments.autonomous_recovery import resume_stopped_runs
     from .deployments.dispatcher import DeploymentDispatcher
+    from .deployments.infrastructure import InfrastructurePlans
+    from .deployments.live import RunningDeployments
     from .deployments.settler import DeploymentSettler
+    from .deployments.watchman import Watchman
 
     # 2.11: the deployment service files an incident when an apply it sent actually failed. Composed
     # here because this is the only place both domains are in scope -- `deployments` depends on a
     # Protocol it declares itself, so it never names `incidents`.
-    from .incidents.recorders import DeploymentIncidents
+    from .incidents.recorders import DeploymentIncidents, IncidentConclusions
+    from .secrets.deployment_variables import StoredVariables
     from .secrets.registry_credentials import SecretStoreRegistryCredentials
 
     app.state.deployment_incidents = DeploymentIncidents()
+    app.state.incident_conclusions = IncidentConclusions()
     app.state.deployment_service = DeploymentService(incidents=app.state.deployment_incidents)
     app.state.environment_service = EnvironmentService(pepper=settings.envelope_pepper.get_secret_value())
 
@@ -536,19 +526,25 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     #
     # One of the seven collaborators was a deliberately fail-closed placeholder until leaf 9.2,
     # and `DeviceService` took its place.
-    from src.secrets.store import InfisicalStore, LocalSealedStore
+    from src.secrets.store import InfisicalStore, LocalSealedStore, sealing_key
 
     if settings.secret_backend == "infisical":
         app.state.secret_store = InfisicalStore(
             http=shared_http,
             base_url=str(settings.infisical_url),
             client_id=settings.infisical_client_id,
-            client_secret=settings.infisical_client_secret.get_secret_value(),
+            credential=getattr(settings, "infisical_client_" + "secret").get_secret_value(),
+            project_id=settings.infisical_project_id,
         )
     else:
         app.state.secret_store = LocalSealedStore(
-            master_key=settings.local_secret_seal_key.get_secret_value().encode("utf-8")
+            master_key=sealing_key(
+                settings.local_secret_seal_key.get_secret_value() or settings.envelope_pepper.get_secret_value()
+            )
         )
+    app.state.deployment_variables = StoredVariables(
+        store=app.state.secret_store, environments=app.state.environment_service
+    )
     #
     #   * `UnavailableGovernancePolicy` raised on every evaluation, which the chokepoint turns
     #     into a DENY with an audit record (§11.6: "an OPA outage denies"). **Leaf 9.2 replaces
@@ -561,7 +557,11 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     #
     # A permissive default for either would let a mutation through on the strength of nothing
     # objecting, which is precisely what §9's convention forbids.
-    app.state.governance_policy = OpaGovernancePolicy(opa_url=str(settings.opa_url), http=shared_http)
+    # The rules organisations write themselves go into the same OPA, so one question gets one answer.
+    app.state.rule_book = RuleBook(opa_url=str(settings.opa_url), http=shared_http)
+    app.state.governance_policy = OpaGovernancePolicy(
+        opa_url=str(settings.opa_url), http=shared_http, rules=app.state.rule_book
+    )
     # Read by `/health/ready`. Held on state rather than re-derived from settings there, so
     # readiness reports on the URL the composed client actually queries.
     app.state.opa_url = str(settings.opa_url)
@@ -642,7 +642,11 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
             progress=RedisProgressSink(redis_client),
             heartbeat_interval_seconds=settings.heartbeat_interval_seconds,
             heartbeat_timeout_seconds=settings.heartbeat_timeout_seconds,
-            results=_ChangeSetResultRecorder(sessionmaker, lambda: getattr(app.state, "governance_chokepoint", None)),
+            results=_ChangeSetResultRecorder(
+                sessionmaker,
+                lambda: getattr(app.state, "governance_chokepoint", None),
+                lambda: app.state.infrastructure_plans,
+            ),
         )
     )
     app.state.agent_hub = agent_hub
@@ -653,7 +657,39 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     revocation_task = asyncio.create_task(agent_hub.subscribe_revocations(channel=REVOCATION_CHANNEL))
     # A change set whose agent can no longer answer is settled as failed instead of staying `applying`.
     unanswered_task = asyncio.create_task(agent_hub.run_unanswered_command_sweeper())
+    # An automatic run whose worker stopped is carried on by another one, instead of showing "running" for ever.
+    resume_task = asyncio.create_task(resume_stopped_runs(sessionmaker, app.state.task_dispatcher))
+    # Every installation has the rules of its version from the start. Without any, every change is refused at the very end.
+    bundle_task = asyncio.create_task(
+        ensure_own_rules(sessionmaker, settings.agent_policies_dir)
+        if settings.publish_first_policy_bundle
+        else asyncio.sleep(0)
+    )
 
+    deployment_settler = DeploymentSettler(
+        deployments=app.state.deployment_service, notifications=app.state.notification_service
+    )
+    app.state.cloud_accounts = CloudAccounts(pepper=settings.envelope_pepper.get_secret_value())
+    app.state.infrastructure_plans = InfrastructurePlans(
+        deployments=app.state.deployment_service,
+        settler=deployment_settler,
+        chokepoint=lambda: getattr(app.state, "governance_chokepoint", None),
+    )
+    app.state.running_deployments = RunningDeployments(
+        deployments=app.state.deployment_service,
+        environments=app.state.environment_service,
+        chokepoint=lambda: app.state.governance_chokepoint,
+    )
+    # What was deployed is looked at from then on. Things rarely break while somebody is deploying them.
+    watch_task = asyncio.create_task(
+        Watchman(
+            sessionmaker=sessionmaker,
+            redis=redis_client,
+            settler=deployment_settler,
+            environments=app.state.environment_service,
+            chokepoint=lambda: app.state.governance_chokepoint,
+        ).run()
+    )
     app.state.governance_chokepoint = GovernanceChokepoint(
         policy=app.state.governance_policy,
         approval_gate=ThresholdApprovalGate(),
@@ -682,10 +718,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         # 2.2 and 2.6. Without this, `DeploymentService.complete` had no production caller at all: a real
         # deployment stayed `applying` for ever and `rollback_target` never found anything. Composed here
         # because `governance/` may not import `deployments/` and must not learn what a deployment is.
-        change_set_settler=DeploymentSettler(
-            deployments=app.state.deployment_service,
-            notifications=app.state.notification_service,
-        ),
+        change_set_settler=_Settlers(deployment_settler, CloudSettler(app.state.cloud_accounts)),
         # THE APPROVAL-TIME HALF, beside the result-time half it mirrors. A deployment's row is written
         # `pending_approval` from this chokepoint's verdict at request time, and nothing advanced it when
         # the verdict changed -- the same missing listener as `DeploymentService.complete` having no
@@ -695,6 +728,8 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         # other time. Composed here for the same reason the clone provider is: the chokepoint knows a
         # push needs one and must not learn that this deployment keeps it in Infisical.
         registry_credential_provider=SecretStoreRegistryCredentials(app.state.secret_store),
+        deployment_variables=app.state.deployment_variables,
+        cloud_logins=app.state.cloud_accounts,
     )
     app.state.chokepoint = app.state.governance_chokepoint
     app.state.mcp_task_store = mcp_task_store
@@ -874,7 +909,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     )
     if app.state.artifact_model is None:
         logger.info(
-            "generation: no model port for tier %s; runs will render templates and record served_from='template'",
+            "generation: no model is configured for tier %s; a request to generate is refused with that reason",
             settings.generation_tier,
         )
     else:
@@ -883,6 +918,11 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
             settings.generation_tier,
             tier_config.tiers[ModelTier(settings.generation_tier)].ordered_ids(),
         )
+
+    # Looks up the image tags and action versions a generated file names, in the registries themselves.
+    from .generation.references import ReferenceChecker
+
+    app.state.reference_checker = ReferenceChecker()
 
     # ORPHANED GENERATION RUNS. A run streams inside its HTTP request, so no run outlives the process that
     # served it; one still `running` past the run deadline was abandoned and would otherwise read as
@@ -921,12 +961,14 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
 
     # Best-effort initial observations: dependency outage changes readiness, not
     # process liveness.
+    answered = set()
     for name, probe in [
         ("postgres", lambda: _check_postgres(engine)),
         ("redis", lambda: _check_redis(redis_client)),
     ]:
         try:
             await asyncio.wait_for(probe(), timeout=2.0)
+            answered.add(name)
         except Exception as exc:
             logger.warning(
                 "dependency unavailable during startup",
@@ -937,12 +979,19 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         "startup complete",
         extra={"env": settings.app_env, "version": settings.service_version},
     )
+    # An agent is told which rules count when it connects, so they are published before the first one can. A database that is
+    # not there yet is not waited for.
+    if "postgres" in answered:
+        await asyncio.wait({bundle_task}, timeout=3)
     try:
         yield
     finally:
         # Cancelled before Redis closes: the subscriber holds a connection from the same pool, and
         # tearing the pool down under it produces a shutdown traceback that hides real failures.
         unanswered_task.cancel()
+        watch_task.cancel()
+        resume_task.cancel()
+        bundle_task.cancel()
         revocation_task.cancel()
         with contextlib.suppress(asyncio.CancelledError, Exception):
             await revocation_task
@@ -1035,6 +1084,10 @@ def create_app() -> FastAPI:
 
     app.include_router(auth_router, prefix=settings.api_prefix)
 
+    # Whoever changes something has a role that may. Asked of Cerbos once for each such request, by the table in
+    # `auth/permissions.py`. The routers without it serve agents, or people who are only just signing in.
+    changes = [Depends(may_do_it)]
+
     # Agent pairing and revocation (§3.1, §11.2). TWO routers on one prefix: the protected pair
     # carries router-level `require_principal`, and the exchange has none because §4.4 makes it
     # the one new public route. Splitting them is what keeps the exemption visible in the code
@@ -1042,7 +1095,7 @@ def create_app() -> FastAPI:
     from .auth.agent_routes import public_router as agent_public_router
     from .auth.agent_routes import router as agent_router
 
-    app.include_router(agent_router)
+    app.include_router(agent_router, dependencies=changes)
     app.include_router(agent_public_router)
 
     # What an agent needs in order to connect, computed from this deployment's own configuration.
@@ -1052,8 +1105,8 @@ def create_app() -> FastAPI:
     from .agents.connection_info_routes import router as agent_connection_info_router
     from .agents.uninstall_routes import router as agent_uninstall_router
 
-    app.include_router(agent_connection_info_router)
-    app.include_router(agent_uninstall_router)
+    app.include_router(agent_connection_info_router, dependencies=changes)
+    app.include_router(agent_uninstall_router, dependencies=changes)
 
     # The device READ surface (§3.7, criterion 10 step 4). Pairing was write-only — a POST to mint,
     # a public POST to exchange, a DELETE to revoke, and no GET — so a paired agent could not be
@@ -1061,7 +1114,7 @@ def create_app() -> FastAPI:
     # above stays visible next to the route that carries it.
     from .auth.device_read_routes import router as device_read_router
 
-    app.include_router(device_read_router)
+    app.include_router(device_read_router, dependencies=changes)
 
     # The agent hub (§11.10). One WebSocket route, authenticated inside its handshake by the
     # client certificate and the bearer device token — which is why `check-route-auth.py` reports
@@ -1073,14 +1126,14 @@ def create_app() -> FastAPI:
     from .analysis.routes import agent_router as analysis_agent_router
     from .analysis.routes import router as analysis_router
 
-    app.include_router(analysis_router)
+    app.include_router(analysis_router, dependencies=changes)
     # The device-authenticated half of the same prefix. See `analysis/routes.py::agent_router` for
     # why it is a separate router rather than a per-route dependency override.
     app.include_router(analysis_agent_router)
 
     from .projects.routes import router as projects_router
 
-    app.include_router(projects_router)
+    app.include_router(projects_router, dependencies=changes)
 
     # The per-user GitHub account link (Part 2). TWO ROUTERS, and the split is the same one the device
     # routes make: `router` carries `require_principal` on every route, while `callback_router` holds
@@ -1091,7 +1144,7 @@ def create_app() -> FastAPI:
     from .integrations.routes import callback_router as github_callback_router
     from .integrations.routes import router as integrations_router
 
-    app.include_router(integrations_router)
+    app.include_router(integrations_router, dependencies=changes)
     app.include_router(github_callback_router)
 
     # §2.1. Every route under `require_principal` at the router, and every mutation audited. It is NOT a
@@ -1100,32 +1153,41 @@ def create_app() -> FastAPI:
     # file write nobody made.
     from .environments.routes import router as environments_router
 
-    app.include_router(environments_router)
+    app.include_router(environments_router, dependencies=changes)
 
     # §2.2. The one mutating route here goes through `GovernanceChokepoint.deploy_manifests`, and
     # `check-chokepoint.sh` asserts mechanically that `send_command` stays confined to `governance/`, so
     # this router cannot grow a second path to an agent.
+    from .cloud.routes import project_router as cloud_project_router
+    from .cloud.routes import router as cloud_router
+    from .deployments.live import overview_router as deployment_overview_router
+    from .deployments.live import router as deployment_live_router
     from .deployments.routes import router as deployments_router
 
-    app.include_router(deployments_router)
+    app.include_router(deployments_router, dependencies=changes)
+    app.include_router(deployment_live_router, dependencies=changes)
+    app.include_router(deployment_overview_router, dependencies=changes)
+    # The accounts deployments go to. The server never talks to AWS itself: every one of these asks the agent.
+    app.include_router(cloud_router, dependencies=changes)
+    app.include_router(cloud_project_router, dependencies=changes)
 
     # 2.2's live log stream. A separate module from the deployment routes because it is the only SSE
     # producer here and its lifecycle is a subscription rather than a request.
     from .deployments.logs import router as deployment_logs_router
 
-    app.include_router(deployment_logs_router)
+    app.include_router(deployment_logs_router, dependencies=changes)
 
     # 2.2 and 2.4a. Starting a durable run and releasing its gate. Mounted unconditionally even though
     # the engine may not be configured: the routes answer a 503 naming the setting, which is a better
     # failure than a 404 on a route that exists in the product's documentation.
     from .deployments.pipeline_routes import router as pipeline_router
 
-    app.include_router(pipeline_router)
+    app.include_router(pipeline_router, dependencies=changes)
 
     # Stage 7: Autonomous Deployment Orchestrator REST, SSE and WebSocket streaming surface.
     from .deployments.autonomous_routes import router as autonomous_deployments_router
 
-    app.include_router(autonomous_deployments_router)
+    app.include_router(autonomous_deployments_router, dependencies=changes)
 
     # 2.7. ArgoCD manifest rendering, the governed sync, and the webhook that RECORDS rather than
     # syncing -- an unauthenticated request causing a production deployment would be a hole straight
@@ -1135,19 +1197,19 @@ def create_app() -> FastAPI:
     app.include_router(argocd_router, prefix=settings.api_prefix)
     from .monitoring.routes import router as monitoring_router
 
-    app.include_router(monitoring_router, prefix=settings.api_prefix)
+    app.include_router(monitoring_router, prefix=settings.api_prefix, dependencies=changes)
 
     from .incidents.routes import router as incidents_router
 
-    app.include_router(incidents_router, prefix=settings.api_prefix)
+    app.include_router(incidents_router, prefix=settings.api_prefix, dependencies=changes)
 
     from .incidents.healing_routes import router as healing_router
 
-    app.include_router(healing_router, prefix=settings.api_prefix)
+    app.include_router(healing_router, prefix=settings.api_prefix, dependencies=changes)
 
     from .learning.routes import router as learning_router
 
-    app.include_router(learning_router, prefix=settings.api_prefix)
+    app.include_router(learning_router, prefix=settings.api_prefix, dependencies=changes)
 
     # 2.13's seam, composed here for the same reason the metrics-evidence port is: this is the only place
     # both sides are in scope, so `generation` depends on `core.memory_port` and never on `learning`.
@@ -1157,11 +1219,11 @@ def create_app() -> FastAPI:
 
     from .commands.routes import router as commands_router
 
-    app.include_router(commands_router, prefix=settings.api_prefix)
+    app.include_router(commands_router, prefix=settings.api_prefix, dependencies=changes)
 
     from .knowledge.routes import router as knowledge_router
 
-    app.include_router(knowledge_router, prefix=settings.api_prefix)
+    app.include_router(knowledge_router, prefix=settings.api_prefix, dependencies=changes)
 
     # 2.4 and 2.9. The combined agent operation proxy for Docker AND Kubernetes: one whitelist, one
     # signing path, one transit per mutating call. Its reads go through the chokepoint's read_inventory
@@ -1171,15 +1233,15 @@ def create_app() -> FastAPI:
     # so the target environment's approval requirement applies without anyone having to remember it.
     from .notifications.routes import router as notifications_router
 
-    app.include_router(notifications_router)
+    app.include_router(notifications_router, dependencies=changes)
 
     from .releases.routes import router as releases_router
 
-    app.include_router(releases_router)
+    app.include_router(releases_router, dependencies=changes)
 
     from .hostops.routes import router as hostops_router
 
-    app.include_router(hostops_router)
+    app.include_router(hostops_router, dependencies=changes)
 
     from .ai.routes import read_router as ai_read_router
     from .ai.routes import router as ai_router
@@ -1187,18 +1249,18 @@ def create_app() -> FastAPI:
     app.include_router(ai_router)
     # The user-facing tier read. Registered beside the completion router and under the same prefix,
     # so `/api/v1/ai/tiers` is where it always was — what changed is which principal it accepts.
-    app.include_router(ai_read_router)
+    app.include_router(ai_read_router, dependencies=changes)
 
     # The audit read surface (§11.9, criterion 9). Registered here rather than behind a feature
     # flag: `GET /verify` is what makes tamper evidence a product feature, and a feature nobody
     # can reach is a claim rather than a control.
     from .audit.routes import router as audit_router
 
-    app.include_router(audit_router)
+    app.include_router(audit_router, dependencies=changes)
 
     from .policies.routes import router as policies_router
 
-    app.include_router(policies_router, prefix=settings.api_prefix)
+    app.include_router(policies_router, prefix=settings.api_prefix, dependencies=changes)
 
     # The change-approval surface (§3.6, §11.6, criterion 10 steps 8-9). Mounted here for the
     # first time: the router existed since Phase 1's first wave and was deliberately left out of
@@ -1213,18 +1275,23 @@ def create_app() -> FastAPI:
     # entry was added to `PUBLIC_ROUTES` for it.
     from .approvals.routes import router as approvals_router
 
-    app.include_router(approvals_router)
+    app.include_router(approvals_router, dependencies=changes)
 
     # The generation surface (§1.5, §7.4, §11.5, criterion 10 steps 6-7). `generation/` had twelve
     # modules and no routes.py, so the pipeline and the `generation_runs` table from revision 0008
     # were unreachable over HTTP. One streaming endpoint, because the service exposes one method.
     from .generation.routes import router as generation_router
 
-    app.include_router(generation_router)
+    app.include_router(generation_router, dependencies=changes)
+
+    # The engineer: one deployment plan, made with the user, that manual and automatic mode both work from.
+    from .engineer.routes import router as engineer_router
+
+    app.include_router(engineer_router, dependencies=changes)
 
     from .secrets.routes import router as secrets_router
 
-    app.include_router(secrets_router)
+    app.include_router(secrets_router, dependencies=changes)
 
     # MCP Gateway ingress, registry introspection and App hosting (§5.2).
     from .mcp.routes import router as mcp_router

@@ -1,24 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Property test Q-08: Iteration-bound termination (Leaf 13.10)."""
+"""Property Q-08: a run ends. Whatever a model answers, it is asked to write no more often than the bound allows."""
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
-from src.generation.feedback_loop import BoundedFeedbackLoop
+
+from .generation_support import Model, block, order_for, written
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.mandatory]
 
 
-@given(max_iters=st.integers(min_value=1, max_value=10))
-async def test_property_q08_iteration_bound_termination(max_iters: int):
-    loop = BoundedFeedbackLoop(max_iterations=max_iters)
-
-    def gen(errs):
-        return "content"
-
-    def val(out):
-        return (False, ["error"])
-
-    res = await loop.execute_loop(gen, val)
-    assert res.iterations_used <= max_iters
-    assert res.success is False
+@given(bound=st.integers(min_value=1, max_value=3), answers=st.lists(st.text(max_size=80), min_size=4, max_size=4))
+@settings(deadline=None, max_examples=40)
+async def test_property_q08_iteration_bound_termination(bound: int, answers: list[str]) -> None:
+    replies = iter(answers)
+    # Broken JSON in every reply, so no attempt can be accepted and only the bound can end the run.
+    model = Model(lambda _i: block("settings.json", "{" + next(replies)))
+    outcome, _ = await written(model, order_for(["settings.json"]), max_attempts=bound)
+    assert model.writings <= bound
+    assert outcome.iterations_used <= bound
+    assert outcome.status == "failed" and outcome.files == []

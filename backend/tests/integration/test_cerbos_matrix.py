@@ -63,24 +63,18 @@ MATRIX: dict[tuple[str, str], dict[str, bool]] = {
     ("project", "update"): {"admin": True, "developer": True, "viewer": False},
     ("project", "delete"): {"admin": True, "developer": False, "viewer": False},
     ("project", "pair"): {"admin": True, "developer": False, "viewer": False},
-    # change_set — admin: read, approve, reject, apply, revert
-    #              developer: create, read, approve (unless policy forbids self-approval)
-    #              viewer: read
-    #
-    # `create` is a developer verb and NOT an admin one, exactly as §11.2's table has it.
-    # That reads like an omission and is not: an admin can approve and apply, and letting
-    # one identity author and approve defeats the approval gate. Transcribing it as an
-    # admin allow was this table's first defect and the policy set caught it.
-    ("change_set", "create"): {"admin": False, "developer": True, "viewer": False},
+    # change_set — admin and developer: all of it; viewer: read. §11.2 had kept `create` from the administrator and three
+    # others from the developer, while nothing asked. `policies/cerbos/change_set.yaml` says why that changed.
+    ("change_set", "create"): {"admin": True, "developer": True, "viewer": False},
     ("change_set", "read"): {"admin": True, "developer": True, "viewer": True},
     # `approve` here is against a change-set authored by SOMEBODY ELSE (see
     # `CHANGE_SET_AUTHOR`). Self-approval is barred for every role including admin, and
     # `test_self_approval_is_barred_by_policy` covers that separately — a single cell
     # cannot say both things.
     ("change_set", "approve"): {"admin": True, "developer": True, "viewer": False},
-    ("change_set", "reject"): {"admin": True, "developer": False, "viewer": False},
-    ("change_set", "apply"): {"admin": True, "developer": False, "viewer": False},
-    ("change_set", "revert"): {"admin": True, "developer": False, "viewer": False},
+    ("change_set", "reject"): {"admin": True, "developer": True, "viewer": False},
+    ("change_set", "apply"): {"admin": True, "developer": True, "viewer": False},
+    ("change_set", "revert"): {"admin": True, "developer": True, "viewer": False},
     # policy — admin: create, read, update, delete; developer/viewer: read
     ("policy", "create"): {"admin": True, "developer": False, "viewer": False},
     ("policy", "read"): {"admin": True, "developer": True, "viewer": True},

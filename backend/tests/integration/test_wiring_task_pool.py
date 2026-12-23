@@ -50,9 +50,9 @@ from .wiring import wires
 pytestmark = pytest.mark.mandatory
 
 
-@wires("arq_pool", "arq_pool_lock")
+@wires("arq_pool")
 class TestTheTaskPoolIsComposedWhereItIsNeeded:
-    """`arq_pool` and its lock, declared here and driven through the real graph below."""
+    """`arq_pool`, declared here and driven through the real graph below."""
 
     @pytest.mark.asyncio
     async def test_the_composition_declares_the_attribute_before_any_request(
@@ -61,8 +61,7 @@ class TestTheTaskPoolIsComposedWhereItIsNeeded:
     ) -> None:
         """`app.state.arq_pool` exists from startup, and is None until something needs it.
 
-        Both halves matter. Existing is what lets `get_bundle_service` read it without a
-        `hasattr` dance; being None is what proves the lifespan is not connecting to Redis,
+        Both halves matter. Existing is what lets the dispatcher read it; being None is what proves the lifespan is not connecting to Redis,
         which is the regression that timed the `secrets` job out.
         """
         apply_committed_baseline_env(monkeypatch)
@@ -70,9 +69,7 @@ class TestTheTaskPoolIsComposedWhereItIsNeeded:
 
         app = create_app()
         async with real_app_lifespan(app):
-            assert hasattr(app.state, "arq_pool"), (
-                "the composition must declare arq_pool; get_bundle_service reads it directly"
-            )
+            assert hasattr(app.state, "arq_pool"), "the composition must declare arq_pool; the task dispatcher reads it"
             assert app.state.arq_pool is None, (
                 "startup must not build the pool: arq.create_pool connects, and an unreachable "
                 "Redis has to be a readiness failure rather than a slow start"
@@ -107,9 +104,8 @@ class TestTheTaskPoolIsComposedWhereItIsNeeded:
         """Drive the real dependency against a real Redis, twice, and get the same pool.
 
         This is the clause that makes `arq_pool` genuinely wiring-tested rather than merely
-        declared: `_arq_pool` is what the production dependency calls, `ArqDispatcher` is what the
-        route must end up holding, and the second call must reuse the first pool rather than open a
-        connection per request.
+        declared: `app.state.task_dispatcher` is what every route enqueues onto, and the second
+        use must reuse the first pool rather than open a connection per request.
         """
         # `require_capability` is an unconditional skip-locally / fail-in-CI, so it is called ONLY
         # once the resource is known to be missing. Calling it first would fail every run.
@@ -122,25 +118,13 @@ class TestTheTaskPoolIsComposedWhereItIsNeeded:
         monkeypatch.setenv("REDIS_URL", redis_url)
 
         from src.main import create_app
-        from src.policies.routes import _arq_pool
 
         app: FastAPI = create_app()
         async with real_app_lifespan(app):
-            settings = app.state.settings
-
-            class _Request:
-                """The one attribute `_arq_pool` reads. A Starlette Request cannot be built here."""
-
-                def __init__(self, application: FastAPI) -> None:
-                    self.app = application
-
-            request = _Request(app)
-            first = await _arq_pool(request, settings)  # type: ignore[arg-type]
-            assert first is not None, "a reachable Redis must yield a pool"
-            assert app.state.arq_pool is first, "the pool must be cached on the composition"
-
-            second = await _arq_pool(request, settings)  # type: ignore[arg-type]
-            assert second is first, "a second request must reuse the pool, not open another"
-
-            # And the dispatcher the route would hand to PolicyBundleService is the real one.
-            assert isinstance(build_dispatcher(settings, pool=first), ArqDispatcher)
+            dispatcher = app.state.task_dispatcher
+            real = await dispatcher._get_dispatcher()  # noqa: SLF001 - what every enqueue asks first
+            assert isinstance(real, ArqDispatcher), "a reachable Redis must yield the real queue"
+            pool = app.state.arq_pool
+            assert pool is not None, "the pool must be cached on the composition"
+            assert await dispatcher._get_dispatcher() is real  # noqa: SLF001
+            assert app.state.arq_pool is pool, "a second request must reuse the pool, not open another"

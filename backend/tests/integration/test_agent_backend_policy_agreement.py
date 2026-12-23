@@ -1,235 +1,172 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The agent's embedded OPA and the backend's OPA must reach the same verdict (FR-38).
+"""The agent and the server come to the same decision about the same question (FR-38, Q-06).
 
-§1.10's whole claim is that the two sides agree, and `policy_evaluations.side` exists so a disagreement
-becomes a row you can query for rather than an invisible bug. What was never checked is the claim itself.
+They are two programs. The server asks an OPA server over HTTP. The agent has OPA's Go package built in and evaluates the
+bundle it was given, without a network. A different version, a bundle that loads differently, or a function only one of
+them has would show here first.
 
-The two evaluators are genuinely different pieces of software:
-
-* the **backend** POSTs an input document to a running `openpolicyagent/opa` server over HTTP and reads
-  `/v1/data/forgeops/governance/decision`;
-* the **agent** links OPA's Go `rego` package and evaluates the same bundle in process, with no network
-  and no server.
-
-So "they agree" is a real property with a real way to fail — a version skew between the server image and
-the Go module, a bundle that loads differently through `bundle.NewReader` than through the server's
-loader, a builtin available in one and not the other. This file asks both the same questions and compares
-the answers.
-
-The agent side is driven through `agent/cmd/evalhelper`, which exists for exactly this: a tiny binary that
-loads a bundle, evaluates one input, and prints the decision as JSON. Using the real helper rather than
-reimplementing the call means the code under test is the code that ships.
+Nothing is made up for the comparison: the OPA server loads the rules the way `docker-compose.yml` makes it, the bundle is
+the one ForgeOps publishes, the question has the shape ForgeOps sends, and the agent's side is its own evaluator, which
+`agent/cmd/evalhelper` makes callable.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
-import sys
+import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
+from src.core.rule_port import CHANGES
+from src.policies.bundle import PolicyBundleService
+from src.policies.opa import GOVERNANCE_DECISION_PATH, governance_input
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
-AGENT_DIR = REPO_ROOT / "agent"
-BUNDLE_DIR = REPO_ROOT / "policies" / "agent"
+from .capability import require_capability
+from .opa_server import GOVERNANCE_POLICY_DIR, REPO_ROOT, opa_server
 
-#: 2026-08-07T02:30:00Z is a Friday in UTC and Friday 08:00 in Asia/Kolkata — the instant
-#: `governance_test.rego` and `test_governance_policy_opa.py` both use, so three suites cannot drift into
-#: asserting different calendars.
-FRIDAY_0230_UTC = "2026-08-07T02:30:00Z"
-WEDNESDAY_1000_UTC = "2026-08-05T10:00:00Z"
+FRIDAY, WEDNESDAY = "2026-08-07T02:30:00Z", "2026-08-05T10:00:00Z"
 
-
-def _require(tool: str, why: str) -> None:
-    if shutil.which(tool) is not None:
-        return
-    if os.environ.get("FORGEOPS_REQUIRE_INTEGRATION", "").strip():
-        pytest.fail(f"FORGEOPS_REQUIRE_INTEGRATION is set but `{tool}` is not on PATH: {why}")
-    pytest.skip(f"`{tool}` is not on PATH: {why}")
-
-
-#: The inputs both engines are asked about. Chosen to cover an allow, both refusal rules, and the
-#: approval path, because "they agree" over allows alone is not evidence.
-CASES: tuple[tuple[str, dict[str, Any]], ...] = (
-    (
-        "a plain allow",
-        {
-            "operation": "changeset.apply",
-            "now_rfc3339": WEDNESDAY_1000_UTC,
-            "environment": "dev",
-            "change_items": [{"path": "src/index.ts", "action": "modify"}],
-            "project": {},
-        },
+#: What is asked, and the answer both have to give: one of every kind.
+CASES: dict[str, tuple[dict[str, Any], str, str]] = {
+    "nothing against it": ({}, "allow", "governance.allow"),
+    "a day without deployments": (
+        {"now": FRIDAY, "policy_parameters": {"timezone": "Asia/Kolkata", "blocked_weekdays": ["Friday"]}},
+        "deny",
+        "schedule.blocked_window",
     ),
-    (
-        "a blocked weekday",
+    "a protected file": (
         {
-            "operation": "changeset.apply",
-            "now_rfc3339": FRIDAY_0230_UTC,
-            "environment": "dev",
-            "change_items": [{"path": "src/index.ts", "action": "modify"}],
-            "project": {"timezone": "Asia/Kolkata", "blocked_weekdays": ["Friday"]},
+            "items": [{"file_path": "services/web/package.json", "action": "update"}],
+            "policy_parameters": {"protected_globs": ["**/package.json"]},
         },
+        "deny",
+        "paths.protected_path",
     ),
-    (
-        "a protected path",
+    "production": ({"environment": "prod"}, "require_approval", "approval.required"),
+    "nobody said where": ({"environment": None}, "require_approval", "approval.required"),
+    "documentation only": (
         {
-            "operation": "changeset.apply",
-            "now_rfc3339": WEDNESDAY_1000_UTC,
-            "environment": "dev",
-            "change_items": [{"path": "services/web/package.json", "action": "modify"}],
-            "project": {"protected_globs": ["**/package.json"]},
-        },
-    ),
-    (
-        "a production environment",
-        {
-            "operation": "changeset.apply",
-            "now_rfc3339": WEDNESDAY_1000_UTC,
             "environment": "prod",
-            "change_items": [{"path": "src/index.ts", "action": "modify"}],
-            "project": {},
+            "items": [{"file_path": "docs/README.md", "action": "update"}],
+            "policy_parameters": {"auto_approve_readme_only": True},
         },
+        "allow",
+        "exemption.readme_only",
     ),
-    (
-        "no change items at all",
-        {
-            "operation": "scan.full",
-            "now_rfc3339": WEDNESDAY_1000_UTC,
-            "environment": "dev",
-            "change_items": [],
-            "project": {"protected_globs": ["**/package.json"]},
-        },
-    ),
-)
+    "a question without a subject": ({"operation": None}, "deny", "governance.malformed_input"),
+}
 
 
-def _opa_cli_decision(document: dict[str, Any], tmp_path: Path) -> str:
-    """The BACKEND's engine, asked through the same `opa` binary the backend image carries.
-
-    `opa eval` over the real bundle directory rather than the HTTP server, because the server needs a
-    container and the question here is whether the RULES agree, not whether two transports do. The
-    server path is covered by `test_governance_policy_opa.py`, which runs against a real
-    digest-pinned `openpolicyagent/opa`.
-    """
-    payload = tmp_path / "input.json"
-    payload.write_bytes(json.dumps(document).encode("utf-8"))
-    completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
-        [
-            "opa",
-            "eval",
-            "--format",
-            "json",
-            "--data",
-            str(BUNDLE_DIR),
-            "--input",
-            str(payload),
-            "data.forgeops.governance.decision",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if "rego_" in completed.stderr:
-        pytest.fail(f"the bundle failed to load in the opa CLI:\n{completed.stderr}")
-    parsed = json.loads(completed.stdout)
-    value = parsed["result"][0]["expressions"][0]["value"]
-    return str(value["result"])
-
-
-def _agent_decision(document: dict[str, Any], bundle_tarball: Path) -> str:
-    """The AGENT's engine: OPA's Go rego package, in process, via `cmd/evalhelper`.
-
-    The real helper rather than a reimplementation, so the code under test is the code that ships. It
-    takes a built bundle archive and the input as an inline JSON string, and prints `{"decision": {...}}`.
-    """
-    completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
-        [
-            "go",
-            "run",
-            "./cmd/evalhelper",
-            "-bundle",
-            str(bundle_tarball),
-            "-input",
-            json.dumps(document),
-        ],
-        cwd=AGENT_DIR,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if completed.returncode != 0:
-        pytest.fail(f"the agent evaluator failed:\n{completed.stdout}\n{completed.stderr}")
-    try:
-        printed = json.loads(completed.stdout.strip().splitlines()[-1])
-    except (ValueError, IndexError) as exc:  # pragma: no cover - defensive
-        pytest.fail(f"the agent evaluator printed no decision: {completed.stdout!r} ({exc})")
-    if "error" in printed:
-        pytest.fail(f"the agent evaluator reported: {printed['error']}")
-    return str(printed["decision"]["result"])
+def _question(**said: Any) -> dict[str, Any]:
+    asked = {
+        "operation": "changeset.apply",
+        "now": WEDNESDAY,
+        "environment": "dev",
+        "items": [{"file_path": "src/index.ts", "action": "update"}],
+        "project_id": str(uuid.uuid4()),
+        "principal": {"kind": "user", "role": "developer"},
+    }
+    return governance_input(asked | said)
 
 
 @pytest.fixture(scope="module")
-def bundle_tarball(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Build the shipped bundle with `opa build`, which is how the agent receives one in production.
+def server() -> Iterator[httpx.Client]:
+    with opa_server(GOVERNANCE_POLICY_DIR, preset_env=None) as url, httpx.Client(base_url=url, timeout=20) as client:
+        yield client
 
-    Module-scoped: the archive is identical for every case, and building it per case would make five
-    comparisons cost five builds.
-    """
-    _require("opa", "the bundle has to be built before the agent can load it")
-    destination = tmp_path_factory.mktemp("bundle") / "bundle.tar.gz"
-    completed = subprocess.run(  # noqa: S603 - fixed argv, no shell
-        ["opa", "build", "-o", str(destination), str(BUNDLE_DIR)],
+
+@pytest.fixture(scope="module")
+def bundle(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    path = tmp_path_factory.mktemp("bundle") / "bundle.tar.gz"
+    path.write_bytes(PolicyBundleService(None, GOVERNANCE_POLICY_DIR).build().bundle)  # type: ignore[arg-type]
+    return path
+
+
+@pytest.fixture(scope="module")
+def evaluator(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    if (go := shutil.which("go")) is None:
+        require_capability("agent_binary", "Go is not on PATH, and the agent's evaluator is built from its source")
+    program = tmp_path_factory.mktemp("bin") / "evalhelper.exe"
+    built = subprocess.run(  # noqa: S603 - fixed argv, no shell
+        [str(go), "build", "-o", str(program), "./cmd/evalhelper"],
+        cwd=REPO_ROOT / "agent",
         capture_output=True,
         text=True,
-        check=False,
     )
-    if completed.returncode != 0:
-        pytest.fail(f"opa build failed:\n{completed.stdout}{completed.stderr}")
-    return destination
+    assert built.returncode == 0, built.stderr
+    return program
 
 
-@pytest.mark.parametrize(("name", "document"), CASES, ids=[case[0] for case in CASES])
-def test_both_engines_reach_the_same_verdict(
-    name: str, document: dict[str, Any], tmp_path: Path, bundle_tarball: Path
+def _agent(evaluator: Path, bundle: Path, question: dict[str, Any], *more: str) -> dict[str, Any]:
+    asked = [str(evaluator), "-bundle", str(bundle), "-input", json.dumps(question), *more]
+    said = subprocess.run(asked, capture_output=True, text=True)  # noqa: S603 - fixed argv, no shell
+    assert said.returncode == 0, said.stdout + said.stderr
+    return dict(json.loads(said.stdout.strip().splitlines()[-1]))
+
+
+def _server(server: httpx.Client, question: dict[str, Any]) -> dict[str, Any]:
+    answer = server.post(GOVERNANCE_DECISION_PATH, json={"input": question})
+    answer.raise_for_status()
+    return dict(answer.json()["result"])  # a missing result is an undefined document, which is a failure and no answer
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_both_come_to_the_answer_that_is_right(name: str, server: httpx.Client, evaluator: Path, bundle: Path) -> None:
+    asked, result, rule = CASES[name]
+    question = _question(**asked)
+    expected = _server(server, question)
+    assert (expected["result"], expected["rule"]) == (result, rule), expected
+    said = _agent(evaluator, bundle, question)
+    assert "error" not in said and said["decision"] == expected
+
+
+_PATHS = ("src/index.ts", "package.json", "web/package.json", "README.md", "docs/README.md", "infra/main.tf")
+_QUESTIONS = st.fixed_dictionaries(
+    {
+        "operation": st.sampled_from(sorted(CHANGES)),
+        "now": st.sampled_from([FRIDAY, WEDNESDAY, "2026-08-09T23:30:00Z", "yesterday", None]),
+        "environment": st.sampled_from(["dev", "staging", "prod", "production", None]),
+        "items": st.lists(
+            st.fixed_dictionaries(
+                {"file_path": st.sampled_from(_PATHS), "action": st.sampled_from(["create", "update", "delete"])}
+            ),
+            max_size=3,
+        ),
+        "blast_radius": st.sampled_from([None, {"verdict": "allow"}, {"verdict": "warn"}, {}]),
+        "policy_parameters": st.fixed_dictionaries(
+            {},
+            optional={
+                "timezone": st.sampled_from(["", "UTC", "Asia/Kolkata", "America/Los_Angeles"]),
+                "blocked_weekdays": st.lists(st.sampled_from(["Monday", "Wednesday", "Friday", "Sunday"]), max_size=3),
+                "blocked_operations": st.lists(st.sampled_from(sorted(CHANGES)), max_size=3),
+                "blocked_window": st.fixed_dictionaries(
+                    {}, optional={"start_hour": st.integers(0, 12), "end_hour": st.integers(13, 24)}
+                ),
+                "protected_globs": st.lists(st.sampled_from(["**/package.json", "infra/**", "*.md"]), max_size=2),
+                "auto_approve_readme_only": st.booleans(),
+            },
+        ),
+    }
+)
+
+
+@settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.function_scoped_fixture])
+@given(asked=_QUESTIONS)
+def test_they_agree_about_whatever_is_asked(
+    asked: dict[str, Any], server: httpx.Client, evaluator: Path, bundle: Path
 ) -> None:
-    """§1.10's claim, asked of both engines over identical input."""
-    _require("opa", "the backend's engine")
-    _require("go", "the agent's engine is compiled and run from source")
-
-    backend = _opa_cli_decision(document, tmp_path)
-    agent = _agent_decision(document, bundle_tarball)
-    assert backend == agent, (
-        f"the two engines disagree on {name!r}: backend={backend!r} agent={agent!r}. "
-        "§1.10's claim is that they agree; a skew between the OPA server image and the Go rego module "
-        "would look exactly like this."
-    )
+    question = _question(**asked)
+    assert _agent(evaluator, bundle, question)["decision"] == _server(server, question), question
 
 
-def test_the_cases_cover_more_than_allows(tmp_path: Path) -> None:
-    """A test that only ever compares two allows is not evidence of agreement."""
-    _require("opa", "the backend's engine")
-    verdicts = {_opa_cli_decision(document, tmp_path) for _, document in CASES}
-    assert "allow" in verdicts, verdicts
-    assert "deny" in verdicts, f"no case produces a deny, so agreement on refusals is untested: {verdicts}"
-    assert "require_approval" in verdicts, f"no case requires approval: {verdicts}"
-
-
-def test_the_bundle_under_test_is_the_shipped_one() -> None:
-    """Both engines must be reading `policies/agent`, not a fixture."""
-    assert BUNDLE_DIR.is_dir(), BUNDLE_DIR
-    rego_files = sorted(p.name for p in BUNDLE_DIR.glob("*.rego") if not p.name.endswith("_test.rego"))
-    assert rego_files, "no policy files found, so both engines would agree vacuously"
-    # Named individually: if a rule file is added and this list is not updated, the new rule is being
-    # compared by accident rather than deliberately.
-    assert {"governance.rego", "paths.rego", "schedule.rego", "approval.rego"} <= set(rego_files), rego_files
-
-
-def test_the_agent_helper_exists_where_this_file_expects_it() -> None:
-    """A path that has moved would make every comparison above skip rather than fail."""
-    assert (AGENT_DIR / "cmd" / "evalhelper").is_dir(), "cmd/evalhelper has moved"
-    assert sys.version_info >= (3, 11)
+def test_an_agent_with_another_bundle_refuses(evaluator: Path, bundle: Path) -> None:
+    """Its rules are not the ones the server decided with, so its answer would mean nothing."""
+    said = _agent(evaluator, bundle, _question(), "-expected-digest", "sha256:another")
+    assert said["decision"]["result"] == "deny" and said["error"], said

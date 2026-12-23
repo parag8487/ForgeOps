@@ -29,6 +29,7 @@ package forgeops.governance
 
 import rego.v1
 
+import data.forgeops.governance.added
 import data.forgeops.governance.approval
 import data.forgeops.governance.exemption
 import data.forgeops.governance.paths
@@ -48,7 +49,7 @@ decision := {
 # set, `reason` for an input that trips both schedule and paths would depend on string
 # collation, and Q-06 compares reasons across two evaluators.
 deny_reasons := [r |
-	some r in [input_error, schedule.deny_reason, paths.deny_reason]
+	some r in [input_error, schedule.deny_reason, paths.deny_reason, added.deny_reason]
 	r != ""
 ]
 
@@ -85,23 +86,28 @@ default result := "deny"
 # reason from the audit trail, which is the opposite of what FR-37 asks for.
 #
 # EVERY clause below still requires `count(deny_reasons) == 0`, so the exemption can never override a
-# blocked window or a protected path. It only ever converts `require_approval` into `allow`.
+# blocked window or a protected path. It only ever converts `require_approval` into `allow`. Nor does it
+# waive what an organisation asks for in a rule of its own.
 result := "require_approval" if {
 	count(deny_reasons) == 0
+	needs_approval
+}
+
+result := "allow" if {
+	count(deny_reasons) == 0
+	not needs_approval
+}
+
+needs_approval if asks_for_approval
+
+needs_approval if added.require_approval
+
+asks_for_approval if {
 	approval.require_approval
 	not exemption.applies
 }
 
-result := "allow" if {
-	count(deny_reasons) == 0
-	not approval.require_approval
-}
-
-# The second `result := "allow"` clause. Two clauses assigning the SAME value are not a conflict in Rego —
-# a complete rule only errors when two bodies hold with DIFFERENT values — and this one is mutually
-# exclusive with the `require_approval` clause above by `exemption.applies`.
-result := "allow" if {
-	count(deny_reasons) == 0
+waived if {
 	approval.require_approval
 	exemption.applies
 }
@@ -116,22 +122,28 @@ default reason := ""
 
 reason := concat("; ", deny_reasons) if count(deny_reasons) > 0
 
-reason := concat("; ", sort(approval.reasons)) if {
+reason := concat("; ", sort(approval_reasons)) if {
 	count(deny_reasons) == 0
-	approval.require_approval
-	not exemption.applies
+	needs_approval
 }
+
+approval_reasons contains r if {
+	asks_for_approval
+	some r in approval.reasons
+}
+
+approval_reasons contains r if some r in added.approvals
 
 # When the exemption fires the reason states BOTH facts: what would have required an approval, and why it
 # did not. Reporting only the exemption would hide the production clause from the audit trail; reporting
 # only the approval reasons would make an allowed decision read as a required one.
 reason := concat("; ", array.concat(sort(approval.reasons), [exemption.reason])) if {
 	count(deny_reasons) == 0
-	approval.require_approval
-	exemption.applies
+	waived
+	not needs_approval
 }
 
-# Which rule decided, for explainability (FR-37). The four bodies are mutually
+# Which rule decided, for explainability (FR-37). The bodies are mutually
 # exclusive by construction, which is what a complete rule requires: two of them
 # holding at once with different values is an eval-time conflict error, not a
 # silently-picked winner.
@@ -150,21 +162,47 @@ rule := "paths.protected_path" if {
 	paths.deny_reason != ""
 }
 
+# Only an organisation's own rules are against it. The backend loads them into OPA; `no_answer` tells it that one is missing.
+rule := "rules.no_answer" if {
+	count(deny_reasons) == 1
+	added.deny_reason != ""
+	count(added.unanswered) > 0
+}
+
+rule := "rules.refused" if {
+	count(deny_reasons) == 1
+	added.deny_reason != ""
+	count(added.unanswered) == 0
+}
+
 rule := "approval.required" if {
 	count(deny_reasons) == 0
-	approval.require_approval
-	not exemption.applies
+	asks_for_approval
+	not added.require_approval
+}
+
+# An organisation's own rule asks for it. Named first, because whoever asks for the change cannot answer it by having asked.
+rule := "rules.approval" if {
+	count(deny_reasons) == 0
+	added.require_approval
+	not added.require_second_person
+}
+
+rule := "rules.second_person" if {
+	count(deny_reasons) == 0
+	added.require_second_person
 }
 
 # Named distinctly from `governance.allow` so FR-37's "which rule decided" answers the question an operator
 # actually has when they see a production change go through without review.
 rule := "exemption.readme_only" if {
 	count(deny_reasons) == 0
-	approval.require_approval
-	exemption.applies
+	waived
+	not needs_approval
 }
 
 rule := "governance.allow" if {
 	count(deny_reasons) == 0
 	not approval.require_approval
+	not needs_approval
 }

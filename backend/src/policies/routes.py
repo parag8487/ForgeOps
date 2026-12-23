@@ -1,43 +1,35 @@
-import asyncio
+# SPDX-License-Identifier: Apache-2.0
+"""The Policies page: the rules an organisation writes itself, and the bundle with ForgeOps' own that every agent holds.
+
+A rule counts from the moment it is saved. `GovernanceChokepoint` reads the enabled ones for every decision, and OPA answers
+with them and ForgeOps' own rules together. Only an administrator changes them, and every change is in the audit log.
+"""
+
+from __future__ import annotations
+
 import base64
-import json
-import logging
-import os
-import re
-import shutil
-import subprocess
-import tempfile
 import uuid
-from datetime import datetime
-from pathlib import Path
-from typing import Any
+from datetime import UTC, datetime
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy import select, text, tuple_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.auth.dependencies import require_principal
+from src.audit.writer import AuditDraft, AuditWriter
+from src.auth.dependencies import require_principal, require_role
+from src.auth.models import UserRole
 from src.auth.principal import Principal
 from src.core.config import get_settings
 from src.core.db import get_session
 from src.core.errors import forbidden_problem, problem
-from src.core.tasks import build_dispatcher
+from src.core.rule_port import CHANGES, InvalidRuleError, RuleBookPort, RulesUnavailableError
+from src.core.tenancy import load_visible_project
 
 from .bundle import PolicyBundleService
 from .models import Policy
-from .schemas import (
-    DryRunInput,
-    DryRunResult,
-    PolicyCreate,
-    PolicyPage,
-    PolicyRead,
-    PolicyTemplateRead,
-    PolicyUpdate,
-)
-from .templates import TEMPLATES
-from .validation import validate_rego
-
-logger = logging.getLogger(__name__)
+from .schemas import PolicyCreate, PolicyPage, PolicyRead, PolicyUpdate, Tried, TryRequest, TryResult
 
 router = APIRouter(
     prefix="/policies",
@@ -45,82 +37,50 @@ router = APIRouter(
     dependencies=[Depends(require_principal)],
 )
 
-
-async def get_bundle_service(request: Request, session: AsyncSession = Depends(get_session)) -> PolicyBundleService:
-    settings = getattr(request.app.state, "settings", None)
-    if settings is None:
-        try:
-            settings = get_settings()
-        except Exception:
-            settings = None
-    pool = await _arq_pool(request, settings)
-    dispatcher = build_dispatcher(settings, pool=pool) if settings is not None else None
-    agent_policies_dir = (
-        Path(settings.agent_policies_dir)
-        if settings and hasattr(settings, "agent_policies_dir")
-        else Path("policies/agent")
-    )
-    return PolicyBundleService(session, agent_policies_dir, tasks=dispatcher)
+Database = Annotated[AsyncSession, Depends(get_session)]
+Caller = Annotated[Principal, Depends(require_principal)]
+Administrator = Annotated[Principal, Depends(require_role(UserRole.ADMIN))]
 
 
-async def _arq_pool(request: Request, settings: Any) -> Any | None:
-    """The ARQ pool, created once on first use and cached on `app.state`.
-
-    Nothing used to create it. `.env.example` ships `TASK_DISPATCHER=arq`, and `build_dispatcher`
-    raises "TASK_DISPATCHER=arq requires an ARQ pool; call create_arq_pool first" without one, so
-    `POST /policies/publish` answered 500 on the committed default configuration -- and therefore no
-    bundle could be published, no device pinned to one, and the governance chokepoint refused every
-    generation submission as "policy bundle stale".
-
-    HERE rather than in the lifespan, deliberately. `arq.create_pool` connects and retries, so doing
-    it at startup made an unreachable Redis a slow start instead of a readiness failure: `ci / secrets`
-    timed out with no test having failed. Bounding it still charged every one of the suite's app
-    constructions for a connection attempt. Creating it on the first request that needs it charges
-    only that request.
-
-    A failure returns None, so `build_dispatcher` raises a message naming the cause rather than this
-    dependency inventing a different one.
-    """
-    if settings is None or str(getattr(settings, "task_dispatcher", "inline")) != "arq":
-        return None
-    existing = getattr(request.app.state, "arq_pool", None)
-    if existing is not None:
-        return existing
-
-    # Imported here so `arq` is only required when it is the configured dispatcher; `inline` is a
-    # fully supported mode rather than a dev fallback.
-    from src.core.tasks import create_arq_pool  # noqa: PLC0415
-
-    lock = getattr(request.app.state, "arq_pool_lock", None)
-    if lock is None:
-        lock = asyncio.Lock()
-        request.app.state.arq_pool_lock = lock
-    async with lock:
-        # Re-read under the lock: two concurrent first requests must not build two pools.
-        existing = getattr(request.app.state, "arq_pool", None)
-        if existing is not None:
-            return existing
-        try:
-            pool = await create_arq_pool(settings)
-        except Exception:
-            logger.warning("the ARQ pool could not be created; work cannot be enqueued", exc_info=True)
-            return None
-        request.app.state.arq_pool = pool
-        return pool
+def _rule_book(request: Request) -> RuleBookPort:
+    return request.app.state.rule_book  # type: ignore[no-any-return]
 
 
-@router.post("/publish", status_code=status.HTTP_202_ACCEPTED)
-async def publish_bundle(
+def _writer(request: Request) -> AuditWriter:
+    return request.app.state.audit_writer  # type: ignore[no-any-return]
+
+
+async def _visible_scope(
     project_id: uuid.UUID | None = None,
-    service: PolicyBundleService = Depends(get_bundle_service),
-    actor: Any = Depends(require_principal),
-) -> dict[str, Any]:
-    bundle = await service.build(project_id=project_id)
-    await service.publish(bundle, actor=actor)
-    return {"digest": bundle.digest, "status": "publishing"}
+    session: AsyncSession = Depends(get_session),
+    principal: Principal = Depends(require_principal),
+) -> None:
+    """Rules may be stored, published and asked about for a project of the caller's organisation only."""
+    if project_id is not None:
+        await load_visible_project(session, project_id=project_id, tenant_id=principal.tenant_id)
 
 
-@router.get("/active-bundle", summary="Which policy bundle is active for a project")
+@router.post("/publish", status_code=status.HTTP_202_ACCEPTED, summary="Publish ForgeOps' own rules to the agents")
+async def publish_bundle(request: Request, actor: Administrator, session: Database) -> dict[str, Any]:
+    """For whoever has changed the files in `policies/agent`. ForgeOps does it by itself when it starts.
+
+    An agent takes the new rules when it connects the next time. Until then nothing is sent to it.
+    """
+    service = PolicyBundleService(session, get_settings().agent_policies_dir)
+    bundle = service.build()
+    digest = str(bundle.digest)
+    await _record(
+        request, session, actor, action="policy_bundle_published", resource=digest, reason="published by hand"
+    )
+    await service.publish(bundle)
+    return {"digest": digest, "status": "publishing"}
+
+
+@router.get(
+    "/active-bundle",
+    summary="Which policy bundle is active for a project",
+    dependencies=[Depends(_visible_scope)],
+)
 async def get_active_bundle(
     project_id: uuid.UUID | None = None,
     session: AsyncSession = Depends(get_session),
@@ -163,11 +123,6 @@ async def get_active_bundle(
         "digest": row["digest"],
         "published_at": row["created_at"].isoformat() if row["created_at"] else None,
     }
-
-
-@router.get("/templates", response_model=list[PolicyTemplateRead])
-async def list_templates(actor: Any = Depends(require_principal)):
-    return TEMPLATES
 
 
 #: Page size ceiling, mirroring `projects.MAX_PAGE_SIZE` so one concept has one bound.
@@ -275,199 +230,129 @@ async def list_policies(
     )
 
 
-@router.post("", response_model=PolicyRead, status_code=status.HTTP_201_CREATED)
+async def _record(
+    request: Request, session: AsyncSession, actor: Principal, *, action: str, resource: str, reason: str
+) -> None:
+    await _writer(request).append(
+        session,
+        AuditDraft(
+            action=action,
+            resource_kind="policy",
+            resource_id=resource,
+            reason=reason,
+            outcome="allowed",
+            actor_kind="user",
+            actor_user_id=actor.user_id,
+            tenant_id=actor.tenant_id,
+        ),
+    )
+
+
+async def _checked(book: RuleBookPort, rule: str, parameters: dict[str, Any]) -> None:
+    """Refuse a text that could not decide, before anything relies on it."""
+    if not rule.strip() and parameters:
+        return  # it only gives values to ForgeOps' own rules
+    try:
+        await book.check(rule)
+    except InvalidRuleError as error:
+        raise problem("policy-invalid", detail=str(error)) from error
+    except RulesUnavailableError as error:
+        raise problem(
+            "dependency-unavailable", detail=f"{error}. Without OPA nothing can be said about a rule."
+        ) from error
+
+
+async def _written(session: AsyncSession, policy: Policy) -> None:
+    name = policy.name
+    session.add(policy)
+    try:
+        await session.flush()
+    except IntegrityError as error:
+        await session.rollback()
+        raise problem("policy-invalid", detail=f"This project has a rule called '{name}' already.") from error
+
+
+@router.get("/changes", summary="What a rule can be asked about, in words")
+async def list_changes() -> list[dict[str, str]]:
+    return [{"operation": operation, "what": what} for operation, what in CHANGES.items()]
+
+
+@router.post("/try", response_model=TryResult, summary="Ask a rule about examples, without keeping it")
+async def try_rule(body: TryRequest, request: Request) -> TryResult:
+    """The answers come from the same OPA that decides, so what is shown is what will happen."""
+    now = datetime.now(UTC)
+    try:
+        said = await _rule_book(request).try_out(body.rego_rules, [one.situation(now) for one in body.examples])
+    except InvalidRuleError as error:
+        raise problem("policy-invalid", detail=str(error)) from error
+    except RulesUnavailableError as error:
+        raise problem("dependency-unavailable", detail=str(error)) from error
+    return TryResult(answers=[Tried(decision=one.decision, reason=one.reason) for one in said])
+
+
+@router.post("", response_model=PolicyRead, status_code=status.HTTP_201_CREATED, dependencies=[Depends(_visible_scope)])
 async def create_policy(
     policy_in: PolicyCreate,
-    session: AsyncSession = Depends(get_session),
-    principal: Principal = Depends(require_principal),
+    request: Request,
+    actor: Administrator,
+    session: Database,
     project_id: uuid.UUID | None = None,
-):
-    """Store a policy, owned by the caller's tenant.
-
-    THE TENANT COMES FROM THE PRINCIPAL, not from `current_tenant_id()`, and that is a fix rather
-    than a preference. `TenantContextMiddleware` populates the context variable from the principal it
-    finds on `request.state`, so the two agree on a normal request — but they diverge wherever the
-    middleware has not run for this request, and the divergence is silent: the row is written with
-    `tenant_id = NULL` while the reader scopes on the principal's real tenant, so a create returns
-    201 and the immediately following read returns 403 for the row it just made. `create_project`
-    already reads `principal.tenant_id` for the same reason; this now matches it, and the
-    create-then-read case above is what holds it there.
-    """
-    validate_rego(policy_in.rego_rules)
-    policy = Policy(**policy_in.model_dump(), project_id=project_id, tenant_id=principal.tenant_id)
-    session.add(policy)
+) -> Policy:
+    """Keep a rule for one project, or for all projects of the organisation. It counts at once, unless it is switched off."""
+    await _checked(_rule_book(request), policy_in.rego_rules, policy_in.parameters)
+    policy = Policy(**policy_in.model_dump(), project_id=project_id, tenant_id=actor.tenant_id)
+    await _written(session, policy)
+    await _record(
+        request, session, actor, action="policy_created", resource=str(policy.id), reason=f"the rule '{policy.name}'"
+    )
     await session.commit()
     await session.refresh(policy)
     return policy
 
 
 @router.get("/{policy_id}", response_model=PolicyRead)
-async def get_policy(
-    policy_id: uuid.UUID,
-    session: AsyncSession = Depends(get_session),
-    principal: Principal = Depends(require_principal),
-):
+async def get_policy(policy_id: uuid.UUID, session: Database, principal: Caller) -> Policy:
     return await load_visible_policy(session, policy_id=policy_id, tenant_id=principal.tenant_id)
 
 
 @router.patch("/{policy_id}", response_model=PolicyRead)
 async def update_policy(
-    policy_id: uuid.UUID,
-    policy_in: PolicyUpdate,
-    session: AsyncSession = Depends(get_session),
-    principal: Principal = Depends(require_principal),
-):
-    policy = await load_visible_policy(session, policy_id=policy_id, tenant_id=principal.tenant_id)
-
-    update_data = policy_in.model_dump(exclude_unset=True)
-    if "rego_rules" in update_data and update_data["rego_rules"] is not None:
-        validate_rego(update_data["rego_rules"])
-
-    for key, value in update_data.items():
+    policy_id: uuid.UUID, policy_in: PolicyUpdate, request: Request, actor: Administrator, session: Database
+) -> Policy:
+    policy = await load_visible_policy(session, policy_id=policy_id, tenant_id=actor.tenant_id)
+    changed = policy_in.model_dump(exclude_unset=True, exclude_none=True)
+    # One that is switched on has to be able to decide, whenever it was written.
+    if "rego_rules" in changed or changed.get("enabled"):
+        await _checked(
+            _rule_book(request),
+            changed.get("rego_rules", policy.rego_rules),
+            changed.get("parameters", policy.parameters),
+        )
+    for key, value in changed.items():
         setattr(policy, key, value)
-
-    session.add(policy)
+    await _written(session, policy)
+    if set(changed) == {"enabled"}:
+        what = "switched on" if changed["enabled"] else "switched off"
+    else:
+        what = f"changed: {', '.join(sorted(changed))}"
+    await _record(
+        request,
+        session,
+        actor,
+        action="policy_updated",
+        resource=str(policy.id),
+        reason=f"the rule '{policy.name}' {what}",
+    )
     await session.commit()
     await session.refresh(policy)
     return policy
 
 
 @router.delete("/{policy_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_policy(
-    policy_id: uuid.UUID,
-    session: AsyncSession = Depends(get_session),
-    principal: Principal = Depends(require_principal),
-):
-    policy = await load_visible_policy(session, policy_id=policy_id, tenant_id=principal.tenant_id)
+async def delete_policy(policy_id: uuid.UUID, request: Request, actor: Administrator, session: Database) -> None:
+    policy = await load_visible_policy(session, policy_id=policy_id, tenant_id=actor.tenant_id)
     await session.delete(policy)
+    await _record(
+        request, session, actor, action="policy_deleted", resource=str(policy_id), reason=f"the rule '{policy.name}'"
+    )
     await session.commit()
-
-
-#: The Rego query the dry-run evaluates. Named as a constant because it is returned to the caller in
-#: `DryRunResult.rule`: a decision the caller cannot attribute to a query is not an auditable answer.
-DECISION_QUERY = "data.forgeops.governance.decision"
-
-_PACKAGE_LINE = re.compile(r"^\s*package\s+([A-Za-z_][\w.]*)\s*$", re.MULTILINE)
-
-
-def decision_query_for(rego: str) -> str:
-    """The `decision` rule of the package this policy DECLARES, or the bundle's own rule.
-
-    The query was always `data.forgeops.governance.decision`. The templates were later moved into their
-    own packages (`forgeops.policy.scheduling`, ...) so they would not collide with the bundle, and from
-    then on every template-based policy dry-ran as `undefined` -- the query asked about a package the
-    policy does not define, so the Test button could never return allow or deny for them (2026-11-02).
-    """
-    match = _PACKAGE_LINE.search(rego)
-    return f"data.{match.group(1)}.decision" if match else DECISION_QUERY
-
-
-def _opa_version(opa_bin: str) -> str:
-    """The evaluator's own version string, read from the binary.
-
-    Read rather than assumed. `evaluated_with` exists so a stored dry-run result can be attributed to
-    a specific evaluator, and a hardcoded version would make that attribution a claim rather than an
-    observation the moment the image was rebuilt.
-    """
-    try:
-        completed = subprocess.run([opa_bin, "version"], capture_output=True, text=True, timeout=10)  # noqa: S603
-    except (OSError, subprocess.SubprocessError):
-        return "opa (version unavailable)"
-    for line in completed.stdout.splitlines():
-        if line.lower().startswith("version:"):
-            return f"opa {line.split(':', 1)[1].strip()}"
-    return "opa (version unavailable)"
-
-
-@router.post("/{policy_id}/test", response_model=DryRunResult)
-async def test_policy_dry_run(
-    policy_id: uuid.UUID,
-    test_input: DryRunInput,
-    session: AsyncSession = Depends(get_session),
-    principal: Principal = Depends(require_principal),
-) -> DryRunResult:
-    """Evaluate this policy's Rego against a caller-supplied input document, through OPA.
-
-    THIS ROUTE USED TO FABRICATE ITS ANSWER. When `shutil.which("opa")` found nothing it returned
-
-        decision = "allow" if test_input.input.get("action") == "allow_me" else "deny"
-
-    which is a verdict on a security surface that no policy engine computed, indistinguishable on
-    the wire from a real one. Worse than useless: an operator testing a `deny` rule would see `deny`
-    and conclude the rule worked, when the rule had not been read. It now raises the registered
-    `dryrun-unavailable` (503) naming the missing binary, so the failure is legible and retryable
-    rather than silent and wrong. `opa` is installed in the backend image (see `Dockerfile`), so the
-    503 means a broken deployment rather than an ordinary state.
-
-    503 rather than 500, and `dryrun-unavailable` rather than a new type: the operation cannot be
-    evaluated right now and may succeed later, which is exactly what that registered type means
-    (§4.2, Appendix C.1's registry is closed).
-    """
-    policy = await load_visible_policy(session, policy_id=policy_id, tenant_id=principal.tenant_id)
-    query = decision_query_for(policy.rego_rules or "")
-
-    opa_bin = shutil.which("opa")
-    if not opa_bin:
-        raise problem(
-            "dryrun-unavailable",
-            detail=(
-                "The 'opa' binary is not on PATH, so this policy cannot be evaluated. A dry-run "
-                "result is only meaningful if OPA produced it; no decision is returned rather than "
-                "a synthesised one."
-            ),
-        )
-
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".rego", delete=False) as f:
-        f.write(policy.rego_rules)
-        temp_path = f.name
-
-    try:
-        result = subprocess.run(  # noqa: S603
-            [opa_bin, "eval", "-d", temp_path, "-I", "-f", "json", query],
-            input=json.dumps(test_input.input),
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-
-        if result.returncode != 0:
-            # OPA itself refused the evaluation — a rule that does not compile, or an input it
-            # cannot bind. Reported as unavailable rather than as a decision, for the same reason
-            # the missing binary is: there is no verdict to report.
-            raise problem(
-                "dryrun-unavailable",
-                detail="OPA could not evaluate this policy. Check the Rego compiles and the input document is valid.",
-            )
-
-        out = json.loads(result.stdout)
-        expressions = [
-            expression
-            for entry in (out.get("result") or [])
-            for expression in (entry.get("expressions") or [])
-            if "value" in expression
-        ]
-        if not expressions:
-            # `opa eval` returns NO result set when the query is undefined for this input. That is
-            # not a deny: a deny is a rule that fired, and undefined is a rule that did not. The old
-            # code defaulted to "deny" here, which hid a policy that never matched behind a verdict
-            # that looks like enforcement.
-            return DryRunResult(
-                decision="undefined",
-                rule=query,
-                evaluated_with=_opa_version(opa_bin),
-                undefined=True,
-            )
-
-        value = expressions[0]["value"]
-        return DryRunResult(
-            decision=value if isinstance(value, str) else json.dumps(value),
-            rule=query,
-            evaluated_with=_opa_version(opa_bin),
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise problem(
-            "dryrun-unavailable",
-            detail="OPA did not finish evaluating this policy within 30 seconds.",
-        ) from exc
-    finally:
-        os.unlink(temp_path)

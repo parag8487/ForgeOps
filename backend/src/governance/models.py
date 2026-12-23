@@ -141,6 +141,15 @@ CHANGE_SET_OPERATIONS: tuple[str, ...] = (
     "iac.apply",
     # 2.7. A sync applies whatever Git holds to a live cluster.
     "argocd.app_action",
+    # Revision 0042. A tool put on the agent's computer, a sign-in there, the one bucket ForgeOps needs in an AWS account,
+    # and starting, pausing or resuming what runs in it.
+    "tools.install",
+    "aws.sign_in",
+    "aws.prepare",
+    "aws.action",
+    # Revision 0043. What the server does itself, when a rule wants somebody to look at it first.
+    "github.publish",
+    "vercel.deploy",
 )
 
 #: Key names a credential travels under, refused in `change_sets.operation_args`.
@@ -225,6 +234,8 @@ class ChangeSet(SQLModel, table=True):
         default_factory=dict,
         sa_column=Column("operation_args", JSONB, nullable=False, server_default=text("'{}'::jsonb")),
     )
+    #: Revision 0042: what the agent answered to an action, in its own words. A deployment keeps its report itself.
+    result: dict[str, Any] | None = Field(default=None, sa_column=Column("result", JSONB, nullable=True))
     # The foreign key is created in `0008`, not `0004`: `generation_runs` does not
     # exist until then. Declared here so the model and the database agree.
     generation_run_id: uuid.UUID | None = Field(

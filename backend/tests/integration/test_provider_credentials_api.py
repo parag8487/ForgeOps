@@ -116,21 +116,9 @@ def _principal(role: UserRole) -> Principal:
     )
 
 
-def _as(app: Any, monkeypatch: pytest.MonkeyPatch, role: UserRole) -> None:
-    """Authenticate every route as `role`.
-
-    BOTH mechanisms, and that is not belt-and-braces. `require_role` calls `require_principal` DIRECTLY as a
-    function rather than declaring it as a FastAPI dependency, so `dependency_overrides` does not intercept it
-    and an override alone would leave every admin-gated write answering 401. The monkeypatch covers those; the
-    override covers the routes that depend on `require_principal` in the ordinary way.
-    """
-    principal = _principal(role)
-
-    async def _fake(_request: Any) -> Principal:
-        return principal
-
-    monkeypatch.setattr("src.auth.dependencies.require_principal", _fake)
-    app.dependency_overrides[require_principal] = lambda: principal
+def _as(app: Any, role: UserRole) -> None:
+    """Authenticate every route as `role`."""
+    app.dependency_overrides[require_principal] = lambda: _principal(role)
 
 
 def client_for(app: Any) -> AsyncClient:
@@ -146,9 +134,7 @@ async def tier(client: AsyncClient, name: str = TIER_NAME) -> dict[str, Any]:
 class TestTheCredentialLifecycle:
     @pytest.mark.asyncio
     @wires("key_resolver")
-    async def test_setting_a_key_makes_the_tier_available_without_a_restart(
-        self, app, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    async def test_setting_a_key_makes_the_tier_available_without_a_restart(self, app) -> None:
         """The reported defect and its fix, in one pass.
 
         Before: the tier reports unavailable and names the missing credential — which is the correction,
@@ -162,7 +148,7 @@ class TestTheCredentialLifecycle:
         would still look correctly composed in isolation. Driving a write through HTTP and then observing the
         tiers surface change is what proves they share one.
         """
-        _as(app, monkeypatch, UserRole.ADMIN)
+        _as(app, UserRole.ADMIN)
         async with client_for(app) as client:
             before = await tier(client)
             assert before["protocol_supported"] is True, "an adapter exists for this protocol"
@@ -181,10 +167,8 @@ class TestTheCredentialLifecycle:
             assert after["reason"] is None, "nothing is missing, so there is nothing to explain"
 
     @pytest.mark.asyncio
-    async def test_the_write_returns_a_length_and_a_hint_and_never_the_value(
-        self, app, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _as(app, monkeypatch, UserRole.ADMIN)
+    async def test_the_write_returns_a_length_and_a_hint_and_never_the_value(self, app) -> None:
+        _as(app, UserRole.ADMIN)
         async with client_for(app) as client:
             response = await client.put(f"{CREDENTIALS_PATH}/{KEY_REF}", json={"value": A_KEY_VALUE})
 
@@ -195,13 +179,13 @@ class TestTheCredentialLifecycle:
         assert A_KEY_VALUE not in response.text, "no route may return a credential value"
 
     @pytest.mark.asyncio
-    async def test_the_stored_column_does_not_contain_the_value(self, app, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test_the_stored_column_does_not_contain_the_value(self, app) -> None:
         """Sealed at rest, asserted against the column rather than the response.
 
         A test that only checked the API response would pass over an implementation that stored the value in
         plaintext, which is the actual risk.
         """
-        _as(app, monkeypatch, UserRole.ADMIN)
+        _as(app, UserRole.ADMIN)
         async with client_for(app) as client:
             await client.put(f"{CREDENTIALS_PATH}/{KEY_REF}", json={"value": A_KEY_VALUE})
 
@@ -218,10 +202,8 @@ class TestTheCredentialLifecycle:
         assert row[1] == len(A_KEY_VALUE), "the length is stored so it can be shown without unsealing"
 
     @pytest.mark.asyncio
-    async def test_listing_reports_what_is_configured_without_disclosing_it(
-        self, app, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _as(app, monkeypatch, UserRole.ADMIN)
+    async def test_listing_reports_what_is_configured_without_disclosing_it(self, app) -> None:
+        _as(app, UserRole.ADMIN)
         async with client_for(app) as client:
             await client.put(f"{CREDENTIALS_PATH}/{KEY_REF}", json={"value": A_KEY_VALUE})
             listed = await client.get(CREDENTIALS_PATH)
@@ -234,10 +216,8 @@ class TestTheCredentialLifecycle:
         assert entry["last_test_ok"] is None
 
     @pytest.mark.asyncio
-    async def test_replacing_a_key_updates_it_rather_than_adding_a_second(
-        self, app, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        _as(app, monkeypatch, UserRole.ADMIN)
+    async def test_replacing_a_key_updates_it_rather_than_adding_a_second(self, app) -> None:
+        _as(app, UserRole.ADMIN)
         second = A_KEY_VALUE + "-rotated"
         async with client_for(app) as client:
             await client.put(f"{CREDENTIALS_PATH}/{KEY_REF}", json={"value": A_KEY_VALUE})
@@ -248,8 +228,8 @@ class TestTheCredentialLifecycle:
         assert len([item for item in listed.json() if item["key_ref"] == KEY_REF]) == 1
 
     @pytest.mark.asyncio
-    async def test_deleting_a_key_makes_the_tier_unavailable_again(self, app, monkeypatch: pytest.MonkeyPatch) -> None:
-        _as(app, monkeypatch, UserRole.ADMIN)
+    async def test_deleting_a_key_makes_the_tier_unavailable_again(self, app) -> None:
+        _as(app, UserRole.ADMIN)
         async with client_for(app) as client:
             await client.put(f"{CREDENTIALS_PATH}/{KEY_REF}", json={"value": A_KEY_VALUE})
             assert (await tier(client))["available"] is True
@@ -262,23 +242,21 @@ class TestTheCredentialLifecycle:
             assert after["available"] is False
 
     @pytest.mark.asyncio
-    async def test_deleting_a_key_that_was_never_set_is_not_an_error(
-        self, app, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    async def test_deleting_a_key_that_was_never_set_is_not_an_error(self, app) -> None:
         """The end state the caller asked for is the end state either way, so this is 204 rather than 404."""
-        _as(app, monkeypatch, UserRole.ADMIN)
+        _as(app, UserRole.ADMIN)
         async with client_for(app) as client:
             response = await client.delete(f"{CREDENTIALS_PATH}/never-set")
         assert response.status_code == 204
 
     @pytest.mark.asyncio
-    async def test_a_placeholder_value_does_not_count_as_configured(self, app, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test_a_placeholder_value_does_not_count_as_configured(self, app) -> None:
         """An operator who pasted the example value has not configured a key, and must be told so.
 
         Otherwise this reproduces the original defect through a new door: the screen would report the tier
         available and the first real request would come back 401 and count against the breaker.
         """
-        _as(app, monkeypatch, UserRole.ADMIN)
+        _as(app, UserRole.ADMIN)
         async with client_for(app) as client:
             written = await client.put(f"{CREDENTIALS_PATH}/{KEY_REF}", json={"value": "changeme"})
             assert written.status_code in (200, 422), written.text
@@ -288,8 +266,8 @@ class TestTheCredentialLifecycle:
 
 class TestCustomEndpoints:
     @pytest.mark.asyncio
-    async def test_an_endpoint_can_be_registered_listed_and_removed(self, app, monkeypatch: pytest.MonkeyPatch) -> None:
-        _as(app, monkeypatch, UserRole.ADMIN)
+    async def test_an_endpoint_can_be_registered_listed_and_removed(self, app) -> None:
+        _as(app, UserRole.ADMIN)
         payload = {
             "model": "qwen2.5-coder:7b",
             "base_url": "http://a-host:11434/v1",
@@ -311,8 +289,8 @@ class TestCustomEndpoints:
             assert (await client.get(CUSTOM_PATH)).json() == []
 
     @pytest.mark.asyncio
-    async def test_a_base_url_that_is_not_http_is_refused(self, app, monkeypatch: pytest.MonkeyPatch) -> None:
-        _as(app, monkeypatch, UserRole.ADMIN)
+    async def test_a_base_url_that_is_not_http_is_refused(self, app) -> None:
+        _as(app, UserRole.ADMIN)
         async with client_for(app) as client:
             response = await client.put(
                 f"{CUSTOM_PATH}/bad",
@@ -347,10 +325,8 @@ class TestOnlyAnAdministratorMayWrite:
             ("delete", f"{CUSTOM_PATH}/x", None),
         ],
     )
-    async def test_a_developer_is_refused(
-        self, app, monkeypatch: pytest.MonkeyPatch, method: str, path: str, body: Any
-    ) -> None:
-        _as(app, monkeypatch, UserRole.DEVELOPER)
+    async def test_a_developer_is_refused(self, app, method: str, path: str, body: Any) -> None:
+        _as(app, UserRole.DEVELOPER)
         async with client_for(app) as client:
             call = getattr(client, method)
             response = await call(path, json=body) if body is not None else await call(path)
@@ -358,9 +334,9 @@ class TestOnlyAnAdministratorMayWrite:
         assert response.status_code == 403, f"{method.upper()} {path} answered {response.status_code}"
 
     @pytest.mark.asyncio
-    async def test_a_developer_may_still_read_the_tier_map(self, app, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def test_a_developer_may_still_read_the_tier_map(self, app) -> None:
         """The gate is on the writes, not on the screen. A developer must still see why a tier is down."""
-        _as(app, monkeypatch, UserRole.DEVELOPER)
+        _as(app, UserRole.DEVELOPER)
         async with client_for(app) as client:
             response = await client.get(TIERS_PATH)
         assert response.status_code == 200, response.text

@@ -20,7 +20,6 @@ from src.deployments.autonomous_schemas import (
     AutonomousRunPublicResponse,
     CreateAutonomousRunRequest,
     DeploymentStrategy,
-    DockerConfigRequest,
     GitHubConfigRequest,
     GitHubPublishingMode,
     LogEntryPublicResponse,
@@ -47,13 +46,6 @@ def _valid_vercel_config() -> VercelConfigRequest:
     )
 
 
-def _valid_docker_config() -> DockerConfigRequest:
-    return DockerConfigRequest(
-        port_bindings={"8080": 8080},
-        environment_overrides={"APP_MODE": "production", "FEATURE_FLAG": "enabled"},
-    )
-
-
 # ---------------------------------------------------------------------------
 # 1. Strategy Validation Tests
 # ---------------------------------------------------------------------------
@@ -67,21 +59,11 @@ class TestStrategyValidation:
             strategy=DeploymentStrategy.DOCKER_GITHUB_VERCEL,
             github_config=_valid_gh_config(),
             vercel_config=_valid_vercel_config(),
-            docker_config=_valid_docker_config(),
             idempotency_key="idemp-12345",
         )
         assert req.strategy == DeploymentStrategy.DOCKER_GITHUB_VERCEL
         assert req.github_config is not None
         assert req.vercel_config is not None
-        assert req.docker_config is not None
-
-    def test_docker_github_vercel_success_without_docker(self) -> None:
-        req = CreateAutonomousRunRequest(
-            strategy=DeploymentStrategy.DOCKER_GITHUB_VERCEL,
-            github_config=_valid_gh_config(),
-            vercel_config=_valid_vercel_config(),
-        )
-        assert req.docker_config is None
 
     def test_docker_github_vercel_missing_github_fails(self) -> None:
         with pytest.raises(ValidationError) as exc_info:
@@ -103,7 +85,6 @@ class TestStrategyValidation:
         req = CreateAutonomousRunRequest(
             strategy=DeploymentStrategy.DOCKER_GITHUB,
             github_config=_valid_gh_config(),
-            docker_config=_valid_docker_config(),
         )
         assert req.strategy == DeploymentStrategy.DOCKER_GITHUB
         assert req.vercel_config is None
@@ -112,7 +93,6 @@ class TestStrategyValidation:
         with pytest.raises(ValidationError) as exc_info:
             CreateAutonomousRunRequest(
                 strategy=DeploymentStrategy.DOCKER_GITHUB,
-                docker_config=_valid_docker_config(),
             )
         assert "requires github_config" in str(exc_info.value)
 
@@ -132,7 +112,6 @@ class TestStrategyValidation:
         )
         assert req.strategy == DeploymentStrategy.GITHUB_ONLY
         assert req.vercel_config is None
-        assert req.docker_config is None
 
     def test_github_only_missing_github_fails(self) -> None:
         with pytest.raises(ValidationError) as exc_info:
@@ -150,15 +129,6 @@ class TestStrategyValidation:
             )
         assert "forbids vercel_config" in str(exc_info.value)
 
-    def test_github_only_forbidden_docker_fails(self) -> None:
-        with pytest.raises(ValidationError) as exc_info:
-            CreateAutonomousRunRequest(
-                strategy=DeploymentStrategy.GITHUB_ONLY,
-                github_config=_valid_gh_config(),
-                docker_config=_valid_docker_config(),
-            )
-        assert "forbids docker_config" in str(exc_info.value)
-
     def test_vercel_only_success(self) -> None:
         req = CreateAutonomousRunRequest(
             strategy=DeploymentStrategy.VERCEL_ONLY,
@@ -166,7 +136,6 @@ class TestStrategyValidation:
         )
         assert req.strategy == DeploymentStrategy.VERCEL_ONLY
         assert req.github_config is None
-        assert req.docker_config is None
 
     def test_vercel_only_missing_vercel_fails(self) -> None:
         with pytest.raises(ValidationError) as exc_info:
@@ -184,102 +153,10 @@ class TestStrategyValidation:
             )
         assert "forbids github_config" in str(exc_info.value)
 
-    def test_vercel_only_forbidden_docker_fails(self) -> None:
-        with pytest.raises(ValidationError) as exc_info:
-            CreateAutonomousRunRequest(
-                strategy=DeploymentStrategy.VERCEL_ONLY,
-                vercel_config=_valid_vercel_config(),
-                docker_config=_valid_docker_config(),
-            )
-        assert "forbids docker_config" in str(exc_info.value)
-
 
 # ---------------------------------------------------------------------------
 # 2. Reserved Environment Variables Rejection Tests
 # ---------------------------------------------------------------------------
-
-
-class TestReservedEnvVars:
-    """Verifies that platform-reserved environment variables cannot be overridden."""
-
-    @pytest.mark.parametrize(
-        "reserved_key",
-        [
-            "PORT",
-            "port",
-            "Port",
-            "NODE_ENV",
-            "node_env",
-            "Node_Env",
-            "FORGEOPS_LEASE_EPOCH",
-            "FORGEOPS_INTERNAL_AGENT_TOKEN",
-            "forgeops_worker_id",
-            "FORGEOPS_CUSTOM_SETTING",
-        ],
-    )
-    def test_docker_config_rejects_reserved_vars_directly(self, reserved_key: str) -> None:
-        with pytest.raises(ValidationError) as exc_info:
-            DockerConfigRequest(
-                environment_overrides={reserved_key: "override_val"},
-            )
-        assert "reserved by the platform" in str(exc_info.value)
-
-    @pytest.mark.parametrize("reserved_key", ["PORT", "NODE_ENV", "FORGEOPS_WORKER"])
-    def test_create_run_request_rejects_reserved_vars_in_docker_config(self, reserved_key: str) -> None:
-        with pytest.raises(ValidationError) as exc_info:
-            CreateAutonomousRunRequest(
-                strategy=DeploymentStrategy.DOCKER_GITHUB,
-                github_config=_valid_gh_config(),
-                docker_config=DockerConfigRequest(environment_overrides={reserved_key: "danger_val"}),
-            )
-        assert "reserved by the platform" in str(exc_info.value)
-
-    def test_allowed_env_vars_accepted(self) -> None:
-        cfg = DockerConfigRequest(
-            environment_overrides={
-                "SERVICE_PORT_INTERNAL": "9000",
-                "NODE_OPTIONS": "--max-old-space-size=4096",
-                "DATABASE_DSN": "custom_val",
-                "FOO_BAR": "baz",
-            }
-        )
-        assert len(cfg.environment_overrides) == 4
-
-
-class TestDockerHostPortValidation:
-    """Verifies browser-restricted unsafe host port rejection and acceptance of safe ports."""
-
-    @pytest.mark.parametrize("unsafe_port", [4045, 6000, 6063, 2049, 10080, 22, 25])
-    def test_docker_config_rejects_browser_restricted_host_port(self, unsafe_port: int) -> None:
-        with pytest.raises(ValidationError) as exc_info:
-            DockerConfigRequest(host_port=unsafe_port)
-        err = str(exc_info.value)
-        assert "ERR_UNSAFE_PORT" in err
-        assert str(unsafe_port) in err
-        assert "18080" in err
-
-    @pytest.mark.parametrize("unsafe_port", [4045, 6000, 2049])
-    def test_docker_config_rejects_browser_restricted_port_in_bindings(self, unsafe_port: int) -> None:
-        with pytest.raises(ValidationError) as exc_info:
-            DockerConfigRequest(port_bindings={"8080": unsafe_port})
-        err = str(exc_info.value)
-        assert "ERR_UNSAFE_PORT" in err
-        assert str(unsafe_port) in err
-
-    @pytest.mark.parametrize("safe_port", [8080, 18080, 3000, 8000, 5000, 4000])
-    def test_docker_config_accepts_browser_safe_host_port(self, safe_port: int) -> None:
-        cfg = DockerConfigRequest(host_port=safe_port, container_port=8080)
-        assert cfg.host_port == safe_port
-        assert cfg.container_port == 8080
-
-    def test_create_run_request_rejects_unsafe_host_port(self) -> None:
-        with pytest.raises(ValidationError) as exc_info:
-            CreateAutonomousRunRequest(
-                strategy=DeploymentStrategy.DOCKER_GITHUB,
-                github_config=_valid_gh_config(),
-                docker_config=DockerConfigRequest(host_port=4045, container_port=8080),
-            )
-        assert "ERR_UNSAFE_PORT" in str(exc_info.value)
 
 
 # ---------------------------------------------------------------------------

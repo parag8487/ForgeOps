@@ -21,24 +21,41 @@ did it.
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..audit.writer import AuditDraft, AuditWriter
-from ..auth.dependencies import require_principal
+from ..auth.dependencies import require_principal, visible_project
 from ..auth.principal import Principal
 from ..core.db import get_session
+from ..core.errors import problem
 from .models import ENVIRONMENT_KINDS
 from .service import EnvironmentService
+
+
+async def own_environment(request: Request, session: Annotated[AsyncSession, Depends(get_session)]) -> None:
+    """An environment an address names belongs to the project it names, which has been checked by then. Without this the id
+    of somebody else's environment would open its variables through a project of one's own."""
+    with contextlib.suppress(ValueError):  # what is no id is refused by the route itself
+        named = uuid.UUID(str(request.path_params.get("environment_id")))
+        project = uuid.UUID(str(request.path_params.get("project_id")))
+        found = await session.execute(
+            text("SELECT 1 FROM environments WHERE id = :e AND project_id = :p"), {"e": named, "p": project}
+        )
+        if found.first() is None:
+            raise problem("environment-absent", detail="There is no such environment in this project.")
+
 
 router = APIRouter(
     prefix="/api/v1/projects/{project_id}/environments",
     tags=["environments"],
-    dependencies=[Depends(require_principal)],
+    dependencies=[Depends(require_principal), Depends(visible_project), Depends(own_environment)],
 )
 
 
@@ -60,7 +77,7 @@ class EnvironmentUpdate(BaseModel):
 
 
 class VariableWrite(BaseModel):
-    key: str = Field(min_length=1, max_length=128)
+    key: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_.-]*$", max_length=128)
     value: str
     #: Sealed on the way in and withheld on the way out when true. See `VariableRecord`.
     is_secret: bool = False
@@ -298,6 +315,7 @@ async def _audit(
             actor_user_id=principal.user_id,
             actor_kind=principal.kind,
             tenant_id=principal.tenant_id,
+            project_id=uuid.UUID(request.path_params["project_id"]) if "project_id" in request.path_params else None,
             action=action,
             outcome="allowed",
             resource_kind="environment",

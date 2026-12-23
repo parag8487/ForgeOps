@@ -292,10 +292,8 @@ class ReadinessCheck(BaseModel):
     looked_in: str = ""
     #: What was there instead. Never empty on a failure.
     found: str = ""
-    #: The concrete change, as text that can be pasted.
+    #: What has to become true, in words. How to do it in this project is the engineer's answer.
     remedy: str = ""
-    #: The file to put it in, or the convention when the path depends on the project.
-    remedy_path: str = ""
     #: The line the failing property sits on, when the check parsed something that has lines. `None`
     #: when the failure is an ABSENCE — there is no line number for a file that does not exist, and
     #: inventing one would be worse than admitting there is none.
@@ -307,6 +305,9 @@ class ReadinessCheck(BaseModel):
     blocked_because: str = ""
     #: The nearest safe thing generation can offer when it cannot do the whole job.
     partial_offer: str = ""
+    #: False when the deployment plan has no use for it. It then costs no points, and the reason is the engineer's.
+    needed: bool = True
+    not_needed_because: str = ""
 
 
 class ReadinessBreakdown(BaseModel):
@@ -454,23 +455,6 @@ def _blocked_reason(explanation: CheckExplanation) -> str:
     return ""
 
 
-def _first_action(remedy: str) -> str:
-    """The opening instruction of a remedy, without its worked example.
-
-    A remedy is written to be read in full on the readiness screen, so it carries a block of
-    configuration to paste. A recommendation is one line in a list, so it carries the instruction
-    and leaves the block to the check it names. Split on the blank line that separates the two
-    rather than truncating at a character count, which would cut a sentence mid-clause.
-    """
-    head = remedy.split("\n\n", 1)[0].strip()
-    collapsed = " ".join(head.split())
-    # A remedy that introduces its example ends with a colon. Once the example is left behind the colon
-    # points at nothing, so it becomes a full stop - the sentence is still a complete instruction.
-    if collapsed.endswith(":"):
-        collapsed = collapsed[:-1] + "."
-    return collapsed
-
-
 def _recommendation_line(check: ReadinessCheck) -> str:
     """One failed check as an instruction naming the file, the line and the change.
 
@@ -487,7 +471,7 @@ def _recommendation_line(check: ReadinessCheck) -> str:
     reader scanning a list is looking for the file first, and the principle is the part they are
     most likely to already accept.
     """
-    where = check.remedy_path or check.evidence
+    where = check.evidence
     if check.line is not None:
         # Only when the check parsed something with lines. An absence has no line, and inventing
         # one would send a reader confidently to the wrong place.
@@ -498,12 +482,29 @@ def _recommendation_line(check: ReadinessCheck) -> str:
         parts.append(f"{where} -")
     if check.found:
         parts.append(f"{check.found}.")
-    action = _first_action(check.remedy)
-    if action:
-        parts.append(action)
+    if check.remedy:
+        # One line in a list carries the instruction; the reasons are on the check it names.
+        parts.append(re.split(r"(?<=\.)\s+(?=[A-Z`])", check.remedy)[0])
     parts.append(check.why_it_matters)
     parts.append(f"(check: {check.id})")
     return " ".join(part for part in parts if part)
+
+
+#: What is checked about a thing says nothing once the thing itself is not needed.
+_DETAILS_OF: Final = {
+    "dockerfile_present": ("dockerfile_", "dockerignore_"),
+    "kubernetes_manifests_present": ("kubernetes_",),
+    "iac_sources_present": ("iac_",),
+    "ci_pipeline_present": ("pipeline_",),
+}
+
+
+def _not_needed(check_id: str, decided: Mapping[str, str]) -> str | None:
+    if check_id in decided:
+        return decided[check_id]
+    return next(
+        (decided[k] for k, details in _DETAILS_OF.items() if k in decided and check_id.startswith(details)), None
+    )
 
 
 class ReadinessEngine:
@@ -639,44 +640,49 @@ class ReadinessEngine:
         # badly built — it is that a credential now exists in every registry the image reaches, survives
         # `docker history`, and survives being overwritten by a later layer. Rotating the value does not
         # help until the image is rebuilt and the old tags are deleted.
-        secrets_ok, secrets_evidence = dockerfile_has_no_baked_secrets(docker_body)
-        secrets_audit = dockerfile_secrets_audit(docker_body, dockerfile or "Dockerfile")
-        checks.append(
-            self._check(
-                "dockerfile_no_baked_secrets",
-                "security",
-                # A BODY THAT WAS NOT READ IS NOT A CLEAN BODY. `docker_body` is empty when the file was
-                # found in the tree but its content was never indexed, and passing then would award full
-                # marks for a file nobody looked inside — the exact path-presence fault this check exists
-                # to remove. The three states are kept apart: no Dockerfile, one that was not read, and
-                # one that was read and is clean.
-                bool(dockerfile) and bool(docker_body) and secrets_ok,
-                DOCKERFILE_NO_BAKED_SECRETS_POINTS,
-                secrets_evidence if secrets_ok and docker_body else "",
-                "A credential in an ENV or ARG is written into the image layer and travels with the "
-                "image to every registry and every host that pulls it.",
-                found=(
-                    secrets_audit.detail
-                    if secrets_audit.detail
-                    else (
-                        f"{dockerfile} was found but its content was not indexed, so its ENV and ARG "
-                        "instructions could not be read"
-                        if dockerfile and not docker_body
+        #
+        # THE CATEGORY IS `security_policy`, the name `CATEGORY_WEIGHTS` scores. It read `security`, which no
+        # weight mentions, so an image with a baked credential lost no points at all. Scored only when there IS a
+        # Dockerfile, as the runtime check above is: `dockerfile_present` already reports its absence.
+        if dockerfile:
+            secrets_ok, secrets_evidence = dockerfile_has_no_baked_secrets(docker_body)
+            secrets_audit = dockerfile_secrets_audit(docker_body, dockerfile or "Dockerfile")
+            checks.append(
+                self._check(
+                    "dockerfile_no_baked_secrets",
+                    "security_policy",
+                    # A BODY THAT WAS NOT READ IS NOT A CLEAN BODY. `docker_body` is empty when the file was
+                    # found in the tree but its content was never indexed, and passing then would award full
+                    # marks for a file nobody looked inside — the exact path-presence fault this check exists
+                    # to remove. The three states are kept apart: no Dockerfile, one that was not read, and
+                    # one that was read and is clean.
+                    bool(dockerfile) and bool(docker_body) and secrets_ok,
+                    DOCKERFILE_NO_BAKED_SECRETS_POINTS,
+                    secrets_evidence if secrets_ok and docker_body else "",
+                    "A credential in an ENV or ARG is written into the image layer and travels with the "
+                    "image to every registry and every host that pulls it.",
+                    found=(
+                        secrets_audit.detail
+                        if secrets_audit.detail
                         else (
-                            "an ENV or ARG assigns a literal value to a name that denotes a credential"
-                            if dockerfile
-                            else "there is no Dockerfile to examine"
+                            f"{dockerfile} was found but its content was not indexed, so its ENV and ARG "
+                            "instructions could not be read"
+                            if dockerfile and not docker_body
+                            else (
+                                "an ENV or ARG assigns a literal value to a name that denotes a credential"
+                                if dockerfile
+                                else "there is no Dockerfile to examine"
+                            )
                         )
-                    )
-                ),
-                line=secrets_audit.line,
-                earned=(
-                    _proportional(secrets_audit, DOCKERFILE_NO_BAKED_SECRETS_POINTS)
-                    if dockerfile and secrets_audit.examined
-                    else None
-                ),
+                    ),
+                    line=secrets_audit.line,
+                    earned=(
+                        _proportional(secrets_audit, DOCKERFILE_NO_BAKED_SECRETS_POINTS)
+                        if dockerfile and secrets_audit.examined
+                        else None
+                    ),
+                )
             )
-        )
 
         # ─── CI/CD (§1.4) ────────────────────────────────────────────────────
         ci = _match(paths, _CI_PATTERNS)
@@ -1419,8 +1425,17 @@ class ReadinessEngine:
                 )
             )
 
-        category_scores = self._category_scores(checks)
-        overall = round(sum(CATEGORY_WEIGHTS[c] * category_scores[c] for c in CATEGORY_WEIGHTS) / 100)
+        checks = [
+            check
+            if check.passed or (reason := _not_needed(check.id, evidence.not_needed)) is None
+            else check.model_copy(update={"needed": False, "not_needed_because": reason})
+            for check in checks
+        ]
+        counted = [check for check in checks if check.needed]
+        category_scores = self._category_scores(counted)
+        # A category without a single check that applies has no say in the total.
+        weights = {c: w for c, w in CATEGORY_WEIGHTS.items() if any(check.category == c for check in counted)}
+        overall = round(sum(w * category_scores[c] for c, w in weights.items()) / (sum(weights.values()) or 1))
         overall = min(max(overall, 0), 100)
 
         if overall >= 80:
@@ -1436,7 +1451,7 @@ class ReadinessEngine:
             breakdown=ReadinessBreakdown(
                 **{CATEGORY_FIELDS[name]: score for name, score in category_scores.items()},
             ),
-            recommendations=self._recommendations(checks, indexed=bool(paths)),
+            recommendations=self._recommendations(counted, indexed=bool(paths)),
             checks=checks,
             indexed=bool(paths),
             evaluated_paths=len(paths),
@@ -1534,7 +1549,6 @@ class ReadinessEngine:
             looked_in=explanation.looked_in,
             found=("" if passed else (found or _NOTHING_FOUND)),
             remedy="" if passed else explanation.remedy,
-            remedy_path="" if passed else explanation.remedy_path,
             line=line,
             # WHAT THE GENERATOR CAN DO TODAY, not what is generatable in principle. A screen that
             # offered a CI workflow the generator cannot emit would be the blanket disclaimer's mistake
@@ -1550,10 +1564,8 @@ class ReadinessEngine:
         for category in CATEGORY_WEIGHTS:
             earned = sum(c.points for c in checks if c.category == category)
             possible = sum(c.max_points for c in checks if c.category == category)
-            # `possible` is a constant of the check table, never zero; guarded anyway
-            # because a category whose checks were all removed should score 0 rather
-            # than raise.
-            scores[category] = round(100 * earned / possible) if possible else 0
+            # Nothing in it applies, so nothing in it is missing.
+            scores[category] = round(100 * earned / possible) if possible else 100
         return scores
 
     @staticmethod

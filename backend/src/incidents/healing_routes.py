@@ -35,6 +35,7 @@ from ..auth.dependencies import require_principal
 from ..auth.principal import Principal
 from ..core.db import get_session
 from ..core.errors import problem
+from ..core.model_choice import everyday_model
 from ..governance.chokepoint import GovernanceChokepoint
 from .healing import (
     MAX_ATTEMPTS_PER_INCIDENT,
@@ -48,6 +49,7 @@ from .healing import (
 )
 from .postmortem import generate as generate_postmortem
 from .postmortem import persist as persist_postmortem
+from .routes import visible_incident
 
 router = APIRouter(tags=["self-healing"])
 
@@ -73,28 +75,11 @@ def _chokepoint(request: Request) -> GovernanceChokepoint:
         raise problem(
             "healing-governance-absent",
             detail=(
-                "The governance chokepoint is not composed, so no healing action can be taken. Acting "
-                "outside governance is not offered as an alternative -- an automated action with no audit "
-                "row is the one thing this feature must never do."
+                "Nothing was done, because the part of ForgeOps that checks and records every change did not start. Its log "
+                "says why."
             ),
         )
     return chokepoint
-
-
-async def _incident(session: AsyncSession, incident_id: uuid.UUID) -> Any:
-    row = (
-        (
-            await session.execute(
-                text("SELECT id, project_id, source, severity, title, detail FROM incidents WHERE id = :id"),
-                {"id": incident_id},
-            )
-        )
-        .mappings()
-        .one_or_none()
-    )
-    if row is None:
-        raise problem("incident-absent", detail="No such incident.")
-    return row
 
 
 @router.get("/healing/remedies")
@@ -128,7 +113,7 @@ async def heal(
     chokepoint: Annotated[GovernanceChokepoint, Depends(_chokepoint)],
 ) -> dict[str, Any]:
     """Execute a safe remedy. Refuses anything else."""
-    incident = await _incident(session, incident_id)
+    incident = await visible_incident(session, incident_id, principal)
 
     try:
         plan = plan_from_incident(
@@ -229,7 +214,7 @@ async def propose(
     happens, and refusing to propose something merely because it could have been automatic would be a worse
     default than allowing the more cautious path.
     """
-    incident = await _incident(session, incident_id)
+    incident = await visible_incident(session, incident_id, principal)
     try:
         plan = plan_from_incident(
             source=str(incident["source"]),
@@ -259,7 +244,7 @@ async def healing_log(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> dict[str, Any]:
     """Every healing action for this incident, INCLUDING refusals, with the remaining budget."""
-    await _incident(session, incident_id)
+    await visible_incident(session, incident_id, principal)
     actions = [
         dict(row)
         for row in (
@@ -306,7 +291,7 @@ async def write_postmortem(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> dict[str, Any]:
     """Generate the post-incident summary and the long-term recommendations."""
-    incident = await _incident(session, incident_id)
+    incident = await visible_incident(session, incident_id, principal)
 
     latest = (
         (
@@ -335,7 +320,7 @@ async def write_postmortem(
     ]
 
     postmortem = await generate_postmortem(
-        model=getattr(request.app.state, "artifact_model", None),
+        model=everyday_model(request.app.state),
         title=str(incident["title"]),
         source=str(incident["source"]),
         analysis_state=str(latest["state"]) if latest else "not_analysed",
@@ -362,7 +347,7 @@ async def read_postmortems(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> dict[str, Any]:
     """Every postmortem for this incident, newest first."""
-    await _incident(session, incident_id)
+    await visible_incident(session, incident_id, principal)
     rows = [
         dict(row)
         for row in (

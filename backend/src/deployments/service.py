@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -30,19 +31,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.errors import problem
 
-#: The lifecycle, identical to revision `0024`'s CHECK.
+#: The lifecycle, identical to the CHECK of revision `0042`.
 DEPLOYMENT_STATUSES: tuple[str, ...] = (
+    "planning",
+    "planned",
     "pending_approval",
     "applying",
     "applied",
     "degraded",
     "failed",
     "rolled_back",
+    # Worked out, and then something else was worked out instead.
+    "discarded",
 )
 
 #: The statuses a deployment can still move out of. Reading a terminal row and "completing" it again is
 #: the at-least-once delivery bug the change-set transitions already guard against.
-_OPEN_STATUSES: frozenset[str] = frozenset({"pending_approval", "applying"})
+_OPEN_STATUSES: frozenset[str] = frozenset({"planning", "planned", "pending_approval", "applying"})
 
 #: The manifest count one deployment may carry, matching the agent's `MaxDeploymentManifests`.
 #:
@@ -68,6 +73,8 @@ class DeploymentRecord:
     report: dict[str, Any] | None
     created_at: str | None
     completed_at: str | None
+    plan_id: uuid.UUID | None = None
+    delivery: dict[str, Any] | None = None
 
 
 def manifest_digest(manifests: list[str] | tuple[str, ...]) -> str:
@@ -85,14 +92,25 @@ def manifest_digest(manifests: list[str] | tuple[str, ...]) -> str:
     return "sha256:" + hashlib.sha256(joined.encode("utf-8")).hexdigest()
 
 
+def failure_reason(report: Mapping[str, Any] | None) -> str:
+    """Why it failed, in the agent's own words. When it gave none, that is what is said."""
+    for key in ("error", "message", "detail", "output"):
+        value = (report or {}).get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:500]
+    return "the agent reported that it does not work and sent no detail"
+
+
 class DeploymentIncidentRecorder(Protocol):
-    """Filing an incident for a failed deployment, and nothing else.
+    """Filing an incident for a failed deployment, closing it when the deployment works, and nothing else.
 
     A Protocol because `deployments` may not import `incidents` -- `check-chokepoint` enforces that, and
     it is right to: the two domains have no other business together. Narrow on purpose: there is no method
     here for reading incidents or for filing one of another kind, so this seam cannot become a general
     dependency on the incidents domain.
     """
+
+    async def record_deployment_success(self, session: AsyncSession, *, deployment_id: uuid.UUID) -> None: ...
 
     async def record_deployment_failure(
         self,
@@ -128,6 +146,8 @@ class DeploymentService:
         cluster_context: str | None,
         namespace: str | None,
         requested_by: uuid.UUID | None,
+        plan_id: uuid.UUID | None = None,
+        delivery: dict[str, Any] | None = None,
     ) -> DeploymentRecord:
         """Record the intent, before the chokepoint is asked.
 
@@ -168,9 +188,9 @@ class DeploymentService:
         await session.execute(
             text(
                 "INSERT INTO deployments (id, project_id, environment_id, tenant_id, status, "
-                "manifests, manifest_digest, cluster_context, namespace, requested_by) "
+                "manifests, manifest_digest, cluster_context, namespace, requested_by, plan_id, delivery) "
                 "VALUES (:id, :project, :environment, :tenant, 'pending_approval', "
-                "CAST(:manifests AS jsonb), :digest, :context, :namespace, :requested_by)"
+                "CAST(:manifests AS jsonb), :digest, :context, :namespace, :requested_by, :plan, CAST(:delivery AS jsonb))"
             ),
             {
                 "id": deployment_id,
@@ -182,6 +202,8 @@ class DeploymentService:
                 "context": cluster_context,
                 "namespace": namespace,
                 "requested_by": requested_by,
+                "plan": plan_id,
+                "delivery": json.dumps(delivery) if delivery is not None else None,
             },
         )
         return await self.read(session, deployment_id=deployment_id)
@@ -209,6 +231,7 @@ class DeploymentService:
         deployment_id: uuid.UUID,
         healthy: bool,
         report: dict[str, Any] | None,
+        environment: str | None = None,
     ) -> DeploymentRecord:
         """Record the agent's report, and mark the row stable only if it is genuinely healthy.
 
@@ -226,7 +249,8 @@ class DeploymentService:
         result = await session.execute(
             text(
                 "UPDATE deployments SET status = :status, healthy = :healthy, stable = :stable, "
-                "report = CAST(:report AS jsonb), completed_at = now(), "
+                # What was planned, and what it costs, stays beside what came of it.
+                "report = coalesce(report, '{}'::jsonb) || CAST(:report AS jsonb), completed_at = now(), "
                 "cluster_context = COALESCE(deployments.cluster_context, :cluster_ctx), "
                 "namespace = COALESCE(deployments.namespace, :ns) "
                 "WHERE id = :id AND status = ANY(:open) "
@@ -235,8 +259,8 @@ class DeploymentService:
             {
                 "status": status,
                 "healthy": healthy,
-                # The invariant, applied at the one place that sets it.
-                "stable": healthy,
+                # Nothing can go back to a deployment that took everything down.
+                "stable": healthy and not (report or {}).get("destroys"),
                 "report": json.dumps(report or {}),
                 "cluster_ctx": cluster_ctx,
                 "ns": ns,
@@ -253,7 +277,53 @@ class DeploymentService:
                     "was ignored. Command delivery is at-least-once and only the first report moves a row."
                 ),
             )
-        return await self.read(session, deployment_id=deployment_id)
+        record = await self.read(session, deployment_id=deployment_id)
+        if self._incidents is not None and healthy:
+            await self._incidents.record_deployment_success(session, deployment_id=deployment_id)
+        elif self._incidents is not None and healthy is False:
+            # It was started and does not run. For whoever uses it that is the same as not having been deployed.
+            await self._incidents.record_deployment_failure(
+                session,
+                project_id=record.project_id,
+                deployment_id=deployment_id,
+                environment=environment or str(record.environment_id),
+                reason=failure_reason(report),
+            )
+        return record
+
+    async def stopped_working(
+        self, session: AsyncSession, *, deployment_id: uuid.UUID, environment: str, report: dict[str, Any]
+    ) -> None:
+        """It worked when it was deployed. Until it works again, an earlier one is what can be gone back to."""
+        await session.execute(
+            text(
+                "UPDATE deployments SET status = 'degraded', healthy = false, stable = false, "
+                "report = coalesce(report, '{}'::jsonb) || "
+                "CAST(:report AS jsonb) WHERE id = :id AND status = 'applied'"
+            ),
+            {"id": deployment_id, "report": json.dumps(report)},
+        )
+        if self._incidents is not None:
+            record = await self.read(session, deployment_id=deployment_id)
+            await self._incidents.record_deployment_failure(
+                session,
+                project_id=record.project_id,
+                deployment_id=deployment_id,
+                environment=environment,
+                reason=failure_reason(report),
+            )
+
+    async def works_again(self, session: AsyncSession, *, deployment_id: uuid.UUID) -> None:
+        await session.execute(
+            text(
+                "UPDATE deployments SET status = 'applied', healthy = true, stable = true, "
+                "report = report - 'phase' - 'error' - 'logs' "
+                "WHERE id = :id AND status = 'degraded'"
+            ),
+            {"id": deployment_id},
+        )
+        if self._incidents is not None:
+            await self._incidents.record_deployment_success(session, deployment_id=deployment_id)
 
     async def fail(
         self,
@@ -278,7 +348,7 @@ class DeploymentService:
         await session.execute(
             text(
                 "UPDATE deployments SET status = 'failed', stable = false, "
-                "report = CAST(:report AS jsonb), completed_at = now(), "
+                "report = coalesce(report, '{}'::jsonb) || CAST(:report AS jsonb), completed_at = now(), "
                 "cluster_context = COALESCE(deployments.cluster_context, :cluster_ctx), "
                 "namespace = COALESCE(deployments.namespace, :ns) "
                 "WHERE id = :id AND status = ANY(:open)"
@@ -316,7 +386,7 @@ class DeploymentService:
         result = await session.execute(
             text(
                 "SELECT id, project_id, environment_id, change_set_id, status, healthy, stable, "
-                "manifests, manifest_digest, cluster_context, namespace, report, "
+                "manifests, manifest_digest, cluster_context, namespace, report, plan_id, delivery, "
                 "created_at::text AS created_at, completed_at::text AS completed_at "
                 "FROM deployments WHERE project_id = :project "
                 "ORDER BY created_at DESC LIMIT :limit"
@@ -339,7 +409,7 @@ class DeploymentService:
         result = await session.execute(
             text(
                 "SELECT id, project_id, environment_id, change_set_id, status, healthy, stable, "
-                "manifests, manifest_digest, cluster_context, namespace, report, "
+                "manifests, manifest_digest, cluster_context, namespace, report, plan_id, delivery, "
                 "created_at::text AS created_at, completed_at::text AS completed_at "
                 "FROM deployments WHERE environment_id = :environment AND stable "
                 "ORDER BY created_at DESC LIMIT 1"
@@ -353,7 +423,7 @@ class DeploymentService:
         result = await session.execute(
             text(
                 "SELECT id, project_id, environment_id, change_set_id, status, healthy, stable, "
-                "manifests, manifest_digest, cluster_context, namespace, report, "
+                "manifests, manifest_digest, cluster_context, namespace, report, plan_id, delivery, "
                 "created_at::text AS created_at, completed_at::text AS completed_at "
                 "FROM deployments WHERE id = :id"
             ),
@@ -384,4 +454,6 @@ def _record(row: Any) -> DeploymentRecord:
         report=report if isinstance(report, dict) else (json.loads(report) if report else None),
         created_at=row["created_at"],
         completed_at=row["completed_at"],
+        plan_id=row["plan_id"],
+        delivery=row["delivery"] if isinstance(row["delivery"], dict) else None,
     )

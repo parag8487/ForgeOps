@@ -131,7 +131,7 @@ async def test_a_converged_report_makes_the_deployment_healthy_and_stable(sessio
     assert row["report"]["applied"] == ["deployment.apps/api created", "service/api created"]
     # And somebody was told.
     assert [item.kind for item in raised] == ["deploy_completed"]
-    assert "converged" in raised[0].subject
+    assert raised[0].subject.endswith("works") and raised[0].body == "Running: api."
 
 
 async def test_an_unready_workload_makes_it_degraded_and_not_stable(sessions: Any, redis_client: Any) -> None:

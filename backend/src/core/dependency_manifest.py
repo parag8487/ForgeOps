@@ -16,6 +16,12 @@ That makes two real defects checkable for the first time:
   * an UNUSED declaration — a manifest names a package nothing imports. That is install time, image
     size and attack surface bought for nothing, and it is usually the residue of a removed feature.
 
+WHAT IT TAKES TO SAY THAT SOMETHING IS MISSING
+
+A package is often imported under another name than it is installed with, is part of a module, comes with another package,
+is declared in the manifest next door, or is no package at all but a shortcut to the project's own code. All of these are
+looked at before a name is reported, because "your build is broken" about a build that works is worse than silence.
+
 WHERE THIS REFUSES TO ANSWER
 
 A version is either KNOWN EXACTLY, CONSTRAINED, or UNKNOWN, and the three are kept apart:
@@ -35,81 +41,19 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Final
 
 from pydantic import BaseModel
 
-#: Standard-library module names that must never be reported as undeclared dependencies.
-#:
-#: Deliberately a CURATED LIST rather than a heuristic. "Has no dot and is not in the manifest" would
-#: flag every `os`, `sys` and `fs` in the repository as a missing package, which is the kind of noise
-#: that teaches people to ignore a report. Only the names that actually appear in scanned code need to be
-#: here, and an unlisted stdlib module produces a false finding — so this errs towards completeness on
-#: the common modules and the checks say what they examined.
-PYTHON_STDLIB: Final[frozenset[str]] = frozenset(
-    {
-        "abc",
-        "argparse",
-        "asyncio",
-        "base64",
-        "collections",
-        "contextlib",
-        "copy",
-        "csv",
-        "dataclasses",
-        "datetime",
-        "decimal",
-        "enum",
-        "functools",
-        "glob",
-        "hashlib",
-        "hmac",
-        "html",
-        "http",
-        "importlib",
-        "inspect",
-        "io",
-        "ipaddress",
-        "itertools",
-        "json",
-        "logging",
-        "math",
-        "os",
-        "pathlib",
-        "pickle",
-        "platform",
-        "queue",
-        "random",
-        "re",
-        "secrets",
-        "shutil",
-        "signal",
-        "socket",
-        "sqlite3",
-        "ssl",
-        "statistics",
-        "string",
-        "struct",
-        "subprocess",
-        "sys",
-        "tempfile",
-        "textwrap",
-        "threading",
-        "time",
-        "tomllib",
-        "traceback",
-        "types",
-        "typing",
-        "unittest",
-        "urllib",
-        "uuid",
-        "warnings",
-        "weakref",
-        "zipfile",
-    }
+#: Python's own modules, which no manifest declares: those of the Python this runs on, and those that were taken out of it.
+PYTHON_STDLIB: Final[frozenset[str]] = frozenset(sys.stdlib_module_names) | frozenset(
+    "aifc asynchat asyncore audioop cgi cgitb chunk crypt distutils imghdr imp mailcap msilib nis nntplib ossaudiodev pipes "
+    "smtpd sndhdr spwd sunau telnetlib uu xdrlib".split()
 )
+
 
 NODE_BUILTINS: Final[frozenset[str]] = frozenset(
     {
@@ -236,13 +180,7 @@ class DependencyFacts(BaseModel):
 
 
 def _python_package(specifier: str) -> str:
-    """`fastapi.FastAPI` -> `fastapi`, `a.b.c` -> `a`.
-
-    The distribution name and the import name can differ (`PIL` for `pillow`, `yaml` for `PyYAML`), and
-    this does NOT try to map between them — a guessed mapping would produce false undeclared findings.
-    The comparison is done on both sides with the same normalisation, so a project whose import and
-    distribution names agree is judged correctly and one where they differ is reported for a human.
-    """
+    """`fastapi.FastAPI` -> `fastapi`, `a.b.c` -> `a`. Which distribution that comes from is `_python_provides`' question."""
     return specifier.split(".", 1)[0].strip().lower().replace("_", "-")
 
 
@@ -306,7 +244,7 @@ def imported_packages(ecosystem: str, specifiers: Iterable[tuple[str, str, bool]
                 found.add(name)
         elif ecosystem == "node":
             name = _node_package(specifier)
-            if name and name not in NODE_BUILTINS:
+            if name and name not in NODE_BUILTINS and not specifier.startswith("node:"):
                 found.add(name)
         elif ecosystem == "go":
             name = specifier.strip()
@@ -315,6 +253,123 @@ def imported_packages(ecosystem: str, specifiers: Iterable[tuple[str, str, bool]
                 # stdlib; `github.com/x/y` is not.
                 found.add(name)
     return tuple(sorted(found))
+
+
+#: What is imported under a name that its distribution does not show, and no rule in `_python_provides` can work out.
+_PROVIDED_BY: Final[Mapping[str, tuple[str, ...]]] = {
+    "attr": ("attrs",),
+    "bs4": ("beautifulsoup4",),
+    "corsheaders": ("django-cors-headers",),
+    "crypto": ("pycryptodome", "pycryptodomex", "pycrypto"),
+    "cv2": ("opencv-python", "opencv-python-headless", "opencv-contrib-python", "opencv-contrib-python-headless"),
+    "dns": ("dnspython",),
+    "fitz": ("pymupdf",),
+    "gi": ("pygobject",),
+    "git": ("gitpython",),
+    "mpl-toolkits": ("matplotlib",),
+    "mysqldb": ("mysqlclient",),
+    "oauth2-provider": ("django-oauth-toolkit",),
+    "pil": ("pillow",),
+    "pkg-resources": ("setuptools",),
+    "rest-framework": ("djangorestframework",),
+    "skimage": ("scikit-image",),
+    "sklearn": ("scikit-learn",),
+    "win32api": ("pywin32",),
+    "yaml": ("pyyaml",),
+}
+#: What arrives with another package and is meant to be used from there.
+_COMES_WITH: Final[Mapping[str, tuple[str, ...]]] = {
+    "anthropic": ("httpx", "pydantic"),
+    "boto3": ("botocore", "s3transfer"),
+    "celery": ("kombu", "billiard"),
+    "django": ("asgiref", "sqlparse"),
+    "fastapi": ("pydantic", "starlette", "anyio"),
+    "flask": ("werkzeug", "jinja2", "click", "markupsafe", "itsdangerous"),
+    "httpx": ("httpcore", "anyio", "certifi"),
+    "jest": ("@jest/globals",),
+    "keras": ("numpy",),
+    "lightgbm": ("numpy", "scipy"),
+    "matplotlib": ("numpy",),
+    "next": ("server-only", "client-only"),
+    "openai": ("httpx", "pydantic"),
+    "pandas": ("numpy", "dateutil", "pytz"),
+    "requests": ("urllib3", "certifi"),
+    "scikit-learn": ("numpy", "scipy", "joblib"),
+    "scipy": ("numpy",),
+    "sqlmodel": ("sqlalchemy", "pydantic"),
+    "starlette": ("anyio",),
+    "streamlit": ("pandas", "numpy"),
+    "tensorflow": ("numpy", "keras"),
+    "transformers": ("huggingface-hub", "tokenizers", "numpy"),
+    "xgboost": ("numpy", "scipy"),
+}
+#: Used without ever being imported: drivers an address names, servers, plugins, and what another package loads by itself.
+_USED_UNSEEN: Final[frozenset[str]] = frozenset(
+    "aiomysql aiosqlite asyncpg autoprefixer better-sqlite3 daphne email-validator fastparquet greenlet gunicorn h5py httptools "
+    "hypercorn lxml mysql2 mysqlclient openpyxl pg pip postcss psycopg psycopg-binary psycopg2 psycopg2-binary pyarrow pymysql "
+    "python-multipart react-dom setuptools sharp sqlite3 tabulate tailwindcss typescript tzdata uvicorn uvloop wheel whitenoise "
+    "xlrd xlsxwriter".split()
+)
+_TOOLING: Final = re.compile(r"^(?:@types/|@babel/|babel-|eslint|@eslint/|prettier|postcss|tailwind|@tailwindcss/)")
+#: Directories that hold other people's manifests.
+_VENDORED: Final = re.compile(r"(?:^|/)(?:node_modules|vendor|\.?venv|site-packages|dist|build)/")
+
+
+def _python_provides(distribution: str, imported: str) -> bool:
+    """Whether installing `distribution` makes `imported` importable, as far as the names can tell."""
+    return (
+        distribution == imported
+        or distribution.startswith(f"{imported}-")
+        or (len(imported) > 2 and imported in distribution.split("-"))
+        or distribution in (f"py{imported}", f"{imported}py", *_PROVIDED_BY.get(imported, ()))
+    )
+
+
+def _provides(ecosystem: str, declared: str, imported: str) -> bool:
+    if ecosystem == "python":
+        return _python_provides(declared, imported)
+    return declared in (imported, f"@types/{imported.removeprefix('@').replace('/', '__')}")
+
+
+def _available(ecosystem: str, installed: set[str], imported: str) -> bool:
+    if imported in installed:
+        return True
+    if ecosystem == "go":
+        # A module holds every package below its own path.
+        parts = imported.split("/")
+        return any("/".join(parts[:end]) in installed for end in range(len(parts) - 1, 0, -1))
+    return any(_provides(ecosystem, name, imported) or imported in _COMES_WITH.get(name, ()) for name in installed)
+
+
+def _own_code(ecosystem: str, paths: Sequence[str], bodies: Mapping[str, str]) -> tuple[str, ...]:
+    """The beginnings of an import that lead to the project's own code, although they look like a package."""
+    if ecosystem == "go":
+        return tuple(m for body in bodies.values() for m in re.findall(r"(?m)^module\s+(\S+)", body))
+    if ecosystem != "node":
+        return ()
+    own = ["@/", "~", "#", "$"]
+    for path, body in bodies.items():
+        name = path.rsplit("/", 1)[-1]
+        if name == "package.json":
+            own += re.findall(r'(?m)^\s*\{?\s*"name"\s*:\s*"([^"]+)"', body)[:1]
+        elif re.fullmatch(r"[tj]sconfig[\w.-]*\.json", name):
+            if aliases := re.search(r'"paths"\s*:\s*\{(.*?)\}', body, re.S):
+                own += [key.rstrip("*") for key in re.findall(r'"([^"]+)"\s*:\s*\[', aliases[1]) if key != "*"]
+            if '"baseUrl"' in body:
+                own += [f"{part}/" for path in paths for part in path.replace("\\", "/").split("/")[:-1]]
+    return tuple(dict.fromkeys(own))
+
+
+def _locked(lockfile: str, body: str) -> set[str]:
+    """The names in a lockfile: everything that is really installed, asked for or not."""
+    if lockfile.endswith("package-lock.json"):
+        return set(re.findall(r'"(?:[^"]*/)?node_modules/((?:@[^/"]+/)?[^/"]+)"\s*:', body))
+    if lockfile.endswith(("pnpm-lock.yaml", "yarn.lock")):
+        return set(re.findall(r"(?m)^\s*[\"'/]*((?:@[\w.-]+/)?[\w.-]+)@", body))
+    if lockfile.endswith("go.sum"):
+        return set(re.findall(r"(?m)^(\S+)\s+v", body))
+    names = re.findall(r'(?m)^name\s*=\s*"([^"]+)"', body) or re.findall(r"(?m)^([A-Za-z0-9._-]+)==", body)
+    return {name.lower().replace("_", "-") for name in names}
 
 
 def _parse_requirements(body: str) -> dict[str, DependencyVersion]:
@@ -391,7 +446,12 @@ def _parse_package_json(body: str) -> tuple[dict[str, DependencyVersion], dict[s
             )
         return out
 
-    return read("dependencies"), read("devDependencies")
+    # Whoever installs a package brings its peers, so they are there to import and not this manifest's to use.
+    return read("dependencies"), {
+        **read("optionalDependencies"),
+        **read("peerDependencies"),
+        **read("devDependencies"),
+    }
 
 
 def _parse_go_mod(body: str) -> dict[str, DependencyVersion]:
@@ -419,6 +479,58 @@ def _parse_go_mod(body: str) -> dict[str, DependencyVersion]:
     return out
 
 
+_REQUIREMENT: Final = re.compile(
+    r"[\"']([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*([<>=!~][^\"';]*)?(?:;[^\"']*)?[\"']"
+)
+
+
+def _parse_setup(body: str) -> dict[str, DependencyVersion]:
+    """The lists in a `setup.py`, read and not run."""
+    lists = re.findall(r"(?:install_requires|extras_require|tests_require)\s*=\s*(\[.*?\]|\{.*?\})", body, re.S)
+    return _parse_requirements(
+        "\n".join(f"{name}{limit}" for part in lists for name, limit in _REQUIREMENT.findall(part))
+    )
+
+
+def _parse_pipfile(body: str) -> dict[str, DependencyVersion]:
+    try:
+        document = tomllib.loads(body)
+    except tomllib.TOMLDecodeError:
+        return {}
+    wanted = {**(document.get("dev-packages") or {}), **(document.get("packages") or {})}
+    lines = [f"{name}{limit if isinstance(limit, str) and limit != '*' else ''}" for name, limit in wanted.items()]
+    return _parse_requirements("\n".join(lines))
+
+
+def _parse_conda(body: str) -> dict[str, DependencyVersion]:
+    entries = re.findall(r"(?m)^\s*-\s+(?:[\w-]+::)?([A-Za-z0-9._-]+)\s*(=[^\s#]*|[<>~!][^\s#]*)?\s*(?:#.*)?$", body)
+    return _parse_requirements(
+        "\n".join(f"{name}{'==' + v.strip('=') if v.startswith('=') else v}" for name, v in entries)
+    )
+
+
+def _python_manifest(path: str, body: str) -> dict[str, DependencyVersion]:
+    name = path.rsplit("/", 1)[-1].lower()
+    if name == "pyproject.toml":
+        return _parse_pyproject(body)
+    if name == "pipfile":
+        return _parse_pipfile(body)
+    if name in {"setup.py", "setup.cfg"}:
+        return _parse_setup(body) if name == "setup.py" else _parse_requirements(re.sub(r"(?m)^\S.*$", "", body))
+    return _parse_conda(body) if name.startswith("environment.") else _parse_requirements(body)
+
+
+_NOTHING: Final = re.compile(r"(?!)")
+#: Every file of an ecosystem that declares something, wherever it lies. A repository can hold several projects.
+_DECLARES: Final[Mapping[str, re.Pattern[str]]] = {
+    "python": re.compile(
+        r"(?:^|/)(?:pyproject\.toml|setup\.(?:py|cfg)|pipfile|environment\.ya?ml|requirements[\w.-]*\.(?:txt|in)|requirements/[\w.-]+\.(?:txt|in))$",
+        re.I,
+    ),
+    "node": re.compile(r"(?:^|/)package\.json$"),
+    "go": re.compile(r"(?:^|/)go\.mod$"),
+}
+
 #: Manifest and lockfile names per ecosystem, in the order they are preferred.
 ECOSYSTEM_FILES: Final[Mapping[str, tuple[tuple[str, ...], tuple[str, ...]]]] = {
     "python": (("pyproject.toml", "requirements.txt"), ("uv.lock", "poetry.lock", "requirements.lock")),
@@ -433,7 +545,7 @@ ECOSYSTEM_FILES: Final[Mapping[str, tuple[tuple[str, ...], tuple[str, ...]]]] = 
 def _find(paths: Sequence[str], names: Iterable[str]) -> str:
     lowered = {path.replace("\\", "/").lower(): path.replace("\\", "/") for path in paths}
     for name in names:
-        for lower, original in sorted(lowered.items()):
+        for lower, original in sorted(lowered.items(), key=lambda item: (item[0].count("/"), item[0])):
             if lower == name.lower() or lower.endswith("/" + name.lower()):
                 return original
     return ""
@@ -468,42 +580,68 @@ def reconcile(
             undeclared=imported,
         )
 
-    body = contents.get(manifest_path.lower(), "") or contents.get(manifest_path, "")
-    if not body:
-        # The manifest is indexed but its body was not loaded, so declarations are unknown. Reporting
+    def body_of(path: str) -> str:
+        return contents.get(path.lower(), "") or contents.get(path, "")
+
+    slashed = [path.replace("\\", "/") for path in paths]
+    declaring = [p for p in slashed if _DECLARES.get(ecosystem, _NOTHING).search(p) and not _VENDORED.search(p)]
+    bodies = {path: body_of(path) for path in declaring}
+    if manifest_path not in bodies or not all(bodies.values()):
+        # A manifest is indexed but its body was not loaded, so declarations are unknown. Reporting
         # every import as undeclared here would be an artefact of what was loaded, not a fact about the
         # repository.
         return None
 
     runtime: dict[str, DependencyVersion] = {}
-    if ecosystem == "python":
-        runtime = (
-            _parse_pyproject(body) if manifest_path.lower().endswith("pyproject.toml") else _parse_requirements(body)
-        )
-    elif ecosystem == "node":
-        runtime, dev = _parse_package_json(body)
-        # Dev dependencies count as DECLARED for the undeclared check — importing a test library in a
-        # test file is correct — but they are not runtime dependencies and are not reported as unused
-        # merely because production code does not import them.
-        runtime = {**dev, **runtime}
-    elif ecosystem == "go":
-        runtime = _parse_go_mod(body)
-
-    if not runtime:
+    #: Declared for the people who work on it. Correct to import, and no surprise when nothing does.
+    aside: dict[str, DependencyVersion] = {}
+    for path, body in bodies.items():
+        if ecosystem == "python":
+            target = aside if re.search(r"dev|test|lint|docs", path.rsplit("/", 1)[-1].lower()) else runtime
+            target.update(_python_manifest(path, body))
+        elif ecosystem == "node":
+            direct, dev = _parse_package_json(body)
+            runtime.update(direct)
+            aside.update(dev)
+        else:
+            runtime.update(_parse_go_mod(body))
+    everything = {**aside, **runtime}
+    if not everything:
         return None
 
-    declared = tuple(sorted(runtime))
-    imported_set = set(imported)
+    settings = {p: body_of(p) for p in slashed if re.search(r"(?:^|/)[tj]sconfig[\w.-]*\.json$", p)}
+    own = _own_code(ecosystem, slashed, {**bodies, **settings})
+    imported = imported_packages(
+        ecosystem, [row for row in specifiers if not (own and row[1].startswith(own) and not row[2])]
+    )
+    installed = {*everything, *(_locked(lockfile_path, body_of(lockfile_path)) if lockfile_path else ())}
+    unseen = {
+        name
+        for name in (runtime if ecosystem != "go" else ())
+        if not any(_provides(ecosystem, name, used) for used in imported)
+        and name not in _USED_UNSEEN
+        and not _TOOLING.match(name)
+    }
+    for path, body in contents.items():
+        if not unseen:
+            break
+        if path in {p.lower() for p in (*declaring, lockfile_path)}:
+            # What a manifest runs is a use of it. What it declares is not.
+            body = " ".join(re.findall(r'"scripts"\s*:\s*\{(.*?)\}', body, re.S))
+        lowered = body.lower()
+        unseen = {name for name in unseen if name not in lowered and name.replace("-", "_") not in lowered}
+
     return DependencyFacts(
         ecosystem=ecosystem,
         manifest_path=manifest_path,
         lockfile_path=lockfile_path,
         imported=imported,
-        declared=declared,
-        undeclared=tuple(sorted(imported_set - set(declared))),
-        unused=tuple(sorted(set(declared) - imported_set)),
+        declared=tuple(sorted(everything)),
+        undeclared=tuple(name for name in imported if not _available(ecosystem, installed, name)),
+        # Of Go nothing is said: `go mod tidy` removes what nothing imports, and lists what the modules themselves need.
+        unused=tuple(sorted(unseen)),
         unpinned=tuple(
-            sorted(name for name, version in runtime.items() if version.confidence != "exact" and not lockfile_path)
+            sorted(name for name, version in everything.items() if version.confidence != "exact" and not lockfile_path)
         ),
-        versions=runtime,
+        versions=everything,
     )

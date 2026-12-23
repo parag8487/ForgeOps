@@ -21,7 +21,8 @@ tiers:
     cross_vendor: [grok-4.5]
     self_hosted: [qwen3-coder-next]
   low_logs:
-    primary: gemini-3-flash
+    # `gemini-3-flash` stood here and does not exist: Google answered 404 to every request.
+    primary: gemini-3.6-flash
     secondary: deepseek-v4
     cross_vendor: []
     self_hosted: [deepseek-v4-flash]
@@ -118,14 +119,25 @@ endpoints:
     key_ref: anthropic
     timeout_seconds: 60
     rank_source: internal_golden
-  gemini-3-flash:
+  gemini-3.5-flash-lite:
     provider: google
-    model: gemini-3-flash
+    # VERIFIED on 2026-12-22 with a free key: it answered while the four newest Flash models had spent the 20 requests a
+    # day that such a key allows for each. The last one a plan is made with, and one of the two that make remarks.
+    model: gemini-3.5-flash-lite
     protocol: google_native
     base_url: ${GOOGLE_BASE_URL}
     key_ref: google
-    timeout_seconds: 60
-    rank_source: internal_golden
+    timeout_seconds: 120
+    rank_source: unranked
+  gemini-3.1-flash-lite:
+    provider: google
+    # VERIFIED on 2026-12-22. Small and quick, for remarks. `gemini-2.5-flash-lite` is listed too and answers 404.
+    model: gemini-3.1-flash-lite
+    protocol: google_native
+    base_url: ${GOOGLE_BASE_URL}
+    key_ref: google
+    timeout_seconds: 120
+    rank_source: unranked
   gemini-2.5-flash:
     provider: google
     # VERIFIED in `GET /v1beta/models` on 2026-11-02 (generateContent, 1,048,576 in / 65,536 out). The
@@ -137,9 +149,17 @@ endpoints:
     key_ref: google
     timeout_seconds: 300
     rank_source: unranked
+  gemini-3.6-flash:
+    provider: google
+    model: gemini-3.6-flash
+    protocol: google_native
+    base_url: ${GOOGLE_BASE_URL}
+    key_ref: google
+    timeout_seconds: 300
+    rank_source: unranked
   gemini-3.5-flash:
     provider: google
-    # VERIFIED in `GET /v1beta/models` on 2026-11-02; measured 22-24s for the same small artifact.
+    # Deprecated: Google answers it with 3.6 Flash. Kept for installations and plans that name it.
     model: gemini-3.5-flash
     protocol: google_native
     base_url: ${GOOGLE_BASE_URL}

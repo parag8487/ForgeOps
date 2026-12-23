@@ -1,38 +1,34 @@
-import pytest
-from hypothesis import given
-from hypothesis import strategies as st
-from src.generation.context import assemble_prompt
-from src.secrets.redaction import create_redacted_chunk, create_redacted_instruction
+# SPDX-License-Identifier: Apache-2.0
+"""Property Q-12: a credential in a project file never reaches a provider, wherever in the project it is."""
 
-pytestmark = [pytest.mark.mandatory]
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from .generation_support import Model, block, order_for, written
+
+pytestmark = [pytest.mark.asyncio, pytest.mark.mandatory]
+
+_TAIL = st.text(alphabet="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", min_size=36, max_size=36)
+_CREDENTIAL = st.one_of(
+    _TAIL.map(lambda t: "gh" + "p_" + t),
+    _TAIL.map(lambda t: "AI" + "za" + t[:35]),
+    _TAIL.map(lambda t: "AK" + "IA" + t[:16].upper()),
+    _TAIL.map(lambda t: "s" + "k-" + t),
+)
 
 
 @given(
-    system_text=st.text(min_size=1, max_size=100),
-    chunk_texts=st.lists(st.text(min_size=1, max_size=100), min_size=1, max_size=5),
-    instruction_text=st.text(min_size=1, max_size=100),
-    secret_value=st.text(min_size=10, max_size=20, alphabet=st.characters(blacklist_categories=("C", "Z"))),
+    credential=_CREDENTIAL,
+    before=st.text(max_size=40),
+    after=st.text(max_size=40),
+    path=st.sampled_from(["main.py", "a/b/config.js", "README.md"]),
 )
-def test_q12_redaction_before_assembly(
-    system_text: str, chunk_texts: list[str], instruction_text: str, secret_value: str
-) -> None:
-    # Ensure it's not accidentally a substring of the redaction marker
-    secret_value = f"SECRET_{secret_value}_END"
-    # Inject the secret value into the texts
-    injected_system = f"{system_text} {secret_value} {system_text[::-1]}"
-    injected_chunks = [f"{c} {secret_value} {c}" for c in chunk_texts]
-    injected_instruction = f"{instruction_text} {secret_value}"
-
-    project_secrets = [secret_value]
-
-    # Redact
-    system_redacted = create_redacted_chunk(injected_system, project_secrets)
-    chunks_redacted = [create_redacted_chunk(c, project_secrets) for c in injected_chunks]
-    instruction_redacted = create_redacted_instruction(injected_instruction, project_secrets)
-
-    # Assemble
-    prompt = assemble_prompt(system=system_redacted, chunks=chunks_redacted, instruction=instruction_redacted)
-
-    # Verify the secret is completely absent
-    assert secret_value not in prompt, "Secret leaked into the assembled prompt!"
-    assert "FORGEOPS_REDACTED_VALUE" in prompt
+@settings(deadline=None, max_examples=60)
+async def test_q12_redaction_before_assembly(credential: str, before: str, after: str, path: str) -> None:
+    model = Model(lambda _i: block("settings.json", "{}"))
+    await written(model, order_for(["settings.json"], {path: f'{before}\nKEY = "{credential}"\n{after}'}))
+    assert model.instructions
+    for instruction in model.instructions:
+        assert credential not in instruction, "a credential left this machine"
+        assert path in instruction, "the file itself should still have been shown"

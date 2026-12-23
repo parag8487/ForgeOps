@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# ruff: noqa: F811 - pytest finds a fixture by its name, which is also how a test asks for it
 """Stored policies must actually constrain something (FR-32, FR-33).
 
 `chokepoint.py` sent `"policy_parameters": {}` on every stage-1 evaluation, with a comment stating the
@@ -24,8 +25,17 @@ from typing import Any
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
-from src.governance.chokepoint import load_policy_parameters, merge_policy_parameters
+from src.governance.chokepoint import (
+    ChangeItemRequest,
+    MutationRequest,
+    load_policy_parameters,
+    merge_policy_parameters,
+)
 from src.policies.opa import PROJECT_PARAMETER_KEYS, governance_input
+
+from .chokepoint_support import RecordingSink
+from .readiness_app_support import _principal, project_id  # noqa: F401
+from .test_plan_runs import provider, readiness_app  # noqa: F401 - the app with the real rules and an agent
 
 # ── the merge, as a pure function ────────────────────────────────────────────────────────────────
 
@@ -258,3 +268,29 @@ async def test_a_project_with_no_policies_gets_a_defined_empty_document(sessions
         project_id = await _new_project(session)
         assert await load_policy_parameters(session, project_id) == {}
         await session.rollback()
+
+
+@pytest.mark.asyncio
+async def test_documentation_goes_ahead_alone_only_where_the_project_says_so(
+    readiness_app: Any, project_id: str, provider: Any
+) -> None:
+    """FR-34, from the project's own setting to the decision. The setting used to be read and then left out."""
+    readiness_app.state.governance_chokepoint._sink = agent = RecordingSink()  # noqa: SLF001 - the transport
+
+    async def propose(path: str) -> str:
+        async with readiness_app.state.sessionmaker() as session:
+            item = ChangeItemRequest(file_path=path, action="create", new_content="hello\n")
+            request = MutationRequest(project_id=uuid.UUID(project_id), items=(item,), reason="write it")
+            gate = readiness_app.state.governance_chokepoint
+            return str((await gate.submit(session, request, principal=_principal())).outcome)
+
+    assert await propose("README.md") == "approval-required"
+    async with readiness_app.state.sessionmaker() as session:
+        await session.execute(
+            text("UPDATE projects SET settings = CAST(:s AS jsonb) WHERE id = :p"),
+            {"p": project_id, "s": json.dumps({"auto_approve_readme_only": True})},
+        )
+        await session.commit()
+    assert await propose("docs/README.md") == "applying"
+    assert len(agent.sent) == 1
+    assert await propose("src/app.py") == "approval-required"

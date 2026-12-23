@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""A generated rewrite may not remove a property the file it replaces already satisfied.
+"""A rewrite that drops a property the file already had is named, so nobody approves it unknowingly.
 
 THE REPORTED FAILURE. A user scored a project at 90, followed the recommendation the product printed,
 generated, approved, and scored again: 85. Generation had replaced a 1301-byte `k8s/deployment.yaml`
@@ -16,7 +16,6 @@ from dataclasses import dataclass
 
 from src.core.content_regression import (
     properties_lost,
-    properties_to_preserve,
     regression_findings,
 )
 
@@ -61,7 +60,7 @@ spec:
               port: http
 """
 
-#: The 345-byte Deployment the model produced, which the gate now refuses.
+#: The 345-byte Deployment the model produced.
 DEGRADED = """apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -108,7 +107,7 @@ class TestTheReportedRegression:
     def test_the_finding_says_what_would_be_lost_and_what_to_do(self):
         findings = regression_findings([Artifact(PATH, DEGRADED)], {PATH: COMPLIANT})
 
-        assert findings, "the rewrite must be refused"
+        assert findings, "the rewrite must be named"
         joined = " ".join(findings)
         # The path prefix is what makes D-106's per-file withholding apply without further wiring.
         assert all(f.startswith(f"{PATH}: ") for f in findings)
@@ -116,7 +115,7 @@ class TestTheReportedRegression:
         # regression this change set would introduce.
         assert "would remove" in joined
         assert "lower the readiness score" in joined
-        assert "Modify the existing file instead of replacing it" in joined
+        assert "unless the prompt decided against it" in joined
 
 
 class TestWhatItMustNotRefuse:
@@ -158,90 +157,6 @@ class TestWhatItMustNotRefuse:
         assert not any(f.startswith("k8s/service.yaml") for f in findings)
 
 
-class TestTheGateActuallyUsesIt:
-    """The module being correct is not the same as the gate calling it.
-
-    These go through `GenerationService._validate`, which is what the streaming loop calls, so a future
-    refactor that drops the `existing` argument fails here rather than silently restoring the defect.
-    """
-
-    @staticmethod
-    def _service():
-        from src.generation.service import GenerationService
-
-        # No collaborators are touched by `_validate`, so an uninitialised instance is the honest way
-        # to exercise the gate without standing up a router, a cache and a breaker set.
-        return GenerationService.__new__(GenerationService)
-
-    @staticmethod
-    def _file(path: str, content: str):
-        from src.generation.service import GeneratedFile
-
-        return GeneratedFile(path=path, content=content)
-
-    def test_the_gate_refuses_a_degrading_rewrite(self):
-        passed, findings = self._service()._validate([self._file(PATH, DEGRADED)], {PATH: COMPLIANT})
-
-        assert passed is False
-        # Three REGRESSION findings - one per property the rewrite dropped. The count is no longer the
-        # whole of `findings`: Invariant 1's target-check rule also fires on the same artifact (a
-        # Deployment with no probes fails the check it was generated to satisfy whether or not anything
-        # was lost), and Invariant 2 adds a set-level refusal because the score falls. Selecting the
-        # per-file findings that are not target-check findings keeps this test about the question it was
-        # written to ask.
-        regressions = [f for f in findings if f.startswith(f"{PATH}: ") and "still fails" not in f]
-        assert len(regressions) == 3, findings
-
-    def test_a_create_is_not_exempt_from_the_target_checks(self):
-        """A created artifact must satisfy its checks too, even though it displaces nothing.
-
-        THIS REPLACES `test_the_gate_passes_the_same_artifact_as_a_create`, which asserted the opposite
-        and was right about the guard it was testing: the regression guard compares against what is
-        being replaced, and a create replaces nothing, so it raises nothing. That is still true and is
-        asserted below.
-
-        What changed is that the regression guard is no longer the only content question. A real
-        provider run returned a Deployment with no probes for an instruction that named
-        `kubernetes_probes_declared` with line numbers, and because the file on disk was already
-        degraded nothing objected and the change set applied. Creating a bad artifact is not better than
-        rewriting one badly — the operator ends up with the same file and the same unchanged score.
-        """
-        passed, findings = self._service()._validate([self._file(PATH, DEGRADED)], None)
-
-        assert passed is False, "a create that fails its own target checks must not pass"
-        # No regression finding, because nothing was displaced.
-        assert not [f for f in findings if "still fails" not in f], findings
-        # And the target-check rule names the checks the artifact was generated to satisfy.
-        assert any("kubernetes_probes_declared" in f for f in findings), findings
-        assert any("kubernetes_resource_limits_declared" in f for f in findings), findings
-        assert all(f.startswith(f"{PATH}: ") for f in findings), findings
-
-    def test_the_gate_passes_a_rewrite_that_keeps_every_property(self):
-        kept = COMPLIANT.replace("replicas: 2", "replicas: 4")
-        passed, findings = self._service()._validate([self._file(PATH, kept)], {PATH: COMPLIANT})
-
-        assert passed is True, findings
-
-    def test_only_the_offending_artifact_is_withheld(self):
-        """D-106's per-file rule applies unchanged, because the findings carry the path prefix."""
-        service = self._service()
-        sibling = self._file("k8s/service.yaml", "apiVersion: v1\nkind: Service\nmetadata:\n  name: s\n")
-        files = [self._file(PATH, DEGRADED), sibling]
-
-        _, findings = service._validate(files, {PATH: COMPLIANT})
-        accepted = [f.path for f in files if not any(x.startswith(f"{f.path}: ") for x in findings)]
-
-        assert accepted == ["k8s/service.yaml"]
-
-    def test_stream_generation_accepts_the_existing_contents(self):
-        """The route has to be able to supply them, or the gate above never sees a pre-image."""
-        import inspect
-
-        from src.generation.service import GenerationService
-
-        assert "existing" in inspect.signature(GenerationService.stream_generation).parameters
-
-
 class TestUnparseableContent:
     def test_a_rewrite_of_an_unreadable_file_is_not_refused_on_that_basis(self):
         """A validator that cannot read either version establishes nothing.
@@ -263,48 +178,3 @@ class TestUnparseableContent:
         after = "FROM python:latest\nHEALTHCHECK CMD true\n"
         lost = dict(properties_lost("Dockerfile", before, after))
         assert "dockerfile_base_image_pinned" in lost
-
-
-class TestThePromptIsToldWhatToKeep:
-    """The guard alone produces a stalemate; this is what lets the score RISE.
-
-    Without preserve instructions the model keeps emitting the same wholesale rewrite, the gate keeps
-    withholding it, and the checks it was meant to fix stay exactly where they were. The score stops
-    falling and never climbs. `_preserve_notes` already protected comment blocks and named build stages
-    — the visibly structural things — and said nothing about the properties the score measures.
-    """
-
-    def test_it_names_every_property_the_file_currently_satisfies(self):
-        notes = properties_to_preserve(PATH, COMPLIANT)
-        joined = " ".join(notes)
-
-        assert "resources:" in joined
-        assert "livenessProbe" in joined and "readinessProbe" in joined
-        assert "image tag" in joined and "latest" in joined
-
-    def test_it_never_asks_for_a_property_the_file_does_not_have(self):
-        """Otherwise it is an instruction to invent something, and the compiler states facts only."""
-        notes = " ".join(properties_to_preserve(PATH, DEGRADED))
-
-        assert "livenessProbe" not in notes
-        assert "resources:" not in notes
-
-    def test_an_empty_body_asks_for_nothing(self):
-        assert properties_to_preserve(PATH, "") == ()
-        assert properties_to_preserve(PATH, "   \n") == ()
-
-    def test_the_compiler_attaches_them_to_a_modify(self):
-        """Wiring, not just the helper: a refactor that drops the call fails here."""
-        import inspect
-
-        from src.generation import prompt_compiler
-
-        source = inspect.getsource(prompt_compiler)
-        assert "properties_to_preserve(path, body)" in source
-
-    def test_a_dockerfile_is_told_to_keep_its_healthcheck_and_pin(self):
-        body = "FROM python:3.13.1-slim\nUSER 10001\nHEALTHCHECK CMD curl -f http://localhost:8000/health\n"
-        joined = " ".join(properties_to_preserve("Dockerfile", body))
-
-        assert "HEALTHCHECK" in joined
-        assert "base image pinned" in joined

@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..core.deployed import in_aws
 from ..core.errors import problem
 from .models import (
     ENVIRONMENT_KINDS,
@@ -215,8 +216,18 @@ class EnvironmentService:
         Leaving a hole would make `promote_from` skip a number, and "the next environment" would depend
         on whether anything had ever been deleted. The remaining rows are renumbered in one statement so
         the sequence stays contiguous.
+
+        Its history goes with it, and the audit trail keeps what was done there. What still runs in a cloud account costs
+        money, and nobody could find or remove it any more, so that has to be taken down first.
         """
         current = await self._read(session, environment_id=environment_id)
+        if await in_aws(session, project_id=current.project_id, environment_id=environment_id):
+            raise problem(
+                "environment-invalid",
+                detail=f"{current.name} has something in your AWS account that costs money. Take it down first, on the page "
+                "of its deployment.",
+            )
+        await session.execute(text("DELETE FROM deployments WHERE environment_id = :id"), {"id": environment_id})
         await session.execute(text("DELETE FROM environments WHERE id = :id"), {"id": environment_id})
         await session.execute(
             text(

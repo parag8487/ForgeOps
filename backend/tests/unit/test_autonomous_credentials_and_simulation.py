@@ -20,7 +20,6 @@ from src.deployments.autonomous_models import (
     AutonomousDeploymentStage,
 )
 from src.deployments.autonomous_schemas import DeploymentStrategy
-from src.deployments.autonomous_service import STAGE_G5_APPLY
 from src.integrations.github_link import derive_link_key, seal_token
 
 pytestmark = pytest.mark.asyncio
@@ -193,10 +192,9 @@ class TestSimulationVsLiveDistinction:
 
         assert res.passed is False
         assert res.status == "failed"
-        assert "Missing GitHub credentials" in res.message
+        assert "Connect one in Settings" in res.message
         assert res.details.get("error") == "missing_credentials"
-        assert res.details.get("live") is True
-        assert res.details.get("simulated") is False
+        assert res.details.get("user_must") is True, "no repair can connect an account"
 
     async def test_live_vercel_deploy_fails_when_credentials_missing(self) -> None:
         session = AsyncMock()
@@ -304,7 +302,7 @@ class TestG7SignOffGuardrails:
         st_d = AutonomousDeploymentStage(
             id=uuid.uuid4(),
             run_id=run.id,
-            stage_name=STAGE_G5_APPLY,
+            stage_name="deliver_2",
             position=3,
             status="succeeded",
             stage_metadata={"live": True, "simulated": False, "container_id": "container_live_123"},
@@ -315,13 +313,13 @@ class TestG7SignOffGuardrails:
         g7 = await evaluate_g7_verification(
             session,
             run,
-            context={"target_results_override": {"github": "verified", "vercel": "verified", "docker": "verified"}},
+            context={"target_results_override": {"github": "verified", "vercel": "verified", "agent": "verified"}},
         )
 
         assert g7.overall_passed is True
         assert g7.target_results["github"] == "verified"
         assert g7.target_results["vercel"] == "verified"
-        assert g7.target_results["docker"] == "verified"
+        assert g7.target_results["agent"] == "verified"
         assert g7.details.get("live") is True
 
     async def test_g7_marks_simulated_in_explicit_simulation_mode(self) -> None:

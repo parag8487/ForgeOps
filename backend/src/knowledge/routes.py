@@ -19,10 +19,11 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth.dependencies import require_principal
+from ..auth.dependencies import require_principal, visible_project
 from ..auth.principal import Principal
 from ..core.db import get_session
 from ..core.errors import problem
+from ..core.model_choice import everyday_model
 from .service import (
     TOPICS,
     KnowledgeRefusedError,
@@ -62,7 +63,7 @@ async def list_topics(
     }
 
 
-@router.post("/projects/{project_id}/knowledge/ask")
+@router.post("/projects/{project_id}/knowledge/ask", dependencies=[Depends(visible_project)])
 async def ask(
     project_id: uuid.UUID,
     body: AskRequest,
@@ -79,7 +80,7 @@ async def ask(
         raise problem("knowledge-refused", detail=str(exc)) from exc
 
     result = await answer(
-        model=getattr(request.app.state, "artifact_model", None),
+        model=everyday_model(request.app.state),
         topic=body.topic,
         question=body.question,
         chunks=chunks,

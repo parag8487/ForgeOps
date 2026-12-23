@@ -208,6 +208,7 @@ external = ["FO-TD001", "FO-TD002", "FO-TD003", "FO-TD004", "FO-SEC001"]
 "src.auth.verifier".msg = "Cross-domain import: only the app factory constructs a verifier"
 "src.auth.devices".msg = "Cross-domain import: only governance may reach the device service (§2.2.1)"
 "src.generation".msg = "Cross-domain import: use src.core only"
+"src.engineer".msg = "Cross-domain import: use src.core only"
 "src.deployment".msg = "Cross-domain import: use src.core only"
 "src.monitoring".msg = "Cross-domain import: use src.core only"
 "src.incidents".msg = "Cross-domain import: use src.core only"
@@ -314,6 +315,7 @@ external = ["FO-TD001", "FO-TD002", "FO-TD003", "FO-TD004", "FO-SEC001"]
 "src/learning/**/*.py" = ["TID251"]
 "src/deployments/**/*.py" = ["TID251"]
 "src/recovery/**/*.py" = ["TID251"]
+"src/engineer/**/*.py" = ["TID251"]
 
 # `src/auth` is exempted FILE BY FILE rather than by glob, which is the narrower form
 # of the rule above. Only `routes.py` composes the flow — it is the one module that must

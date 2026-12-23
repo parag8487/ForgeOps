@@ -42,3 +42,58 @@ sys.path.insert(0, str(Path(__file__).parent))
 # The value is self-labelling rather than random: a reader who finds it in a log or a dump should be
 # able to tell immediately that it is not a deployment's secret.
 os.environ.setdefault("ENVELOPE_PEPPER", "test-session-pepper-not-a-deployment-value")
+
+# ── No test talks to the internet ────────────────────────────────────────────
+#
+# A test that forgets to substitute a transport does not fail. It sends the request, and what it sends can be files of
+# the developer's own computer: one unit test once offered this folder to a real hosting provider, and only the made-up
+# token stopped it. So a request to anywhere but this machine is refused here, and the test that made it fails even when
+# the code under test swallows the refusal. `FORGEOPS_ALLOW_NETWORK=1` is for the tests that exist to reach a real service.
+
+import ipaddress  # noqa: E402
+from typing import Any  # noqa: E402
+
+import httpx  # noqa: E402
+import pytest  # noqa: E402
+
+_reached: list[str] = []
+
+
+def _is_near(host: str) -> bool:
+    if "." not in host:
+        return True  # localhost, IPv6 loopback, or the name of a service container
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_private
+
+
+def _refuse_far(request: httpx.Request) -> None:
+    if os.environ.get("FORGEOPS_ALLOW_NETWORK") != "1" and not _is_near(request.url.host):
+        _reached.append(f"{request.method} {request.url.host}{request.url.path}")
+        raise httpx.ConnectError("tests may not reach the internet", request=request)
+
+
+_send, _send_async = httpx.HTTPTransport.handle_request, httpx.AsyncHTTPTransport.handle_async_request
+
+
+def _near_only(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+    _refuse_far(request)
+    return _send(self, request)
+
+
+async def _near_only_async(self: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
+    _refuse_far(request)
+    return await _send_async(self, request)
+
+
+httpx.HTTPTransport.handle_request = _near_only  # type: ignore[method-assign]
+httpx.AsyncHTTPTransport.handle_async_request = _near_only_async  # type: ignore[method-assign]
+
+
+@pytest.fixture(autouse=True)
+def nothing_leaves_this_machine() -> Any:
+    _reached.clear()
+    yield
+    assert not _reached, f"this test reached the internet: {', '.join(sorted(set(_reached)))}"

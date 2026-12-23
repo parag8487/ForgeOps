@@ -1,0 +1,501 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The checks a generated file has to pass, given the project it is for and how it will be used.
+
+BLOCKING means the file would not work: it does not parse, it copies something that is not there, it needs a file
+nobody has, two files disagree about a port. ADVICE means it would work and could be better. A user may decide against
+advice, so advice never stops a file; it is given to the writer once and then shown to the user.
+"""
+
+from __future__ import annotations
+
+import json
+import posixpath
+import re
+import tomllib
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+
+import yaml
+
+from ..core.aws_module import files_of, module_problems
+from ..core.content_regression import regression_findings
+from ..core.needed_values import with_its_images
+from ..core.plan_contract import DeliveryStep
+from ..core.project_dossier import ProjectDossier
+from ..secrets.redaction import redact_source
+from .artifact_checks import artifact_kind, default_contexts, in_context, logical_dockerfile, validate_artifacts
+
+__all__ = ["Finding", "artifact_kind", "check_files"]
+
+
+@dataclass(frozen=True, slots=True)
+class Finding:
+    path: str
+    message: str
+    blocking: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class _File:
+    path: str
+    content: str
+
+
+#: A blank somebody would have to fill in: `<YOUR_DOMAIN>`, `<your-project-id>`, `REPLACE_ME`, `CHANGEME`.
+_BLANK: Final = re.compile(
+    r"<\s*(?:YOUR|your|INSERT|insert|REPLACE|replace|ENTER|enter)[\w .\-]*>|\b(?:REPLACE[_-]?ME|CHANGE[_-]?ME|CHANGEIT|FIXME)\b|\bTODO\b\s*[:(]",
+    re.I,
+)
+_LOCKFILES: Final = (
+    (re.compile(r"\bnpm\s+(?:clean-install|ci)\b"), ("package-lock.json", "npm-shrinkwrap.json"), "npm ci"),
+    (re.compile(r"\byarn\s+(?:install\s+)?[^&|;]*--(?:frozen-lockfile|immutable)\b"), ("yarn.lock",), "yarn with a frozen lockfile"),
+    (re.compile(r"\bpnpm\s+(?:install|i)\b[^&|;]*--frozen-lockfile\b"), ("pnpm-lock.yaml",), "pnpm with a frozen lockfile"),
+    (re.compile(r"\bbun\s+(?:install|i)\b[^&|;]*--frozen-lockfile\b"), ("bun.lock", "bun.lockb"), "bun with a frozen lockfile"),
+    (re.compile(r"\buv\s+sync\b[^&|;]*--(?:frozen|locked)\b"), ("uv.lock",), "uv sync with a frozen lockfile"),
+    (re.compile(r"\bcargo\s+\w+\b[^&|;]*--locked\b"), ("cargo.lock",), "cargo --locked"),
+)  # fmt: skip
+
+
+def check_files(
+    files: Mapping[str, str], *, dossier: ProjectDossier, delivery: Sequence[DeliveryStep] = ()
+) -> list[Finding]:
+    """Everything wrong with `files`, each finding attached to every file that could be the wrong one."""
+    artifacts = [_File(path, content) for path, content in files.items()]
+    kinds = {path: artifact_kind(path, content) for path, content in files.items()}
+    existing = {
+        **{path.lower(): "" for path in dossier.paths},
+        **{path.lower(): body for path, body in dossier.bodies.items()},
+    }
+    contexts = _contexts(files, kinds, dossier, delivery)
+    found: list[Finding] = []
+
+    for message in validate_artifacts(artifacts, existing, contexts=contexts):
+        found += _attached(message, files)
+    for message in regression_findings(artifacts, {**existing, **dossier.bodies}):
+        found += [Finding(f.path, f.message, blocking=False) for f in _attached(message, files)]
+
+    everything = {*dossier.paths, *files}
+    kept = _kept_directories(files, kinds, delivery)
+    for path, content in files.items():
+        kind = kinds[path]
+        found += [Finding(path, message) for message in _syntax(content, kind)]
+        found += [Finding(path, message) for message in _blanks_and_credentials(content)]
+        if kind == "dockerfile":
+            body = logical_dockerfile(content)
+            for message in _image_problems(
+                path, body, contexts.get(path) or default_contexts(path), files, dossier, everything
+            ):
+                found.append(Finding(path, message))
+            found += [Finding(path, message) for message in _unwritable(body, kept.get(path, ()))]
+            found += [
+                Finding(path, f"`{image}` is another image tomorrow. Name the version it is built on", False)
+                for image in _moving_images(body)
+            ]
+        if kind == "compose":
+            found += [Finding(path, message) for message in _compose_problems(path, content, everything)]
+            for service in _services(content).values():
+                _, image = _built_from(path, service.get("build"))
+                body = files.get(image) or dossier.bodies.get(image) or ""
+                if body and (user := _user_of(logical_dockerfile(body))) != "root":
+                    found += [Finding(path, message) for message in _roots_directories(service, user)]
+        if kind == "kustomization":
+            found += [Finding(path, message) for message in _kustomization_problems(path, content, everything)]
+    everywhere = {**dossier.bodies, **files}
+    for step in delivery:
+        # A finding about a file nobody writes now, or about the module as a whole, goes to one that is being written.
+        for path, message, blocking in module_problems(with_its_images(step, everywhere), everywhere):
+            written = [path] if path in files else [p for p in files if p in files_of(step, files)][:1]
+            found += [Finding(p, message, blocking) for p in written]
+
+    unique: dict[tuple[str, str], Finding] = {}
+    for finding in found:
+        unique.setdefault((finding.path, finding.message), finding)
+    return list(unique.values())
+
+
+def _attached(message: str, files: Mapping[str, str]) -> list[Finding]:
+    """Give a `path: message` line its file, and a cross-file line every file it names."""
+    # Running as root works, and an operator may have a reason for it.
+    blocking = "does not drop root" not in message
+    path, separator, rest = message.partition(": ")
+    if separator and path in files:
+        return [Finding(path, rest, blocking)]
+    named = [p for p in files if re.search(rf"(?<![\w./-]){re.escape(p)}(?![\w/-])", message)]
+    text = message.removeprefix("cross-artifact: ")
+    return [Finding(p, text, blocking) for p in named or list(files)]
+
+
+def _contexts(
+    files: Mapping[str, str], kinds: Mapping[str, str | None], dossier: ProjectDossier, delivery: Sequence[DeliveryStep]
+) -> dict[str, list[str]]:
+    """The build context of each Dockerfile, from whatever builds it: a delivery step, or a Compose file."""
+    found: dict[str, list[str]] = {}
+    images = [p for p, kind in kinds.items() if kind == "dockerfile"]
+    for step in delivery:
+        if step.kind == "docker":
+            for path in step.files:
+                if path in images:
+                    found.setdefault(path, []).append(step.settings.context or ".")
+        for image in step.settings.images:
+            if image.dockerfile in images:
+                found.setdefault(image.dockerfile, []).append(image.context or ".")
+    composes = {p: c for p, c in files.items() if kinds[p] == "compose"}
+    composes |= {
+        p: b
+        for p, b in dossier.bodies.items()
+        if p not in files and p in dossier.deployment_files and artifact_kind(p, b) == "compose"
+    }
+    for path, content in composes.items():
+        for service in _services(content).values():
+            directory, image = _built_from(path, service.get("build"))
+            if image in images:
+                found.setdefault(image, []).append(directory)
+    return found
+
+
+def _built_from(compose: str, build: Any) -> tuple[str, str]:
+    """The build context and the Dockerfile of a Compose service, relative to the project. Empty when it builds nothing."""
+    if build is None:
+        return "", ""
+    said = {"context": build} if isinstance(build, str) else dict(build or {})
+    directory = posixpath.normpath(posixpath.join(compose.rpartition("/")[0], str(said.get("context") or ".")))
+    image = posixpath.normpath(posixpath.join(directory, str(said.get("dockerfile") or "Dockerfile")))
+    return directory, image.removeprefix("./")
+
+
+def _kept_directories(
+    files: Mapping[str, str], kinds: Mapping[str, str | None], delivery: Sequence[DeliveryStep]
+) -> dict[str, set[str]]:
+    """For each Dockerfile, the directories in its container that a volume is mounted on."""
+    kept: dict[str, set[str]] = {}
+    for step in delivery:
+        if step.kind == "docker":
+            for path in step.files:
+                kept.setdefault(path, set()).update(step.settings.volumes)
+    for path, content in files.items():
+        for service in _services(content).values() if kinds[path] == "compose" else ():
+            _, image = _built_from(path, service.get("build"))
+            for volume in service.get("volumes") or () if image else ():
+                if isinstance(volume, Mapping):
+                    source, target = str(volume.get("source") or ""), str(volume.get("target") or "")
+                else:
+                    source, target = (*str(volume).split(":"), "")[:2]
+                # A directory of the project belongs to whoever it belongs to there. Docker creates only its own volumes.
+                if target.startswith("/") and re.fullmatch(r"[A-Za-z0-9][\w.-]*", source):
+                    kept.setdefault(image, set()).add(target)
+    return kept
+
+
+def _user_of(body: str) -> str:
+    """Who the process of an image is, as far as its last stage says."""
+    last = re.split(r"(?im)^(?=FROM\s)", body)[-1]
+    users = re.findall(r"(?im)^USER\s+[\"']?([^\s\"':]+)", last)
+    user = users[-1] if users else "nonroot" if re.match(r"(?i)FROM\s+\S*nonroot", last) else "root"
+    return "root" if user == "0" else user
+
+
+#: Parts of a computer that are there already, and are looked at rather than written to.
+_SYSTEM_PATHS: Final = re.compile(r"^/(?:var/run|run|etc|proc|sys|dev)(?:/|$)")
+
+
+def _roots_directories(service: Mapping[str, Any], user: str) -> list[str]:
+    """Directories of the computer, outside the project, that a service writes to. Docker creates a missing one for root."""
+    found = []
+    for volume in service.get("volumes") or ():
+        if isinstance(volume, Mapping):
+            source, target = str(volume.get("source") or ""), str(volume.get("target") or "")
+            readonly = bool(volume.get("read_only"))
+        else:
+            source, target, options = (*str(volume).split(":"), "", "")[:3]
+            readonly = "ro" in options.split(",")
+        if source.startswith("/") and not readonly and not _SYSTEM_PATHS.match(source):
+            found.append(
+                f"it mounts '{source}' of the computer on '{target}'. Docker creates that directory if it is missing, it then "
+                f"belongs to root, and the process, which is '{user}', cannot write there. Use a volume of its own (a name "
+                "declared under `volumes`), which starts with what the image has in that directory"
+            )
+    return found
+
+
+def _moving_images(body: str) -> list[str]:
+    """The base images without a version. One that a build argument names is somebody else's decision."""
+    stages, moving = {"scratch"}, []
+    for found in re.finditer(r"^\s*FROM\s+(?:--\S+\s+)*(?P<image>\S+)(?:\s+AS\s+(?P<stage>\S+))?", body, re.I | re.M):
+        image, tag = found["image"], found["image"].rsplit("/", 1)[-1].partition(":")[2]
+        if image.lower() not in stages and "$" not in image and "@" not in image and tag in ("", "latest"):
+            moving.append(image)
+        if found["stage"]:
+            stages.add(found["stage"].lower())
+    return moving
+
+
+def _unwritable(body: str, kept: Iterable[str]) -> list[str]:
+    """A directory that Docker has to create for a volume is root's, and nobody else can write into it."""
+    last = re.split(r"(?im)^(?=FROM\s)", body)[-1]
+    user = _user_of(body)
+    if user == "root":
+        return []
+    prepared = "\n".join(line for line in last.splitlines() if re.match(r"(?i)\s*(?:RUN|COPY|ADD)\s", line))
+    return [
+        f"the process runs as '{user}' and '{directory}' is kept in a volume, but the image does not prepare that directory. "
+        f"Docker then creates it for root and the first write fails. Create it in the last stage and give it to '{user}' before "
+        "USER; an image without a shell can copy an empty directory with --chown"
+        for directory in sorted(kept)
+        if not re.search(rf"(?<![\w-]){re.escape(directory.rstrip('/').rpartition('/')[2])}(?![\w-])", prepared)
+    ]
+
+
+def _services(content: str) -> dict[str, dict[str, Any]]:
+    try:
+        document = yaml.safe_load(content)
+    except yaml.YAMLError:
+        return {}
+    services = document.get("services") if isinstance(document, Mapping) else None
+    return (
+        {str(n): dict(s) for n, s in services.items() if isinstance(s, Mapping)}
+        if isinstance(services, Mapping)
+        else {}
+    )
+
+
+def _syntax(content: str, kind: str | None) -> list[str]:
+    """Whether the file can be read at all by whatever reads its format. Kinds with their own checker are read there."""
+    try:
+        if kind == "json":
+            json.loads(re.sub(r"^\s*//[^\n]*$", "", content, flags=re.M))
+        elif kind == "toml":
+            tomllib.loads(content)
+        elif kind == "yaml":
+            list(yaml.safe_load_all(content))
+    except ValueError as error:
+        return [f"it is not valid {kind.upper() if kind else 'syntax'}: {error}"]
+    except yaml.YAMLError as error:
+        return [f"it is not valid YAML: {' '.join(str(error).split())[:300]}"]
+    return []
+
+
+def _blanks_and_credentials(content: str) -> list[str]:
+    problems = []
+    if redact_source(content)[1]:
+        problems.append(
+            "it contains what looks like a real credential; read it from the environment or a secret store instead"
+        )
+    if "FORGEOPS_REDACTED" in content:
+        problems.append(
+            "it contains FORGEOPS_REDACTED, which stands for a secret that was removed before you saw it; read the value from a named variable instead"
+        )
+    if blanks := sorted({m.group(0).strip() for m in _BLANK.finditer(content)}):
+        problems.append(
+            f"it leaves a blank for somebody to fill in ({', '.join(blanks[:5])}); use a value from the project, or read it from a named variable"
+        )
+    return problems
+
+
+# ─── images ───────────────────────────────────────────────────────────────────
+
+
+def _image_problems(
+    path: str,
+    body: str,
+    contexts: Iterable[str],
+    files: Mapping[str, str],
+    dossier: ProjectDossier,
+    everything: Iterable[str],
+) -> list[str]:
+    """What would stop this build in EVERY directory it may be built from."""
+    per_context = [_problems_in(path, body, context, files, dossier, everything) for context in contexts]
+    return min(per_context, key=len) if per_context else []
+
+
+def _problems_in(
+    path: str, body: str, context: str, files: Mapping[str, str], dossier: ProjectDossier, everything: Iterable[str]
+) -> list[str]:
+    available = in_context(everything, context)
+    names = {p.rsplit("/", 1)[-1].lower() for p in available}
+    problems = []
+    runs = "\n".join(line for line in body.splitlines() if re.match(r"(?i)^\s*RUN\s", line))
+    for pattern, lockfiles, what in _LOCKFILES:
+        if pattern.search(runs) and not names & set(lockfiles):
+            problems.append(f"it runs {what}, which needs {' or '.join(lockfiles)}, and the build context has none")
+
+    ignore_name, ignore = _ignore_file(path, context, files, dossier)
+    if ignore:
+        rules = _ignore_rules(ignore)
+        for source in _copied(body):
+            matching = [p for p in available if _is_source(p, source)]
+            if matching and all(_ignored(p, rules) for p in matching):
+                problems.append(f"it copies '{source}', which {ignore_name} keeps out of the build context")
+    return problems
+
+
+def _ignore_file(path: str, context: str, files: Mapping[str, str], dossier: ProjectDossier) -> tuple[str, str]:
+    """The ignore file Docker uses: `<dockerfile>.dockerignore` when there is one, otherwise the context's own."""
+    root = posixpath.normpath(posixpath.join(context, ".dockerignore"))
+    for candidate in (f"{path}.dockerignore", root):
+        body = files.get(candidate) or dossier.bodies.get(candidate)
+        if body:
+            return candidate, body
+    return "", ""
+
+
+def _copied(body: str) -> list[str]:
+    sources: list[str] = []
+    for line in body.splitlines():
+        copy = re.match(r"(?i)^\s*(?:COPY|ADD)\s+(.*)$", line)
+        if not copy or "--from=" in copy.group(1):
+            continue
+        rest = " ".join(t for t in copy.group(1).split() if not t.startswith("--"))
+        try:
+            operands = [str(x) for x in json.loads(rest)] if rest.startswith("[") else rest.split()
+        except ValueError:
+            continue
+        for source in operands[:-1]:
+            clean = source.removeprefix("./").strip("/")
+            if clean and clean != "." and "://" not in clean and "$" not in clean and not clean.startswith("<<"):
+                sources.append(clean)
+    return sources
+
+
+def _glob(pattern: str) -> re.Pattern[str]:
+    """Docker's ignore patterns: `**` crosses directories, `*` and `?` do not."""
+    out, index = "", 0
+    while index < len(pattern):
+        if pattern.startswith("**/", index):
+            out, index = out + "(?:.*/)?", index + 3
+        elif pattern.startswith("**", index):
+            out, index = out + ".*", index + 2
+        elif pattern[index] == "*":
+            out, index = out + "[^/]*", index + 1
+        elif pattern[index] == "?":
+            out, index = out + "[^/]", index + 1
+        else:
+            out, index = out + re.escape(pattern[index]), index + 1
+    return re.compile(out)
+
+
+def _is_source(path: str, source: str) -> bool:
+    if any(c in source for c in "*?["):
+        return bool(_glob(source.lower()).fullmatch(path.lower()))
+    return path.lower() == source.lower() or path.lower().startswith(source.lower() + "/")
+
+
+def _ignore_rules(text: str) -> list[tuple[bool, re.Pattern[str]]]:
+    rules = []
+    for line in text.splitlines():
+        pattern = line.strip()
+        if not pattern or pattern.startswith("#"):
+            continue
+        keep = pattern.startswith("!")
+        rules.append((keep, _glob(pattern.lstrip("!").strip().removeprefix("./").strip("/"))))
+    return rules
+
+
+def _ignored(path: str, rules: Sequence[tuple[bool, re.Pattern[str]]]) -> bool:
+    """The last rule that matches the path or one of its directories decides, as in Docker."""
+    parts = path.split("/")
+    candidates = ["/".join(parts[: i + 1]) for i in range(len(parts))]
+    ignored = False
+    for keep, pattern in rules:
+        if any(pattern.fullmatch(candidate) for candidate in candidates):
+            ignored = not keep
+    return ignored
+
+
+# ─── compose ──────────────────────────────────────────────────────────────────
+
+
+#: Databases and brokers that take seconds from the start of their container until they accept a connection.
+_SLOW_TO_ACCEPT = re.compile(
+    r"(?:^|/)(?:postgres|postgis|pgvector|timescaledb(?:-ha)?|mysql|mariadb|mongo|cassandra|cockroach|elasticsearch|"
+    r"opensearch|rabbitmq|cp-kafka|kafka|mssql/server|neo4j)(?::|@|$)"
+)
+
+
+def _starts_too_early(services: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """A service that connects before its database listens fails once, and nothing starts it a second time."""
+    problems = []
+    for name, service in services.items():
+        depends = service.get("depends_on") or ()
+        policy = str(service.get("restart") or "no")
+        for other in depends:
+            how = depends[other] if isinstance(depends, Mapping) else None
+            waits = isinstance(how, Mapping) and how.get("condition") == "service_healthy"
+            image = str(services.get(str(other), {}).get("image") or "")
+            if waits or policy not in ("no", "False") or not _SLOW_TO_ACCEPT.search(image):
+                continue
+            problems.append(
+                f"service '{name}' starts as soon as the container of '{other}' has started, which is seconds before it "
+                f"accepts connections, and nothing starts '{name}' again when it fails: give '{other}' a health check and "
+                "wait for the condition `service_healthy`"
+            )
+    return problems
+
+
+def _kustomization_problems(path: str, content: str, everything: Iterable[str]) -> list[str]:
+    """What `kubectl apply -k` cannot find."""
+    try:
+        document = yaml.safe_load(content) or {}
+    except yaml.YAMLError as exc:
+        return [f"it is not parsable YAML: {str(exc).splitlines()[0]}"]
+    if not isinstance(document, Mapping):
+        return ["it is not a mapping"]
+    base = path.rpartition("/")[0]
+    known = {p.lower() for p in everything}
+    wanted = [
+        entry
+        for key in ("resources", "bases", "components", "patchesStrategicMerge")
+        for entry in document.get(key) or ()
+    ]
+    wanted += [patch.get("path") for patch in document.get("patches") or () if isinstance(patch, Mapping)]
+    problems = []
+    for entry in wanted:
+        # An inline patch spans lines, and an address or a repository is fetched.
+        if not isinstance(entry, str) or "\n" in entry or "://" in entry or re.match(r"[\w-]+\.[a-z]{2,}/", entry):
+            continue
+        target = posixpath.normpath(posixpath.join(base, entry)).lower()
+        if target not in known and not any(p.startswith(f"{target}/") for p in known):
+            problems.append(f"it refers to '{entry}', which is neither in the project nor among these files")
+    return problems
+
+
+def _compose_problems(path: str, content: str, everything: Iterable[str]) -> list[str]:
+    """What `docker compose up` refuses before it starts anything, and what fails right after."""
+    services = _services(content)
+    try:
+        document = yaml.safe_load(content) or {}
+    except yaml.YAMLError:
+        return []
+    volumes = set((document.get("volumes") or {}) if isinstance(document.get("volumes"), Mapping) else ())
+    base = path.rpartition("/")[0]
+    known = {p.lower() for p in everything}
+    problems = _starts_too_early(services)
+    for name, service in services.items():
+        env_file = service.get("env_file")
+        for entry in env_file if isinstance(env_file, list) else [env_file] if env_file else []:
+            required = not (isinstance(entry, Mapping) and entry.get("required") is False)
+            wanted = str(entry.get("path") if isinstance(entry, Mapping) else entry)
+            target = posixpath.normpath(posixpath.join(base, wanted)).lower()
+            if required and "$" not in wanted and target not in known:
+                problems.append(
+                    f"service '{name}' requires the env_file '{wanted}', which is not in the project, so nothing starts; mark it "
+                    "`required: false` or set the variables under `environment`"
+                )
+        depends = service.get("depends_on") or ()
+        problems += [
+            f"service '{name}' depends on '{d}', which is not a service in this file"
+            for d in depends
+            if str(d) not in services
+        ]
+        for volume in service.get("volumes") or ():
+            source = str(volume.get("source") or "") if isinstance(volume, Mapping) else str(volume).split(":", 1)[0]
+            named = (
+                isinstance(volume, Mapping)
+                and volume.get("type") == "volume"
+                or (isinstance(volume, str) and ":" in volume)
+            )
+            if named and re.fullmatch(r"[A-Za-z0-9][\w.-]*", source) and source not in volumes:
+                problems.append(
+                    f"service '{name}' uses the volume '{source}', which the file does not declare under `volumes`"
+                )
+    return problems

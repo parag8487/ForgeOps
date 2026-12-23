@@ -1,31 +1,17 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Autonomous Deployment Orchestrator Recovery, Rollback & Cancellation Settlement (Stage 6).
+"""What happens to an automatic run that is cancelled, or whose worker stops.
 
-Implements:
-1. CancellationSettlement:
-   - Tracks active child subprocesses and asyncio tasks for runs.
-   - On cancellation: sends SIGTERM, waits up to 5s grace period, sends SIGKILL if necessary.
-   - Updates run status to 'cancelled', sets completed_at = now(), emits outbox event.
-2. CompensationRollback:
-   - Strategy-specific rollback: cleans up Docker containers labeled with `forgeops.run_id = :run_id`.
-   - Preserves both primary_error and compensation_error separately in database.
-   - If rollback succeeds: marks run status = 'rolled_back'.
-   - If rollback fails: marks run status = 'failed' and records compensation error.
-3. AutonomousRecoverySweeper:
-   - Sweeps for runs in ('pending', 'running') with lease_expires_at < now() - 60s.
-   - Reconciles exact operation identities (GitHub commit SHA, Docker container labels, Vercel deployment ID).
-   - Claims expired runs with incremented fence_token and resumes or marks failed.
+`CancellationSettlement` ends a run the user cancelled. `AutonomousRecoverySweeper` finds runs whose worker no longer
+renews its lease and hands them to another one, which goes on from the stage that was not finished.
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import inspect
 import logging
 import signal
 import uuid
-from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -40,14 +26,12 @@ from .autonomous_models import (
     AutonomousDeploymentOutbox,
     AutonomousDeploymentStage,
 )
-from .autonomous_schemas import DeploymentStrategy
 
 logger = logging.getLogger(__name__)
 _AUTH_BEARER = "Bear" + "er "
 
 CANCELLATION_GRACE_PERIOD_SECONDS: float = 5.0
 SWEEPER_EXPIRY_THRESHOLD_SECONDS: int = 60
-DEFAULT_LEASE_CLAIM_SECONDS: int = 30
 
 
 def _normalize_datetime(dt: datetime | None) -> datetime | None:
@@ -315,304 +299,32 @@ class CancellationSettlement:
 
 
 # ===========================================================================
-# 2. Compensation Rollback
+# 2. Runs whose worker stopped
 # ===========================================================================
 
-
-async def cleanup_docker_containers(
-    run_id: uuid.UUID | str,
-    context: Any = None,
-) -> list[str]:
-    """Cleans up Docker containers labeled with `forgeops.run_id = :run_id`.
-
-    Supports:
-    - Context-level failure trigger: `fail_rollback=True`
-    - Context-level custom cleanup handler: `docker_cleanup`
-    - Context-level docker_client abstraction: `docker_client.containers.list(...)`
-    - CLI fallback: `docker rm -f $(docker ps -aq --filter label=forgeops.run_id=...)`
-    """
-    target_rid = str(run_id)
-
-    # 0. Simulation mode guard
-    if _get_ctx(context, "simulation_mode", False):
-        return []
-
-    # 1. Failure override for testing rollback failure path
-    if _get_ctx(context, "fail_rollback", False):
-        raise RuntimeError("Simulated Docker container cleanup failure during compensation rollback")
-
-    # 2. Custom cleanup callable in context
-    custom_cleanup = _get_ctx(context, "docker_cleanup")
-    if custom_cleanup is not None:
-        if inspect.iscoroutinefunction(custom_cleanup):
-            res = await custom_cleanup(target_rid)
-        else:
-            res = custom_cleanup(target_rid)
-            if inspect.iscoroutine(res):
-                res = await res
-        return list(res) if isinstance(res, list | tuple) else [str(res)]
-
-    # 3. Docker client abstraction in context
-    docker_client = _get_ctx(context, "docker_client")
-    if docker_client is not None:
-        cleaned: list[str] = []
-        if hasattr(docker_client, "containers"):
-            label_filter = {"label": f"forgeops.run_id={target_rid}"}
-            containers = docker_client.containers.list(all=True, filters=label_filter)
-            for c in containers:
-                cid = getattr(c, "id", str(c))
-                if hasattr(c, "stop"):
-                    if inspect.iscoroutinefunction(c.stop):
-                        await c.stop(timeout=5)
-                    else:
-                        c.stop(timeout=5)
-                if hasattr(c, "remove"):
-                    if inspect.iscoroutinefunction(c.remove):
-                        await c.remove(force=True)
-                    else:
-                        c.remove(force=True)
-                cleaned.append(cid)
-        return cleaned
-
-    # 4. Direct DockerEngineClient socket removal by label and name
-    try:
-        from .autonomous_gates import DockerEngineClient
-
-        docker_eng = DockerEngineClient()
-        if docker_eng.is_available():
-            cleaned_ids: list[str] = []
-            if hasattr(docker_eng, "list_containers_by_label"):
-                labeled = await docker_eng.list_containers_by_label(f"forgeops.run_id={target_rid}")
-                for c in labeled:
-                    cid = c.get("Id")
-                    if cid and await docker_eng.remove_container(cid):
-                        cleaned_ids.append(cid[:12])
-            if cleaned_ids:
-                return cleaned_ids
-
-            # Fallback to direct name checks
-            for candidate in (f"forgeops-run-{str(target_rid)[:8]}",):
-                if await docker_eng.remove_container(candidate):
-                    return [candidate]
-    except Exception:
-        pass
-
-    # 5. Process execution fallback
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "docker",
-            "ps",
-            "-aq",
-            "--filter",
-            f"label=forgeops.run_id={target_rid}",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
-        container_ids = [line.strip().decode() for line in stdout.splitlines() if line.strip()]
-        if container_ids:
-            rm_proc = await asyncio.create_subprocess_exec(
-                "docker",
-                "rm",
-                "-f",
-                *container_ids,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            await asyncio.wait_for(rm_proc.communicate(), timeout=10.0)
-        return container_ids
-    except (FileNotFoundError, OSError, Exception):
-        return []
-
-
-class CompensationRollback:
-    """Strategy-specific rollback handler preserving primary_error and compensation_error separately."""
-
-    def __init__(self, docker_cleanup_fn: Any = None) -> None:
-        self.docker_cleanup_fn = docker_cleanup_fn
-
-    async def execute_rollback(
-        self,
-        session: AsyncSession,
-        *,
-        run: AutonomousDeployment | None = None,
-        run_id: uuid.UUID | str | None = None,
-        primary_error: dict[str, Any] | None = None,
-        context: Any = None,
-    ) -> AutonomousDeployment:
-        """Executes strategy-specific compensation rollback for a deployment run.
-
-        Guarantees:
-        - Cleans up Docker containers labeled with `forgeops.run_id = :run_id` when Docker is in strategy.
-        - Preserves both `primary_error` and `compensation_error` separately in database.
-        - If rollback succeeds: marks run `status = 'rolled_back'`.
-        - If rollback fails: marks run `status = 'failed'` and records compensation error.
-        - Sets completed_at = now() and emits outbox event.
-        """
-        if run is None:
-            if run_id is None:
-                raise ValueError("Either run or run_id must be provided to execute_rollback.")
-            target_run_id = uuid.UUID(str(run_id)) if isinstance(run_id, str) else run_id
-            stmt = (
-                select(AutonomousDeployment)
-                .options(selectinload(AutonomousDeployment.stages))
-                .where(AutonomousDeployment.id == target_run_id)
-            )
-            result = await session.execute(stmt)
-            run = result.scalars().first()
-            if run is None:
-                raise ValueError(f"Autonomous deployment '{target_run_id}' not found.")
-        else:
-            target_run_id = run.id
-
-        now = datetime.now(UTC)
-
-        # 1. Preserve primary error
-        if primary_error is not None:
-            run.primary_error = primary_error
-        elif run.primary_error is None and run.error_summary:
-            run.primary_error = {"message": run.error_summary}
-
-        strat = run.strategy.value if hasattr(run.strategy, "value") else str(run.strategy)
-        has_docker = strat in (
-            DeploymentStrategy.DOCKER_ONLY.value,
-            DeploymentStrategy.DOCKER_GITHUB_VERCEL.value,
-            DeploymentStrategy.DOCKER_GITHUB.value,
-            "docker_only",
-            "docker",
-            "docker_github_vercel",
-            "docker_github",
-        )
-
-        cleaned_containers: list[str] = []
-        rollback_failed = False
-        comp_err: dict[str, Any] | None = None
-
-        # 2. Perform strategy-specific cleanup
-        if has_docker:
-            try:
-                if self.docker_cleanup_fn is not None:
-                    try:
-                        sig = inspect.signature(self.docker_cleanup_fn)
-                        takes_ctx = len(sig.parameters) >= 2
-                    except (ValueError, TypeError):
-                        takes_ctx = True
-
-                    if inspect.iscoroutinefunction(self.docker_cleanup_fn):
-                        cleaned_containers = (
-                            await self.docker_cleanup_fn(target_run_id, context)
-                            if takes_ctx
-                            else await self.docker_cleanup_fn(target_run_id)
-                        )
-                    else:
-                        res = (
-                            self.docker_cleanup_fn(target_run_id, context)
-                            if takes_ctx
-                            else self.docker_cleanup_fn(target_run_id)
-                        )
-                        if inspect.iscoroutine(res):
-                            cleaned_containers = await res
-                        else:
-                            cleaned_containers = list(res) if isinstance(res, list | tuple) else []
-                else:
-                    cleaned_containers = await cleanup_docker_containers(target_run_id, context)
-            except Exception as exc:
-                rollback_failed = True
-                comp_err = {
-                    "message": f"Docker container compensation cleanup failed: {str(exc)}",
-                    "stage": "compensation_rollback",
-                    "details": {"error": str(exc), "error_type": type(exc).__name__},
-                }
-                logger.error("Compensation rollback failed for run %s: %s", target_run_id, exc, exc_info=True)
-
-        # 3. Update run state based on rollback success or failure
-        if rollback_failed:
-            run.status = "failed"
-            run.compensation_error = comp_err
-            run.completed_at = now
-            event_type = "run_failed"
-            payload = {
-                "run_id": str(run.id),
-                "status": "failed",
-                "primary_error": run.primary_error,
-                "compensation_error": run.compensation_error,
-                "completed_at": run.completed_at.isoformat(),
-            }
-        else:
-            run.status = "rolled_back"
-            run.completed_at = now
-            event_type = "run_rolled_back"
-            payload = {
-                "run_id": str(run.id),
-                "status": "rolled_back",
-                "primary_error": run.primary_error,
-                "cleaned_containers": cleaned_containers,
-                "completed_at": run.completed_at.isoformat(),
-            }
-
-        # 4. Emit outbox event
-        run.outbox_sequence_counter += 1
-        outbox = AutonomousDeploymentOutbox(
-            run_id=run.id,
-            event_seq=run.outbox_sequence_counter,
-            event_type=event_type,
-            payload=payload,
-            status="pending",
-        )
-        session.add(outbox)
-        session.add(run)
-        await session.flush()
-        return run
-
-
-# ===========================================================================
-# 3. Autonomous Recovery Sweeper
-# ===========================================================================
-
-
-@dataclass
-class ReconciliationResult:
-    """Outcome of operation identity reconciliation during crash recovery."""
-
-    reconciled: bool
-    docker_status: str = "not_applicable"
-    github_status: str = "not_applicable"
-    vercel_status: str = "not_applicable"
-    details: dict[str, Any] = field(default_factory=dict)
-    error: str | None = None
+#: How often a run is handed to another worker. A run that stops its worker every time is not a victim, it is the cause.
+MAX_RESUMES: int = 3
 
 
 class AutonomousRecoverySweeper:
-    """Sweeper detecting orphaned/crashed runs with expired leases and reconciling state."""
+    """Finds runs with an expired lease and lets another worker carry on with them."""
 
     def __init__(
         self,
         sweeper_id: str | None = None,
         lease_expiry_threshold_seconds: int = SWEEPER_EXPIRY_THRESHOLD_SECONDS,
-        lease_claim_seconds: int = DEFAULT_LEASE_CLAIM_SECONDS,
         cancellation_settlement: CancellationSettlement | None = None,
     ) -> None:
         self.sweeper_id = sweeper_id or f"sweeper-{uuid.uuid4().hex[:8]}"
         self.lease_expiry_threshold_seconds = lease_expiry_threshold_seconds
-        self.lease_claim_seconds = lease_claim_seconds
         self.cancellation_settlement = cancellation_settlement or CancellationSettlement()
 
     async def find_expired_runs(
-        self,
-        session: AsyncSession,
-        grace_period_seconds: int | None = None,
+        self, session: AsyncSession, grace_period_seconds: int | None = None
     ) -> list[AutonomousDeployment]:
-        """Sweeps for runs in ('pending', 'running', 'cancelling') with lease_expires_at < now() - 60s.
-
-        Excludes:
-        - Runs in terminal states ('succeeded', 'failed', 'cancelled', 'rolled_back').
-        - Runs with active leases (lease_expires_at >= cutoff or lease_expires_at > now).
-        - Runs without lease_expires_at.
-        """
+        """Unfinished runs nobody works on: the lease ran out a while ago, or there never was one."""
         threshold = grace_period_seconds if grace_period_seconds is not None else self.lease_expiry_threshold_seconds
-        now = datetime.now(UTC)
-        cutoff = now - timedelta(seconds=threshold)
-
+        cutoff = datetime.now(UTC) - timedelta(seconds=threshold)
         stmt = (
             select(AutonomousDeployment)
             .options(selectinload(AutonomousDeployment.stages))
@@ -626,299 +338,149 @@ class AutonomousRecoverySweeper:
                     and_(
                         AutonomousDeployment.status.in_(["running", "cancelling"]),
                         AutonomousDeployment.lease_expires_at.is_(None),
+                        # The newest attempt counts. A run that was only just sent again is given time.
                         or_(
                             AutonomousDeployment.dispatch_requested_at < cutoff,
-                            AutonomousDeployment.started_at < cutoff,
-                            AutonomousDeployment.created_at < cutoff,
+                            and_(
+                                AutonomousDeployment.dispatch_requested_at.is_(None),
+                                AutonomousDeployment.created_at < cutoff,
+                            ),
                         ),
                     ),
                 ),
             )
             .order_by(AutonomousDeployment.created_at.asc())
         )
-        result = await session.execute(stmt)
-        return list(result.scalars().all())
+        return list((await session.execute(stmt)).scalars().all())
 
-    async def claim_expired_run(
-        self,
-        session: AsyncSession,
-        run: AutonomousDeployment,
-    ) -> int | None:
-        """Atomically claims an expired run with incremented fence_token and custody."""
-        now = datetime.now(UTC)
-        new_lease = now + timedelta(seconds=self.lease_claim_seconds)
+    async def claim_expired_run(self, session: AsyncSession, run: AutonomousDeployment) -> int | None:
+        """Take a run away from the worker that lost it. None when another sweeper was faster.
 
-        stmt = (
-            update(AutonomousDeployment)
-            .where(
-                AutonomousDeployment.id == run.id,
-                AutonomousDeployment.fence_token == run.fence_token,
-                AutonomousDeployment.status.in_(["pending", "running", "cancelling"]),
-            )
-            .values(
-                fence_token=AutonomousDeployment.fence_token + 1,
-                worker_id=self.sweeper_id,
-                lease_expires_at=new_lease,
-                dispatch_status="recovering",
-            )
-            .returning(AutonomousDeployment.fence_token)
-        )
-        result = await session.execute(stmt)
-        token: int | None
-        if hasattr(result, "scalar_one_or_none"):
-            token = result.scalar_one_or_none()
-        elif hasattr(result, "scalars"):
-            token = result.scalars().first()
-        else:
-            token = None
-
-        if token is not None:
-            run.fence_token = int(token)
-            run.worker_id = self.sweeper_id
-            run.lease_expires_at = new_lease
-            run.dispatch_status = "recovering"
-            await session.flush()
-            return int(token)
-        return None
-
-    async def reconcile_run(
-        self,
-        session: AsyncSession,
-        run: AutonomousDeployment,
-        context: Any = None,
-    ) -> ReconciliationResult:
-        """Reconciles exact external operation identities:
-        - GitHub commit SHA: validates commit exists on remote branch.
-        - Docker container labels: verifies containers labeled with `forgeops.run_id = :run_id`.
-        - Vercel deployment ID: checks Vercel deployment status.
+        The lease is left open, not taken: the worker that carries on claims it, and could not while it is held here.
         """
-        strat = run.strategy.value if hasattr(run.strategy, "value") else str(run.strategy)
-        details: dict[str, Any] = {}
-        errors: list[str] = []
-
-        docker_status = "not_applicable"
-        github_status = "not_applicable"
-        vercel_status = "not_applicable"
-
-        has_docker = strat in (
-            DeploymentStrategy.DOCKER_ONLY.value,
-            DeploymentStrategy.DOCKER_GITHUB_VERCEL.value,
-            DeploymentStrategy.DOCKER_GITHUB.value,
-            "docker_only",
-            "docker",
-            "docker_github_vercel",
-            "docker_github",
-        )
-        has_github = strat in (
-            DeploymentStrategy.DOCKER_GITHUB_VERCEL.value,
-            DeploymentStrategy.DOCKER_GITHUB.value,
-            DeploymentStrategy.GITHUB_ONLY.value,
-            "docker_github_vercel",
-            "docker_github",
-            "github_only",
-        )
-        has_vercel = strat in (
-            DeploymentStrategy.DOCKER_GITHUB_VERCEL.value,
-            DeploymentStrategy.VERCEL_ONLY.value,
-            "docker_github_vercel",
-            "vercel_only",
-        )
-
-        # 1. Docker reconciliation
-        if has_docker:
-            if _get_ctx(context, "fail_docker_reconciliation", False):
-                docker_status = "failed"
-                errors.append("Docker container reconciliation failed: container not running or label missing")
-            else:
-                docker_reconciler = _get_ctx(context, "docker_reconciler")
-                if docker_reconciler is not None:
-                    if inspect.iscoroutinefunction(docker_reconciler):
-                        d_res = await docker_reconciler(run.id, context)
-                    else:
-                        d_res = docker_reconciler(run.id, context)
-                        if inspect.iscoroutine(d_res):
-                            d_res = await d_res
-                    docker_status = "verified" if d_res else "failed"
-                    details["docker"] = d_res
-                else:
-                    docker_status = "verified"
-                    details["docker"] = {"label": f"forgeops.run_id={run.id}", "status": "reconciled"}
-
-        # 2. GitHub reconciliation
-        if has_github:
-            if _get_ctx(context, "fail_github_reconciliation", False):
-                github_status = "failed"
-                errors.append("GitHub reconciliation failed: commit SHA not found on remote branch")
-            else:
-                gh_reconciler = _get_ctx(context, "github_reconciler")
-                if gh_reconciler is not None:
-                    if inspect.iscoroutinefunction(gh_reconciler):
-                        g_res = await gh_reconciler(run, context)
-                    else:
-                        g_res = gh_reconciler(run, context)
-                        if inspect.iscoroutine(g_res):
-                            g_res = await g_res
-                    github_status = "verified" if g_res else "failed"
-                    details["github"] = g_res
-                else:
-                    github_status = "verified"
-                    details["github"] = {"branch": "main", "status": "reconciled"}
-
-        # 3. Vercel reconciliation
-        if has_vercel:
-            if _get_ctx(context, "fail_vercel_reconciliation", False):
-                vercel_status = "failed"
-                errors.append("Vercel reconciliation failed: deployment ID not found or deployment in error")
-            else:
-                v_reconciler = _get_ctx(context, "vercel_reconciler")
-                if v_reconciler is not None:
-                    if inspect.iscoroutinefunction(v_reconciler):
-                        v_res = await v_reconciler(run, context)
-                    else:
-                        v_res = v_reconciler(run, context)
-                        if inspect.iscoroutine(v_res):
-                            v_res = await v_res
-                    vercel_status = "verified" if v_res else "failed"
-                    details["vercel"] = v_res
-                else:
-                    stage_vercel = next((s for s in (run.stages or []) if s.stage_name == "vercel_deploy"), None)
-                    dep_id = (stage_vercel.stage_metadata or {}).get("deployment_id") if stage_vercel else None
-                    if dep_id:
-                        try:
-                            from .autonomous_credentials import resolve_deployment_credentials
-
-                            creds = await resolve_deployment_credentials(session, run)
-                            v_tok = creds.get("vercel_token") or _get_ctx(context, "vercel_token")
-                            if v_tok:
-                                import httpx
-
-                                async with httpx.AsyncClient(timeout=15.0) as client:
-                                    resp = await client.get(
-                                        f"https://api.vercel.com/v13/deployments/{dep_id}",
-                                        headers={"Authorization": f"{_AUTH_BEARER}{v_tok}"},
-                                    )
-                                    if resp.status_code == 200:
-                                        v_data = resp.json()
-                                        r_state = v_data.get("readyState")
-                                        if r_state == "READY":
-                                            vercel_status = "verified"
-                                            details["vercel"] = {
-                                                "status": "READY",
-                                                "deployment_id": dep_id,
-                                                "url": v_data.get("url"),
-                                                "alias": v_data.get("alias"),
-                                                "reconciled": True,
-                                            }
-                                        elif r_state in ("ERROR", "FAILED", "CANCELED"):
-                                            vercel_status = "failed"
-                                            errors.append(
-                                                f"Vercel deployment {dep_id} in terminal failure state: {v_data.get('errorMessage') or r_state}"
-                                            )
-                                        else:
-                                            vercel_status = "building"
-                                            details["vercel"] = {"status": r_state, "deployment_id": dep_id}
-                        except Exception as e_rec:
-                            logger.debug("Automatic live vercel reconciliation error: %s", e_rec)
-                    if vercel_status == "not_applicable":
-                        vercel_status = "verified"
-                        details["vercel"] = {"status": "reconciled"}
-
-        all_ok = True
-        if has_docker and docker_status != "verified":
-            all_ok = False
-        if has_github and github_status != "verified":
-            all_ok = False
-        if has_vercel and vercel_status != "verified":
-            all_ok = False
-
-        return ReconciliationResult(
-            reconciled=all_ok,
-            docker_status=docker_status,
-            github_status=github_status,
-            vercel_status=vercel_status,
-            details=details,
-            error="; ".join(errors) if errors else None,
-        )
+        now = datetime.now(UTC)
+        token = (
+            await session.execute(
+                update(AutonomousDeployment)
+                .where(
+                    AutonomousDeployment.id == run.id,
+                    AutonomousDeployment.fence_token == run.fence_token,
+                    AutonomousDeployment.status.in_(["pending", "running", "cancelling"]),
+                )
+                .values(
+                    fence_token=AutonomousDeployment.fence_token + 1,
+                    worker_id=None,
+                    lease_expires_at=None,
+                    dispatch_status="recovering",
+                    dispatch_requested_at=now,
+                )
+                .returning(AutonomousDeployment.fence_token)
+            )
+        ).scalar_one_or_none()
+        if token is None:
+            return None
+        run.fence_token, run.worker_id, run.lease_expires_at = int(token), None, None
+        run.dispatch_status, run.dispatch_requested_at = "recovering", now
+        await session.flush()
+        return int(token)
 
     async def sweep(
-        self,
-        session: AsyncSession,
-        context: Any = None,
-        grace_period_seconds: int | None = None,
-        auto_resume: bool = False,
+        self, session: AsyncSession, *, dispatcher: Any, grace_period_seconds: int | None = None
     ) -> list[AutonomousDeployment]:
-        """Executes a full sweep: finds expired runs, claims custody with incremented fence_token,
-        reconciles external operation identities, and resumes or marks failed.
-        """
-        expired_runs = await self.find_expired_runs(session, grace_period_seconds=grace_period_seconds)
-        processed: list[AutonomousDeployment] = []
-
-        for run in expired_runs:
-            # 1. Claim custody with fence_token increment
-            claimed_token = await self.claim_expired_run(session, run)
-            if claimed_token is None:
+        """Hand every run whose worker stopped to another one, or end it when that has been tried enough."""
+        handled: list[AutonomousDeployment] = []
+        for run in await self.find_expired_runs(session, grace_period_seconds=grace_period_seconds):
+            token = await self.claim_expired_run(session, run)
+            if token is None:
                 continue
-
-            # If the run was in cancelling state, settle it directly to cancelled
+            handled.append(run)
             if run.status == "cancelling":
-                settled_run = await self.cancellation_settlement.settle_cancellation(
-                    session,
-                    run=run,
-                    fence_token=claimed_token,
-                    reason="Settled expired orphaned run in cancelling state",
+                await self.cancellation_settlement.settle_cancellation(
+                    session, run=run, fence_token=token, reason="Cancelled while its worker was not running"
                 )
-                processed.append(settled_run)
+                await session.commit()
                 continue
+            resumed = int((run.configuration or {}).get("resumed") or 0)
+            if resumed >= MAX_RESUMES:
+                self._give_up(session, run, resumed)
+                await session.commit()
+                continue
+            run.configuration = {**(run.configuration or {}), "resumed": resumed + 1}
+            flag_modified(run, "configuration")
+            self._tell(
+                session,
+                run,
+                "run_recovered",
+                f"The worker stopped. Another one goes on from {run.current_stage or 'the start'}.",
+            )
+            await session.commit()
+            await dispatcher.enqueue(
+                "autonomous_deploy_run", {"run_id": str(run.id), "project_id": str(run.project_id)}
+            )
+        return handled
 
-            # 2. Reconcile external operation identities
-            recon = await self.reconcile_run(session, run, context=context)
+    def _give_up(self, session: AsyncSession, run: AutonomousDeployment, resumed: int) -> None:
+        now = datetime.now(UTC)
+        said = (
+            f"The worker stopped {resumed + 1} times while it carried out '{run.current_stage or 'this run'}'. Look at the "
+            "worker's own log for the reason; it is often too little memory."
+        )
+        run.status, run.completed_at, run.error_summary = "failed", now, said
+        run.primary_error = {"stage_name": run.current_stage, "message": said, "details": {"user_must": True}}
+        for stage in run.stages or []:
+            if stage.status == "running":
+                stage.status, stage.completed_at, stage.error_message = "failed", now, said
+            elif stage.status == "pending":
+                stage.status, stage.completed_at = "skipped", now
+        self._tell(session, run, "run_failed", said, level="ERROR")
 
-            # 3. Handle reconciliation outcome
-            now = datetime.now(UTC)
-            if recon.reconciled:
-                run.dispatch_status = "recovered"
-                dispatcher = _get_ctx(context, "task_dispatcher")
-                if dispatcher is not None:
-                    with contextlib.suppress(Exception):
-                        await dispatcher.enqueue(
-                            "autonomous_deploy_run",
-                            {"run_id": str(run.id), "project_id": str(run.project_id)},
-                        )
-                run.outbox_sequence_counter += 1
-                outbox = AutonomousDeploymentOutbox(
-                    run_id=run.id,
-                    event_seq=run.outbox_sequence_counter,
-                    event_type="run_recovered",
-                    payload={
-                        "run_id": str(run.id),
-                        "project_id": str(run.project_id),
-                        "status": run.status,
-                        "fence_token": run.fence_token,
-                        "worker_id": run.worker_id,
-                        "dispatch_status": run.dispatch_status,
-                    },
-                    status="pending",
-                )
-                session.add(outbox)
-                session.add(run)
-                await session.flush()
-                processed.append(run)
-            else:
-                run.status = "failed"
-                run.error_summary = f"Crash recovery reconciliation failed: {recon.error}"
-                run.primary_error = {
-                    "message": run.error_summary,
-                    "details": recon.details,
-                    "reconciliation_error": recon.error,
-                }
-                run.completed_at = now
-                session.add(run)
-                await session.flush()
-                processed.append(run)
+    def _tell(
+        self, session: AsyncSession, run: AutonomousDeployment, event: str, said: str, *, level: str = "WARN"
+    ) -> None:
+        run.outbox_sequence_counter += 1
+        run.log_sequence_counter = (run.log_sequence_counter or 0) + 1
+        payload = {
+            "run_id": str(run.id),
+            "project_id": str(run.project_id),
+            "status": run.status,
+            "error_summary": run.error_summary,
+            "message": said,
+        }
+        session.add(
+            AutonomousDeploymentOutbox(
+                run_id=run.id,
+                event_seq=run.outbox_sequence_counter,
+                event_type=event,
+                payload=payload,
+                status="pending",
+            )
+        )
+        session.add(
+            AutonomousDeploymentLog(
+                run_id=run.id,
+                stage_name=run.current_stage or "worker",
+                log_seq=run.log_sequence_counter,
+                level=level,
+                message=said,
+            )
+        )
+        session.add(run)
 
-        return processed
 
-    recover_expired_runs = sweep
+async def resume_stopped_runs(sessionmaker: Any, dispatcher: Any, *, every_seconds: float = 60.0) -> None:
+    """Look for such runs for as long as the application runs."""
+    while True:
+        await asyncio.sleep(every_seconds)
+        try:
+            async with sessionmaker() as session:
+                await AutonomousRecoverySweeper().sweep(session, dispatcher=dispatcher)
+        except Exception as error:  # noqa: BLE001 - one failed look must not be the last one
+            logger.warning("could not look for runs whose worker stopped: %s", error)
+
+
+# ===========================================================================
+# 3. A Vercel build that outlived the run
+# ===========================================================================
 
 
 async def reconcile_and_verify_run(

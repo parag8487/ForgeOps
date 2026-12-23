@@ -1,6 +1,6 @@
-# `src/notifications` — structural placeholder
+# `src/notifications`
 
-Required by the PRD §8 layout, deferred out of Phase 0.
+Tells people what happened: in the app, and in Slack, Discord or by e-mail where somebody has set that up.
 
-- **Owning future phase:** Phase 2 (Notification Center).
-- **Phase 0 rule (design §1.3):** structural artifact only. No `__init__.py`, no package docstring module, no importable Python module of any kind.
+`service.py` has the wording of each kind and each person's preferences, and `channels.py` the ways it is sent. A channel that
+does not answer is recorded and never holds up what the notification is about.

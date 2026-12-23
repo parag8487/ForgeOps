@@ -155,7 +155,7 @@ class TestScoring:
         assert not check.generatable
         assert "external tool's verdict" in check.blocked_because
 
-    def test_the_remedy_names_the_command_that_reproduces_the_finding(self) -> None:
+    def test_the_remedy_says_how_to_reproduce_the_finding(self) -> None:
         check = _check(_row("k8s/a.yaml", "failed", detail="bad"))
         assert check is not None
-        assert "kubeconform" in check.remedy
+        assert "Run the tool the finding names" in check.remedy

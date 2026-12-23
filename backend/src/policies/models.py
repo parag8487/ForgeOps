@@ -45,7 +45,7 @@ def in_list(column: str, values: tuple[str, ...]) -> str:
 
 
 class Policy(SQLModel, table=True):
-    """PRD D6 `policies`. `project_id` NULL means the policy is global."""
+    """PRD D6 `policies`. `project_id` NULL means that it holds for all projects of its organisation."""
 
     __tablename__ = "policies"
     __table_args__ = (
@@ -63,7 +63,8 @@ class Policy(SQLModel, table=True):
     engine: str = Field(default="rego", max_length=16)
     rego_rules: str = Field(sa_column=Column("rego_rules", Text, nullable=False))
     enabled: bool = Field(default=True)
-    template_id: str | None = Field(default=None, max_length=64)
+    #: What it does, in plain words.
+    description: str = Field(default="", sa_column=Column("description", Text, nullable=False, server_default=""))
     #: The values this policy's rules read, projected into `input.project` at stage 1 (FR-32, FR-33).
     #:
     #: Only the keys in `policies.opa.PROJECT_PARAMETER_KEYS` reach the bundle. That projection is a

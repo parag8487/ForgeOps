@@ -1,176 +1,126 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The bundle every agent holds: ForgeOps' own rules, exactly as the files in `policies/agent` have them.
+
+An agent checks each command against it a second time, and refuses everything while it has none. The rules an organisation
+writes itself are not in it. The server decides about those, and they change without anything being published.
+
+There is one bundle for the whole installation. OPA reads the same files on the server, so a version of ForgeOps that comes
+with other rules publishes them when it starts.
+"""
+
+from __future__ import annotations
+
+import asyncio
 import gzip
 import hashlib
 import io
-import json
+import logging
 import tarfile
-import uuid
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import select, update
-from src.core.tasks import TaskDispatcher
+from src.core.errors import problem
 
-from .models import Policy, PolicyBundle
+from .models import PolicyBundle
+
+logger = logging.getLogger(__name__)
 
 
 class PolicyBundleService:
-    """Builds, digests and publishes the bundle both sides evaluate.
+    """Makes the bundle and says which one counts.
 
-    A bundle is a gzip tar of policies/agent/**.rego plus a data document derived
-    from the project's policy rows. Its digest is sha256 over a CANONICAL archive
-    (sorted paths, fixed mtimes, fixed permissions) so the same inputs always yield
-    the same digest.
+    Its digest is made of a canonical archive (sorted, without times and owners), so the same rules always have the same
+    digest, wherever they are packed.
     """
 
-    def __init__(self, session: AsyncSession, agent_policies_dir: Path, tasks: TaskDispatcher | None = None):
+    def __init__(self, session: AsyncSession, agent_policies_dir: Path) -> None:
         self._session = session
-        self._agent_policies_dir = agent_policies_dir
-        self._tasks = tasks
+        self._folder = agent_policies_dir
 
-    async def active_digest(self, *, project_id: uuid.UUID | None) -> str:
-        # `.is_(True)`, NOT `is True`. `PolicyBundle.active is True` is a PYTHON identity test
-        # between an InstrumentedAttribute and the singleton `True`, so it evaluates to the bool
-        # `False` before SQLAlchemy sees anything -- and `where(False)` compiles to `WHERE false`,
-        # which matches no row ever. This method therefore returned "" for every project even with an
-        # active bundle published, and it does so silently: no error, no warning, just an empty
-        # answer that reads like "nothing has been published yet".
-        stmt = select(PolicyBundle.digest).where(PolicyBundle.active.is_(True))
-        if project_id:
-            stmt = stmt.where(PolicyBundle.project_id == project_id)
-        else:
-            stmt = stmt.where(PolicyBundle.project_id.is_(None))
-        result = await self._session.execute(stmt.limit(1))
-        return result.scalar() or ""
+    async def active_digest(self) -> str:
+        found = await self._session.execute(
+            select(PolicyBundle.digest).where(PolicyBundle.active.is_(True), PolicyBundle.project_id.is_(None)).limit(1)
+        )
+        return found.scalar() or ""
 
-    async def publish(self, bundle: PolicyBundle, *, actor: Any) -> None:
-        """Activate `bundle` for its scope, replacing whatever was active there.
+    def build(self) -> PolicyBundle:
+        rules = {
+            path.name: path.read_bytes()
+            for path in self._folder.glob("*.rego")
+            if path.is_file() and not path.name.endswith("_test.rego")
+        }
+        if not rules:
+            # An agent that gets a bundle without rules refuses everything it is asked to do, and says only that a
+            # document is undefined. So it is never published.
+            raise problem(
+                "dependency-unavailable",
+                detail=f"There are no policy rules in {self._folder}, so nothing was published. "
+                "Point AGENT_POLICIES_DIR at the folder policies/agent of ForgeOps.",
+            )
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w") as tar:
+            for name, content in sorted(rules.items()):
+                member = tarfile.TarInfo(name=name)
+                member.size, member.mode = len(content), 0o644
+                tar.addfile(member, io.BytesIO(content))
+        packed = io.BytesIO()
+        with gzip.GzipFile(fileobj=packed, mode="wb", mtime=0) as gz:
+            gz.write(archive.getvalue())
+        body = packed.getvalue()
+        return PolicyBundle(digest=f"sha256:{hashlib.sha256(body).hexdigest()}", bundle=body, project_id=None)
 
-        IDEMPOTENT, because the digest is content-addressed and `uq_policy_bundles_digest` is unique
-        across the table. Publishing twice without editing a policy produces the same bytes and
-        therefore the same digest, and the second call used to reach the INSERT and fail with
+    async def publish(self, bundle: PolicyBundle) -> None:
+        """Make this the one that counts. Publishing the same rules again is fine and changes nothing.
 
-            duplicate key value violates unique constraint "uq_policy_bundles_digest"
-
-        surfacing as a 500 from `POST /policies/publish`. Republishing an unchanged bundle is a
-        perfectly reasonable thing for an operator -- or a re-run of the end-to-end journey -- to do,
-        and the honest answer is "that bundle is now active", not an internal error.
+        The one before it stays, switched off: an agent that still holds it can be explained. It goes first, because the
+        database allows one active bundle only.
         """
-        # Deactivate whatever is active in this scope FIRST. The partial unique indexes
-        # `uq_policy_bundles_one_active_global` and `uq_policy_bundles_one_active_per_project` allow
-        # exactly one active row per scope, so activating before clearing would violate them.
-        #
-        # `.is_(True)` for the reason given in `active_digest`: with `is True` this UPDATE matched
-        # nothing, so every published bundle stayed active and "the active bundle" became whichever
-        # row a later `ORDER BY` happened to put first.
-        stmt = update(PolicyBundle).where(PolicyBundle.active.is_(True)).values(active=False)
-        if bundle.project_id:
-            stmt = stmt.where(PolicyBundle.project_id == bundle.project_id)
-        else:
-            stmt = stmt.where(PolicyBundle.project_id.is_(None))
-
-        await self._session.execute(stmt)
-
-        existing = (
+        known = (
             await self._session.execute(select(PolicyBundle).where(PolicyBundle.digest == bundle.digest))
         ).scalar_one_or_none()
-
-        if existing is None:
-            bundle.active = True
+        await self._session.execute(update(PolicyBundle).where(PolicyBundle.active.is_(True)).values(active=False))
+        counts = known or bundle
+        counts.project_id, counts.active = None, True
+        if known is None:
             self._session.add(bundle)
-            published = bundle
-        else:
-            # The digest is unique table-wide, so identical content cannot belong to two scopes. Say
-            # so rather than silently moving the existing row into a different project.
-            if existing.project_id != bundle.project_id:
-                raise ValueError(
-                    f"bundle {bundle.digest} is already published for project "
-                    f"{existing.project_id!s}, so it cannot also be published for "
-                    f"{bundle.project_id!s}: the digest is content-addressed and unique table-wide"
-                )
-            existing.active = True
-            published = existing
-
         await self._session.commit()
 
-        if self._tasks:
-            await self._tasks.enqueue(
-                "policy.bundle.publish",
-                payload={
-                    "bundle_id": str(published.id),
-                    "project_id": str(published.project_id) if published.project_id else None,
-                },
-            )
 
-    async def build(self, *, project_id: uuid.UUID | None) -> PolicyBundle:
-        # 1. Query policies.
-        #
-        # `.is_(True)`, NOT `is True`. The identity form evaluated to the bool `False` in Python, so
-        # this compiled to `WHERE false` and selected NO policies -- and the bundle was still built,
-        # still digested, still published. The result was a well-formed, correctly-digested archive
-        # whose data.json contained an empty policy list: an agent evaluating against it would allow
-        # or deny on nothing at all, and nothing about the digest or the publish response hinted at
-        # it. A bundle that is empty for a reason nobody can see is worse than a publish that fails.
-        stmt = select(Policy).where(Policy.enabled.is_(True))
-        if project_id:
-            stmt = stmt.where(Policy.project_id == project_id)
-        else:
-            stmt = stmt.where(Policy.project_id.is_(None))
+async def publish_own_rules(sessionmaker: Any, agent_policies_dir: Path) -> str | None:
+    """Publish the rules this version of ForgeOps comes with, unless they are published already.
 
-        result = await self._session.execute(stmt)
-        policies: Sequence[Policy] = result.scalars().all()
+    Without a bundle every change is refused, and only at the very end, when all the files have been written. Where somebody
+    has switched every bundle off, that is left as it is: it may be their decision.
+    """
+    async with sessionmaker() as session:
+        service = PolicyBundleService(session, agent_policies_dir)
+        bundle = service.build()
+        digest, active = str(bundle.digest), await service.active_digest()
+        ever = (await session.execute(select(PolicyBundle.id).limit(1))).first() is not None
+        if active == digest or (ever and not active):
+            return None
+        try:
+            await service.publish(bundle)
+        except IntegrityError:
+            return None  # another process of this installation started at the same moment, and was first
+        return digest
 
-        # 2. Construct data.json
-        data = {
-            "forgeops": {
-                "governance": {
-                    "policies": [
-                        {
-                            "id": str(p.id),
-                            "name": p.name,
-                            "rego_rules": p.rego_rules,
-                            "engine": p.engine,
-                        }
-                        for p in policies
-                    ]
-                }
-            }
-        }
-        data_bytes = json.dumps(data, separators=(",", ":"), sort_keys=True).encode("utf-8")
 
-        # 3. Read rego files and build canonical tar
-        tar_buf = io.BytesIO()
-
-        # We need paths to be sorted for canonical output
-        entries = []
-        for path in self._agent_policies_dir.glob("*.rego"):
-            if not path.is_file():
-                continue
-            entries.append((path.name, path.read_bytes()))
-
-        entries.append(("data.json", data_bytes))
-        entries.sort(key=lambda x: x[0])
-
-        with tarfile.open(fileobj=tar_buf, mode="w") as tar:
-            for name, content in entries:
-                info = tarfile.TarInfo(name=name)
-                info.size = len(content)
-                info.mtime = 0
-                info.uid = 0
-                info.gid = 0
-                info.uname = ""
-                info.gname = ""
-                info.mode = 0o644
-                tar.addfile(info, io.BytesIO(content))
-
-        # 4. Gzip the tar deterministically
-        gz_buf = io.BytesIO()
-        with gzip.GzipFile(fileobj=gz_buf, mode="wb", mtime=0) as gz:
-            gz.write(tar_buf.getvalue())
-
-        payload = gz_buf.getvalue()
-
-        # 5. Compute sha256
-        digest = f"sha256:{hashlib.sha256(payload).hexdigest()}"
-        return PolicyBundle(digest=digest, bundle=payload, project_id=project_id)
+async def ensure_own_rules(sessionmaker: Any, agent_policies_dir: Path, *, retry_seconds: float = 15.0) -> None:
+    """Keep trying until it is known that they are published. The database may still be starting, or being migrated."""
+    failed = ""
+    while True:
+        try:
+            if digest := await publish_own_rules(sessionmaker, agent_policies_dir):
+                logger.info("policies: published ForgeOps' own rules, %s", digest)
+            return
+        except Exception as error:  # noqa: BLE001 - reported, and tried again: a start must not depend on this
+            said = getattr(getattr(error, "problem", None), "detail", None) or f"{type(error).__name__}: {error}"
+            reason = str(said).splitlines()[0]
+            if reason != failed:
+                logger.warning("policies: ForgeOps' own rules could not be published yet: %s", reason)
+                failed = reason
+        await asyncio.sleep(retry_seconds)

@@ -17,13 +17,18 @@ outcome where a reader needs it most. "Why it matters" explains the principle an
 this repository, so a user who did not already know the answer was told they had a problem and given
 no way to find or fix it.
 
-Every entry here answers five questions for one check:
+Every entry here answers four questions for one check:
 
   * `looked_for` — what would satisfy it, in this repository's terms
   * `looked_in`  — where it searched, so "not found" is falsifiable
-  * `remedy`     — the change to make, as text that can be pasted
-  * `remedy_path`— the file to put it in, or the convention when the path depends on the project
+  * `remedy`     — what has to become true, in words
   * `fixable`    — whether generation can produce it, and if not, precisely why
+
+WHY A REMEDY HOLDS NO SNIPPET AND NAMES NO FILE
+
+It used to hold both: a block to paste and the file to paste it into. That is a template with a person as the renderer.
+Which file, under which name and with what in it follows from the project, so that answer comes from the engineer, who has
+read it. `scripts/check-nothing-is-canned.py` keeps the blocks from coming back.
 
 WHY THE TABLE IS DATA AND NOT PROSE IN THE ENGINE
 
@@ -130,7 +135,6 @@ class CheckExplanation(BaseModel):
     looked_for: str
     looked_in: str
     remedy: str
-    remedy_path: str
     fixability: Fixability
     #: The artifact whose generation would satisfy this check, or "" when no single artifact does.
     artifact: str = ""
@@ -160,11 +164,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a Dockerfile anywhere in the repository",
         looked_in="Dockerfile, Dockerfile.*, *.Dockerfile, Containerfile",
         remedy=(
-            "Add a Dockerfile that builds this project. It must name a base image matching the "
-            "language the scan detected, copy the dependency manifest before the source so the "
-            "layer cache survives a code change, and end with the command that starts the service."
+            "Add a Dockerfile that builds this project. It must name a base image matching the language the "
+            "scan detected, copy the dependency manifest before the source so the layer cache survives a code "
+            "change, and end with the command that starts the service."
         ),
-        remedy_path="Dockerfile",
         fixability=_gen(),
         artifact="dockerfile",
     ),
@@ -172,21 +175,9 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="two or more FROM instructions, so build tooling does not ship in the final image",
         looked_in="the FROM instructions of the Dockerfile that was found",
         remedy=(
-            "Split the build in two. Give the first stage a name and let it compile or install:\n\n"
-            "    FROM <base> AS build\n"
-            "    WORKDIR /src\n"
-            "    COPY <manifest> .\n"
-            "    RUN <install or build command>\n"
-            "    COPY . .\n"
-            "    RUN <build command>\n\n"
-            "    FROM <slim runtime base>\n"
-            "    WORKDIR /app\n"
-            "    COPY --from=build /src/<build output> ./\n"
-            '    CMD ["<start command>"]\n\n'
-            "Only the second stage becomes the image, so the compiler, the package cache and the "
-            "sources stay behind."
+            "Split the build in two. Give the first stage a name and let it compile or install. Only the "
+            "second stage becomes the image, so the compiler, the package cache and the sources stay behind."
         ),
-        remedy_path="Dockerfile",
         fixability=_gen(),
         artifact="dockerfile",
     ),
@@ -200,18 +191,14 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
             "config, kubeconform, helm lint and yamllint"
         ),
         remedy=(
-            "Run the tool the finding names and fix what it reports. The message quoted in the finding is "
-            "the tool's own, so the same command reproduces it exactly:\n\n"
-            "    docker compose -f <path> config\n"
-            "    kubeconform -strict <path>\n"
-            "    helm lint <chart directory>\n\n"
-            "THIS IS THE ONE FINDING CONFIRMED BY THE SOFTWARE THAT WILL REFUSE. Every other check here is "
-            "this project's opinion about your repository; this one is the deployment tool's. A manifest "
-            "`kubeconform` rejects will not apply however correct the rest of the repository is.\n\n"
-            "If the finding says a tool was not installed, nothing was judged either way — install it and "
-            "rescan. An absent tool is reported rather than assumed to have passed."
+            "Run the tool the finding names and fix what it reports. The message quoted in the finding is the "
+            "tool's own, so the same command reproduces it exactly. THIS IS THE ONE FINDING CONFIRMED BY THE "
+            "SOFTWARE THAT WILL REFUSE. Every other check here is this project's opinion about your "
+            "repository; this one is the deployment tool's. A manifest `kubeconform` rejects will not apply "
+            "however correct the rest of the repository is. If the finding says a tool was not installed, "
+            "nothing was judged either way — install it and rescan. An absent tool is reported rather than "
+            "assumed to have passed."
         ),
-        remedy_path="",
         # NOT GENERATABLE as a category. The artifacts themselves are generatable and their own checks say
         # so; this check is the TOOL'S VERDICT on whatever is there, and there is nothing to emit that
         # would satisfy it directly. Offering to "generate" a passing verdict is the exact fabrication the
@@ -235,19 +222,14 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_in="the ENV and ARG instructions of the Dockerfile that was found",
         remedy=(
             "Remove the value from the Dockerfile and supply it at RUN TIME, not build time. Keep the "
-            "declaration and drop the value:\n\n"
-            "    ENV <THE_VARIABLE>=\n\n"
-            "and pass the real value with `-e <THE_VARIABLE>=...`, a Kubernetes secret reference, or "
-            "this project's own vault. For a credential a BUILD genuinely needs, use a build mount, "
-            "which never becomes a layer:\n\n"
-            "    RUN --mount=type=secret,id=<name> \\\n"
-            "        FOO=$(cat /run/secrets/<name>) npm ci\n\n"
-            "TREAT THE EXISTING VALUE AS DISCLOSED AND ROTATE IT. Editing the Dockerfile does not "
-            "remove it from any image already built: it survives `docker history`, it survives being "
-            "overwritten by a later layer, and it is present in every registry and on every host that "
-            "has pulled the image. Deleting the affected tags is part of the fix, not an optional extra."
+            "declaration and drop the value, and pass the real value with `-e <THE_VARIABLE>=...`, a "
+            "Kubernetes secret reference, or this project's own vault. For a credential a BUILD genuinely "
+            "needs, use a build mount, which never becomes a layer. TREAT THE EXISTING VALUE AS DISCLOSED AND "
+            "ROTATE IT. Editing the Dockerfile does not remove it from any image already built: it survives "
+            "`docker history`, it survives being overwritten by a later layer, and it is present in every "
+            "registry and on every host that has pulled the image. Deleting the affected tags is part of the "
+            "fix, not an optional extra."
         ),
-        remedy_path="Dockerfile",
         # NOT GENERATABLE, and the reason is not a gap in the generator. Rewriting the line is the easy
         # half; the value is already disclosed, and only the operator can rotate the credential and
         # delete the images carrying it. Offering a one-click fix would imply the exposure was over.
@@ -271,18 +253,11 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         ),
         looked_in="the securityContext of every container and every pod spec in the manifests found",
         remedy=(
-            "Drop the privilege and grant only what the workload actually needs:\n\n"
-            "    securityContext:\n"
-            "      privileged: false\n"
-            "      allowPrivilegeEscalation: false\n"
-            "      capabilities:\n"
-            "        drop: [ALL]\n\n"
-            "`privileged: true` is almost always inherited from an answer to a different problem. If a "
-            "specific capability is genuinely required, add that one capability instead — "
-            "`NET_ADMIN` for packet manipulation, `SYS_TIME` for the clock. If the container needs a "
-            "host path, mount the path rather than the host's namespaces."
+            "Drop the privilege and grant only what the workload actually needs. `privileged: true` is almost "
+            "always inherited from an answer to a different problem. If a specific capability is genuinely "
+            "required, add that one capability instead — `NET_ADMIN` for packet manipulation, `SYS_TIME` for "
+            "the clock. If the container needs a host path, mount the path rather than the host's namespaces."
         ),
-        remedy_path="k8s/deployment.yaml",
         fixability=_gen(),
         artifact="k8s",
     ),
@@ -290,15 +265,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="apiVersion, kind and metadata.name on every document",
         looked_in="every YAML document in the Kubernetes manifests found",
         remedy=(
-            "Add the fields the API server requires. Every object needs all three:\n\n"
-            "    apiVersion: apps/v1\n"
-            "    kind: Deployment\n"
-            "    metadata:\n"
-            "      name: <the object's name>\n\n"
-            "Verify with `kubectl apply --dry-run=server -f <path>`, which validates against the "
-            "cluster's own schema rather than a local guess at it."
+            "Add the fields the API server requires. Every object needs all three. Verify with `kubectl apply "
+            "--dry-run=server -f <path>`, which validates against the cluster's own schema rather than a "
+            "local guess at it."
         ),
-        remedy_path="k8s/deployment.yaml",
         fixability=_gen(),
         artifact="k8s",
     ),
@@ -306,14 +276,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a USER instruction naming a non-root account",
         looked_in="the USER instructions of the Dockerfile that was found",
         remedy=(
-            "Create an unprivileged account and switch to it before the entrypoint, after everything "
-            "that needs to write as root has run:\n\n"
-            "    RUN useradd --system --uid 10001 --no-create-home app\n"
-            "    USER 10001\n\n"
-            "A numeric id is used rather than a name because Kubernetes' runAsNonRoot check reads the "
-            "numeric uid and cannot resolve a name from the image."
+            "Create an unprivileged account and switch to it before the entrypoint, after everything that "
+            "needs to write as root has run. A numeric id is used rather than a name because Kubernetes' "
+            "runAsNonRoot check reads the numeric uid and cannot resolve a name from the image."
         ),
-        remedy_path="Dockerfile",
         fixability=_gen(),
         artifact="dockerfile",
     ),
@@ -321,13 +287,11 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="every FROM pinned to a digest or an exact version, never a floating tag",
         looked_in="the FROM instructions of the Dockerfile that was found",
         remedy=(
-            "Replace the floating tag with a digest, which is the only immutable reference:\n\n"
-            "    FROM <image>@sha256:<64 hex characters>\n\n"
-            "Obtain it with `docker buildx imagetools inspect <image>:<tag>`. An exact version tag "
-            "such as `3.12.4-slim` is an acceptable second best; `latest`, `3` and `3.12` are all "
-            "republished under the same name and are therefore not references at all."
+            "Replace the floating tag with a digest, which is the only immutable reference. Obtain it with "
+            "`docker buildx imagetools inspect <image>:<tag>`. An exact version tag such as `3.12.4-slim` is "
+            "an acceptable second best; `latest`, `3` and `3.12` are all republished under the same name and "
+            "are therefore not references at all."
         ),
-        remedy_path="Dockerfile",
         fixability=_gen(),
         artifact="dockerfile",
     ),
@@ -335,12 +299,9 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a HEALTHCHECK instruction",
         looked_in="the HEALTHCHECK instructions of the Dockerfile that was found",
         remedy=(
-            "Add a HEALTHCHECK that exercises the path the service actually serves:\n\n"
-            "    HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \\\n"
-            "      CMD <command that exits non-zero when the service is not answering>\n\n"
-            "Probe the application, not the process: a wedged process is still running."
+            "Add a HEALTHCHECK that exercises the path the service actually serves. Probe the application, "
+            "not the process: a wedged process is still running."
         ),
-        remedy_path="Dockerfile",
         fixability=_gen(),
         artifact="dockerfile",
     ),
@@ -352,7 +313,6 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
             "image and npm/yarn/pnpm, `requirements.txt` or `pyproject.toml` means Python and pip, `go.mod` "
             "means Go, `Cargo.toml` means Rust. Do not install with a toolchain whose manifest is absent."
         ),
-        remedy_path="Dockerfile",
         fixability=_gen(),
         artifact="dockerfile",
     ),
@@ -360,18 +320,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a .dockerignore file",
         looked_in=".dockerignore at the repository root",
         remedy=(
-            "Add a .dockerignore excluding at least the version-control directory, local "
-            "environment files and installed dependencies:\n\n"
-            "    .git\n"
-            "    .env\n"
-            "    node_modules\n"
-            "    __pycache__\n"
-            "    *.pem\n"
-            "    *.key\n\n"
-            "Without it the whole working tree is sent to the daemon and can be committed into a "
-            "layer, including files the repository itself ignores."
+            "Add a .dockerignore excluding at least the version-control directory, local environment files "
+            "and installed dependencies. Without it the whole working tree is sent to the daemon and can be "
+            "committed into a layer, including files the repository itself ignores."
         ),
-        remedy_path=".dockerignore",
         fixability=_gen(),
         artifact="dockerignore",
     ),
@@ -380,11 +332,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a pipeline definition for any supported provider",
         looked_in=".github/workflows/*.yml, .gitlab-ci.yml, Jenkinsfile, azure-pipelines.yml",
         remedy=(
-            "Add a workflow that runs on push and on pull request, installs dependencies, and runs "
-            "the build and the tests. It must fail the job when a step fails — a workflow that "
-            "cannot go red verifies nothing."
+            "Add a workflow that runs on push and on pull request, installs dependencies, and runs the build "
+            "and the tests. It must fail the job when a step fails — a workflow that cannot go red verifies "
+            "nothing."
         ),
-        remedy_path=".github/workflows/ci.yml",
         fixability=_gen(),
         artifact="github_workflow",
     ),
@@ -392,11 +343,9 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="test files or a test directory",
         looked_in="tests/, test/, spec/, __tests__/, *_test.*, *.test.*, *.spec.*",
         remedy=(
-            "Add tests. This is the one item on this report that cannot be satisfied by "
-            "configuration: a test asserts something about behaviour that only somebody who knows "
-            "the intended behaviour can write."
+            "Add tests. This is the one item on this report that cannot be satisfied by configuration: a test "
+            "asserts something about behaviour that only somebody who knows the intended behaviour can write."
         ),
-        remedy_path="tests/",
         fixability=Fixability(
             generatable=False,
             blocked_because=(
@@ -418,7 +367,6 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
             "Add a linter configuration for the language the scan detected and commit it, so every "
             "contributor and the pipeline apply the same rules rather than each machine's defaults."
         ),
-        remedy_path="(depends on language: ruff.toml, eslint.config.mjs, .golangci.yml)",
         fixability=_gen(),
         artifact="lint_config",
     ),
@@ -426,21 +374,9 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="at least one runnable step and at least one trigger in the workflow",
         looked_in="the parsed body of every workflow file that was found",
         remedy=(
-            "Give the workflow a trigger and real steps:\n\n"
-            "    on:\n"
-            "      push:\n"
-            "        branches: [main]\n"
-            "      pull_request:\n"
-            "    jobs:\n"
-            "      build:\n"
-            "        runs-on: ubuntu-latest\n"
-            "        steps:\n"
-            "          - uses: actions/checkout@<sha>\n"
-            "          - run: <install>\n"
-            "          - run: <build>\n\n"
-            "A `jobs:` key whose jobs have no steps parses as valid YAML and runs nothing."
+            "Give the workflow a trigger and real steps. A `jobs:` key whose jobs have no steps parses as "
+            "valid YAML and runs nothing."
         ),
-        remedy_path=".github/workflows/ci.yml",
         fixability=_gen(),
         artifact="github_workflow",
     ),
@@ -448,12 +384,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a step that invokes a test runner",
         looked_in="the run: and uses: values of every step in every workflow that was found",
         remedy=(
-            "Add a step that runs the test suite and let it fail the job:\n\n"
-            "          - run: <the project's test command>\n\n"
-            "Do not append `|| true` or `continue-on-error: true`; both turn the job green when the "
-            "tests fail, which is worse than not running them because it looks like assurance."
+            "Add a step that runs the test suite and let it fail the job. Do not append `|| true` or "
+            "`continue-on-error: true`; both turn the job green when the tests fail, which is worse than not "
+            "running them because it looks like assurance."
         ),
-        remedy_path=".github/workflows/ci.yml",
         fixability=_gen(),
         artifact="github_workflow",
     ),
@@ -462,12 +396,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_in="the uses: values of every step in every workflow that was found",
         remedy=(
             "Replace each floating reference with the commit it currently resolves to, keeping the "
-            "human-readable version in a trailing comment:\n\n"
-            "    - uses: actions/checkout@<40-hex-sha>  # v4.2.2\n\n"
-            "A tag is a moving pointer the action's owner can repoint at any time, so an unpinned "
-            "action is third-party code that can change under a repository that never changed."
+            "human-readable version in a trailing comment. A tag is a moving pointer the action's owner can "
+            "repoint at any time, so an unpinned action is third-party code that can change under a "
+            "repository that never changed."
         ),
-        remedy_path=".github/workflows/",
         fixability=Fixability(
             generatable=True,
             partial_offer=(
@@ -482,10 +414,9 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="at least one manifest declaring a Kubernetes kind",
         looked_in="k8s/*, kubernetes/*, manifests/*, deploy/*.yaml, deployment/*.yaml",
         remedy=(
-            "Add a Deployment and a Service for the container this repository builds. The Deployment "
-            "must name the same image the pipeline pushes, or the two describe different software."
+            "Add a Deployment and a Service for the container this repository builds. The Deployment must "
+            "name the same image the pipeline pushes, or the two describe different software."
         ),
-        remedy_path="k8s/deployment.yaml, k8s/service.yaml",
         fixability=_gen(),
         artifact="k8s",
     ),
@@ -493,15 +424,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a Chart.yaml",
         looked_in="Chart.yaml anywhere in the repository",
         remedy=(
-            "Add a chart so the same manifests can be deployed to another environment without being "
-            "edited:\n\n"
-            "    charts/<name>/Chart.yaml\n"
-            "    charts/<name>/values.yaml\n"
-            "    charts/<name>/templates/\n\n"
-            "Values that differ per environment — image tag, replica count, host — belong in "
-            "values.yaml rather than in the template."
+            "Add a chart so the same manifests can be deployed to another environment without being edited. "
+            "Values that differ per environment — image tag, replica count, host — belong in values.yaml "
+            "rather than in the template."
         ),
-        remedy_path="charts/<name>/Chart.yaml",
         fixability=_gen(),
         artifact="helm",
     ),
@@ -509,11 +435,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a Docker Compose file",
         looked_in="docker-compose.yml, docker-compose.yaml, compose.yml, compose.yaml",
         remedy=(
-            "Add a compose file describing the service and every backing service it needs, so a "
-            "contributor can start the whole topology with one command and 'works on my machine' "
-            "becomes a falsifiable claim."
+            "Add a compose file describing the service and every backing service it needs, so a contributor "
+            "can start the whole topology with one command and 'works on my machine' becomes a falsifiable "
+            "claim."
         ),
-        remedy_path="docker-compose.yml",
         fixability=_gen(),
         artifact="compose",
     ),
@@ -521,18 +446,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="requests and limits for cpu and memory on every container",
         looked_in="every container spec in every manifest that was found",
         remedy=(
-            "Declare both on each container:\n\n"
-            "        resources:\n"
-            "          requests:\n"
-            "            cpu: 100m\n"
-            "            memory: 128Mi\n"
-            "          limits:\n"
-            "            cpu: 500m\n"
-            "            memory: 512Mi\n\n"
-            "Requests are what the scheduler reserves; limits are what stops one container taking a "
-            "node from its neighbours. One container without them is enough to lose the node."
+            "Declare both on each container. Requests are what the scheduler reserves; limits are what stops "
+            "one container taking a node from its neighbours. One container without them is enough to lose "
+            "the node."
         ),
-        remedy_path="k8s/deployment.yaml",
         fixability=Fixability(
             generatable=True,
             partial_offer=(
@@ -546,16 +463,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a livenessProbe and a readinessProbe on every container",
         looked_in="every container spec in every manifest that was found",
         remedy=(
-            "Add both, pointing at a path the service really serves:\n\n"
-            "        livenessProbe:\n"
-            "          httpGet: { path: /health, port: <port> }\n"
-            "          initialDelaySeconds: 10\n"
-            "        readinessProbe:\n"
-            "          httpGet: { path: /health/ready, port: <port> }\n\n"
-            "They answer different questions: readiness gates traffic, liveness restarts. Without "
-            "them a wedged container keeps receiving requests because nothing is asking it anything."
+            "Add both, pointing at a path the service really serves. They answer different questions: "
+            "readiness gates traffic, liveness restarts. Without them a wedged container keeps receiving "
+            "requests because nothing is asking it anything."
         ),
-        remedy_path="k8s/deployment.yaml",
         fixability=Fixability(
             generatable=True,
             partial_offer=(
@@ -570,12 +481,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="no container image referencing `latest` or carrying no tag at all",
         looked_in="the image: values of every container in every manifest that was found",
         remedy=(
-            "Replace the floating reference with an immutable one:\n\n"
-            "        image: <registry>/<name>@sha256:<64 hex characters>\n\n"
-            "or, at least, the exact version the pipeline pushed. With `latest`, two applies of one "
-            "unchanged manifest can run different code, which makes a rollback meaningless."
+            "Replace the floating reference with an immutable one. Or, at least, the exact version the "
+            "pipeline pushed. With `latest`, two applies of one unchanged manifest can run different code, "
+            "which makes a rollback meaningless."
         ),
-        remedy_path="k8s/deployment.yaml",
         fixability=Fixability(
             generatable=True,
             partial_offer=(
@@ -590,16 +499,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a checked-in example environment file",
         looked_in=".env.example, .env.sample, .env.template, example.env",
         remedy=(
-            "Add a .env.example naming every variable the service reads, with a safe placeholder or "
-            "an empty value and a comment for each. Never a real credential — this file is committed.\n\n"
-            "    # The Postgres connection string the service reads at boot.\n"
-            "    DATABASE_URL=\n"
-            "    # Log verbosity: debug, info, warn, error.\n"
-            "    LOG_LEVEL=info\n\n"
-            "Without it the required variables are discovered by starting the service and watching "
-            "it crash."
+            "Add a .env.example naming every variable the service reads, with a safe placeholder or an empty "
+            "value and a comment for each. Never a real credential — this file is committed. Without it the "
+            "required variables are discovered by starting the service and watching it crash."
         ),
-        remedy_path=".env.example",
         fixability=Fixability(
             generatable=True,
             partial_offer=(
@@ -613,13 +516,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="no .env committed to the repository",
         looked_in=".env at the repository root",
         remedy=(
-            "Remove it from the index and from history, then ignore it:\n\n"
-            "    git rm --cached .env\n"
-            "    printf '.env\\n' >> .gitignore\n\n"
-            "Then TREAT EVERY VALUE IT CONTAINED AS DISCLOSED and rotate them. Deleting the file "
-            "does not remove it from clones already taken or from the commits that carried it."
+            "Remove it from the index and from history, then ignore it. Then TREAT EVERY VALUE IT CONTAINED "
+            "AS DISCLOSED and rotate them. Deleting the file does not remove it from clones already taken or "
+            "from the commits that carried it."
         ),
-        remedy_path=".gitignore",
         fixability=Fixability(
             generatable=False,
             blocked_because=(
@@ -636,13 +536,12 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a single place where configuration is read and validated",
         looked_in="config/*, configs/*, */settings.py, */config.py, *.config.ts",
         remedy=(
-            "Read every variable in one module, validate it there, and let the process fail at boot "
-            "if something required is missing or malformed. Then have the rest of the code take "
-            "values from that module rather than reading the environment directly.\n\n"
-            "Configuration read in one validated place fails immediately and visibly; read ad hoc it "
-            "fails later, in whichever request first needs the missing value."
+            "Read every variable in one module, validate it there, and let the process fail at boot if "
+            "something required is missing or malformed. Then have the rest of the code take values from that "
+            "module rather than reading the environment directly. Configuration read in one validated place "
+            "fails immediately and visibly; read ad hoc it fails later, in whichever request first needs the "
+            "missing value."
         ),
-        remedy_path="(depends on language: src/config.py, src/config.ts, internal/config/config.go)",
         fixability=Fixability(
             generatable=False,
             blocked_because=(
@@ -663,11 +562,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a written security policy or a policy-as-code source",
         looked_in="SECURITY.md, policies/*, *.rego, policies/*.yaml",
         remedy=(
-            "Add a SECURITY.md stating which versions are supported, how to report a vulnerability "
-            "privately, and how quickly a reporter can expect an answer. Without it a finder's only "
-            "options are a public issue or silence."
+            "Add a SECURITY.md stating which versions are supported, how to report a vulnerability privately, "
+            "and how quickly a reporter can expect an answer. Without it a finder's only options are a public "
+            "issue or silence."
         ),
-        remedy_path="SECURITY.md",
         fixability=_gen(),
         artifact="security_policy",
     ),
@@ -675,11 +573,9 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a committed secret-scanner configuration",
         looked_in=".gitleaks.toml, .trufflehog.yaml, .secrets.baseline",
         remedy=(
-            "Add a scanner configuration and run it in the pipeline and in a pre-commit hook. It is "
-            "the only control that catches a credential BEFORE it is pushed; everything after that "
-            "is rotation."
+            "Add a scanner configuration and run it in the pipeline and in a pre-commit hook. It is the only "
+            "control that catches a credential BEFORE it is pushed; everything after that is rotation."
         ),
-        remedy_path=".gitleaks.toml",
         fixability=_gen(),
         artifact="secret_scanner_config",
     ),
@@ -687,12 +583,11 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="no file whose contents the scanner had to redact",
         looked_in="the redaction count recorded for every indexed file during the scan",
         remedy=(
-            "Go to the reported file, remove the literal value, and read it from the environment "
-            "instead. Then ROTATE IT: a credential that has been in a repository is disclosed to "
-            "everyone who has ever cloned it, and removing the line does not recall those copies.\n\n"
-            "The value itself is not shown here and was never stored — only the count and the path."
+            "Go to the reported file, remove the literal value, and read it from the environment instead. "
+            "Then ROTATE IT: a credential that has been in a repository is disclosed to everyone who has ever "
+            "cloned it, and removing the line does not recall those copies. The value itself is not shown "
+            "here and was never stored — only the count and the path."
         ),
-        remedy_path="(the reported file)",
         fixability=Fixability(
             generatable=False,
             blocked_because=(
@@ -714,11 +609,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
             "go.sum, Gemfile.lock, composer.lock"
         ),
         remedy=(
-            "Resolve the dependency tree once and commit the result. Without a lockfile each build "
-            "resolves versions afresh, so a build that works and a build that fails can come from "
-            "identical source, and a security fix cannot be proven to have been applied."
+            "Resolve the dependency tree once and commit the result. Without a lockfile each build resolves "
+            "versions afresh, so a build that works and a build that fails can come from identical source, "
+            "and a security fix cannot be proven to have been applied."
         ),
-        remedy_path="(depends on package manager)",
         fixability=Fixability(
             generatable=False,
             blocked_because=(
@@ -734,11 +628,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="no private key or certificate bundle committed to the repository",
         looked_in="*.pem, *.key, *_rsa, *.p12, *.pfx, id_rsa, id_ed25519",
         remedy=(
-            "Remove the file, purge it from history, and issue a replacement key. The committed one "
-            "must be treated as compromised: it was readable by everyone with repository access and "
-            "remains in every clone and in the commits that carried it."
+            "Remove the file, purge it from history, and issue a replacement key. The committed one must be "
+            "treated as compromised: it was readable by everyone with repository access and remains in every "
+            "clone and in the commits that carried it."
         ),
-        remedy_path="(the reported file)",
         fixability=Fixability(
             generatable=False,
             blocked_because=(
@@ -755,11 +648,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="infrastructure declared in code",
         looked_in="*.tf, *.tofu, terraform/*, tofu/*, pulumi.yaml, cloudformation/*",
         remedy=(
-            "Declare the infrastructure this project needs in code and commit it. Infrastructure in "
-            "code is reviewable before it exists and revertible after; a console click is neither, "
-            "and leaves no record of what was intended."
+            "Declare the infrastructure this project needs in code and commit it. Infrastructure in code is "
+            "reviewable before it exists and revertible after; a console click is neither, and leaves no "
+            "record of what was intended."
         ),
-        remedy_path="terraform/main.tf",
         fixability=Fixability(
             generatable=True,
             partial_offer=(
@@ -773,11 +665,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a provider dependency lock",
         looked_in=".terraform.lock.hcl",
         remedy=(
-            "Run `tofu init` (or `terraform init`) and commit the generated .terraform.lock.hcl. "
-            "Without it the same plan can select a different provider version on a different day, "
-            "so identical code can produce different infrastructure."
+            "Run `tofu init` (or `terraform init`) and commit the generated .terraform.lock.hcl. Without it "
+            "the same plan can select a different provider version on a different day, so identical code can "
+            "produce different infrastructure."
         ),
-        remedy_path=".terraform.lock.hcl",
         fixability=Fixability(
             generatable=False,
             blocked_because=(
@@ -792,19 +683,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a backend block, so state is stored remotely and can be locked",
         looked_in="the backend blocks of every .tf or .tofu file that was found",
         remedy=(
-            "Add a backend to the terraform block and name a bucket that supports locking:\n\n"
-            "    terraform {\n"
-            '      backend "s3" {\n'
-            '        bucket         = "<your-state-bucket>"\n'
-            '        key            = "<project>/terraform.tfstate"\n'
-            '        region         = "<region>"\n'
-            "        use_lockfile   = true\n"
-            "      }\n"
-            "    }\n\n"
-            "Local state lives on one machine and cannot be locked, so two people applying at once "
-            "silently overwrite each other and the file that says what exists is on somebody's laptop."
+            "Add a backend to the terraform block and name a bucket that supports locking. Local state lives "
+            "on one machine and cannot be locked, so two people applying at once silently overwrite each "
+            "other and the file that says what exists is on somebody's laptop."
         ),
-        remedy_path="terraform/backend.tf",
         fixability=Fixability(
             generatable=True,
             partial_offer=(
@@ -825,13 +707,11 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a Dockerfile for every container build a workflow performs",
         looked_in="the run: and uses: steps of every workflow, matched against the indexed paths",
         remedy=(
-            "Either add the Dockerfile the workflow builds, or correct the path the build step names. "
-            "A `-f docker/api.Dockerfile` that does not exist fails the job on every run, and a build "
-            "with no Dockefile at all fails before it starts.\n\n"
-            "Check the -f/--file argument against the repository: a root Dockerfile does not satisfy a "
-            "build that asks for one in a subdirectory."
+            "Either add the Dockerfile the workflow builds, or correct the path the build step names. A `-f "
+            "docker/api.Dockerfile` that does not exist fails the job on every run, and a build with no "
+            "Dockefile at all fails before it starts. Check the -f/--file argument against the repository: a "
+            "root Dockerfile does not satisfy a build that asks for one in a subdirectory."
         ),
-        remedy_path="(the Dockerfile the workflow names)",
         fixability=Fixability(
             generatable=True,
             partial_offer=(
@@ -845,13 +725,11 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="every image a manifest deploys to be named by a workflow in this repository",
         looked_in="the image: values of every container, matched against the text of every workflow",
         remedy=(
-            "Make the manifest and the pipeline name the same image. Either add a build-and-push step "
-            "for the image the manifest deploys, or point the manifest at the image the pipeline "
-            "already pushes.\n\n"
-            "Until they agree, a deploy applies whatever happens to be in the registry under that "
-            "name, which nothing in this repository produced or reviewed."
+            "Make the manifest and the pipeline name the same image. Either add a build-and-push step for the "
+            "image the manifest deploys, or point the manifest at the image the pipeline already pushes. "
+            "Until they agree, a deploy applies whatever happens to be in the registry under that name, which "
+            "nothing in this repository produced or reviewed."
         ),
-        remedy_path="k8s/deployment.yaml or .github/workflows/ci.yml",
         fixability=Fixability(
             generatable=True,
             partial_offer=(
@@ -867,14 +745,12 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         ),
         looked_in="the environment: and env: blocks of every compose service and container spec",
         remedy=(
-            "Add the missing names to the example with an empty value and a comment saying what each "
-            "is for. If a name in the example is passed by nothing, either add it to the deployment or "
-            "remove it.\n\n"
-            "An example that exists and is incomplete is worse than none, because it reads as a "
-            "complete list: somebody follows it exactly and gets a service that cannot start, with "
-            "nothing to tell them what is absent."
+            "Add the missing names to the example with an empty value and a comment saying what each is for. "
+            "If a name in the example is passed by nothing, either add it to the deployment or remove it. An "
+            "example that exists and is incomplete is worse than none, because it reads as a complete list: "
+            "somebody follows it exactly and gets a service that cannot start, with nothing to tell them what "
+            "is absent."
         ),
-        remedy_path=".env.example",
         fixability=Fixability(
             generatable=True,
             partial_offer=(
@@ -894,11 +770,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="a dependency manifest for every ecosystem the scan detected",
         looked_in=("pyproject.toml, requirements.txt, package.json, go.mod, Cargo.toml, Gemfile, composer.json"),
         remedy=(
-            "Declare the project's dependencies in the file its ecosystem expects. Until they are "
-            "declared, the set of packages the build needs exists only in whatever was installed on "
-            "the machine it last worked on."
+            "Declare the project's dependencies in the file its ecosystem expects. Until they are declared, "
+            "the set of packages the build needs exists only in whatever was installed on the machine it last "
+            "worked on."
         ),
-        remedy_path="(depends on ecosystem: requirements.txt, package.json, go.mod)",
         artifact="dependency_manifest",
         fixability=Fixability(
             generatable=True,
@@ -913,12 +788,10 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_in="the resolved import graph from the scan, against the declarations in the manifest",
         remedy=(
             "Add the named packages to the manifest with the version you are actually running, then "
-            "re-resolve the lockfile.\n\n"
-            "An undeclared import is a build that is ALREADY BROKEN everywhere except the machine "
-            "where the package happens to be installed. It passes locally, passes review, and fails "
-            "on a clean checkout — which is usually CI, or a new colleague, or a production image."
+            "re-resolve the lockfile. An undeclared import is a build that is ALREADY BROKEN everywhere "
+            "except the machine where the package happens to be installed. It passes locally, passes review, "
+            "and fails on a clean checkout — which is usually CI, or a new colleague, or a production image."
         ),
-        remedy_path="(the ecosystem's manifest)",
         artifact="dependency_manifest",
         fixability=Fixability(
             generatable=True,
@@ -932,13 +805,11 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_for="every declared package to be imported somewhere in the code",
         looked_in="the manifest's declarations, against the resolved import graph from the scan",
         remedy=(
-            "Remove the named packages, or explain why they are needed at runtime without being "
-            "imported — a database driver loaded by name is a real example.\n\n"
-            "An unused dependency is install time, image size and attack surface bought for nothing. "
-            "It is usually the residue of a removed feature, and it is the kind of thing that only "
-            "gets found deliberately."
+            "Remove the named packages, or explain why they are needed at runtime without being imported — a "
+            "database driver loaded by name is a real example. An unused dependency is install time, image "
+            "size and attack surface bought for nothing. It is usually the residue of a removed feature, and "
+            "it is the kind of thing that only gets found deliberately."
         ),
-        remedy_path="(the ecosystem's manifest)",
         artifact="dependency_manifest",
         fixability=Fixability(
             generatable=False,
@@ -956,12 +827,11 @@ CHECK_EXPLANATIONS: Final[dict[str, CheckExplanation]] = {
         looked_in="the version constraint beside each declaration in the manifest",
         remedy=(
             "Either commit a lockfile, which pins the whole resolved tree, or replace each floating "
-            "constraint with the exact version you tested.\n\n"
-            "A constraint like `>=1.0` means two builds of identical source can install different "
-            "code, so a bug cannot be reproduced and a security fix cannot be proven applied. A "
-            "declaration with no constraint at all is the same problem without the intent."
+            "constraint with the exact version you tested. A constraint like `>=1.0` means two builds of "
+            "identical source can install different code, so a bug cannot be reproduced and a security fix "
+            "cannot be proven applied. A declaration with no constraint at all is the same problem without "
+            "the intent."
         ),
-        remedy_path="(the ecosystem's manifest, or its lockfile)",
         artifact="dependency_manifest",
         fixability=Fixability(
             generatable=False,

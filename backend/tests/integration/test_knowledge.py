@@ -153,10 +153,9 @@ class TestRetrievalCannotEscapeItsTenant:
                 f"/projects/{project_b}/knowledge/ask",
                 json={"topic": "explain_artifact", "question": "explain this dockerfile"},
             )
-        assert response.status_code == 404
-        # The other tenant's content appears nowhere, and neither does a hint that the project exists.
+        assert response.status_code == 403
+        # The other tenant's content appears nowhere, and the next test holds that no answer hints at it either.
         assert SECRET_OF_B not in response.text
-        assert "No such project" in response.text
 
     @pytest.mark.asyncio
     async def test_the_refusal_is_the_same_sentence_as_a_missing_project(

@@ -32,7 +32,6 @@ from src.deployments.autonomous_recovery import (
 from src.deployments.autonomous_schemas import (
     CreateAutonomousRunRequest,
     DeploymentStrategy,
-    DockerConfigRequest,
     GitHubConfigRequest,
     VercelConfigRequest,
 )
@@ -157,7 +156,6 @@ class TestConcurrentRecoverySweeps:
             async with session.begin():
                 req = CreateAutonomousRunRequest(
                     strategy=DeploymentStrategy.DOCKER_GITHUB,
-                    docker_config=DockerConfigRequest(dockerfile_path="./Dockerfile"),
                     github_config=GitHubConfigRequest(repository_name="test-org/test-repo"),
                 )
                 run, _ = await service.create_run(
@@ -172,13 +170,13 @@ class TestConcurrentRecoverySweeps:
                 run.dispatch_status = "acknowledged"
 
         # 2. Spawn two independent sweepers with independent database sessions
-        sweeper_a = AutonomousRecoverySweeper(sweeper_id="sweeper-alpha", lease_claim_seconds=30)
-        sweeper_b = AutonomousRecoverySweeper(sweeper_id="sweeper-beta", lease_claim_seconds=30)
+        sweeper_a = AutonomousRecoverySweeper(sweeper_id="sweeper-alpha")
+        sweeper_b = AutonomousRecoverySweeper(sweeper_id="sweeper-beta")
+        dispatcher = MockQueueDispatcher()
 
         async def run_sweep(sw: AutonomousRecoverySweeper) -> list[AutonomousDeployment]:
             async with db_session_factory() as session:
-                async with session.begin():
-                    return await sw.sweep(session, grace_period_seconds=10)
+                return await sw.sweep(session, dispatcher=dispatcher, grace_period_seconds=10)
 
         res_a, res_b = await asyncio.gather(run_sweep(sweeper_a), run_sweep(sweeper_b))
 
@@ -190,16 +188,16 @@ class TestConcurrentRecoverySweeps:
             f"Expected exactly 1 claim on target run, got {total_claimed} (A={len(claimed_a)}, B={len(claimed_b)})"
         )
 
-        winner_sweeper = "sweeper-alpha" if len(claimed_a) == 1 else "sweeper-beta"
+        assert [p["run_id"] for _, p in dispatcher.enqueued].count(str(run.id)) == 1, "it is handed on once"
 
-        # Verify database reflects the winner's worker_id and incremented fence_token = 6
+        # The old worker is locked out by the higher token, and the lease is free for the next one to claim.
         async with db_session_factory() as session:
             stmt = select(AutonomousDeployment).where(AutonomousDeployment.id == run.id)
             refreshed = (await session.execute(stmt)).scalars().first()
             assert refreshed is not None
-            assert refreshed.worker_id == winner_sweeper
+            assert refreshed.worker_id is None and refreshed.lease_expires_at is None
             assert refreshed.fence_token == 6
-            assert refreshed.dispatch_status == "recovered"
+            assert refreshed.dispatch_status == "recovering"
 
 
 class TestLostEnqueueAcknowledgementAndCrashRecovery:
@@ -231,21 +229,16 @@ class TestLostEnqueueAcknowledgementAndCrashRecovery:
                 run.fence_token = 0
 
         # 2. Sweeper scans for orphaned runs
-        sweeper = AutonomousRecoverySweeper(sweeper_id="recovery-sweeper", lease_claim_seconds=30)
+        sweeper = AutonomousRecoverySweeper(sweeper_id="recovery-sweeper")
         dispatcher = MockQueueDispatcher()
 
         async with db_session_factory() as session:
-            async with session.begin():
-                recovered = await sweeper.sweep(
-                    session,
-                    context={"task_dispatcher": dispatcher},
-                    grace_period_seconds=60,
-                )
+            recovered = await sweeper.sweep(session, dispatcher=dispatcher, grace_period_seconds=60)
 
         recovered_target = [r for r in recovered if r.id == run.id]
         assert len(recovered_target) == 1
         assert recovered_target[0].id == run.id
-        assert recovered_target[0].dispatch_status == "recovered"
+        assert recovered_target[0].dispatch_status == "recovering"
         assert recovered_target[0].fence_token == 1
         assert any(payload.get("run_id") == str(run.id) for _, payload in dispatcher.enqueued)
 
@@ -264,7 +257,6 @@ class TestDuplicateQueueDeliveryAndSideEffectPrevention:
             async with session.begin():
                 req = CreateAutonomousRunRequest(
                     strategy=DeploymentStrategy.DOCKER_GITHUB,
-                    docker_config=DockerConfigRequest(dockerfile_path="./Dockerfile"),
                     github_config=GitHubConfigRequest(repository_name="test-org/test-repo"),
                 )
                 run, _ = await service.create_run(
@@ -375,10 +367,9 @@ class TestRecoveryRacingLiveDispatcher:
                 run.dispatch_status = "acknowledged"
 
         # 2. Sweeper runs concurrently
-        sweeper = AutonomousRecoverySweeper(sweeper_id="racing-sweeper", lease_claim_seconds=30)
+        sweeper = AutonomousRecoverySweeper(sweeper_id="racing-sweeper")
         async with db_session_factory() as session:
-            async with session.begin():
-                recovered = await sweeper.sweep(session, grace_period_seconds=10)
+            recovered = await sweeper.sweep(session, dispatcher=MockQueueDispatcher(), grace_period_seconds=10)
 
         # Sweeper must not touch the active run
         recovered_target = [r for r in recovered if r.id == run.id]

@@ -1,28 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Deterministic Verification & Regression Suite for Gate Sequence, R0-R1 Checkpoints, and G8 Recovery.
+"""A run's gate sequence, its readiness checkpoints and its fencing, against a real database.
 
-Verifies:
-1. Full Gate Sequence (R0 -> G1 -> G2 -> R1 -> G3 -> G4 -> G5 -> G6 -> G7):
-   - Computes and persists R0 initial baseline checkpoint before G1.
-   - G2 synthesizes physical Dockerfile and .dockerignore when missing.
-   - Computes and persists R1 post-generation checkpoint after G2 synthesis.
-   - Evaluates consistency G3, build G4, apply G5, and workload probe G6.
-   - Evaluates G7 multi-target verification and signs HMAC-SHA256 deployment receipt.
-2. G8 Recoverable Gate Failure with Manifest Remediation:
-   - Recovers from deterministic manifest failure via AI resolution (status='PROPOSED').
-   - Writes suggested manifests to workspace, evaluates and persists R_rec1 checkpoint.
-   - Emits 'recovery_attempted' transactional outbox event.
-   - Rewinds and retries failed stage, successfully completing subsequent gates.
-3. G8 Unrecoverable Application Code Defect:
-   - Prohibits application source code mutation (status='HALTED_APPLICATION_CODE_DEFECT').
-   - Halts recovery immediately, marks stage failed, and settles downstream stages as skipped.
-4. G8 Exhausted Recovery Attempts:
-   - Strictly enforces 1-3 iteration bounding.
-   - Halts on iteration 4 with status='HALTED_MAX_ITERATIONS'.
-   - Settles run to failed and triggers compensation rollback when enabled.
-5. Worker Fencing Preemption:
-   - Preempts stale worker custody when fence_token increments or lease expires.
-   - Raises WorkerFencingLostError immediately on stale write attempts.
+Diagnosing and repairing a failed delivery is proved in `tests/integration/test_automatic_runs.py`, because it needs the
+engineer's routes, governance and an agent to answer.
 """
 
 from __future__ import annotations
@@ -34,15 +14,18 @@ import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
 
 import pytest
+from pydantic import SecretStr
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import selectinload
+from src.deployments import autonomous_gates
 from src.deployments.autonomous_gates import (
     GateResult,
+    receipt_key,
 )
 from src.deployments.autonomous_models import (
     AutonomousDeployment,
@@ -53,9 +36,6 @@ from src.deployments.autonomous_models import (
 from src.deployments.autonomous_schemas import DeploymentStrategy
 from src.deployments.autonomous_service import (
     STAGE_G1_BLUEPRINT,
-    STAGE_G4_BUILD,
-    STAGE_G5_APPLY,
-    STAGE_G6_WORKLOAD,
     STAGE_G7_VERIFICATION,
     build_stage_graph,
 )
@@ -177,17 +157,10 @@ async def _create_test_run_in_pg(
 
 
 @pytest.mark.asyncio
-async def test_full_gate_sequence_with_readiness_checkpoints(pg_session: AsyncSession, tmp_path: Path):
-    """Executes full sequential pipeline:
-    - Assesses and saves R0 baseline before G1.
-    - G1 validates blueprint baseline.
-    - G2 synthesizes physical Dockerfile and .dockerignore on disk.
-    - Assesses and saves R1 post-generation checkpoint.
-    - Evaluates G3, G4, G5, G6 in simulation mode.
-    - Evaluates G7 multi-target verification and signs HMAC-SHA256 deployment receipt.
-    - Verifies monotonic 100% progress and persisted checkpoints.
-    """
-    # Setup test workspace with Node.js application (no Dockerfile initially)
+async def test_full_gate_sequence_with_readiness_checkpoints(
+    pg_session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A simulated run goes through every gate, records R0 and R1, signs a receipt, and writes nothing."""
     workspace = tmp_path / "app"
     workspace.mkdir(parents=True, exist_ok=True)
     pkg_json = workspace / "package.json"
@@ -232,12 +205,10 @@ async def test_full_gate_sequence_with_readiness_checkpoints(pg_session: AsyncSe
     assert completed_run.progress_pct == 100
     assert completed_run.completed_at is not None
 
-    # 2. Physical Dockerfile and .dockerignore synthesized on disk by G2
-    synthesized_df = workspace / "Dockerfile"
-    assert synthesized_df.exists()
-    df_content = synthesized_df.read_text(encoding="utf-8")
-    assert "FROM node:20-alpine" in df_content
-    assert (workspace / ".dockerignore").exists()
+    # 2. A simulation changes nothing, and says so
+    assert sorted(p.name for p in workspace.iterdir()) == [".env.example", "index.js", "package.json"]
+    g2 = next(s for s in completed_run.stages if s.stage_name == "G2_artifact")
+    assert g2.stage_metadata["action"] == "SIMULATED"
 
     # 3. Checkpoints persisted in PostgreSQL database
     stmt = (
@@ -253,37 +224,28 @@ async def test_full_gate_sequence_with_readiness_checkpoints(pg_session: AsyncSe
     assert "post_generation_r1" in cp_types
 
     r0_cp = next(c for c in checkpoints if c.checkpoint_type == "initial_r0")
-    assert r0_cp.score is not None and r0_cp.score >= 70
+    assert r0_cp.score is not None
     assert r0_cp.status == "completed"
 
     r1_cp = next(c for c in checkpoints if c.checkpoint_type == "post_generation_r1")
-    assert r1_cp.score is not None and r1_cp.score >= 80
+    assert r1_cp.score == r0_cp.score, "nothing was written, so nothing improved"
     assert r1_cp.status == "completed"
-    assert "Dockerfile" in r1_cp.artifacts_detected
 
     # 4. G7 generated and signed HMAC-SHA256 deployment receipt
     receipt = (completed_run.configuration or {}).get("deployment_receipt")
     assert receipt is not None
     assert receipt["run_id"] == str(run.id)
-    assert "docker" in receipt["verified_targets"]
+    assert "agent" in receipt["verified_targets"]
     assert "github" in receipt["verified_targets"]
     assert "vercel" in receipt["verified_targets"]
     assert "signature" in receipt
 
-    # Verify receipt signature cryptographically
-    secret_key = (
-        os.environ.get("DEPLOYMENT_RECEIPT_SECRET_KEY")
-        or os.environ.get("SECRET_KEY")
-        or "forgeops-receipt-signing-secret"
-    )
-    sig_to_verify = receipt["signature"]
-    body_to_verify = {k: v for k, v in receipt.items() if k != "signature"}
-    expected_sig = hmac.new(
-        secret_key.encode("utf-8"),
-        json.dumps(body_to_verify, sort_keys=True).encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
-    assert sig_to_verify == expected_sig
+    # Signed with this installation's own secret, and not with something that can be read in the source.
+    body = json.dumps({k: v for k, v in receipt.items() if k != "signature"}, sort_keys=True).encode("utf-8")
+    assert receipt["signature"] == hmac.new(receipt_key(), body, hashlib.sha256).hexdigest()
+    monkeypatch.delenv("DEPLOYMENT_RECEIPT_SECRET_KEY", raising=False)
+    monkeypatch.setattr(autonomous_gates, "get_settings", lambda: SimpleNamespace(envelope_pepper=SecretStr("another")))
+    assert receipt["signature"] != hmac.new(receipt_key(), body, hashlib.sha256).hexdigest()
 
     # 5. All stages succeeded
     for stage in completed_run.stages:
@@ -291,126 +253,15 @@ async def test_full_gate_sequence_with_readiness_checkpoints(pg_session: AsyncSe
 
 
 # ---------------------------------------------------------------------------
-# 2. G8 Recoverable Gate Failure with Manifest Remediation
+# 2. A failure in a simulated run
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_g8_recoverable_gate_failure_with_manifest_remediation(pg_session: AsyncSession, tmp_path: Path):
-    """Verifies that when a gate fails with a recoverable error:
-    - G8 evaluates DiagnosticBundle via resolve_failure_with_ai.
-    - Suggested remediation manifest is applied to workspace.
-    - R_rec1 recovery checkpoint is evaluated and saved.
-    - Outbox event 'recovery_attempted' is emitted.
-    - Stage is retried without advancing stage_idx and succeeds.
-    """
-    workspace = tmp_path / "app-recoverable"
-    workspace.mkdir(parents=True, exist_ok=True)
-    (workspace / "package.json").write_text(
-        json.dumps({"name": "rec-app", "dependencies": {"express": "^4.19.0"}}),
-        encoding="utf-8",
-    )
-    (workspace / "Dockerfile").write_text("FROM alpine:3.19\nCOPY missing.txt ./app/\n", encoding="utf-8")
-
-    run_config = {
-        "simulation_mode": True,
-        "enable_ai_recovery": True,
-        "source_preparation": {"workspace_path": str(workspace)},
-        "github_config": {"repository_name": "owner/repo", "target_branch": "main"},
-        "vercel_config": {"project_name": "rec-app"},
-    }
-
-    run = await _create_test_run_in_pg(
-        pg_session,
-        strategy=DeploymentStrategy.DOCKER_GITHUB_VERCEL,
-        configuration=run_config,
-    )
-
-    attempt_counter = {"g4_calls": 0}
-
-    async def _conditional_g4_evaluator(session, r, ctx):
-        attempt_counter["g4_calls"] += 1
-        if attempt_counter["g4_calls"] == 1:
-            # First attempt fails with recoverable build context defect
-            return GateResult(
-                gate_id="G4",
-                passed=False,
-                status="failed",
-                message="Docker build failed: COPY failed: file not found in build context",
-                details={
-                    "command": "docker build -t test:latest .",
-                    "exit_code": 1,
-                    "stderr": "COPY failed: file not found in build context: missing.txt",
-                    "error_classification": "DETERMINISTIC",
-                },
-            )
-        # Second attempt succeeds after manifest remediation
-        return GateResult(
-            gate_id="G4",
-            passed=True,
-            status="succeeded",
-            message="Docker build succeeded after G8 remediation",
-            details={"image_id": "sha256:remediated123"},
-        )
-
-    # Patch STAGE_EVALUATORS for G4 during pipeline run
-    with patch(  # noqa: FO-TD003 - patching global dictionary mapping STAGE_EVALUATORS
-        "src.deployments.autonomous_worker.STAGE_EVALUATORS",
-        {
-            **__import__("src.deployments.autonomous_worker", fromlist=["STAGE_EVALUATORS"]).STAGE_EVALUATORS,
-            STAGE_G4_BUILD: _conditional_g4_evaluator,
-        },
-    ):
-        completed_run = await run_pipeline(
-            pg_session,
-            run_id=run.id,
-            worker_id="test-worker-g8-rec",
-            context={
-                "workspace_dir": str(workspace),
-                "simulation_mode": True,
-            },
-        )
-
-    # 1. Pipeline succeeded overall after recovery retry
-    assert completed_run.status == "succeeded"
-    assert attempt_counter["g4_calls"] == 2
-
-    # 2. R_rec1 recovery checkpoint persisted in PostgreSQL
-    stmt = select(ReadinessCheckpoint).where(
-        ReadinessCheckpoint.run_id == run.id,
-        ReadinessCheckpoint.checkpoint_type == "recovery_recheck",
-    )
-    res = await pg_session.execute(stmt)
-    rec_checkpoint = res.scalar_one_or_none()
-    assert rec_checkpoint is not None
-    assert rec_checkpoint.assessment_version == 1
-
-    # 3. Outbox emitted 'recovery_attempted' event
-    stmt_outbox = select(AutonomousDeploymentOutbox).where(
-        AutonomousDeploymentOutbox.run_id == run.id,
-        AutonomousDeploymentOutbox.event_type == "recovery_attempted",
-    )
-    res_outbox = await pg_session.execute(stmt_outbox)
-    rec_outbox = res_outbox.scalar_one_or_none()
-    assert rec_outbox is not None
-    assert rec_outbox.payload["stage_name"] == STAGE_G4_BUILD
-    assert rec_outbox.payload["iteration"] == 1
-    assert rec_outbox.payload["status"] == "PROPOSED"
-    assert rec_outbox.payload["root_cause"] == "BLUEPRINT_MISMATCH"
-
-
-# ---------------------------------------------------------------------------
-# 3. G8 Unrecoverable Application Code Defect
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_g8_unrecoverable_failure_application_code(pg_session: AsyncSession, tmp_path: Path):
-    """Verifies that application source code defects:
-    - Produce status='HALTED_APPLICATION_CODE_DEFECT' via resolve_failure_with_ai.
-    - Never attempt code modifications or endless retries.
-    - Halt pipeline immediately, transition stage to failed, and settle downstream stages as skipped.
-    """
+async def test_a_simulated_failure_ends_the_run_and_is_not_repaired(
+    pg_session: AsyncSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Nothing was delivered, so there is nothing to diagnose. What came after the failure is skipped, not left pending."""
     workspace = tmp_path / "app-unrec"
     workspace.mkdir(parents=True, exist_ok=True)
     (workspace / "package.json").write_text(json.dumps({"name": "bad-app"}), encoding="utf-8")
@@ -429,12 +280,12 @@ async def test_g8_unrecoverable_failure_application_code(pg_session: AsyncSessio
         configuration=run_config,
     )
 
-    g4_call_count = {"count": 0}
+    calls = {"count": 0}
 
-    async def _app_code_fail_evaluator(session, r, ctx):
-        g4_call_count["count"] += 1
+    async def _failing_delivery(session, r, ctx):
+        calls["count"] += 1
         return GateResult(
-            gate_id="G4",
+            gate_id="",
             passed=False,
             status="failed",
             message="Application build crashed: SyntaxError in src/index.ts",
@@ -446,37 +297,29 @@ async def test_g8_unrecoverable_failure_application_code(pg_session: AsyncSessio
             },
         )
 
-    with patch(  # noqa: FO-TD003 - patching global dictionary mapping STAGE_EVALUATORS
-        "src.deployments.autonomous_worker.STAGE_EVALUATORS",
-        {
-            **__import__("src.deployments.autonomous_worker", fromlist=["STAGE_EVALUATORS"]).STAGE_EVALUATORS,
-            STAGE_G4_BUILD: _app_code_fail_evaluator,
+    monkeypatch.setattr(autonomous_gates, "evaluate_delivery", _failing_delivery)
+    failed_run = await run_pipeline(
+        pg_session,
+        run_id=run.id,
+        worker_id="test-worker-simulated-failure",
+        context={
+            "workspace_dir": str(workspace),
+            "simulation_mode": True,
         },
-    ):
-        failed_run = await run_pipeline(
-            pg_session,
-            run_id=run.id,
-            worker_id="test-worker-g8-app-code",
-            context={
-                "workspace_dir": str(workspace),
-                "simulation_mode": True,
-            },
-        )
+    )
 
     # 1. Pipeline failed immediately without retry loop
     assert failed_run.status == "failed"
-    assert g4_call_count["count"] == 1  # Exactly 1 call, zero retries
+    assert calls["count"] == 1  # Exactly 1 call, zero retries
 
     # 2. Primary error recorded accurately
     assert failed_run.primary_error is not None
-    assert failed_run.primary_error["stage_name"] == STAGE_G4_BUILD
+    assert failed_run.primary_error["stage_name"] == "deliver_1"
     assert "SyntaxError" in failed_run.primary_error["message"]
 
     # 3. Downstream stages settled as skipped
     stages_by_name = {s.stage_name: s for s in failed_run.stages}
-    assert stages_by_name[STAGE_G4_BUILD].status == "failed"
-    assert stages_by_name[STAGE_G5_APPLY].status == "skipped"
-    assert stages_by_name[STAGE_G6_WORKLOAD].status == "skipped"
+    assert stages_by_name["deliver_1"].status == "failed"
     assert stages_by_name[STAGE_G7_VERIFICATION].status == "skipped"
 
     # 4. Outbox recorded run_failed
@@ -491,89 +334,7 @@ async def test_g8_unrecoverable_failure_application_code(pg_session: AsyncSessio
 
 
 # ---------------------------------------------------------------------------
-# 4. G8 Exhausted Recovery Attempts (Bounded 3 Iterations)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_g8_exhausted_recovery_attempts(pg_session: AsyncSession, tmp_path: Path):
-    """Verifies that persistent failures are bounded to at most 3 recovery iterations:
-    - Attempts 1, 2, 3 trigger recovery with R_rec1, R_rec2, R_rec3.
-    - Iteration 4 halts with HALTED_MAX_ITERATIONS.
-    - Pipeline transitions to failed (or rolled_back) and halts.
-    """
-    workspace = tmp_path / "app-exhausted"
-    workspace.mkdir(parents=True, exist_ok=True)
-    (workspace / "package.json").write_text(json.dumps({"name": "exhausted-app"}), encoding="utf-8")
-
-    run_config = {
-        "simulation_mode": True,
-        "enable_ai_recovery": True,
-        "auto_rollback": True,
-        "source_preparation": {"workspace_path": str(workspace)},
-        "github_config": {"repository_name": "owner/repo", "target_branch": "main"},
-        "vercel_config": {"project_name": "exhausted-app"},
-    }
-
-    run = await _create_test_run_in_pg(
-        pg_session,
-        strategy=DeploymentStrategy.DOCKER_GITHUB_VERCEL,
-        configuration=run_config,
-    )
-
-    persistent_attempts = {"count": 0}
-
-    async def _always_failing_g4(session, r, ctx):
-        persistent_attempts["count"] += 1
-        return GateResult(
-            gate_id="G4",
-            passed=False,
-            status="failed",
-            message=f"Persistent build failure (attempt {persistent_attempts['count']})",
-            details={
-                "command": "docker build -t test:latest .",
-                "exit_code": 1,
-                "stderr": "Manifest compilation error",
-                "error_classification": "DETERMINISTIC",
-            },
-        )
-
-    with patch(  # noqa: FO-TD003 - patching global dictionary mapping STAGE_EVALUATORS
-        "src.deployments.autonomous_worker.STAGE_EVALUATORS",
-        {
-            **__import__("src.deployments.autonomous_worker", fromlist=["STAGE_EVALUATORS"]).STAGE_EVALUATORS,
-            STAGE_G4_BUILD: _always_failing_g4,
-        },
-    ):
-        result_run = await run_pipeline(
-            pg_session,
-            run_id=run.id,
-            worker_id="test-worker-g8-exhausted",
-            context={
-                "workspace_dir": str(workspace),
-                "simulation_mode": True,
-                "rollback_on_failure": True,
-            },
-        )
-
-    # 1. Total executions = initial attempt (1) + 3 retries (1, 2, 3) = 4 attempts total
-    assert persistent_attempts["count"] == 4
-
-    # 2. Pipeline settled to rolled_back because auto_rollback / rollback_on_failure was enabled
-    assert result_run.status in ("failed", "rolled_back")
-
-    # 3. Check recovery checkpoints count <= 3
-    stmt = select(ReadinessCheckpoint).where(
-        ReadinessCheckpoint.run_id == run.id,
-        ReadinessCheckpoint.checkpoint_type == "recovery_recheck",
-    )
-    res = await pg_session.execute(stmt)
-    rec_checkpoints = res.scalars().all()
-    assert len(rec_checkpoints) == 3  # Exactly iterations 1, 2, 3 persisted
-
-
-# ---------------------------------------------------------------------------
-# 5. Worker Fencing Preemption
+# 3. Worker Fencing Preemption
 # ---------------------------------------------------------------------------
 
 

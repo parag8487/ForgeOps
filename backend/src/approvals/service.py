@@ -196,8 +196,19 @@ class ApprovalService:
             ),
             {"id": change_set_id},
         )
+        about = await session.execute(
+            text(
+                "SELECT coalesce(u.name, u.email) AS asked_by, c.operation_args ->> 'environment_name' AS environment, "
+                "c.operation_args ->> 'target' AS target, (SELECT a.after_state ->> 'because' FROM audit_events a "
+                "WHERE a.resource_id = CAST(c.id AS text) AND a.action = 'approval_required' ORDER BY a.seq DESC LIMIT 1) "
+                "AS because, (SELECT d.id FROM deployments d WHERE d.change_set_id = c.id LIMIT 1) AS deployment_id "
+                "FROM change_sets c LEFT JOIN users u ON u.id = c.created_by WHERE c.id = :id"
+            ),
+            {"id": change_set_id},
+        )
         return ChangeSetDetail(
             **dict(row),
+            **dict(about.mappings().one()),
             items=[ChangeItemRead(**dict(i)) for i in items.mappings()],
             approvals=[ApprovalRead(**dict(a)) for a in decisions.mappings()],
         )

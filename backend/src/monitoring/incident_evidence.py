@@ -1,21 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Metrics evidence for an incident analysis. Phase 2 §2.11.
+"""What was measured around an incident. Phase 2 §2.11.
 
-THIS LIVES IN `monitoring` BECAUSE MONITORING OWNS THE CATALOGUE. `incidents` needs metrics evidence and
-`check-chokepoint` refused it importing this domain; the answer is `core.metrics_port.MetricsEvidencePort`,
-which this class implements. Which reviewed queries constitute incident evidence is a question about
-metrics, so it is answered here; what to conclude from them is a question about failures, so it is answered
-in `incidents`.
-
-Every query below comes from `queries.CATALOGUE` -- the same enumerated catalogue the read route uses, with
-the tenant matcher composed from the caller's tenant. There is no second query path.
+Here and not in `incidents`, because which queries bear on an incident is a question about metrics. Every one of them is
+from `queries.CATALOGUE`, with the tenant composed into it, so there is no second way to ask the metrics store.
 """
 
 from __future__ import annotations
 
 import uuid
 
-from ..core.metrics_port import EvidenceRecord
+from ..core.incident_port import EvidenceRecord
 from .queries import CATALOGUE
 from .reader import MetricsReader
 
@@ -44,20 +38,15 @@ class MetricsEvidence:
             result = await self._reader.run(entry, tenant_id=tenant_id, arguments=arguments, window="15m")
 
             if result.verdict == "unconfigured":
-                records.append(
+                # Said once. Three silent queries of a store that is not there are one missing source.
+                return [
                     EvidenceRecord(
                         kind="metrics",
                         reachable=False,
-                        summary=(
-                            f"No metrics store is configured, so nothing could be read about {question}. "
-                            "This deployment has not chosen to run monitoring; that is supported, and it "
-                            "means the analysis is working from fewer sources rather than from a healthy "
-                            "signal."
-                        ),
-                        detail={"query": name, "verdict": result.verdict},
+                        summary="No metrics store is configured, so nothing that was measured could be looked at.",
+                        detail={"verdict": result.verdict},
                     )
-                )
-                continue
+                ]
 
             if result.verdict in ("unreachable", "never_reported"):
                 records.append(

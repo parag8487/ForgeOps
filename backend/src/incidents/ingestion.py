@@ -119,6 +119,9 @@ async def ingest(session: AsyncSession, observation: Observation) -> IngestResul
                 ON CONFLICT (fingerprint) WHERE resolved_at IS NULL DO UPDATE SET
                     occurrences = incidents.occurrences + 1,
                     last_seen_at = :now,
+                    -- The latest one is the one whose output is worth reading.
+                    origin_id = :origin_id,
+                    detail = CAST(:detail AS jsonb),
                     -- The severity can only RISE on a repeat. A warning that recurs as critical is now
                     -- critical; a critical that recurs as a warning is still critical, because the worst
                     -- thing this incident has ever been is what an operator needs to see.
@@ -178,7 +181,7 @@ def from_deployment_failure(
         project_id=project_id,
         source="deployment_failure",
         severity="critical",
-        title=f"{operation} failed in {environment}: {reason[:200]}",
+        title=f"The deployment to {environment} failed: {reason[:200]}",
         identity=(environment, operation, reason[:120]),
         detail={"environment": environment, "operation": operation, "reason": reason},
         origin_kind="deployment",

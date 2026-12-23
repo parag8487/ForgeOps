@@ -37,6 +37,7 @@ from ..audit.writer import AuditDraft
 from ..auth.dependencies import require_principal
 from ..auth.principal import Principal
 from ..core.db import get_session
+from ..core.deployed import in_aws
 from ..core.errors import forbidden_problem, problem
 from ..integrations.github_link import GitHubLinkError, GitHubLinkNotFoundError, GitHubUserClient
 from .github_import import (
@@ -45,19 +46,7 @@ from .github_import import (
     GitHubAppTokenSource,
     GitHubImporter,
 )
-from .github_push import (
-    GitHubPushRequest,
-    GitHubPushResponse,
-    push_project_to_github,
-)
 from .models import ProjectSettingsError, validate_project_settings
-from .vercel_deploy import (
-    VercelConfigCheckResponse,
-    VercelDeployRequest,
-    VercelDeployResponse,
-    check_project_vercel_config,
-    deploy_project_to_vercel,
-)
 
 router = APIRouter(
     prefix="/api/v1/projects",
@@ -155,7 +144,6 @@ class ReadinessCheckResponse(BaseModel):
     looked_in: str = ""
     found: str = ""
     remedy: str = ""
-    remedy_path: str = ""
     line: int | None = None
 
     # ─── Whether generation can fix it ───────────────────────────────────────
@@ -166,6 +154,9 @@ class ReadinessCheckResponse(BaseModel):
     generatable: bool = False
     blocked_because: str = ""
     partial_offer: str = ""
+    #: False when this project's deployment plan has no use for it, with the engineer's reason. It then costs no points.
+    needed: bool = True
+    not_needed_because: str = ""
 
 
 class ReadinessReportResponse(BaseModel):
@@ -612,11 +603,12 @@ async def get_project_readiness(
                 looked_in=check.looked_in,
                 found=check.found,
                 remedy=check.remedy,
-                remedy_path=check.remedy_path,
                 line=check.line,
                 generatable=check.generatable,
                 blocked_because=check.blocked_because,
                 partial_offer=check.partial_offer,
+                needed=check.needed,
+                not_needed_because=check.not_needed_because,
                 id=check.id,
                 category=check.category,
                 passed=check.passed,
@@ -882,6 +874,13 @@ async def delete_project(
             ]
         )
 
+    if running := await in_aws(session, project_id=project_id):
+        raise problem(
+            "environment-invalid",
+            detail=f"{', '.join(running)} still {'has' if len(running) == 1 else 'have'} something in your AWS account that "
+            "costs money, and nobody could find or remove it without this project. Take it down first, on the page of its "
+            "deployment.",
+        )
     cascaded: dict[str, int] = {}
     for table, query in CASCADING_TABLES:
         count = await session.execute(text(query), {"id": project_id})
@@ -1432,67 +1431,3 @@ async def import_github_repository(
     await session.commit()
     loaded = await load_visible_project(session, project_id=project_id, tenant_id=principal.tenant_id)
     return (await hydrate_projects(session, [loaded], user_id=principal.user_id))[0]
-
-
-@router.post(
-    "/{project_id}/github/push",
-    response_model=GitHubPushResponse,
-    summary="Push project codebase to GitHub",
-)
-async def push_project_github(
-    project_id: uuid.UUID,
-    payload: GitHubPushRequest,
-    request: Request,
-    principal: Annotated[Principal, Depends(require_principal)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> GitHubPushResponse:
-    """Push the project's codebase directly to a new or existing GitHub repository."""
-    await load_visible_project(session, project_id=project_id, tenant_id=principal.tenant_id)
-    github_service = getattr(request.app.state, "github_link_service", None)
-    if github_service is None:
-        raise RuntimeError("app.state.github_link_service is not composed")
-
-    return await push_project_to_github(
-        session,
-        project_id=project_id,
-        principal=principal,
-        github_service=github_service,
-        req=payload,
-    )
-
-
-@router.get(
-    "/{project_id}/vercel/config-check",
-    response_model=VercelConfigCheckResponse,
-    summary="Check project Vercel deployment configuration",
-)
-async def check_project_vercel(
-    project_id: uuid.UUID,
-    principal: Annotated[Principal, Depends(require_principal)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> VercelConfigCheckResponse:
-    """Inspect project files and framework to determine if vercel.json is needed."""
-    await load_visible_project(session, project_id=project_id, tenant_id=principal.tenant_id)
-    return await check_project_vercel_config(session, project_id=project_id)
-
-
-@router.post(
-    "/{project_id}/vercel/deploy",
-    response_model=VercelDeployResponse,
-    summary="Deploy project to Vercel",
-)
-async def deploy_project_vercel(
-    project_id: uuid.UUID,
-    payload: VercelDeployRequest,
-    principal: Annotated[Principal, Depends(require_principal)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-) -> VercelDeployResponse:
-    """Deploy the project's codebase to Vercel and return the live deployment URL."""
-    project = await load_visible_project(session, project_id=project_id, tenant_id=principal.tenant_id)
-    return await deploy_project_to_vercel(
-        session,
-        project_id=project_id,
-        project_name=project["name"],
-        principal=principal,
-        req=payload,
-    )

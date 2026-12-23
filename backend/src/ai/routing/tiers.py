@@ -41,6 +41,11 @@ class EndpointDescriptor:
     timeout_seconds: float = 60.0
     rank_source: str = "unranked"
     internal_golden_score: float | None = None
+    #: How hard a Gemini 3 model thinks before it answers. None leaves it to the model.
+    thinking_level: str | None = None
+
+
+_THINKING_LEVELS = ("minimal", "low", "medium", "high")
 
 
 @dataclass(frozen=True)
@@ -136,6 +141,9 @@ def load_tier_config(path: str | Path, env: Mapping[str, str] | None = None) -> 
             raise ValueError(f"Endpoint {eid}: model must be a non-empty identifier")
         if "leaderboard_score" in edata or "vendor_score" in edata:
             raise ValueError(f"Endpoint {eid}: vendor leaderboard score fields are forbidden")
+        thinking = edata.get("thinking_level")
+        if thinking is not None and thinking not in _THINKING_LEVELS:
+            raise ValueError(f"Endpoint {eid}: thinking_level must be one of {', '.join(_THINKING_LEVELS)}")
         endpoints[eid] = EndpointDescriptor(
             id=eid,
             provider=edata["provider"],
@@ -146,6 +154,7 @@ def load_tier_config(path: str | Path, env: Mapping[str, str] | None = None) -> 
             timeout_seconds=edata.get("timeout_seconds", 60.0),
             rank_source=edata.get("rank_source", "unranked"),
             internal_golden_score=edata.get("internal_golden_score"),
+            thinking_level=thinking,
         )
 
     # Validate tiers

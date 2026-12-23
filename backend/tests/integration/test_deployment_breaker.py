@@ -260,11 +260,11 @@ class TestWhatTheBreakerMustNotCount:
         never reach `record_command_result`, so they cannot be counted — the distinction does not depend on
         anybody remembering a condition.
         """
-        from src.deployments.settler import _failure_reason
+        from src.deployments.service import failure_reason
 
         # The reason travels from the agent's report rather than being a generic string.
-        assert _failure_reason({"error": "no nodes available"}) == "no nodes available"
-        assert _failure_reason({"output": "Error from server (Invalid)"}) == "Error from server (Invalid)"
+        assert failure_reason({"error": "no nodes available"}) == "no nodes available"
+        assert failure_reason({"output": "Error from server (Invalid)"}) == "Error from server (Invalid)"
         # Absence is stated as absence rather than filled in.
-        assert "sent no detail" in _failure_reason(None)
-        assert "sent no detail" in _failure_reason({"unrelated": 1})
+        assert "sent no detail" in failure_reason(None)
+        assert "sent no detail" in failure_reason({"unrelated": 1})

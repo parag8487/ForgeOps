@@ -57,6 +57,7 @@ from typing import Any, Final, Protocol, runtime_checkable
 from sqlalchemy import text
 
 from ..core.errors import problem
+from ..core.silent_agent import AGENT_WENT_AWAY, no_result_within
 
 __all__ = [
     "AGENT_ORIGINATED_METHODS",
@@ -142,9 +143,9 @@ _RESULT_CHANNEL: Final[str] = "forgeops:cmdresult:{command_id}"
 #: connection rather than against whichever agent happens to be connected to the project now.
 _COMMAND_DEVICE: Final[str] = "forgeops:cmddevice:{command_id}"
 
-#: The agent cancels any command after 30 minutes (`session/serve.go`, `execute`). A change set still
-#: `applying` well past that can no longer receive a result.
-UNANSWERED_COMMAND_LIMIT_SECONDS: Final[int] = 35 * 60
+#: The agent ends any command after 45 minutes, and its session after 50 (`session/serve.go`, `MaxCommandTime`). A change
+#: set still `applying` past that can no longer receive a result.
+UNANSWERED_COMMAND_LIMIT_SECONDS: Final[int] = 55 * 60
 #: How long a delivering device may be absent before its in-flight commands are declared lost. Longer than
 #: several heartbeats, so a brief reconnect -- which redelivers queued results -- is not misread as death.
 DISCONNECTED_GRACE_SECONDS: Final[int] = 180
@@ -355,6 +356,10 @@ class CommandResultRecorder(Protocol):
         The hub's `agent.error` handler only logged, so nothing reached this at all and a rolled-back
         change set stayed `applying` for ever — the state was declared, documented and unreachable.
         """
+        ...
+
+    async def record_read(self, *, command_id: str, status: str, output: Any = None) -> bool:
+        """Record the answer to a read that was started and not waited for. False when nobody has started one."""
         ...
 
 
@@ -627,13 +632,10 @@ class AgentHub:
                     "retryable": bool(params.get("retryable")),
                 },
             )
-            # A ROLLBACK IS AN OUTCOME, NOT JUST A LOG LINE. `apply-rolled-back` is how the agent
-            # says it applied part of a change set, could not finish, and restored the pre-image
-            # from its own backups. This branch used to log and stop, so the `applying → rolled_back`
-            # edge §3.6 declares was never traversed and such a change set stayed `applying` for
-            # ever — indistinguishable from one still in flight.
-            if str(params.get("code") or "") == "apply-rolled-back":
-                await self._finalise_rolled_back(local, params)
+            # An error that names a command is how that command ended, whatever its code: the agent undid an apply, does not
+            # know the operation, or refused the envelope. Nothing else about it will arrive.
+            if params.get("command_id"):
+                await self._on_failure(params)
         elif method == "approval.request":
             # The intake that turns this into a chokepoint transit is not built yet: the
             # chokepoint's entry points are `submit`, `approve` and `revert`, none of which takes
@@ -708,88 +710,76 @@ class AgentHub:
             "renew_after": bundle.renew_after.isoformat(),
         }
 
-    async def _finalise_rolled_back(self, local: Any, params: Mapping[str, Any]) -> None:
-        """Move a change set to `rolled_back` when the agent reports it undid an apply.
+    async def _on_failure(self, params: Mapping[str, Any]) -> None:
+        """End a command the agent reported an error for.
 
-        Resolved through the SAME `command_id -> change_set_id` mapping the result path uses, so the
-        two cannot disagree about which change set a frame is about, and so an error naming a command
-        this backend never delivered finalises nothing.
+        A caller that waits for a read is told at once and in the agent's words. It used to wait for its whole timeout and
+        then be told that the agent had said nothing. A change set becomes `rolled_back`, where it used to stay `applying`
+        until the sweeper gave up on it.
 
-        Every failure here is logged and swallowed. A rollback report is news about work that has
-        already finished on the agent; closing a healthy socket over a bookkeeping problem would cost
-        the session that delivers the next command, which is a strictly worse outcome.
+        Every failure here is logged and swallowed. It is news about work that has ended, and closing a healthy socket
+        over bookkeeping would cost the session that delivers the next command.
         """
-        recorder = self._deps.results
         command_id = str(params.get("command_id") or "")
-        if recorder is None or not command_id:
-            logger.warning(
-                "an apply-rolled-back report cannot be finalised",
-                extra={
-                    "device_id": str(local.device_id),
-                    "command_id": command_id,
-                    "reason": "no recorder is composed" if recorder is None else "no command_id",
-                },
-            )
+        reason = str(params.get("message") or "the agent reported an error and gave no reason")
+        await self._tell_whoever_waits(command_id, {"command_id": command_id, "status": "failed", "output": reason})
+        recorder = self._deps.results
+        if recorder is None:
+            logger.warning("no CommandResultRecorder is composed", extra={"command_id": command_id})
             return
-        change_set_id = None
-        with contextlib.suppress(Exception):
-            change_set_id = await self._deps.redis.get(_COMMAND_CHANGE_SET.format(command_id=command_id))
-        if not change_set_id:
-            with contextlib.suppress(Exception):
-                async with self._session_scope() as session:
-                    res = await session.execute(
-                        text("SELECT id FROM change_sets WHERE command_id = :cmd_id LIMIT 1"),
-                        {"cmd_id": command_id},
-                    )
-                    row = res.first()
-                    if row:
-                        change_set_id = str(row[0])
-        if not change_set_id:
-            logger.warning(
-                "an apply-rolled-back report arrived with no known change set",
-                extra={"command_id": command_id},
-            )
-            return
+        change_set_id = await self._change_set_of(command_id)
         try:
-            final = await recorder.record_rolled_back(
-                change_set_id=uuid.UUID(str(change_set_id)),
-                reason=str(params.get("message") or "the agent rolled the apply back"),
-            )
-        except Exception as exc:  # noqa: BLE001 - a failed finalise must not close a healthy socket
-            logger.error(
-                f"recording an apply rollback failed: {type(exc).__name__}: {exc}",
+            if change_set_id is None:
+                await recorder.record_read(command_id=command_id, status="failed", output=reason)
+            else:
+                await recorder.record_rolled_back(change_set_id=change_set_id, reason=reason)
+        except Exception:  # noqa: BLE001 - a failed finalise must not close a healthy socket
+            logger.exception(
+                "recording a failed command failed",
                 extra={"command_id": command_id, "change_set_id": str(change_set_id)},
             )
-            return
-        logger.info(
-            "a rolled-back apply was finalised",
-            extra={"command_id": command_id, "change_set_id": str(change_set_id), "status": final},
-        )
+
+    async def _tell_whoever_waits(self, command_id: str, answer: Mapping[str, Any]) -> None:
+        """Resolve the waiting future here, and publish the answer for a replica that is waiting.
+
+        Both, because the hub cannot tell which replica minted the envelope. Storing that replica's identity in the stream
+        entry would mean trusting it to still be alive.
+        """
+        for pending in (*(local.pending for local in list(self._sessions.values())), self._awaiting):
+            future = pending.pop(command_id, None)
+            if future is not None and not future.done():
+                future.set_result(dict(answer))
+        with contextlib.suppress(Exception):
+            await self._deps.redis.publish(
+                _RESULT_CHANNEL.format(command_id=command_id), json.dumps(dict(answer), separators=(",", ":"))
+            )
+
+    async def _change_set_of(self, command_id: str) -> uuid.UUID | None:
+        """The change set a command was sent for, or None for a read, which has none."""
+        found = None
+        with contextlib.suppress(Exception):
+            found = await self._deps.redis.get(_COMMAND_CHANGE_SET.format(command_id=command_id))
+        if not found:
+            with contextlib.suppress(Exception):
+                async with self._session_scope() as session:
+                    found = (
+                        await session.execute(
+                            text("SELECT id FROM change_sets WHERE command_id = :command LIMIT 1"),
+                            {"command": command_id},
+                        )
+                    ).scalar_one_or_none()
+        if isinstance(found, bytes):
+            found = found.decode()
+        return uuid.UUID(str(found)) if found else None
 
     async def _on_result(self, local: _LocalSession, params: Mapping[str, Any]) -> None:
-        """Resolve the waiting future locally, and republish for a replica that is waiting.
-
-        Both, unconditionally, because the hub cannot tell which replica minted the envelope. A
-        local `set_result` is free, and the publish is one small Redis call — the alternative
-        would be storing the minting replica's identity in the stream entry and trusting it to
-        still be alive.
-        """
+        """Hand a result to whoever waits for it, and record what it completed."""
         command_id = str(params.get("command_id") or "")
         if not command_id:
             return
-        for pending in (local.pending, self._awaiting):
-            future = pending.pop(command_id, None)
-            if future is not None and not future.done():
-                future.set_result(dict(params))
-        with contextlib.suppress(Exception):
-            await self._deps.redis.publish(
-                _RESULT_CHANNEL.format(command_id=command_id),
-                json.dumps(dict(params), separators=(",", ":")),
-            )
-
-        # Finalise the change set. Guarded so a hub composed without a recorder behaves exactly as
-        # before rather than raising on a healthy path — but a missing recorder is logged, because
-        # silently not finalising is the defect this exists to fix.
+        await self._tell_whoever_waits(command_id, params)
+        # Guarded so a hub composed without a recorder still delivers, but a missing one is logged: silently not
+        # finalising is the defect this exists to fix.
         recorder = self._deps.results
         if recorder is None:
             logger.warning(
@@ -797,28 +787,15 @@ class AgentHub:
                 extra={"command_id": command_id},
             )
             return
-        change_set_id = None
-        with contextlib.suppress(Exception):
-            change_set_id = await self._deps.redis.get(_COMMAND_CHANGE_SET.format(command_id=command_id))
-        if not change_set_id:
-            with contextlib.suppress(Exception):
-                async with self._session_scope() as session:
-                    res = await session.execute(
-                        text("SELECT id FROM change_sets WHERE command_id = :cmd_id LIMIT 1"),
-                        {"cmd_id": command_id},
-                    )
-                    row = res.first()
-                    if row:
-                        change_set_id = str(row[0])
-        if not change_set_id:
-            logger.debug(
-                "command result carries no associated change set (e.g. read operation); skipping finalisation",
-                extra={"command_id": command_id},
-            )
-            return
+        change_set_id = await self._change_set_of(command_id)
         try:
+            if change_set_id is None:
+                await recorder.record_read(
+                    command_id=command_id, status=str(params.get("status") or ""), output=params.get("output")
+                )
+                return
             final = await recorder.record(
-                change_set_id=uuid.UUID(str(change_set_id)),
+                change_set_id=change_set_id,
                 status=str(params.get("status") or ""),
                 backup_manifest=params.get("backup_manifest"),
                 output=params.get("output"),
@@ -826,11 +803,7 @@ class AgentHub:
         except Exception as exc:  # noqa: BLE001 - a failed finalise must not close a healthy socket
             logger.error(
                 f"recording the command result failed: {type(exc).__name__}: {exc}",
-                extra={
-                    "command_id": command_id,
-                    "change_set_id": str(change_set_id),
-                    "reason": f"{type(exc).__name__}: {exc}",
-                },
+                extra={"command_id": command_id, "change_set_id": str(change_set_id), "reason": type(exc).__name__},
                 exc_info=True,
             )
             return
@@ -890,9 +863,8 @@ class AgentHub:
             raise problem(
                 "device-not-connected",
                 detail=(
-                    f"device {device_id} has no live agent session, so a signed command cannot be "
-                    "delivered. The change set is approved and its rollback handle is reserved, so "
-                    "the apply can be retried once the agent reconnects (design §11.10)."
+                    "The agent of this project is not connected, so nothing was sent to it. Start it on your computer "
+                    "with `forgeops-agent run` and try again. What was approved stays approved."
                 ),
             )
 
@@ -927,11 +899,13 @@ class AgentHub:
 
         THE STUCK "applying". A change set leaves `applying` only when its agent answers. When the answer
         never comes -- the agent process was restarted or killed mid-command, or it is past its own
-        30-minute execution limit -- nothing moved it, and the deployment it carried read "applying, no
+        execution limit -- nothing moved it, and the deployment it carried read "applying, no
         output yet" for ever (2026-11-02). Two verdicts, each with a reason the operator can act on:
 
         * the device the command was delivered to has had no live session for DISCONNECTED_GRACE_SECONDS;
         * the change set has been applying longer than UNANSWERED_COMMAND_LIMIT_SECONDS.
+
+        A deployment whose plan is being worked out has no change set yet, and is ended by its command.
 
         Settled through the recorder exactly as a real failure is, so the deployment and any autonomous
         gate waiting on it settle too. The chokepoint's update is guarded by `status = 'applying'`, so a
@@ -946,6 +920,9 @@ class AgentHub:
                     text(
                         "SELECT id, command_id, EXTRACT(EPOCH FROM (now() - created_at)) AS age FROM change_sets "
                         "WHERE status = 'applying' AND command_id IS NOT NULL "
+                        "AND created_at < now() - make_interval(secs => :grace) "
+                        "UNION ALL SELECT NULL, command_id, EXTRACT(EPOCH FROM (now() - created_at)) FROM deployments "
+                        "WHERE status = 'planning' AND command_id IS NOT NULL "
                         "AND created_at < now() - make_interval(secs => :grace)"
                     ),
                     {"grace": DISCONNECTED_GRACE_SECONDS},
@@ -955,25 +932,21 @@ class AgentHub:
         for change_set_id, command_id, age in rows:
             reason: str | None = None
             if float(age) > UNANSWERED_COMMAND_LIMIT_SECONDS:
-                reason = (
-                    f"No result arrived from the agent within {UNANSWERED_COMMAND_LIMIT_SECONDS // 60} minutes; the "
-                    "agent stops any command after 30. Nothing was confirmed -- run it again."
-                )
+                reason = no_result_within(UNANSWERED_COMMAND_LIMIT_SECONDS // 60)
             else:
                 device_id: str | None = None
                 with contextlib.suppress(Exception):
                     raw = await self._deps.redis.get(_COMMAND_DEVICE.format(command_id=command_id))
                     device_id = raw.decode() if isinstance(raw, bytes) else raw
                 if device_id and not await self._has_live_session(uuid.UUID(str(device_id))):
-                    reason = (
-                        "The agent that was running this command disconnected before reporting a result (it was "
-                        "restarted, closed, or lost its connection). Nothing was confirmed -- reconnect the agent "
-                        "and run it again."
-                    )
+                    reason = AGENT_WENT_AWAY
             if reason is None:
                 continue
             try:
-                await recorder.record(change_set_id=change_set_id, status="failed", output=reason)
+                if change_set_id is None:
+                    await recorder.record_read(command_id=str(command_id), status="failed", output=reason)
+                else:
+                    await recorder.record(change_set_id=change_set_id, status="failed", output=reason)
                 settled += 1
                 logger.warning(
                     "settled an unanswered command as failed",
@@ -1120,6 +1093,9 @@ class AgentHub:
                             loop = asyncio.get_running_loop()
                             local.pending.setdefault(command_id, loop.create_future())
                         await local.send(frame)
+                        # A command can carry a password, and it is of no use to anybody once it has been sent.
+                        with contextlib.suppress(Exception):
+                            await self._deps.redis.xdel(stream, entry_id)
                         logger.info(
                             "agent command delivered to the socket",
                             extra={

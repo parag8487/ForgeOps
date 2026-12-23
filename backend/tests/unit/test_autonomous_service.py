@@ -30,7 +30,6 @@ from src.deployments.autonomous_models import (
 from src.deployments.autonomous_schemas import (
     CreateAutonomousRunRequest,
     DeploymentStrategy,
-    DockerConfigRequest,
     GitHubConfigRequest,
     GitHubPublishingMode,
     VercelConfigRequest,
@@ -40,9 +39,6 @@ from src.deployments.autonomous_service import (
     STAGE_G1_BLUEPRINT,
     STAGE_G2_ARTIFACT,
     STAGE_G3_CONSISTENCY,
-    STAGE_G4_BUILD,
-    STAGE_G5_APPLY,
-    STAGE_G6_WORKLOAD,
     STAGE_G7_VERIFICATION,
     STAGE_GITHUB_RELEASE,
     STAGE_VERCEL_DEPLOY,
@@ -174,13 +170,6 @@ def _vercel_config() -> VercelConfigRequest:
     )
 
 
-def _docker_config() -> DockerConfigRequest:
-    return DockerConfigRequest(
-        port_bindings={"3000": 3000},
-        environment_overrides={"APP_ENV": "production"},
-    )
-
-
 # ---------------------------------------------------------------------------
 # 1. Run Creation & Idempotency Tests
 # ---------------------------------------------------------------------------
@@ -200,7 +189,6 @@ class TestRunCreationAndIdempotency:
             strategy=DeploymentStrategy.DOCKER_GITHUB_VERCEL,
             github_config=_gh_config(),
             vercel_config=_vercel_config(),
-            docker_config=_docker_config(),
             idempotency_key="fresh-key-1",
         )
 
@@ -214,7 +202,7 @@ class TestRunCreationAndIdempotency:
         assert run.parent_run_id is None
         assert run.idempotency_key == "fresh-key-1"
         assert run.outbox_sequence_counter == 1
-        assert len(run.stages) == 9
+        assert len(run.stages) == 7
 
         # Verify initial outbox record was registered
         assert len(session.outbox) == 1
@@ -431,14 +419,12 @@ class TestStrategySpecificStageGraphs:
 
     def test_docker_github_vercel_stage_graph(self) -> None:
         stages = build_stage_graph(DeploymentStrategy.DOCKER_GITHUB_VERCEL)
-        assert len(stages) == 9
+        assert len(stages) == 7
         expected = [
             (STAGE_G1_BLUEPRINT, "G1"),
             (STAGE_G2_ARTIFACT, "G2"),
             (STAGE_G3_CONSISTENCY, "G3"),
-            (STAGE_G4_BUILD, "G4"),
-            (STAGE_G5_APPLY, "G5"),
-            (STAGE_G6_WORKLOAD, "G6"),
+            ("deliver_1", None),
             (STAGE_GITHUB_RELEASE, None),
             (STAGE_VERCEL_DEPLOY, None),
             (STAGE_G7_VERIFICATION, "G7"),
@@ -447,14 +433,12 @@ class TestStrategySpecificStageGraphs:
 
     def test_docker_github_stage_graph(self) -> None:
         stages = build_stage_graph(DeploymentStrategy.DOCKER_GITHUB)
-        assert len(stages) == 8
+        assert len(stages) == 6
         expected = [
             (STAGE_G1_BLUEPRINT, "G1"),
             (STAGE_G2_ARTIFACT, "G2"),
             (STAGE_G3_CONSISTENCY, "G3"),
-            (STAGE_G4_BUILD, "G4"),
-            (STAGE_G5_APPLY, "G5"),
-            (STAGE_G6_WORKLOAD, "G6"),
+            ("deliver_1", None),
             (STAGE_GITHUB_RELEASE, None),
             (STAGE_G7_VERIFICATION, "G7"),
         ]
@@ -474,9 +458,7 @@ class TestStrategySpecificStageGraphs:
         assert stages == expected
         # Docker gates and Vercel stage must be omitted
         stage_names = [s[0] for s in stages]
-        assert STAGE_G4_BUILD not in stage_names
-        assert STAGE_G5_APPLY not in stage_names
-        assert STAGE_G6_WORKLOAD not in stage_names
+        assert "deliver_1" not in stage_names
         assert STAGE_VERCEL_DEPLOY not in stage_names
 
     def test_vercel_only_stage_graph(self) -> None:
@@ -491,9 +473,7 @@ class TestStrategySpecificStageGraphs:
         ]
         assert stages == expected
         stage_names = [s[0] for s in stages]
-        assert STAGE_G4_BUILD not in stage_names
-        assert STAGE_G5_APPLY not in stage_names
-        assert STAGE_G6_WORKLOAD not in stage_names
+        assert "deliver_1" not in stage_names
         assert STAGE_GITHUB_RELEASE not in stage_names
 
 
@@ -709,7 +689,7 @@ class TestLogCursorPagination:
         run_id = uuid.uuid4()
 
         session.add(AutonomousDeploymentLog(run_id=run_id, stage_name=STAGE_G1_BLUEPRINT, log_seq=1, message="G1 line"))
-        session.add(AutonomousDeploymentLog(run_id=run_id, stage_name=STAGE_G4_BUILD, log_seq=2, message="G4 line"))
+        session.add(AutonomousDeploymentLog(run_id=run_id, stage_name="deliver_1", log_seq=2, message="G4 line"))
 
         logs_g1, _, _ = await service.get_logs(session, run_id=run_id, stage_name=STAGE_G1_BLUEPRINT)
         assert len(logs_g1) == 1

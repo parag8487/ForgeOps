@@ -36,12 +36,14 @@ that this mapping — the place where a field can go missing — is testable on 
 
 from __future__ import annotations
 
+import hashlib
 import logging
-from collections.abc import Mapping
-from typing import Any, Final
+from collections.abc import Iterable, Mapping
+from typing import Any, Final, Protocol
 
 import httpx
 
+from ..core.rule_port import RulesUnavailableError
 from ..governance.policy import (
     POLICY_RESULTS,
     GovernanceDecision,
@@ -63,6 +65,9 @@ __all__ = [
 #: did not have and paid for (D-25).
 GOVERNANCE_DECISION_PATH: Final[str] = "/v1/data/forgeops/governance/decision"
 
+#: What `governance.rego` calls it when one of an organisation's own rules is not there, or says nothing.
+NO_ANSWER: Final[str] = "rules.no_answer"
+
 #: The keys `governance_input` copies out of `payload["policy_parameters"]` into
 #: `input.project`. A closed list rather than a passthrough: an unknown key would reach the
 #: bundle, be ignored by every rule, and look like a parameter that was applied.
@@ -73,6 +78,14 @@ PROJECT_PARAMETER_KEYS: Final[tuple[str, ...]] = (
     "blocked_window",
     "protected_globs",
 )
+
+#: What a project says about itself, in its settings. No policy may set it: it takes a check away instead of adding one.
+PROJECT_SETTING_KEYS: Final[tuple[str, ...]] = ("auto_approve_readme_only",)
+
+
+def name_of(text: str) -> str:
+    """The name a rule's module has in OPA: made of what it says."""
+    return "r" + hashlib.sha256(text.encode()).hexdigest()[:24]
 
 
 def governance_input(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -113,8 +126,8 @@ def governance_input(payload: Mapping[str, Any]) -> dict[str, Any]:
     if blast_radius is not None:
         document["blast_radius"] = blast_radius
 
-    # Carried for explainability and for the agent's side of Q-06, never read by a rule in
-    # this bundle. Kept out of `project` so a future parameter cannot collide with it.
+    # Never read by a rule in this bundle; an organisation's own rules may. Kept out of `project` so a
+    # future parameter cannot collide with it.
     document["context"] = {
         "project_id": payload.get("project_id"),
         "tenant_id": payload.get("tenant_id"),
@@ -130,7 +143,13 @@ def _project_parameters(parameters: Any) -> dict[str, Any]:
     """Copy the closed parameter set, dropping nothing silently and inventing nothing."""
     if not isinstance(parameters, Mapping):
         return {}
-    return {key: parameters[key] for key in PROJECT_PARAMETER_KEYS if key in parameters}
+    return {key: parameters[key] for key in (*PROJECT_PARAMETER_KEYS, *PROJECT_SETTING_KEYS) if key in parameters}
+
+
+class Rules(Protocol):
+    """Where the texts of an organisation's own rules are loaded into OPA. `policies.rules.RuleBook` is one."""
+
+    async def load(self, texts: Iterable[str], *, again: bool = False) -> None: ...
 
 
 class OpaGovernancePolicy:
@@ -141,6 +160,7 @@ class OpaGovernancePolicy:
         *,
         opa_url: str,
         http: httpx.AsyncClient,
+        rules: Rules | None = None,
         decision_path: str = GOVERNANCE_DECISION_PATH,
     ) -> None:
         if http is None:  # pragma: no cover - defended so the shared client is never optional
@@ -150,6 +170,7 @@ class OpaGovernancePolicy:
             )
         self._opa_url = opa_url.rstrip("/")
         self._http = http
+        self._rules = rules
         self._decision_path = decision_path
 
     async def evaluate(self, *, payload: Mapping[str, Any]) -> GovernanceDecision:
@@ -164,6 +185,24 @@ class OpaGovernancePolicy:
                 deny (D-25).
         """
         document = governance_input(payload)
+        texts = [str(rule["text"]) for rule in payload.get("rules") or []]
+        if not texts:
+            return await self._ask(document)
+        if self._rules is None:
+            raise PolicySourceUnavailableError("the organisation's own rules cannot be loaded in this process")
+        document["rules"] = [{"id": name_of(str(r["text"])), "name": str(r["name"])} for r in payload["rules"]]
+        try:
+            await self._rules.load(texts)
+            decision = await self._ask(document)
+            if decision.rule_id == NO_ANSWER:
+                # OPA was started again since they were loaded, and has forgotten them.
+                await self._rules.load(texts, again=True)
+                decision = await self._ask(document)
+        except RulesUnavailableError as error:
+            raise PolicySourceUnavailableError(str(error)) from error
+        return decision
+
+    async def _ask(self, document: Mapping[str, Any]) -> GovernanceDecision:
         url = f"{self._opa_url}{self._decision_path}"
         try:
             response = await self._http.post(url, json={"input": document})

@@ -22,6 +22,7 @@ from ..auth.dependencies import require_principal
 from ..auth.device_models import DeviceStatus
 from ..auth.principal import Principal
 from ..core.db import get_session
+from ..core.tenancy import tenant_clause, tenant_params
 
 router = APIRouter(
     prefix="/api/v1/agents",
@@ -67,6 +68,11 @@ class AgentUninstallResult(BaseModel):
     success: bool = True
 
 
+def _own(principal: Principal) -> str:
+    """The devices of the caller's own organisation, by the project they are paired with."""
+    return f"project_id IN (SELECT id FROM projects WHERE {tenant_clause(principal.tenant_id)})"
+
+
 def _device_service(request: Request) -> Any:
     return getattr(request.app.state, "device_service", None)
 
@@ -79,18 +85,19 @@ def _device_service(request: Request) -> Any:
 )
 async def list_agent_installations(
     request: Request,
+    principal: Annotated[Principal, Depends(require_principal)],
     session: Annotated[AsyncSession, Depends(get_session)],
     project_id: uuid.UUID | None = Query(None, description="Optional project filter"),
 ) -> AgentInstallationsResponse:
-    """List active/known agent installations and registered devices."""
+    """The computers paired with the projects of the caller's organisation, and an agent on this one."""
     items: list[AgentInstallationItem] = []
 
     # 1. Query registered devices from Postgres
     query_str = (
         "SELECT id, project_id, status, agent_version, platform, cert_fingerprint, last_seen "
-        "FROM agent_devices WHERE status <> :revoked "
+        f"FROM agent_devices WHERE status <> :revoked AND {_own(principal)} "
     )
-    params: dict[str, Any] = {"revoked": DeviceStatus.REVOKED.value}
+    params: dict[str, Any] = {"revoked": DeviceStatus.REVOKED.value, **tenant_params(principal.tenant_id)}
     if project_id is not None:
         query_str += "AND project_id = :project_id "
         params["project_id"] = str(project_id)
@@ -158,12 +165,12 @@ async def uninstall_agents(
     principal: Annotated[Principal, Depends(require_principal)],
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> AgentUninstallResult:
-    """Revoke and clean up agent installations matching criteria."""
+    """Revoke the agents of one computer, of one project, or of the caller's whole organisation."""
     svc = _device_service(request)
 
     # Find devices in scope
-    query_str = "SELECT id, project_id, status FROM agent_devices WHERE status <> :revoked "
-    params: dict[str, Any] = {"revoked": DeviceStatus.REVOKED.value}
+    query_str = f"SELECT id, project_id, status FROM agent_devices WHERE status <> :revoked AND {_own(principal)} "
+    params: dict[str, Any] = {"revoked": DeviceStatus.REVOKED.value, **tenant_params(principal.tenant_id)}
     if body.device_id is not None:
         query_str += "AND id = :device_id "
         params["device_id"] = str(body.device_id)
@@ -228,8 +235,8 @@ async def uninstall_agents(
         cleaned.append("revoked_tokens")
 
     count_res = await session.execute(
-        text("SELECT COUNT(*) FROM agent_devices WHERE status <> :revoked"),
-        {"revoked": DeviceStatus.REVOKED.value},
+        text(f"SELECT COUNT(*) FROM agent_devices WHERE status <> :revoked AND {_own(principal)}"),
+        {"revoked": DeviceStatus.REVOKED.value, **tenant_params(principal.tenant_id)},
     )
     remaining = count_res.scalar() or 0
 

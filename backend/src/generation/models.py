@@ -132,3 +132,6 @@ class GenerationRun(SQLModel, table=True):
     )
     #: Why a run ended `failed` -- including runs abandoned mid-stream, which used to stay `running`.
     failure_reason: str | None = Field(default=None, sa_column=Column("failure_reason", Text, nullable=True))
+
+    #: Revision 0041: the deployment plan this run wrote files for. NULL for runs made before plans existed.
+    plan_id: uuid.UUID | None = Field(default=None, foreign_key="deployment_plans.id", index=True, ondelete="SET NULL")

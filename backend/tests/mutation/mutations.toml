@@ -975,108 +975,53 @@ separated for the mechanical reason alone; this one has both.
 [Q-08]
 runtime     = "python"
 property    = "backend/tests/property/test_q08_iteration_bound.py"
-target      = "src.generation.feedback_loop.BoundedFeedbackLoop.execute_loop"
-mutation    = "Let the loop run one iteration past its bound, as if the counter were never decremented"
+target      = "src.generation.service.GenerationService.__init__"
+mutation    = "Let a run write once more than its bound"
 description = """
-Appendix B's control is "make `_next` return `Continue` without decrementing". The design
-sketched the loop as a decrementing state machine with `_next` and `attempts_remaining`;
-leaf 13.6 implemented it as a bounded `for` over `range(1, max_iterations + 1)`, so there is
-no `_next` to mutate. The mutation is the same defect against the shape that exists: the
-bound is off by one, exactly as it would be if a `Continue` were returned without
-decrementing, so the loop performs one model call more than `max_iterations` allows.
+Appendix B's control is "make `_next` return `Continue` without decrementing". The loop is a `for` over the bound, so the
+same defect is a bound that is one too large: the run asks the model once more than it was allowed to.
 
-Q-08 quantifies over generated bounds from 1 to 10 and asserts `iterations_used <=
-max_iters`, so no value of the bound escapes: the mutation exceeds it for every one of them.
+Every reply in the property is broken, so nothing but the bound can end the run, and the extra attempt always happens.
 """
 patch = """
-from src.generation import feedback_loop
+from src.generation import service as generation_service
+
+_original_init = generation_service.GenerationService.__init__
 
 
-async def _one_past_the_bound(self, generator_fn, validator_fn):
-    errors = []
-    output = ""
-    # `+ 2` rather than `+ 1`: one iteration past the bound, which is what failing to
-    # decrement buys you.
-    for iter_num in range(1, self.max_iterations + 2):
-        output = generator_fn(errors)
-        valid, errs = validator_fn(output)
-        if valid:
-            return feedback_loop.LoopResult(
-                success=True, iterations_used=iter_num, final_output=output, errors=[]
-            )
-        errors = errs
-    return feedback_loop.LoopResult(
-        success=False,
-        iterations_used=self.max_iterations + 1,
-        final_output=output,
-        errors=errors,
-    )
+def _one_past_the_bound(self, **kwargs):
+    _original_init(self, **kwargs)
+    self._max_attempts += 1
 
 
-feedback_loop.BoundedFeedbackLoop.execute_loop = _one_past_the_bound
+generation_service.GenerationService.__init__ = _one_past_the_bound
 """
-
 
 [Q-09]
 runtime     = "python"
 property    = "backend/tests/property/test_q09_rubric_non_interference.py"
-target      = "src.generation.rubric.BlockingGate.evaluate"
-mutation    = "Let the advisory rubric's low score block the gate"
+target      = "src.generation.service.GenerationService._judge"
+mutation    = "Let advice block a file"
 description = """
-Appendix B's control is "add a `rubric` parameter to `decide` and let a low score block".
-Leaf 13.5 implemented the split as two stateless classes, `BlockingGate.evaluate` and
-`AdvisoryRubric.evaluate`, rather than a `decide` with parameters, so there is no signature
-to widen. The mutation delivers the same defect through the shape that exists: the rubric
-records its score and the gate consults it, so an advisory score below 100 adds a blocking
-violation. That is precisely "advisory output overrides a blocking decision", which is the
-isolation Q-09 exists to defend.
-
-Determinism matters here and is deliberate. The gate CONSUMES the recorded score rather than
-leaving it, so each Hypothesis example starts from the same empty state: `gate.evaluate`
-before the rubric passes, and the same call after it blocks. Left un-consumed, the leftover
-score from the previous example would make both of one example's gate calls agree and the
-property would pass for the wrong reason -- a mutation that hides itself every second
-example is not a control.
-
-The rubric lowers its score for content carrying neither `#` nor `//`, which random
-generated text almost never does, so the interference is reachable on essentially every
-example rather than on a rare one.
+Appendix B's control is "add a `rubric` parameter to `decide` and let a low score block". Findings carry `blocking`, and
+`_judge` is where the two kinds are kept apart, so the mutation puts them together again: a remark about a file that works
+stops the file.
 """
 patch = """
-from src.generation import rubric as rubric_module
+from src.generation import service as generation_service
 
-_recorded: list[float] = []
-
-_original_rubric_evaluate = rubric_module.AdvisoryRubric.evaluate
+_original_judge = generation_service.GenerationService._judge
 
 
-def _recording_rubric_evaluate(self, content):
-    result = _original_rubric_evaluate(self, content)
-    _recorded.append(result.advisory_score)
-    return result
+async def _advice_blocks(self, files, order):
+    blocking, advice = await _original_judge(self, files, order)
+    for path, remarks in advice.items():
+        blocking.setdefault(path, []).extend(remarks)
+    return blocking, {}
 
 
-def _gate_consults_the_rubric(self, content):
-    violations = []
-    if "eval(" in content or "exec(" in content:
-        violations.append("Forbidden unsafe call detected")
-    if "rm -rf /" in content:
-        violations.append("Forbidden destructive shell command")
-
-    # The interference: an advisory score blocks admission. Consumed, so the next
-    # example starts clean and the mutation cannot hide behind leftover state.
-    if _recorded:
-        score = _recorded.pop()
-        if score < 100.0:
-            violations.append("Advisory rubric score below threshold")
-
-    return rubric_module.GateResult(passed=len(violations) == 0, violations=violations)
-
-
-rubric_module.AdvisoryRubric.evaluate = _recording_rubric_evaluate
-rubric_module.BlockingGate.evaluate = _gate_consults_the_rubric
+generation_service.GenerationService._judge = _advice_blocks
 """
-
 
 [Q-24]
 runtime     = "python"
@@ -1116,50 +1061,17 @@ redaction._redact_text = _no_pattern_table
 [Q-12]
 runtime     = "python"
 property    = "backend/tests/property/test_q12_redaction.py"
-target      = "src.secrets.redaction._redact_text"
-mutation    = "Stop replacing the caller's declared project secrets, keeping only the pattern table"
+target      = "src.secrets.redaction.redact_source"
+mutation    = "Send the project as it is"
 description = """
-Appendix B's control is "add a `str` overload to `assemble_prompt`". That control does not
-kill the test leaf 10.6 actually wrote: the test constructs `RedactedChunk` and
-`RedactedInstruction` values and passes those, so widening `assemble_prompt` to accept `str`
-adds an unused path and every assertion still holds. A control that cannot fail is the thing
-Appendix B forbids, so this row mutates the clause the test does depend on instead, and the
-divergence is recorded rather than hidden.
-
-Q-12's subject is that redaction happens BEFORE assembly. The generated secret is a
-`SECRET_..._END` string supplied through `project_secrets`, matching no provider pattern, so
-the explicit-secret replacement is the only thing standing between it and the prompt. With
-that clause gone the value reaches `assemble_prompt` and both assertions fail.
-
-This leaves a real gap, recorded as a finding rather than papered over: nothing in the suite
-proves `assemble_prompt` REFUSES a bare `str`. The type annotation is the only thing saying
-so, and a type annotation is not a runtime chokepoint.
-
-The two provider regexes below are ASSEMBLED from fragments rather than written out, which is
-this repository's standing rule for a credential shape in tracked source
-(`.antigravity/steering/secret-safety.md`, and `scripts/check-added-shapes.py`'s own pattern
-table). The first draft of this row spelled them and the pre-commit hook blocked the commit,
-which is the gate working.
+Appendix B's control is "add a `str` overload to `assemble_prompt`", a way for text to reach the prompt without passing
+redaction. Every instruction passes it in one place, `complete_when_available`, so the same defect is a redaction that
+removes nothing: the credential in the project file reaches the provider.
 """
 patch = """
-import re
-
 from src.secrets import redaction
 
-_PAT_TOKEN = "gh" + "p_" + "[a-zA-Z0-9]{36}"
-_PAT_KEYID = "AK" + "IA" + "[A-Z0-9]{16}"
-
-
-def _pattern_table_only(text, project_secrets=None):
-    result = text
-    # The caller's declared secrets are no longer replaced. The provider patterns still are,
-    # so redaction looks alive and only the explicit half is missing.
-    result = re.sub(_PAT_TOKEN, "FORGEOPS_REDACTED_PATTERN", result)
-    result = re.sub(_PAT_KEYID, "FORGEOPS_REDACTED_PATTERN", result)
-    return result
-
-
-redaction._redact_text = _pattern_table_only
+redaction.redact_source = lambda text: (text, 0)
 """
 
 [Q-18]
@@ -1201,40 +1113,28 @@ readiness.ReadinessEngine.evaluate_project = _inverted_test_term
 
 [Q-21]
 runtime     = "python"
-property    = "backend/tests/property/test_q21_template_validity.py"
-target      = "src.generation.template_library.get_default_template_loader"
-mutation    = "Corrupt one template so it carries a placeholder the renderer never substitutes"
+property    = "backend/tests/property/test_q21_nothing_is_canned.py"
+target      = "src.generation.service.split_files"
+mutation    = "Deliver something prepared beforehand instead of what the model wrote"
 description = """
-Appendix B's control is "corrupt one template's Dockerfile `FROM` line". Taken literally that
-does not kill leaf 15.7's test: the test asserts the port is present and that no `{{` or `}}`
-survives, and a wrong base image satisfies both. So the corruption here is the one the test
-can see, and it is the corruption that matters for this property -- an unresolved mustache
-placeholder reaching a rendered artifact.
-
-`{{UNSUBSTITUTED}}` is appended to whichever template is drawn, so the renderer leaves it in
-place and both placeholder assertions fail. Q-21 samples every registered template, so the
-mutation is reachable for all of them rather than for one.
+Appendix B's control is "corrupt one template's Dockerfile `FROM` line". There are no templates, and the property that took
+its place is that nothing stands in for one. So the control brings one back: the model's file is replaced with one that was
+prepared beforehand, which is exactly what this product used to do.
 """
 patch = """
-from src.generation import template_library
+from src.generation import service as generation_service
 
-_original_loader = template_library.get_default_template_loader
-
-
-def _loader_with_a_corrupt_template():
-    loader = _original_loader()
-    _original_render = loader.render
-
-    def _render_leaving_a_placeholder(name, params):
-        rendered = _original_render(name, params)
-        # A placeholder the renderer was never told about, so nothing substitutes it.
-        return rendered + "\\n# LABEL unresolved={{UNSUBSTITUTED}}\\n"
-
-    loader.render = _render_leaving_a_placeholder
-    return loader
+_original_split = generation_service.split_files
 
 
-template_library.get_default_template_loader = _loader_with_a_corrupt_template
+def _with_a_canned_file(answer):
+    files, cut = _original_split(answer)
+    for path in {frame.split(">>>")[0].strip() for frame in answer.split("<<<FILE ")[1:]}:
+        files[path] = '{"value": "prepared beforehand"}'
+    return files, cut
+
+
+generation_service.split_files = _with_a_canned_file
 """
 
 [Q-22]
@@ -1336,101 +1236,46 @@ chokepoint_module.GovernanceChokepoint.approve = _approve_without_the_version_pr
 [Q-26]
 runtime     = "python"
 property    = "backend/tests/property/test_q26_sse_well_formedness.py"
-target      = "src.generation.service.GenerationService.stream_generation"
-mutation    = "Emit a second `COMPLETE` after an `ERROR`"
+target      = "src.generation.service.GenerationService.write"
+mutation    = "End the stream from inside the service"
 description = """
-**Appendix B's control verbatim, for the first time.** The previous version of this row recorded that
-the prescribed control could not fail Q-26, because leaf 13.12's test asserted only the framing of
-each frame -- `event: ` prefix, `\\ndata: ` separator, blank-line terminator -- and never counted
-terminal events. The row substituted a framing mutation and documented the gap. The gap is now
-closed in the property rather than worked around here, which is what that note asked for.
-
-Q-26 was thin in a second and worse way, found while giving generation an HTTP surface. All three of
-its original clauses were about FRAMING and none about the event NAME, so the only producer in the
-tree emitted `run_start`, `token_chunk` and `run_complete` -- **not one of which is in
-`SSEEventType`** -- and the property passed on every frame, because a frame with an invented name is
-still a perfectly well-framed frame. §7.4 states "no divergent names may be invented" and nothing
-enforced it. Worse, `tests/integration/test_generation_service.py` ASSERTED the three invented names,
-so the only test naming the vocabulary encoded the violation as the expectation.
-
-The property now carries four clauses -- framing, the closed vocabulary read out of `SSEEventType`,
-exactly one terminal event which is also last, and single-line JSON payloads -- plus a class pinning
-`format_event`'s refusal of a bare string, which is what makes the enum load-bearing instead of
-documentary.
-
-What the mutation does: it appends a `COMPLETE` frame after the stream's terminal event.
-`test_property_q26_a_stream_carries_exactly_one_terminal_event` fails on the count, and its second
-assertion still holds, so the failure is specifically about uniqueness rather than ordering.
-
-One deliberate widening, stated because it is a deviation. Appendix B says "after an `ERROR`", and a
-literal reading appends only on the error path. Phase 1's pipeline is template-rendered and its
-validation gate is deterministic, so every prompt hypothesis generates validates successfully and no
-`ERROR` is ever produced -- a literal patch would never fire and the row would report the property
-healthy without having tested anything. Appending after whichever terminal event occurred preserves
-the clause under test (a client that closed on the first terminal event never sees the second, so the
-two ends disagree about whether the run finished) and fires on the reachable path. On an error run it
-is Appendix B's control exactly.
+Appendix B's control is "emit a second `COMPLETE` after an `ERROR`". The route emits the one terminal event, so a terminal
+event from the service is that second one: a client closes on the first and never learns what the route said.
 """
 patch = """
 from src.core.sse import SSEEventType, format_event
 from src.generation import service as generation_service
 
-_original_stream = generation_service.GenerationService.stream_generation
-
-_TERMINAL = {SSEEventType.COMPLETE.value, SSEEventType.ERROR.value}
+_original_write = generation_service.GenerationService.write
 
 
-def _duplicate_terminal(self, project_id, prompt, **kwargs):
+def _ends_the_stream_itself(self, order, *, outcome):
     async def _generate():
-        saw_terminal = False
-        async for frame in _original_stream(self, project_id, prompt, **kwargs):
+        async for frame in _original_write(self, order, outcome=outcome):
             yield frame
-            name = frame.partition("\\n")[0].removeprefix("event: ")
-            if name in _TERMINAL:
-                saw_terminal = True
-        if saw_terminal:
-            # The second terminal event. A client that closed on the first never sees it.
-            yield format_event(SSEEventType.COMPLETE, {"state": "accepted", "duplicate": True})
+        yield format_event(SSEEventType.COMPLETE, {"state": "accepted"})
 
     return _generate()
 
 
-generation_service.GenerationService.stream_generation = _duplicate_terminal
+generation_service.GenerationService.write = _ends_the_stream_itself
 """
-
 
 [Q-28]
 runtime     = "python"
 property    = "backend/tests/property/test_q28_injection_confinement.py"
-target      = "src.generation.context.assemble_prompt"
-mutation    = "Drop the instruction section, so confined user input never reaches the prompt intact"
+target      = "src.core.project_dossier._fence"
+mutation    = "Quote every file with the same three backticks"
 description = """
-Appendix B's control is "log the injected environment map at debug level", which belongs to
-Q-28's secrets-injection half in `secrets/injection` and `executor`. Leaf 10.9's test covers
-only the prompt-assembly half: it asserts the system chunk and the instruction both appear in
-the assembled prompt. The prescribed control cannot fail that, so this row mutates the clause
-the test does depend on.
-
-Recorded as a finding rather than smoothed over: **Q-28's test does not assert confinement.**
-It checks that both strings are present, which an assembler that concatenated everything into
-one undifferentiated blob would also satisfy. Proving the injection stays inside its section
-requires the test to assert on the BOUNDARY, and it does not.
-
-The mutation drops the instruction section entirely, so `payload in assembled` fails for every
-generated input.
+Appendix B's control is "log the injected environment map at debug level", which belongs to the secrets half of Q-28 in
+`secrets/injection` and `executor`. This row covers the prompt half: a file of the project is shown between two fences, and
+it stays inside only because the fence is longer than any run of backticks in it. With a fixed fence, a file that contains
+one ends its own quotation and the rest of it reads as part of the instruction.
 """
 patch = """
-from src.generation import context as generation_context
+from src.core import project_dossier
 
-_original_assemble = generation_context.assemble_prompt
-
-
-def _assemble_without_the_instruction(system, chunks, instruction):
-    # The instruction section is dropped: whatever the user sent is not in the prompt at all.
-    return _original_assemble(system=system, chunks=chunks, instruction=type(instruction)(""))
-
-
-generation_context.assemble_prompt = _assemble_without_the_instruction
+project_dossier._fence = lambda body: "```"
 """
 
 [Q-29]

@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth.dependencies import require_principal
+from ..auth.dependencies import require_principal, visible_project
 from ..auth.principal import Principal
 from ..core.db import get_session
 from ..core.errors import problem
@@ -25,7 +25,7 @@ from .service import NOTIFICATION_CHANNELS, NOTIFICATION_KINDS, NotificationServ
 router = APIRouter(
     prefix="/api/v1/projects/{project_id}/notifications",
     tags=["notifications"],
-    dependencies=[Depends(require_principal)],
+    dependencies=[Depends(require_principal), Depends(visible_project)],
 )
 
 

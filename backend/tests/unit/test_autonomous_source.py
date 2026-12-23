@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import pytest
+from src.deployments import autonomous_source
 from src.deployments.autonomous_models import (
     AutonomousDeployment,
     AutonomousDeploymentStage,
@@ -100,7 +102,7 @@ class TestWorkspacePathValidation:
     """Tests for workspace path safety and path traversal protection."""
 
     def test_valid_paths(self) -> None:
-        validate_workspace_path("C:/Users/ASUS/Downloads/for testing/Portfolio")
+        validate_workspace_path("C:/Users/sam/projects/Portfolio")
         validate_workspace_path("/srv/forgeops/workspaces/my-app")
         validate_workspace_path("C:\\projects\\app")
 
@@ -179,7 +181,7 @@ class TestSourcePreparationExecution:
         mock_project = Project(
             id=project_id,
             name="Portfolio",
-            path="C:/Users/ASUS/Downloads/for testing/Portfolio",
+            path="C:/Users/sam/projects/Portfolio",
             repo_url="https://github.com/parag8487/Portfolio",
             settings={
                 "repo_full_name": "parag8487/Portfolio",
@@ -229,7 +231,7 @@ class TestSourcePreparationExecution:
         mock_project = Project(
             id=project_id,
             name="Portfolio",
-            path="C:/Users/ASUS/Downloads/for testing/Portfolio",
+            path="C:/Users/sam/projects/Portfolio",
             repo_url="https://github.com/parag8487/Portfolio",
             settings={
                 "repo_full_name": "parag8487/Portfolio",
@@ -286,7 +288,7 @@ class TestSourcePreparationExecution:
         mock_project = Project(
             id=project_id,
             name="BrokenProject",
-            path="C:/Users/ASUS/Downloads/Broken",
+            path="C:/Users/sam/projects/Broken",
             repo_url="",
             settings={
                 "repo_full_name": "user/broken",
@@ -334,7 +336,7 @@ class TestSourcePreparationExecution:
         mock_project = Project(
             id=project_id,
             name="Portfolio",
-            path="C:/Users/ASUS/Downloads/for testing/Portfolio",
+            path="C:/Users/sam/projects/Portfolio",
             repo_url="https://github.com/parag8487/Portfolio",
             settings={
                 "repo_full_name": "parag8487/Portfolio",
@@ -383,7 +385,7 @@ class TestSourcePreparationExecution:
         mock_project = Project(
             id=project_id,
             name="Portfolio",
-            path="C:/Users/ASUS/Downloads/for testing/Portfolio",
+            path="C:/Users/sam/projects/Portfolio",
             repo_url="https://github.com/parag8487/Portfolio",
             settings={
                 "repo_full_name": "parag8487/Portfolio",
@@ -439,7 +441,7 @@ class TestSourcePreparationExecution:
         mock_project = Project(
             id=project_id,
             name="BrokenProject",
-            path="C:/Users/ASUS/Downloads/Broken",
+            path="C:/Users/sam/projects/Broken",
             repo_url="",
             settings={
                 "repo_full_name": "user/broken",
@@ -952,6 +954,16 @@ class TestSourcePreparationLifecycleAndRecovery:
         assert res2.status == "source_ready"
 
 
+def _agent_cannot_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first look at the project fails, because neither the agent nor this server can read its folder."""
+    answers = [(False, "the agent is not connected")]
+
+    async def look(*_: Any, **__: Any) -> tuple[bool, str | None]:
+        return answers.pop() if answers else (True, None)
+
+    monkeypatch.setattr(autonomous_source, "establish_codebase_index", look)
+
+
 @pytest.mark.asyncio
 class TestWorkspaceResolutionAndDualPathExecution:
     """Comprehensive regression tests for workspace resolution Cases A, B, C, and D."""
@@ -969,7 +981,8 @@ class TestWorkspaceResolutionAndDualPathExecution:
         # If /c exists as a directory (simulating container mount), C:\foo maps to /c/foo
         with patch("pathlib.Path.is_dir", return_value=True):
             mapped = resolve_workspace_path("C:\\Users\\test\\project")
-            assert mapped.as_posix() == "/c/Users/test/project"
+            # On Windows itself the path is already the right one.
+            assert mapped.as_posix() == ("C:" if os.name == "nt" else "/c") + "/Users/test/project"
 
     async def test_case_a_real_local_directory_indexed(self, tmp_path: Path) -> None:
         """Case A: Valid local workspace exists on disk -> reuses and indexes canonical files."""
@@ -1028,9 +1041,12 @@ class TestWorkspaceResolutionAndDualPathExecution:
         assert res.details["workspace_path"] == str(ws_dir)
         assert run.configuration["source_preparation"]["status"] == "source_ready"
 
-    async def test_case_b_missing_path_triggers_run_scoped_repo_clone(self, tmp_path: Path) -> None:
+    async def test_case_b_missing_path_triggers_run_scoped_repo_clone(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Case B: Configured path does not exist on disk, but repository is available ->
         clones into an isolated, run-scoped workspace (.forgeops/workspaces/{project_id}/{run_id})."""
+        _agent_cannot_read(monkeypatch)
         missing_ws = tmp_path / "does_not_exist_on_disk"
 
         session = AsyncMock()
@@ -1101,9 +1117,12 @@ class TestWorkspaceResolutionAndDualPathExecution:
             captured_targets[0]
         )
 
-    async def test_case_c_connected_agent_does_not_assume_missing_workspace_exists(self, tmp_path: Path) -> None:
+    async def test_case_c_connected_agent_does_not_assume_missing_workspace_exists(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Case C: Connected paired agent does not cause the system to assume workspace exists.
         When local path does not exist and no repository is configured, fails truthfully with source_not_found."""
+        _agent_cannot_read(monkeypatch)
         missing_ws = tmp_path / "agent_missing_dir"
 
         session = AsyncMock()
@@ -1158,9 +1177,13 @@ class TestWorkspaceResolutionAndDualPathExecution:
         assert res.status == "source_not_found"
         assert "does not exist on disk" in res.error
         assert "no Git repository is configured" in res.error
+        assert "the agent is not connected" in res.error, "the reason the agent gave is not lost"
 
-    async def test_case_d_unretrievable_source_clone_failure_halts_with_error(self, tmp_path: Path) -> None:
+    async def test_case_d_unretrievable_source_clone_failure_halts_with_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Case D: Source cannot be retrieved due to clone failure -> fails with truthful error without template fallback."""
+        _agent_cannot_read(monkeypatch)
         missing_ws = tmp_path / "unretrievable_dir"
 
         session = AsyncMock()

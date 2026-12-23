@@ -84,6 +84,7 @@ def payload(**overrides: Any) -> dict[str, Any]:
         "change_set_id": None,
         "environment": "dev",
         "policy_parameters": dict(BLOCKED_FRIDAYS),
+        "rules": [],
         "principal": {"kind": "user", "role": "maintainer", "blast_radius": "workspace", "user_id": "u-1"},
         "items": [{"file_path": "src/index.ts", "action": "modify"}],
         "now": WEDNESDAY_1000_UTC,

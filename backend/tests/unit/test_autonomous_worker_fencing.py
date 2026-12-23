@@ -32,19 +32,9 @@ from src.deployments.autonomous_models import (
     AutonomousDeploymentOutbox,
     AutonomousDeploymentStage,
 )
-from src.deployments.autonomous_schemas import (
-    DeploymentStrategy,
-)
 from src.deployments.autonomous_service import (
     STAGE_G1_BLUEPRINT,
     STAGE_G2_ARTIFACT,
-    STAGE_G3_CONSISTENCY,
-    STAGE_G4_BUILD,
-    STAGE_G5_APPLY,
-    STAGE_G6_WORKLOAD,
-    STAGE_G7_VERIFICATION,
-    STAGE_GITHUB_RELEASE,
-    STAGE_VERCEL_DEPLOY,
     build_stage_graph,
 )
 from src.deployments.autonomous_worker import (
@@ -52,7 +42,6 @@ from src.deployments.autonomous_worker import (
     AutonomousWorker,
     PipelineHeartbeat,
     WorkerFencingLostError,
-    calculate_progress,
 )
 
 
@@ -696,154 +685,6 @@ class TestStageTransitionsAndOutbox:
 class TestMonotonicProgressCalculation:
     """Verifies monotonic progress calculation across all 4 strategies and G7 gating."""
 
-    def test_docker_github_vercel_strategy_progress(self) -> None:
-        stages = [
-            {"stage_name": STAGE_G1_BLUEPRINT, "status": "pending", "progress_pct": 0},
-            {"stage_name": STAGE_G2_ARTIFACT, "status": "pending", "progress_pct": 0},
-            {"stage_name": STAGE_G3_CONSISTENCY, "status": "pending", "progress_pct": 0},
-            {"stage_name": STAGE_G4_BUILD, "status": "pending", "progress_pct": 0},
-            {"stage_name": STAGE_G5_APPLY, "status": "pending", "progress_pct": 0},
-            {"stage_name": STAGE_G6_WORKLOAD, "status": "pending", "progress_pct": 0},
-            {"stage_name": STAGE_GITHUB_RELEASE, "status": "pending", "progress_pct": 0},
-            {"stage_name": STAGE_VERCEL_DEPLOY, "status": "pending", "progress_pct": 0},
-            {"stage_name": STAGE_G7_VERIFICATION, "gate_id": "G7", "status": "pending", "progress_pct": 0},
-        ]
-        strat = DeploymentStrategy.DOCKER_GITHUB_VERCEL
-
-        # 0. Initial pending: 0%
-        assert calculate_progress(stages, strat) == 0
-
-        # 1. G1 succeeds: +10% -> 10%
-        stages[0]["status"] = "succeeded"
-        p1 = calculate_progress(stages, strat)
-        assert p1 == 10
-
-        # 2. G2 succeeds: +10% -> 20%
-        stages[1]["status"] = "succeeded"
-        p2 = calculate_progress(stages, strat)
-        assert p2 == 20
-
-        # 3. G3 succeeds: +10% -> 30%
-        stages[2]["status"] = "succeeded"
-        p3 = calculate_progress(stages, strat)
-        assert p3 == 30
-
-        # 4. G4 succeeds: +15% -> 45%
-        stages[3]["status"] = "succeeded"
-        p4 = calculate_progress(stages, strat)
-        assert p4 == 45
-
-        # 5. G5 succeeds: +15% -> 60%
-        stages[4]["status"] = "succeeded"
-        p5 = calculate_progress(stages, strat)
-        assert p5 == 60
-
-        # 6. G6 succeeds: +15% -> 75%
-        stages[5]["status"] = "succeeded"
-        p6 = calculate_progress(stages, strat)
-        assert p6 == 75
-
-        # 7. GitHub release succeeds: +10% -> 85%
-        stages[6]["status"] = "succeeded"
-        p7 = calculate_progress(stages, strat)
-        assert p7 == 85
-
-        # 8. Vercel deploy succeeds: +10% -> 95%
-        stages[7]["status"] = "succeeded"
-        p8 = calculate_progress(stages, strat)
-        assert p8 == 95
-
-        # 9. G7 running at 80%: 95 + 5*0.8 = 99%
-        stages[8]["status"] = "running"
-        stages[8]["progress_pct"] = 80
-        p9_running = calculate_progress(stages, strat)
-        assert p9_running == 99
-
-        # Crucial: Without G7 succeeded, progress can never reach 100%
-        stages[8]["progress_pct"] = 100  # Running at 100%, but not settled to succeeded
-        assert calculate_progress(stages, strat) == 99
-
-        # 10. G7 verification succeeds -> reaches 100%
-        stages[8]["status"] = "succeeded"
-        p_final = calculate_progress(stages, strat)
-        assert p_final == 100
-
-        # Strictly monotonic
-        assert 0 < p1 < p2 < p3 < p4 < p5 < p6 < p7 < p8 <= p9_running < p_final
-
-    def test_docker_github_strategy_progress(self) -> None:
-        stages = [
-            {"stage_name": STAGE_G1_BLUEPRINT, "status": "pending"},
-            {"stage_name": STAGE_G2_ARTIFACT, "status": "pending"},
-            {"stage_name": STAGE_G3_CONSISTENCY, "status": "pending"},
-            {"stage_name": STAGE_G4_BUILD, "status": "pending"},
-            {"stage_name": STAGE_G5_APPLY, "status": "pending"},
-            {"stage_name": STAGE_G6_WORKLOAD, "status": "pending"},
-            {"stage_name": STAGE_GITHUB_RELEASE, "status": "pending"},
-            {"stage_name": STAGE_G7_VERIFICATION, "gate_id": "G7", "status": "pending"},
-        ]
-        strat = DeploymentStrategy.DOCKER_GITHUB
-        prog_seq = [calculate_progress(stages, strat)]
-
-        for s in stages[:-1]:
-            s["status"] = "succeeded"
-            prog_seq.append(calculate_progress(stages, strat))
-
-        # Before G7: strictly < 100
-        assert prog_seq[-1] == 90
-
-        # G7 succeeds -> 100%
-        stages[-1]["status"] = "succeeded"
-        prog_seq.append(calculate_progress(stages, strat))
-        assert prog_seq[-1] == 100
-
-        # Check monotonic increase
-        assert all(prog_seq[i] <= prog_seq[i + 1] for i in range(len(prog_seq) - 1))
-
-    def test_github_only_strategy_progress(self) -> None:
-        stages = [
-            {"stage_name": STAGE_G1_BLUEPRINT, "status": "pending"},
-            {"stage_name": STAGE_G2_ARTIFACT, "status": "pending"},
-            {"stage_name": STAGE_G3_CONSISTENCY, "status": "pending"},
-            {"stage_name": STAGE_GITHUB_RELEASE, "status": "pending"},
-            {"stage_name": STAGE_G7_VERIFICATION, "gate_id": "G7", "status": "pending"},
-        ]
-        strat = DeploymentStrategy.GITHUB_ONLY
-        prog_seq = [calculate_progress(stages, strat)]
-
-        for s in stages[:-1]:
-            s["status"] = "succeeded"
-            prog_seq.append(calculate_progress(stages, strat))
-
-        assert prog_seq[-1] == 90
-
-        stages[-1]["status"] = "succeeded"
-        prog_seq.append(calculate_progress(stages, strat))
-        assert prog_seq[-1] == 100
-        assert all(prog_seq[i] <= prog_seq[i + 1] for i in range(len(prog_seq) - 1))
-
-    def test_vercel_only_strategy_progress(self) -> None:
-        stages = [
-            {"stage_name": STAGE_G1_BLUEPRINT, "status": "pending"},
-            {"stage_name": STAGE_G2_ARTIFACT, "status": "pending"},
-            {"stage_name": STAGE_G3_CONSISTENCY, "status": "pending"},
-            {"stage_name": STAGE_VERCEL_DEPLOY, "status": "pending"},
-            {"stage_name": STAGE_G7_VERIFICATION, "gate_id": "G7", "status": "pending"},
-        ]
-        strat = DeploymentStrategy.VERCEL_ONLY
-        prog_seq = [calculate_progress(stages, strat)]
-
-        for s in stages[:-1]:
-            s["status"] = "succeeded"
-            prog_seq.append(calculate_progress(stages, strat))
-
-        assert prog_seq[-1] == 90
-
-        stages[-1]["status"] = "succeeded"
-        prog_seq.append(calculate_progress(stages, strat))
-        assert prog_seq[-1] == 100
-        assert all(prog_seq[i] <= prog_seq[i + 1] for i in range(len(prog_seq) - 1))
-
     @pytest.mark.asyncio
     async def test_heartbeat_syncs_session_identity_map_in_place(self) -> None:
         """Verifies that worker.heartbeat refreshes lease_expires_at on objects in session.identity_map."""
@@ -951,7 +792,7 @@ class TestMonotonicProgressCalculation:
                 session,
                 run_id=run.id,
                 fence_token=1,
-                values={"current_stage": "G5_apply"},
+                values={"current_stage": "deliver_1"},
             )
 
 
@@ -1009,10 +850,10 @@ class TestPipelineHeartbeatLifecycle:
                 session,
                 run_id=run.id,
                 fence_token=1,
-                values={"current_stage": STAGE_G4_BUILD},
+                values={"current_stage": "deliver_1"},
             )
             assert updated_count == 1
-            assert run.current_stage == STAGE_G4_BUILD
+            assert run.current_stage == "deliver_1"
         finally:
             await heartbeat_mgr.stop()
 
@@ -1126,7 +967,7 @@ class TestPipelineHeartbeatLifecycle:
                     session,
                     run_id=run.id,
                     fence_token=1,
-                    values={"current_stage": STAGE_G5_APPLY},
+                    values={"current_stage": "deliver_1"},
                 )
         finally:
             await heartbeat_mgr.stop()

@@ -20,10 +20,8 @@ from __future__ import annotations
 
 from typing import Any
 
-import pytest
 from src.generation.artifact_checks import validate_artifacts
-from src.generation.models import MAX_GENERATION_ITERATIONS
-from src.generation.service import GeneratedFile, GenerationService
+from src.generation.service import GeneratedFile
 
 #: A manifest that parses, mentions every token the old gate looked for, and declares no object.
 MENTIONS_EVERYTHING = "# apiVersion: apps/v1\n# kind: Deployment\nnotes: |\n  metadata: and spec: are in this string\n"
@@ -82,27 +80,6 @@ class _StubModel:
         index = min(self.calls - 1, len(self._responses) - 1)
         for chunk in (self._responses[index],):
             yield chunk
-
-
-def test_the_loop_is_bounded_at_three_attempts() -> None:
-    """§3.8's bound, asserted against the constant rather than a repeated literal."""
-    assert MAX_GENERATION_ITERATIONS == 3
-    with pytest.raises(ValueError):
-        GenerationService(max_attempts=MAX_GENERATION_ITERATIONS + 1)
-    with pytest.raises(ValueError):
-        GenerationService(max_attempts=0)
-
-
-def test_the_template_fallback_passes_the_same_gate_the_provider_path_must() -> None:
-    """The fallback is what a user gets after three failed attempts, so it must itself be valid.
-
-    A fallback that failed the gate would mean a repair loop ending in an artifact the platform would
-    have refused had a model produced it.
-    """
-    service = GenerationService()
-    for prompt in ("a python service", "a node api", "a go worker"):
-        rendered = service._render(prompt)
-        assert validate_artifacts(rendered) == [], (prompt, validate_artifacts(rendered))
 
 
 def test_every_artifact_kind_the_platform_generates_has_a_checker() -> None:

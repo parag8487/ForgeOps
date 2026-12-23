@@ -98,6 +98,8 @@ def reachable_score(result: ReadinessResult) -> ReachableScore:
     recoverable: dict[str, int] = {}
 
     for check in result.checks:
+        if not check.needed:
+            continue
         category = check.category
         earned[category] = earned.get(category, 0) + check.points
         available[category] = available.get(category, 0) + check.max_points
@@ -132,15 +134,10 @@ def reachable_score(result: ReadinessResult) -> ReachableScore:
             )
 
     def weighted(scores: dict[str, int]) -> int:
-        total = 0.0
-        for category, weight in CATEGORY_WEIGHTS.items():
-            if not available.get(category):
-                continue
-            total += weight * (scores.get(category, 0) / available[category])
-        return round(total)
-
-        # A category with nothing available contributes nothing rather than a division by zero. The
-        # engine makes the same choice, which is why the two numbers agree.
+        # A category with nothing available has no weight. The engine makes the same choice, so the two numbers agree.
+        weights = {c: w for c, w in CATEGORY_WEIGHTS.items() if available.get(c)}
+        total = sum(100 * w * (scores.get(c, 0) / available[c]) for c, w in weights.items())
+        return round(total / (sum(weights.values()) or 1))
 
     after = {category: earned.get(category, 0) + recoverable.get(category, 0) for category in available}
 

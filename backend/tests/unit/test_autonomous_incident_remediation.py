@@ -138,7 +138,7 @@ async def test_stale_worker_cannot_update_state_after_lease_expiry() -> None:
     with pytest.raises(WorkerFencingLostError) as exc_info:
         await worker.transition_stage(
             run_id=run_id,
-            stage_name="G6_workload",
+            stage_name="deliver_1",
             fence_token=1,
             status="succeeded",
             progress_pct=100,

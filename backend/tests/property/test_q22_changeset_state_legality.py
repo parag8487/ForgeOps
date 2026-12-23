@@ -38,6 +38,7 @@ from src.governance.models import (
     CHANGE_SET_TRANSITIONS,
     TERMINAL_CHANGE_SET_STATUSES,
 )
+from src.governance.policy import GovernanceDecision
 
 PROJECT_ID = uuid.UUID("33333333-3333-3333-3333-333333333333")
 TENANT_ID = uuid.UUID("44444444-4444-4444-4444-444444444444")
@@ -160,7 +161,8 @@ class _FakeSession:
         self.statements.append(sql)
         params = params or {}
 
-        if sql.startswith("SELECT id, project_id, tenant_id, status, version"):
+        # The change set is read together with its project, which has to be one of the caller's organisation.
+        if sql.startswith("SELECT c.id") and "FROM change_sets c JOIN projects p" in sql:
             return _Result(
                 rows=[
                     {
@@ -176,6 +178,8 @@ class _FakeSession:
                         # is deliberately not stored — so a row without it raises `KeyError` before the
                         # property under test is reached. `changeset.apply` is what these rows are.
                         "operation": "changeset.apply",
+                        # What it was asked for with: the environment, which the rules are asked about again.
+                        "operation_args": None,
                     }
                 ]
             )
@@ -211,11 +215,8 @@ def _chokepoint(monkeypatch: pytest.MonkeyPatch) -> GovernanceChokepoint:
     async def _admit(self: Any, session: Any, *, project_id: Any, principal: Any) -> Any:
         return _Admitted()
 
-    async def _evaluate(self: Any, *args: Any, **kwargs: Any) -> Any:
-        class _Decision:
-            reason = "stubbed"
-
-        return _Decision()
+    async def _evaluate(self: Any, *args: Any, **kwargs: Any) -> GovernanceDecision:
+        return GovernanceDecision(result="allow", reason="stubbed")
 
     async def _audit(self: Any, *args: Any, **kwargs: Any) -> Any:
         class _Event:

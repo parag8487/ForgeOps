@@ -42,10 +42,12 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.db import get_session
 from ..core.errors import problem
+from ..core.tenancy import load_visible_project, tenant_clause, tenant_params
 from .ca import CertificateAuthorityUnavailableError
 from .dependencies import require_principal, require_role
 from .device_dependencies import require_device_token
@@ -207,6 +209,7 @@ async def issue_pairing_code(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> PairingCodeResponse:
     """Issue a code, revoking any code already live for the project (Appendix A.1)."""
+    await load_visible_project(session, project_id=body.project_id, tenant_id=principal.tenant_id)
     issued = await _service(request).issue_pairing_code(session, project_id=body.project_id, actor=principal)
     return PairingCodeResponse(
         code=issued.code,
@@ -353,11 +356,18 @@ async def revoke_device(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> Response:
     """Revoke a device. Idempotent: a second call succeeds and writes no second audit row."""
+    known = await session.scalar(
+        text(
+            "SELECT d.id FROM agent_devices d JOIN projects p ON p.id = d.project_id "  # noqa: S608
+            f"WHERE d.id = :id AND p.{tenant_clause(principal.tenant_id)}"
+        ),
+        {"id": device_id, **tenant_params(principal.tenant_id)},
+    )
     try:
+        if known is None:
+            raise DeviceNotFoundError(str(device_id))
         await _service(request).revoke(session, device_id=device_id, actor=principal, reason=body.reason)
     except DeviceNotFoundError as exc:
-        # The same non-disclosing body a permission failure would produce would be wrong here —
-        # the caller is an admin who may read every device — so a plain 404 is correct. §4.2's
-        # enumeration rule is about the 403 body, not about admin-scoped 404s.
+        # One of another organisation gets the same answer as one that never existed.
         raise problem("device-not-found", detail="No such device.") from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)

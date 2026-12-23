@@ -1,0 +1,24 @@
+---
+# Local development stack. `docker compose up --build` builds the same image tag the Kubernetes
+# manifests and the Helm chart deploy, so what runs here is what ships.
+
+name: demo
+
+services:
+  demo:
+    container_name: demo
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: demo:0.1.0
+    ports:
+      - "8000:8000"
+    environment:
+      PORT: "${PORT:-8000}"
+      NODE_ENV: "${NODE_ENV:-production}"
+      APP_ENV: "${APP_ENV:-development}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      DATABASE_URL: "${DATABASE_URL:-}"
+      REDIS_URL: "${REDIS_URL:-}"
+      SECRET_KEY: "${SECRET_KEY:-}"
+    restart: unless-stopped

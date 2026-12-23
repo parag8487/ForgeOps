@@ -66,25 +66,20 @@ class TestTemplates:
         assert len(TEMPLATES) == len(NOTIFICATION_KINDS)
 
     def test_a_missing_field_fails_rather_than_emitting_a_placeholder(self) -> None:
-        # THE FAILURE THIS PREVENTS: a Slack message reading "Deployment {deployment_id} to staging".
-        with pytest.raises(ValueError, match="deployment_id"):
-            TEMPLATES["deploy_completed"].render({"project": "demo", "environment": "staging", "manifest_count": 2})
+        # THE FAILURE THIS PREVENTS: a Slack message reading "{project}: the deployment to {environment} works".
+        with pytest.raises(ValueError, match="needs environment"):
+            TEMPLATES["deploy_completed"].render({"project": "demo", "detail": "It answers at http://localhost:4100."})
 
     def test_a_complete_render_substitutes_everything(self) -> None:
         subject, body = TEMPLATES["deploy_failed"].render(
             {
                 "project": "demo",
                 "environment": "production",
-                "deployment_id": "d-1",
-                "status": "degraded",
                 "detail": "checkout-api never became ready",
             }
         )
-        assert "{" not in subject and "}" not in subject
-        assert "{" not in body and "}" not in body
-        assert "degraded" in body
-        # The wording must keep applied apart from running, which is the whole point of `degraded`.
-        assert "workloads became ready" in body
+        assert subject == "demo: the deployment to production does not work"
+        assert body == "checkout-api never became ready"
 
 
 class TestDelivery:
@@ -119,8 +114,6 @@ class TestDelivery:
                 values={
                     "project": "demo",
                     "environment": "production",
-                    "deployment_id": "d-1",
-                    "status": "degraded",
                     "detail": "checkout-api never became ready",
                 },
                 resource_kind="deployment",

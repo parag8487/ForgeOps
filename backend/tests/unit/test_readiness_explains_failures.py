@@ -181,11 +181,10 @@ def test_no_failing_check_is_unexplained() -> None:
         assert check.why_it_matters, f"{check.id} does not say why it matters"
 
 
-def test_a_failure_names_a_file_to_change() -> None:
-    """A remedy with nowhere to put it is advice, not a fix."""
-    for check in _all_checks():
-        if not check.passed:
-            assert check.remedy_path, f"{check.id} does not name the file its remedy belongs in"
+def test_a_remedy_is_words_and_never_something_to_paste() -> None:
+    """What to write depends on the project, so it is the engineer who answers that, having read it."""
+    for check_id, explanation in CHECK_EXPLANATIONS.items():
+        assert "\n" not in explanation.remedy, f"{check_id} carries a block of configuration"
 
 
 def test_no_failure_reports_the_generic_fallback_when_it_could_be_specific() -> None:
@@ -313,7 +312,6 @@ class TestCrossCategoryChecks:
             assert not check.passed, f"{check_id} did not detect the inconsistency"
             # Each must name both sides, or a reader cannot tell which file to change.
             assert check.found, f"{check_id} reported no finding"
-            assert check.remedy_path, f"{check_id} named no file to change"
 
     def test_the_build_mismatch_names_the_path_the_workflow_asked_for(self) -> None:
         checks = {c.id: c for c in ReadinessEngine().evaluate(CROSS_CATEGORY_MISMATCH).checks}
@@ -421,7 +419,6 @@ class TestGeneratabilityIsDerivedNotAsserted:
             looked_for="x",
             looked_in="y",
             remedy="z",
-            remedy_path="p",
             fixability=Fixability(generatable=True),
             artifact="a_kind_the_generator_does_not_emit",
         )

@@ -1,0 +1,376 @@
+# SPDX-License-Identifier: Apache-2.0
+"""An engineer's answer is accepted only when it fits this project and can be acted on."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from src.core.plan_contract import TOPICS, Answer, Consultation, FileProposal
+from src.core.project_dossier import ProjectDossier, ProjectFile, build_dossier
+from src.engineer.checks import (
+    Decision,
+    answer_problems,
+    applicable_questions,
+    consultation_problems,
+    fill_recommended,
+    ground_consultation,
+    normalise_proposal,
+    proposal_problems,
+)
+from src.engineer.thinking import decisions_text
+
+SERVER = "const app = express()\napp.listen(process.env.PORT || 4100)\n"
+
+
+@pytest.fixture
+def dossier() -> ProjectDossier:
+    return build_dossier(
+        name="shop",
+        files=[
+            ProjectFile("server.js", len(SERVER), "h1", SERVER),
+            ProjectFile("package.json", 10, "h2", '{"name":"shop"}'),
+            ProjectFile("deploy/old.yaml", 10, "h3", "token: x", redacted=True),
+        ],
+    )
+
+
+def _consultation(**changes: Any) -> Consultation:
+    asked = ("target", "packaging", "scaling", "recovery")
+    base: dict[str, Any] = {
+        "understanding": {
+            "summary": "An Express shop API with one process.",
+            "services": [{"name": "api", "kind": "api", "runs_with": "node server.js", "port": 4100}],
+        },
+        "questions": [
+            {
+                "id": topic,
+                "topic": topic,
+                "ask": f"What about {topic}?",
+                "why": "because",
+                "kind": "one",
+                "options": [{"id": "a", "label": "On your own computer"}, {"id": "b", "label": "On AWS Fargate"}],
+                "recommended": ["a"],
+                "evidence": [{"path": "server.js", "quote": "app.listen(process.env.PORT || 4100)"}],
+            }
+            for topic in asked
+        ],
+        "settled": [{"topic": t, "decision": "nothing", "because": "not needed"} for t in TOPICS if t not in asked],
+    }
+    base.update(changes)
+    return Consultation.model_validate(base)
+
+
+def test_a_complete_consultation_is_accepted(dossier: ProjectDossier) -> None:
+    assert consultation_problems(_consultation(), dossier) == []
+
+
+def test_a_topic_nobody_thought_about_is_named(dossier: ProjectDossier) -> None:
+    c = _consultation()
+    c.settled = [s for s in c.settled if s.topic != "data"]
+    assert any("data" in p for p in consultation_problems(c, dossier))
+
+
+def test_where_to_run_scaling_and_recovery_are_asked_and_not_decided_for_the_user(dossier: ProjectDossier) -> None:
+    c = _consultation()
+    c.questions = [q for q in c.questions if q.topic != "scaling"]
+    c.settled.append(c.settled[0].model_copy(update={"topic": "scaling"}))
+    assert any("scaling" in p and "ask" in p for p in consultation_problems(c, dossier))
+
+
+def test_their_own_computer_and_a_large_cloud_are_always_on_offer(dossier: ProjectDossier) -> None:
+    """Models leave them out, and asking again for that alone would cost one of the few requests a free key has a day."""
+    c = _consultation()
+    where = c.questions[0]
+    where.options[0].label, where.options[1].label = "A platform such as Render", "A rented server"
+    where.options[1].detail = "For example at AWS."
+    assert consultation_problems(c, dossier) == []
+    offered = ground_consultation(c, dossier).questions[0]
+    assert [o.label for o in offered.options[2:]] == ["Your own computer", "A large cloud: AWS, Google Cloud or Azure"]
+    assert offered.recommended == where.recommended and len({o.id for o in offered.options}) == 4
+
+    where.options[0].label, where.options[1].label = "This machine, with Docker", "Google Cloud Run"
+    assert len(ground_consultation(c, dossier).questions[0].options) == 2, "it was thought of already"
+    c.understanding.services[0].kind = "library"
+    where.options[0].label = "npm"
+    assert len(ground_consultation(c, dossier).questions[0].options) == 2, "a library runs nowhere"
+
+
+def test_a_library_is_not_asked_about_autoscaling(dossier: ProjectDossier) -> None:
+    c = _consultation()
+    c.understanding.services[0].kind = "library"
+    c.questions = [q for q in c.questions if q.topic == "target"]
+    for topic in ("packaging", "scaling", "recovery"):
+        c.settled.append(c.settled[0].model_copy(update={"topic": topic}))
+    assert consultation_problems(c, dossier) == []
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        ({"recommended": ["zzz"]}, "zzz"),
+        ({"recommended": []}, "recommend"),
+        ({"options": []}, "needs options"),
+        ({"options": [{"id": "a", "label": "A"}, {"id": "a", "label": "B"}]}, "twice"),
+        ({"only_if": {"question": "nothing", "any_of": ["a"]}}, "nothing"),
+        ({"id": "packaging"}, "twice"),
+    ],
+)
+def test_a_question_that_cannot_be_answered_is_sent_back(
+    dossier: ProjectDossier, change: dict[str, Any], said: str
+) -> None:
+    raw = _consultation().model_dump()
+    raw["questions"][0].update(change)
+    problems = consultation_problems(Consultation.model_validate(raw), dossier)
+    assert any(said in p for p in problems), problems
+
+
+def test_where_the_code_allows_one_good_answer_the_user_still_hears_of_it(dossier: ProjectDossier) -> None:
+    """They agree, or say it in their own words. Seen live: an app that keeps its data in a file may only run once."""
+    raw = _consultation().model_dump()
+    raw["questions"][2].update(options=[{"id": "once", "label": "One copy"}], recommended=[])
+    only = Consultation.model_validate(raw)
+    assert consultation_problems(only, dossier) == []
+    assert ground_consultation(only, dossier).questions[2].recommended == ["once"]
+
+
+def test_evidence_gets_its_line_and_an_invented_quote_is_removed(dossier: ProjectDossier) -> None:
+    raw = _consultation().model_dump()
+    raw["questions"][0]["evidence"].append({"path": "server.js", "quote": "app.listen(9999)"})
+    grounded = ground_consultation(Consultation.model_validate(raw), dossier)
+    assert [(e.path, e.line) for e in grounded.questions[0].evidence] == [("server.js", 2)]
+
+
+# ── answers ──────────────────────────────────────────────────────────────────
+
+
+def _questions() -> Any:
+    raw = _consultation().model_dump()["questions"][:2]
+    raw[1]["only_if"] = {"question": "target", "any_of": ["b"]}
+    return Consultation.model_validate(_consultation().model_dump() | {"questions": raw}).questions
+
+
+def test_a_question_is_put_only_when_an_earlier_answer_makes_it_matter() -> None:
+    questions = _questions()
+    assert [q.id for q in applicable_questions(questions, {})] == ["target"]
+    assert [q.id for q in applicable_questions(questions, {"target": Answer(choice=["b"])})] == ["target", "packaging"]
+
+
+def test_letting_the_engineer_decide_takes_every_recommendation_and_keeps_what_the_user_said() -> None:
+    questions = _questions()
+    filled = fill_recommended(questions, {"target": Answer(choice=["b"])})
+    assert filled["target"].by == "user"
+    assert filled["packaging"].choice == ["a"] and filled["packaging"].by == "engineer"
+
+
+def _domain(*recommended: str) -> Any:
+    ask = {"id": "domain", "topic": "exposure", "ask": "Which domain?", "why": "x", "kind": "text"}
+    return _consultation(questions=[ask | {"recommended": list(recommended)}])
+
+
+def test_what_only_the_user_knows_may_stay_empty_and_is_never_made_up(dossier: ProjectDossier) -> None:
+    """The first live run of an ML project planned for `flower-model.example.com`, a domain nobody owns."""
+    [asked] = ground_consultation(_domain("flower-model.example.com", "<your-domain>"), dossier).questions
+    assert asked.recommended == []
+    [kept] = ground_consultation(_domain("eu-central-1"), dossier).questions
+    assert kept.recommended == ["eu-central-1"]
+
+    assert answer_problems([asked], {}) == []
+    given = fill_recommended([asked], {})
+    assert (given["domain"].by, given["domain"].text) == ("engineer", ""), (
+        "the page shows it, so it is no place for a hint"
+    )
+    for answers in ({}, given):
+        assert "do without" in decisions_text([asked], answers, []).lower()
+
+
+def test_an_answer_has_to_be_one_of_the_options_or_the_users_own_words() -> None:
+    questions = _questions()
+    assert answer_problems(questions, {"target": Answer(choice=["a"])}) == []
+    assert answer_problems(questions, {"target": Answer(text="our own servers in Pune")}) == []
+    assert answer_problems(questions, {"target": Answer(choice=["zzz"])})
+    assert answer_problems(questions, {"target": Answer(choice=["a", "b"])})
+    assert answer_problems(questions, {})
+
+
+# ── files ────────────────────────────────────────────────────────────────────
+
+
+def _proposal(**changes: Any) -> FileProposal:
+    base: dict[str, Any] = {
+        "decisions": [],
+        "files": [
+            {
+                "path": "deploy/api.Dockerfile",
+                "purpose": "Builds the API image",
+                "details": [{"id": "nonroot", "label": "Run as a non-root user"}],
+                "fixes": ["dockerfile_present", "made_up"],
+            }
+        ],
+        "delivery": [
+            {
+                "kind": "docker",
+                "title": "Run it here",
+                "files": ["deploy/api.Dockerfile"],
+                "settings": {"context": ".", "container_port": 4100},
+            }
+        ],
+    }
+    base.update(changes)
+    return FileProposal.model_validate(base)
+
+
+def test_nothing_that_was_decided_is_forgotten(dossier: ProjectDossier) -> None:
+    """Seen live: a pipeline was decided on, and the files came without one and with an excuse."""
+    decided = {
+        "cicd": Decision("Which system builds it?", "GitHub Actions"),
+        "scaling": Decision("How many copies?", "One copy"),
+    }
+
+    def problems(*accounts: dict[str, Any]) -> list[str]:
+        proposal = normalise_proposal(_proposal(decisions=accounts), dossier, finding_ids=set())
+        return proposal_problems(proposal, dossier, decided=decided)
+
+    one_copy = {"decision": "scaling", "without_file": "The step starts it once."}
+    [forgotten] = problems(one_copy)
+    assert "'cicd' (GitHub Actions)" in forgotten
+    assert len(problems(one_copy, {"decision": "cicd"})) == 1, "an empty account is none"
+    [absent] = problems(one_copy, {"decision": "cicd", "files": [".github/workflows/ship.yml"]})
+    assert "'.github/workflows/ship.yml'" in absent
+    done = {"files": ["./deploy/api.Dockerfile"]}
+    assert problems(one_copy, {"decision": "cicd", **done}) == []
+    in_words = {"decision": "[CICD] Which system builds it?", **done}, {"decision": "which system builds it? ", **done}
+    assert all(problems(one_copy, one) == [] for one in in_words), "seen live: a model repeats the question instead"
+    assert problems(one_copy, {"decision": "cicd", **done}, {"decision": "Is there anything else? " * 9}) == []
+
+
+def test_an_image_that_is_built_for_aws_is_handed_to_the_module(dossier: ProjectDossier) -> None:
+    def settled(*paths: str, first: Any = None, **settings: Any) -> tuple[list[dict[str, Any]], list[str]]:
+        files = [{"path": p, "purpose": "p"} for p in ("infra/main.tf", *paths)]
+        step = {"kind": "opentofu", "title": "Make it", "settings": {"directory": "infra", **settings}}
+        steps = [first, step] if first else [step]
+        proposal = normalise_proposal(_proposal(files=files, delivery=steps), dossier, finding_ids=set(), for_aws=True)
+        images = [i.model_dump(exclude_none=True) for i in proposal.delivery[-1].settings.images]
+        return images, proposal_problems(proposal, dossier)
+
+    assert settled("Dockerfile") == ([{"name": "app", "dockerfile": "Dockerfile", "context": "."}], [])
+    named = {"name": "web", "dockerfile": "Dockerfile", "context": "."}
+    assert settled("Dockerfile", images=[named]) == ([named], [])
+    to_github = {"kind": "github", "title": "Commit it", "files": ["Dockerfile", "infra/main.tf"]}
+    assert settled("Dockerfile", first=to_github)[0] == [{"name": "app", "dockerfile": "Dockerfile", "context": "."}]
+    here = {"kind": "docker", "title": "Run it here", "files": ["Dockerfile"]}
+    assert settled("Dockerfile", first=here) == ([], []), "what is made in AWS may be something else, then"
+    assert settled() == ([], []), "a website or a function needs none"
+    for several in (("api/Dockerfile",), ("Dockerfile", "worker/Dockerfile")):
+        images, [said] = settled(*several)
+        assert images == [] and "settings.images" in said and several[-1] in said
+
+
+def test_a_website_is_only_sent_where_there_is_one(dossier: ProjectDossier) -> None:
+    """Seen live: outputs for a website were named in the plan of a server that has none."""
+
+    def settled(*paths: str, **site: str) -> tuple[int, int, list[str]]:
+        files = [{"path": p, "purpose": "p"} for p in ("infra/main.tf", *paths)]
+        settings = {"directory": "infra", "sites": [{"bucket": "links_storage", **site}]}
+        step = {"kind": "opentofu", "title": "Make it", "settings": settings}
+        proposal = normalise_proposal(_proposal(files=files, delivery=[step]), dossier, finding_ids=set(), for_aws=True)
+        made = proposal.delivery[0].settings
+        return len(made.sites), len(made.images), proposal_problems(proposal, dossier)
+
+    assert settled("Dockerfile") == (0, 1, [])
+    assert settled(directory="public") == (1, 0, [])
+    sites, _, [said] = settled()
+    assert sites == 1 and "settings.sites" in said and "directory" in said
+
+
+def test_a_file_may_have_any_name_and_unknown_finding_ids_are_dropped(dossier: ProjectDossier) -> None:
+    proposal = normalise_proposal(_proposal(), dossier, finding_ids={"dockerfile_present"})
+    assert proposal_problems(proposal, dossier) == []
+    assert proposal.files[0].fixes == ["dockerfile_present"]
+
+
+def test_whether_a_file_exists_is_looked_up_rather_than_believed(dossier: ProjectDossier) -> None:
+    raw = _proposal().model_dump()
+    raw["files"].append(
+        {"path": "server.js", "action": "create", "purpose": "adds a health route", "kind": "application"}
+    )
+    proposal = normalise_proposal(FileProposal.model_validate(raw), dossier, finding_ids=set())
+    assert [f.action for f in proposal.files] == ["create", "replace"]
+
+
+@pytest.mark.parametrize(
+    ("file", "said"),
+    [
+        ({"path": "../x", "purpose": "p"}, "not inside the project"),
+        ({"path": ".env", "purpose": "p"}, "credentials"),
+        ({"path": "DEPLOY/API.dockerfile", "purpose": "p"}, "twice"),
+        ({"path": "deploy/old.yaml", "purpose": "p"}, "secret"),
+    ],
+)
+def test_a_file_that_cannot_be_written_is_sent_back(dossier: ProjectDossier, file: dict[str, Any], said: str) -> None:
+    raw = _proposal().model_dump()
+    raw["files"].append(file)
+    proposal = normalise_proposal(FileProposal.model_validate(raw), dossier, finding_ids=set())
+    assert any(said in p for p in proposal_problems(proposal, dossier))
+
+
+@pytest.mark.parametrize(
+    ("said", "files", "folder"),
+    [
+        (None, ["infra/main.tf", "infra/network.tf"], "infra"),
+        (None, ["deploy/aws/main.tf", "deploy/aws/modules/web/main.tf"], "deploy/aws"),
+        (None, ["main.tf"], "."),
+        ("./infra/", ["infra/main.tf"], "infra"),
+        ("infra/main.tf", ["infra/main.tf"], "infra"),
+        ("terraform", ["infra/main.tf"], "infra"),
+        (None, ["staging/main.tf", "production/main.tf"], None),
+    ],
+)
+def test_the_folder_of_a_module_is_known_from_its_files(
+    dossier: ProjectDossier, said: str | None, files: list[str], folder: str | None
+) -> None:
+    """Seen live: a model forgot to name it three times in a row, and nothing was left of the day's free requests."""
+    step = {"kind": "opentofu", "title": "Make it in AWS", "settings": {"directory": said}}
+    raw = _proposal(files=[{"path": p, "purpose": "infrastructure"} for p in files], delivery=[step])
+    proposal = normalise_proposal(raw, dossier, finding_ids=set())
+    assert proposal.delivery[0].settings.directory == folder
+    assert bool(proposal_problems(proposal, dossier)) is (folder is None)
+
+
+def test_a_module_for_aws_is_carried_out_as_one_even_when_nobody_said_so(dossier: ProjectDossier) -> None:
+    def cloud(title: str, for_aws: bool) -> str | None:
+        step = {"kind": "opentofu", "title": title, "settings": {"directory": "infra"}}
+        raw = _proposal(files=[{"path": "infra/main.tf", "purpose": "p"}], delivery=[step])
+        settled = normalise_proposal(raw, dossier, finding_ids=set(), for_aws=for_aws)
+        return settled.delivery[0].settings.cloud
+
+    assert cloud("Make the infrastructure", True) == "aws"
+    assert cloud("Make the infrastructure", False) is None
+    assert cloud("Make the DNS records at Cloudflare", True) is None
+
+
+@pytest.mark.parametrize(
+    ("step", "said"),
+    [
+        ({"kind": "docker", "title": "t", "files": ["nope.Dockerfile"]}, "nope.Dockerfile"),
+        ({"kind": "docker", "title": "t", "files": []}, "names no file"),
+        ({"kind": "compose", "title": "t", "files": []}, "names no file"),
+        ({"kind": "docker", "title": "t", "files": ["server.js"], "settings": {"volumes": ["data"]}}, "'data'"),
+        ({"kind": "docker", "title": "t", "files": ["server.js"], "settings": {"volumes": ["d:/data"]}}, "'d:/data'"),
+        ({"kind": "opentofu", "title": "t"}, "directory"),
+        ({"kind": "helm", "title": "t"}, "directory"),
+        (
+            {"kind": "kubernetes", "title": "t", "files": ["server.js"], "settings": {"environment": ["DB_URL"]}},
+            "needs settings.secret",
+        ),
+        (
+            {"kind": "kubernetes", "title": "t", "files": ["server.js"], "settings": {"secret": "Shop_Values"}},
+            "not a name Kubernetes accepts",
+        ),
+    ],
+)
+def test_a_delivery_step_that_could_not_run_is_sent_back(
+    dossier: ProjectDossier, step: dict[str, Any], said: str
+) -> None:
+    problems = proposal_problems(normalise_proposal(_proposal(delivery=[step]), dossier, finding_ids=set()), dossier)
+    assert any(said in p for p in problems), problems

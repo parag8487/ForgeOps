@@ -87,7 +87,9 @@ class AutonomousOutboxPublisher:
         for event in events:
             await self.publish_event(session, redis, event)
 
-        await session.flush()
+        # Committed and not only flushed: a transaction left open here keeps its locks until this session's next commit, which
+        # may be minutes away while a model thinks.
+        await session.commit()
         return len(events)
 
     async def drain_run_events(
@@ -120,5 +122,7 @@ class AutonomousOutboxPublisher:
         for event in events:
             await self.publish_event(session, redis, event)
 
-        await session.flush()
+        # Committed and not only flushed: a transaction left open here keeps its locks until this session's next commit, which
+        # may be minutes away while a model thinks.
+        await session.commit()
         return len(events)

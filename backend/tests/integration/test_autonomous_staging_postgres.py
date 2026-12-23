@@ -35,7 +35,6 @@ from src.deployments.autonomous_recovery import (
 from src.deployments.autonomous_schemas import (
     CreateAutonomousRunRequest,
     DeploymentStrategy,
-    DockerConfigRequest,
     GitHubConfigRequest,
     VercelConfigRequest,
 )
@@ -236,7 +235,6 @@ class TestPostgreSQLConcurrencyAndIsolation:
         service = AutonomousDeploymentService()
         req = CreateAutonomousRunRequest(
             strategy=DeploymentStrategy.DOCKER_GITHUB,
-            docker_config=DockerConfigRequest(image_tag="alpine:latest"),
             github_config=GitHubConfigRequest(repository_name="forgeops/concurrency"),
         )
 
@@ -345,13 +343,13 @@ class TestCrashWindowRecoveryInPostgreSQL:
             expired_runs = await sweeper.find_expired_runs(session)
             assert any(r.id == run_id for r in expired_runs)
 
-            swept = await sweeper.sweep(session, context={"task_dispatcher": MockDispatcher()})
+            swept = await sweeper.sweep(session, dispatcher=MockDispatcher())
             await session.commit()
 
         target_swept = next((r for r in swept if r.id == run_id), None)
         assert target_swept is not None
         assert target_swept.fence_token == 1
-        assert target_swept.dispatch_status == "recovered"
+        assert target_swept.dispatch_status == "recovering"
         matching_dispatched = [p for _, p in dispatched_tasks if p["run_id"] == str(run_id)]
         assert len(matching_dispatched) == 1
         assert matching_dispatched[0]["project_id"] == str(test_project_id)
@@ -365,19 +363,19 @@ class TestControlledStagingDeployments:
         [
             (
                 DeploymentStrategy.DOCKER_GITHUB_VERCEL,
-                {"docker": "verified", "github": "verified", "vercel": "verified"},
+                {"agent": "verified", "github": "verified", "vercel": "verified"},
             ),
             (
                 DeploymentStrategy.DOCKER_GITHUB,
-                {"docker": "verified", "github": "verified", "vercel": "not_applicable"},
+                {"agent": "verified", "github": "verified", "vercel": "not_applicable"},
             ),
             (
                 DeploymentStrategy.GITHUB_ONLY,
-                {"docker": "not_applicable", "github": "verified", "vercel": "not_applicable"},
+                {"agent": "not_applicable", "github": "verified", "vercel": "not_applicable"},
             ),
             (
                 DeploymentStrategy.VERCEL_ONLY,
-                {"docker": "not_applicable", "github": "not_applicable", "vercel": "verified"},
+                {"agent": "not_applicable", "github": "not_applicable", "vercel": "verified"},
             ),
         ],
     )
@@ -390,11 +388,6 @@ class TestControlledStagingDeployments:
             user_res_uid = user_res.scalar()
 
         service = AutonomousDeploymentService()
-        docker_cfg = (
-            DockerConfigRequest(image_tag="forgeops:staging")
-            if strategy in (DeploymentStrategy.DOCKER_GITHUB_VERCEL, DeploymentStrategy.DOCKER_GITHUB)
-            else None
-        )
         gh_cfg = (
             GitHubConfigRequest(repository_name="forgeops/staging-repo", target_branch="main")
             if strategy
@@ -412,7 +405,6 @@ class TestControlledStagingDeployments:
         )
         req = CreateAutonomousRunRequest(
             strategy=strategy,
-            docker_config=docker_cfg,
             github_config=gh_cfg,
             vercel_config=vercel_cfg,
             simulation_mode=True,

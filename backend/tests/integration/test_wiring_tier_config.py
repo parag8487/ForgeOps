@@ -330,30 +330,22 @@ class TestTheSemanticCacheIsWiredForL2:
             assert cache is not None, "no cache was constructed at all"
             assert cache._embed is None
 
-    async def test_the_self_hosted_embedder_enables_l2_without_a_paid_key(
+    async def test_a_model_on_this_computer_is_used_only_when_somebody_switched_it_on(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """The committed baseline alone must produce a LIVE L2 tier.
-
-        The two tests above document why L2 stayed off: the only input-sensitive embedder needed a
-        Voyage key, and `.env.example` ships a placeholder. So on a fresh clone criterion 14's L2
-        clause had no runtime path, and every near-duplicate prompt was a miss — while the L2
-        implementation and its five tests sat there passing against a fixture embedder.
-
-        This asserts the fresh-clone case directly: NO env override at all, and the constructed
-        cache must hold an embedder. It is the fresh-clone half of finding 79, which the class
-        docstring's "a tested capability with an untested construction site is not a shipped
-        feature" applies to just as much as to the argument not being passed.
-        """
+        """Nothing in a fresh installation may reach for a local model server. One that wants it says so, and gets it."""
         shutil.copyfile(COMMITTED_TIER_YAML, tmp_path / "model-tiers.yaml")
-
         async for app in _app_from(tmp_path / "model-tiers.yaml", monkeypatch):
-            cache = app.state.semantic_cache
-            assert cache._embed is not None, (
-                "the committed baseline produced an L1-only cache, so criterion 14's L2 clause "
-                "has no runtime path on a fresh clone"
-            )
-            assert cache._threshold == pytest.approx(0.95)
+            assert app.state.semantic_cache._embed is None
+
+        chosen = {
+            "EMBEDDING_BACKEND": "bge_m3",
+            "SELF_HOSTED_BASE_URL": "http://localhost:11434/v1",
+            "SELF_HOSTED_EMBEDDING_MODEL_ID": "bge-m3",
+        }
+        async for app in _app_from(tmp_path / "model-tiers.yaml", monkeypatch, env=chosen):
+            assert app.state.semantic_cache._embed is not None
+            assert app.state.semantic_cache._threshold == pytest.approx(0.95)
 
 
 class TestALoadFailureIsNotMasked:

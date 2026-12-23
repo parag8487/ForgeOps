@@ -17,11 +17,8 @@ incident can exist with NO analysis. That is the normal state when no model is c
 folded the conclusion into the incident row would make "not analysed" indistinguishable from "analysed and
 found nothing", which are opposite operational facts.
 
-`incident_fix_suggestions` is what was PROPOSED. A suggestion is never applied here: applying it is a
-mutation and goes through the chokepoint like any other. The `change_set_id` column records the governed
-change set a human eventually created FROM the suggestion, and is null until then -- so the table also
-answers "which suggestions did anyone act on", which is the only honest measure of whether the analysis is
-useful.
+`incident_fix_suggestions` belongs to earlier versions, which stored the model's words as if they were a file. Nothing
+writes or reads it now: the engineer repairs an incident from the project itself, through a plan.
 """
 
 from __future__ import annotations
@@ -175,7 +172,7 @@ class IncidentAnalysis(SQLModel, table=True):
 
 
 class IncidentFixSuggestion(SQLModel, table=True):
-    """A proposed remedy. Never applied from here -- applying is a governed mutation."""
+    """What earlier versions suggested. Kept as a record; see the module docstring."""
 
     __tablename__ = "incident_fix_suggestions"
     __table_args__ = (

@@ -23,6 +23,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.core.config import get_settings
 from src.integrations.github_link import derive_link_key, unseal_token
 
+from .autonomous_service import plan_steps, runs_by_itself
+
 if TYPE_CHECKING:
     from .autonomous_models import AutonomousDeployment
 
@@ -97,7 +99,12 @@ async def resolve_deployment_credentials(
 
     link_key = derive_link_key(pepper)
     user_id = run.created_by
-    active_targets = _active_targets_for_strategy(str(run.strategy))
+    steps = plan_steps(run)
+    active_targets = (
+        {str(step.get("kind")) for step in steps if runs_by_itself(step)}
+        if steps
+        else _active_targets_for_strategy(str(run.strategy))
+    )
 
     resolved: dict[str, Any] = {
         "github_token": None,

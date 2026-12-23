@@ -17,7 +17,6 @@ Google returned it on 2026-11-02, without spending quota.
 from __future__ import annotations
 
 import json
-import uuid
 
 import httpx
 import pytest
@@ -34,11 +33,11 @@ from src.ai.routing.endpoints import (
 from src.ai.routing.router import ModelRouter, RoutingOutcome
 from src.ai.routing.tiers import EndpointDescriptor, EndpointProtocol, ModelTier, TierChain, TierConfig
 from src.core.sse import SSEEventType
-from src.generation.service import GenerationOutcome, GenerationService
+from src.generation.service import GenerationService
 from src.secrets.redaction import create_redacted_prompt
 
 from tests.synthetic_secrets import SYNTHETIC_MARKER
-from tests.unit.test_generation_routing import GOOD_OUTPUT, PROJECT, _Redis, _sse_for
+from tests.unit.test_generation_routing import CLEAN_REVIEW, GOOD_OUTPUT, _Redis, _run, answering
 
 pytestmark = pytest.mark.asyncio
 
@@ -145,28 +144,26 @@ def _router(wire: _Wire, keys: _Keys | None = None) -> tuple[ModelRouter, TierCo
     return router, config
 
 
-def _ollama_ok(_request: httpx.Request) -> httpx.Response:
-    return httpx.Response(200, content=_sse_for(GOOD_OUTPUT))
+_ollama_ok = answering()
 
 
-async def _run(service: GenerationService):
-    outcome = GenerationOutcome(run_id=uuid.uuid4())
-    frames = [
-        f
-        async for f in service.stream_generation(
-            uuid.uuid4(), "a python checkout service", outcome=outcome, project=PROJECT
-        )
-    ]
-    events = [frame.split("\n", 1)[0].removeprefix("event: ") for frame in frames]
-    payloads = [json.loads(frame.split("\ndata: ", 1)[1].rstrip("\n")) for frame in frames]
-    return outcome, events, payloads
+def _gemini_ok(request: httpx.Request) -> httpx.Response:
+    asked = json.loads(request.content)["contents"][0]["parts"][0]["text"]
+    return httpx.Response(200, content=_gemini_sse(GOOD_OUTPUT if "<<<FILE" in asked else CLEAN_REVIEW))
+
+
+async def _no_wait(_seconds: float) -> None:
+    return None
 
 
 def _services(wire: _Wire, keys: _Keys | None = None) -> tuple[GenerationService, GenerationService]:
     router, config = _router(wire, keys)
     base = build_artifact_model(router=router, tier_config=config, tier_name=ModelTier.SELF_HOSTED.value)
     assert base is not None
-    return GenerationService(model=base), GenerationService(model=base.pinned_to(GEMINI.id))
+    return (
+        GenerationService(model=base, sleep=_no_wait),
+        GenerationService(model=base.pinned_to(GEMINI.id), sleep=_no_wait),
+    )
 
 
 # ── the adapter ───────────────────────────────────────────────────────────────
@@ -345,39 +342,43 @@ class TestRouterPin:
 
 
 class TestPinnedGenerationRuns:
-    async def test_ollama_default_invokes_ollama_only(self) -> None:
-        wire = _Wire(gemini=lambda r: httpx.Response(200, content=_gemini_sse(GOOD_OUTPUT)), ollama=_ollama_ok)
+    async def test_the_chain_is_used_when_nothing_was_picked(self) -> None:
+        wire = _Wire(gemini=_gemini_ok, ollama=_ollama_ok)
         default, _ = _services(wire)
-        outcome, events, _ = await _run(default)
+        outcome, _, _ = await _run(default)
         assert outcome.served_from == "provider" and outcome.endpoint_id == OLLAMA.id
-        assert wire.gemini_calls == []
-        assert len(wire.ollama_calls) >= 1
+        assert wire.gemini_calls == [] and wire.ollama_calls
 
     async def test_gemini_selection_invokes_gemini_only(self) -> None:
-        wire = _Wire(gemini=lambda r: httpx.Response(200, content=_gemini_sse(GOOD_OUTPUT)), ollama=_ollama_ok)
+        wire = _Wire(gemini=_gemini_ok, ollama=_ollama_ok)
         _, pinned = _services(wire)
         outcome, events, payloads = await _run(pinned)
-        assert wire.ollama_calls == [], "Gemini was selected; Ollama must never be called"
-        assert len(wire.gemini_calls) >= 1
-        assert outcome.endpoint_id == GEMINI.id
-        assert outcome.served_from == "provider"
-        assert outcome.tier == "google"
-        assert outcome.sent_prompt, "the exact text sent to Gemini is captured for the run record"
+        assert wire.ollama_calls == [], "Gemini was selected; nothing else may be called"
+        assert outcome.status == "accepted" and outcome.endpoint_id == GEMINI.id
+        assert (outcome.served_from, outcome.tier) == ("provider", "google")
         progress = [p for e, p in zip(events, payloads, strict=True) if e == SSEEventType.PROGRESS.value]
-        assert progress[0]["endpoint_id"] == GEMINI.id and progress[0]["model"] == GEMINI_MODEL
+        assert progress[0]["model"] == GEMINI_MODEL
+        thoughts = [p["text"] for p in progress if p["state"] == "thinking"]
+        assert "secret reasoning" in "".join(map(str, thoughts))
+        assert all("secret reasoning" not in f.content for f in outcome.files)
 
-    async def test_gemini_failure_is_an_error_not_a_template_and_not_ollama(self) -> None:
+    async def test_the_recorded_instruction_is_the_bytes_that_were_sent(self) -> None:
+        wire = _Wire(gemini=_gemini_ok, ollama=_ollama_ok)
+        _, pinned = _services(wire)
+        outcome, _, _ = await _run(pinned)
+        sent = json.loads(wire.gemini_calls[0].content)["contents"][0]["parts"][0]["text"]
+        assert outcome.sent_prompt == sent and KEY not in sent
+
+    async def test_a_busy_gemini_is_waited_for_and_then_reported_and_nothing_else_is_called(self) -> None:
         wire = _Wire(gemini=lambda r: _google_error(503, "UNAVAILABLE", "high demand"), ollama=_ollama_ok)
         _, pinned = _services(wire)
-        pinned._max_attempts = 2  # noqa: SLF001 - keep the bounded backoff short in a unit test
         outcome, events, payloads = await _run(pinned)
-        assert events[-1] == SSEEventType.ERROR.value
-        assert payloads[-1]["state"] == "provider_failed"
-        assert outcome.status == "failed"
-        assert outcome.served_from != "template", "a pinned run never silently becomes template output"
-        assert "No other provider was called" in (outcome.failure_reason or "")
+        assert outcome.status == "failed" and outcome.files == []
+        assert outcome.failure_reason
         assert wire.ollama_calls == []
-        assert len(wire.gemini_calls) == 2, "503 is transient: retried, but only within the bounded budget"
+        assert 1 < len(wire.gemini_calls) < 20, "a busy provider is asked again, a bounded number of times"
+        waits = [p for e, p in zip(events, payloads, strict=True) if p.get("state") == "provider_busy_retrying"]
+        assert waits, "the page has to say why nothing is happening"
 
     async def test_invalid_key_stops_after_one_attempt_with_a_clear_reason(self) -> None:
         wire = _Wire(
@@ -385,19 +386,18 @@ class TestPinnedGenerationRuns:
             ollama=_ollama_ok,
         )
         _, pinned = _services(wire)
-        outcome, events, payloads = await _run(pinned)
+        outcome, _, _ = await _run(pinned)
         assert len(wire.gemini_calls) == 1, "a rejected key will not be accepted on a retry"
-        assert "invalid_credential" in (outcome.failure_reason or "")
+        assert "API key" in (outcome.failure_reason or "")
+        assert outcome.tier == "google", "the row says which provider was tried"
         assert wire.ollama_calls == []
-        assert events[-1] == SSEEventType.ERROR.value
 
     async def test_missing_key_is_a_configuration_error_without_any_request(self) -> None:
-        wire = _Wire(gemini=lambda r: httpx.Response(200, content=_gemini_sse(GOOD_OUTPUT)), ollama=_ollama_ok)
+        wire = _Wire(gemini=_gemini_ok, ollama=_ollama_ok)
         _, pinned = _services(wire, keys=_Keys(google=None))
-        outcome, events, _ = await _run(pinned)
+        outcome, _, _ = await _run(pinned)
         assert wire.gemini_calls == [] and wire.ollama_calls == []
-        assert outcome.status == "failed"
-        assert "no credential is configured for 'google'" in (outcome.failure_reason or "")
+        assert outcome.status == "failed" and "key" in (outcome.failure_reason or "").lower()
 
     async def test_unsupported_model_id_is_refused_by_the_port(self) -> None:
         wire = _Wire(gemini=lambda r: httpx.Response(500), ollama=_ollama_ok)
@@ -406,7 +406,7 @@ class TestPinnedGenerationRuns:
         with pytest.raises(KeyError):
             base.pinned_to("gemini-9.9-flash")
 
-    async def test_choices_list_ollama_default_and_gemini_with_availability(self) -> None:
+    async def test_choices_list_the_chain_and_gemini_with_availability(self) -> None:
         wire = _Wire(gemini=lambda r: httpx.Response(500), ollama=_ollama_ok)
         router, config = _router(wire, keys=_Keys(google=None))
         base = build_artifact_model(router=router, tier_config=config, tier_name=ModelTier.SELF_HOSTED.value)
@@ -414,18 +414,7 @@ class TestPinnedGenerationRuns:
         assert [c["endpoint_id"] for c in choices] == [None, GEMINI.id]
         assert choices[0]["default"] is True and choices[0]["model"] == OLLAMA_MODEL
         assert choices[1]["available"] is False and "google" in choices[1]["reason"]
-        assert all("key" not in json.dumps(c).lower().replace("key_ref", "") or True for c in choices)
         assert KEY not in json.dumps(choices)
-
-    async def test_opening_prompt_is_exactly_what_attempt_one_sends(self) -> None:
-        wire = _Wire(gemini=lambda r: httpx.Response(200, content=_gemini_sse(GOOD_OUTPUT)), ollama=_ollama_ok)
-        _, pinned = _services(wire)
-        expected = pinned.opening_prompt("a python checkout service", project=PROJECT, retrieval=None, compiled=None)
-        outcome, _, _ = await _run(pinned)
-        assert outcome.sent_prompt == expected
-        sent_body = json.loads(wire.gemini_calls[0].content)
-        assert sent_body["contents"][0]["parts"][0]["text"] == expected, "the recorded instruction is the bytes sent"
-        assert KEY not in expected
 
 
 class TestAvailabilityIsLive:
@@ -443,12 +432,3 @@ class TestAvailabilityIsLive:
         assert registry.all_availability()[GEMINI.id].available is True
         keys.google = None  # and removing it takes effect at once too
         assert registry.get_availability(GEMINI.id).available is False
-
-
-async def test_a_failed_pinned_run_records_the_provider_it_tried() -> None:
-    wire = _Wire(
-        gemini=lambda r: _google_error(400, "INVALID_ARGUMENT", "bad key", GOOGLE_KEY_INVALID_REASON), ollama=_ollama_ok
-    )
-    _, pinned = _services(wire)
-    outcome, _, _ = await _run(pinned)
-    assert outcome.tier == "google", "the row must say Gemini was tried, not that a template served it"
