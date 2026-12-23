@@ -56,6 +56,11 @@ The designs are
 - An infrastructure plan counts as one action for the blast radius. What protects data there is the person who agrees to it.
 - "Uninstall" on the page takes an agent's access away. It does not remove the program from the computer.
 - Setup prints `/docs` as the address of the API reference. It is `/api/v1/docs`.
+- Every installation has the same client secret between ForgeOps and its own Authentik, a constant from the tests. PKCE and
+  fixed return addresses limit what it is good for. Setup should make one for each installation.
+- The `audit` job names two Python libraries with known holes. `opentelemetry-api` is repaired in 1.45.2, which moves the
+  whole family of packages; `orjson` has no repaired version yet.
+- CI is not green yet. Besides `audit`, an unused assignment (linter), one test on macOS and the coverage of the pages are left.
 
 ### 2026-10-31: ForgeOps Control Plane Dashboard v2.4 & Modernization
 

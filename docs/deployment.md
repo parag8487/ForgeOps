@@ -188,6 +188,8 @@ supported way. The committed compose file is not made for it:
 - **Passwords of your own** for PostgreSQL. `setup.sh` makes the other secrets, and not the database passwords.
 - **No account of the tests.** An installation from before 24 December 2026 has `forgeops-e2e-admin`, an administrator whose
   password is in the repository. Running `setup.sh` again closes it. Look in Authentik that it is inactive.
+- **A client secret of your own** between ForgeOps and Authentik, in `.env` and at the provider in Authentik. Setup uses the
+  same constant from the tests everywhere.
 - **A backup** of the PostgreSQL volume, and apart from it of `LOCAL_SECRET_SEAL_KEY` and `ENVELOPE_PEPPER`. Without those two
   nobody can open the values in the backup, and every agent has to be paired again.
 - **The agents' port.** They connect out to `backend-agent` with a client certificate (`AGENT_CONNECT_HOST`). It is the only
