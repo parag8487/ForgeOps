@@ -306,8 +306,8 @@ type Deps struct {
 type dispatcher struct {
 	root     string
 	stateDir string
-	now     func() time.Time
-	indexer CodebaseIndexer
+	now      func() time.Time
+	indexer  CodebaseIndexer
 	// policy is the agent's own evaluator (FR-38).
 	policy PolicySource
 	// gitClient reaches the forge. Nil means the two git operations refuse by name.
