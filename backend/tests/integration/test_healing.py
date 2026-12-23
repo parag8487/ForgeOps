@@ -473,7 +473,7 @@ class TestGovernanceIsNeverBypassed:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client:
             response = await client.post(f"/incidents/{incident_id}/heal", json={"environment": "prod"})
         assert response.status_code == 503
-        assert "not offered as an alternative" in response.text
+        assert "Nothing was done" in response.text
 
     @pytest.mark.asyncio
     async def test_propose_mints_nothing(self, session: AsyncSession, project_id: uuid.UUID) -> None:

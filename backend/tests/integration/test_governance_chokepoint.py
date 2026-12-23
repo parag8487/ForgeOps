@@ -262,7 +262,7 @@ class TestTheDeniedTransit:
             assert raised.value.problem.type.endswith("/policy-denied")
             rows = await audit_rows(session, fixture.project_id)
             assert len(rows) == 1
-            assert "failing closed" in rows[0]["reason"]
+            assert "nothing is permitted without them" in rows[0]["reason"]
             assert not sink.sent
 
     async def test_an_undefined_document_is_a_503_not_a_deny(
@@ -777,7 +777,7 @@ class TestTheRevertTransit:
             with pytest.raises(ProblemException) as raised:
                 await chokepoint.revert(session, change_set_id=pending.change_set_id, principal=fixture.principal)
             assert raised.value.problem.type.endswith("/revert-unavailable")
-            assert "only an applied set" in (raised.value.problem.detail or "")
+            assert "Only one that was applied can be taken back" in (raised.value.problem.detail or "")
 
     async def test_a_denied_revert_writes_one_record_and_leaves_the_handle_alone(
         self, sessions: async_sessionmaker[AsyncSession], redis_client: Any
