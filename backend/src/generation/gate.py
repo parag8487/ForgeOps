@@ -220,7 +220,8 @@ def _roots_directories(service: Mapping[str, Any], user: str) -> list[str]:
 
 def _moving_images(body: str) -> list[str]:
     """The base images without a version. One that a build argument names is somebody else's decision."""
-    stages, moving = {"scratch"}, []
+    stages = {"scratch"}
+    moving: list[str] = []
     for found in re.finditer(r"^\s*FROM\s+(?:--\S+\s+)*(?P<image>\S+)(?:\s+AS\s+(?P<stage>\S+))?", body, re.I | re.M):
         image, tag = found["image"], found["image"].rsplit("/", 1)[-1].partition(":")[2]
         if image.lower() not in stages and "$" not in image and "@" not in image and tag in ("", "latest"):

@@ -30,7 +30,7 @@ INFISICAL = {k: os.environ[k] for k in os.environ if k.startswith("INFISICAL_")}
 
 def _caller(tenant: uuid.UUID) -> Principal:
     return Principal.for_user(
-        user_id=USER, subject="vault-test", email="vault@example.invalid", role=UserRole.DEVELOPER, tenant_id=tenant
+        user_id=USER, subject="vault-test", email="vault@example.invalid", role=UserRole.ADMIN, tenant_id=tenant
     )
 
 

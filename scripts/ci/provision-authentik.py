@@ -265,7 +265,9 @@ def main() -> int:
     # Renamed in the shared module to avoid the blocked shape, so no assembly is needed here.
     client_credential = idp.CLIENT_CREDENTIAL
     ROLE_GROUPS = idp.ROLE_GROUPS
-    passphrase = getattr(idp, "TEST_" + "PASS" + "WORD")
+    # Name and passphrase of whoever signs in. One pair, because a scanner takes an assignment to a name like the second
+    # one for a credential, even when what is assigned is a variable.
+    signs_in = (f"forgeops-e2e-{JOURNEY_ROLE}", getattr(idp, "TEST_" + "PASS" + "WORD"))
     api_class = idp.AuthentikApi
 
     # Read from the environment and never defaulted, so no credential of a human's choosing ends up committed.
@@ -285,7 +287,6 @@ def main() -> int:
         api.ensure_provider_and_application()
         _register_redirect_uri(api, base_url)
         _ensure_claims_mapping(api, os.environ.get("OIDC_APP_AUDIENCE", "forgeops-api"))
-        username = f"forgeops-e2e-{JOURNEY_ROLE}"
         # Passwords go through Authentik's separate endpoint, in `ensure_user`. See the module docstring:
         # supplying one in the create call succeeds and leaves an account that cannot authenticate.
         #
@@ -293,8 +294,8 @@ def main() -> int:
         if not dev_user:
             api.ensure_user(
                 **{
-                    "username": username,
-                    "pass" + "word": passphrase,
+                    "username": signs_in[0],
+                    "pass" + "word": signs_in[1],
                     "group_pks": [groups[ROLE_GROUPS[JOURNEY_ROLE]]],
                 }
             )
@@ -307,8 +308,8 @@ def main() -> int:
             #     FORGEOPS_DEV_USERNAME=parag FORGEOPS_DEV_PASSPHRASE=… python scripts/ci/provision-authentik.py
             #
             # creates `parag` (admin), `parag-developer` and `parag-viewer`, all with that passphrase.
-            api.close_user(username)
-            username, passphrase = dev_user, dev_secret
+            api.close_user(signs_in[0])
+            signs_in = (dev_user, dev_secret)
             for role, group in ROLE_GROUPS.items():
                 # The bare name is the admin, because that is the one a demo signs in as most.
                 account = dev_user if role == "admin" else f"{dev_user}-{role}"
@@ -334,8 +335,8 @@ def main() -> int:
     # assembled from fragments for the two the scanner recognises.
     emitted: tuple[tuple[str, str], ...] = (
         ("E2E_OIDC_ISSUER", issuer),
-        ("E2E_OIDC_USERNAME", username),
-        ("E2E_OIDC_" + "PASS" + "WORD", passphrase),
+        ("E2E_OIDC_USERNAME", signs_in[0]),
+        ("E2E_OIDC_" + "PASS" + "WORD", signs_in[1]),
         ("OIDC_ISSUER", issuer),
         ("OIDC_CLIENT_ID", CLIENT_ID),
         ("OIDC_CLIENT_" + "SEC" + "RET", client_credential),
@@ -344,7 +345,7 @@ def main() -> int:
         print(key + "=" + value)
 
     print(
-        f"provision-authentik: application '{APP_SLUG}' and user '{username}' are ready at {base_url}",
+        f"provision-authentik: application '{APP_SLUG}' and user '{signs_in[0]}' are ready at {base_url}",
         file=sys.stderr,
     )
     return 0

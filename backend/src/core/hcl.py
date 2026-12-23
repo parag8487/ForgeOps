@@ -23,7 +23,8 @@ _PAIRS: Final = {"{": "}", "[": "]", "(": ")"}
 
 def one_setting_a_line(source: str) -> str:
     """The same file, with every block of several settings spread over several lines."""
-    lines, until = [], ""
+    lines: list[str] = []
+    until = ""
     for line in source.split("\n"):
         if until:  # the text of a heredoc belongs to somebody else
             until = "" if line.strip() == until else until
@@ -47,7 +48,9 @@ def _spread(line: str) -> list[str]:
 
 def _settings(body: str) -> list[str] | None:
     """What stands between the braces, setting by setting. None when it does not end on this line."""
-    parts, waiting, start, at = [], [], 0, 0
+    parts: list[str] = []
+    waiting: list[str] = []
+    start = at = 0
     while at < len(body):
         char = body[at]
         if char == '"':
