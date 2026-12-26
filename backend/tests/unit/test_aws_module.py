@@ -257,15 +257,10 @@ resource "aws_lambda_function_url" "web" {
   function_name      = aws_lambda_function.web.function_name
   authorization_type = "NONE"
 }
-resource "aws_lambda_permission" "url" {
-  action                 = "lambda:InvokeFunctionUrl"
-  function_name          = aws_lambda_function.web.function_name
-  principal              = "*"
-  function_url_auth_type = "NONE"
-}
 """
-INVOKED = """
-resource "aws_lambda_permission" "invoke" {
+PERMISSION = """
+resource "aws_lambda_permission" "mine" {
+  statement_id             = "FunctionURLAllowPublicAccess"
   action                   = "lambda:InvokeFunction"
   function_name            = aws_lambda_function.web.function_name
   principal                = "*"
@@ -274,11 +269,16 @@ resource "aws_lambda_permission" "invoke" {
 """
 
 
-def test_the_address_of_a_function_lets_visitors_in() -> None:
-    assert _problems(SHOP + OPEN + INVOKED) == []
-    [(said, stops)] = _problems(SHOP + OPEN)
-    assert "403" in said and "`lambda:InvokeFunction`" in said and stops
-    [(said, stops)] = _problems(SHOP + OPEN + INVOKED.replace("  invoked_via_function_url = true\n", ""))
+def test_the_address_of_a_function_opens_itself() -> None:
+    """The provider makes both permissions. A module that did as well waited five minutes in a real account and failed."""
+    assert _problems(SHOP + OPEN) == []
+    [(said, stops)] = _problems(SHOP + OPEN + PERMISSION)
+    assert "already exists" in said and stops
+    assert _problems(SHOP + OPEN + PERMISSION.replace("FunctionURLAllowPublicAccess", "Mine")) == []
+    everybody = PERMISSION.replace("FunctionURLAllowPublicAccess", "Mine").replace(
+        "  invoked_via_function_url = true\n", ""
+    )
+    [(said, stops)] = _problems(SHOP + OPEN + everybody)
     assert "invoked_via_function_url = true" in said and stops, "or everybody could start it past its address"
 
 

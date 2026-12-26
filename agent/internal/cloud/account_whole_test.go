@@ -501,6 +501,38 @@ func TestTheOneThatFailedIsHeardFirst(t *testing.T) {
 	}
 }
 
+// The address of a function said "Internal Server Error". Why, was only in its log.
+func TestWhenNobodyAnswersWhatThePartsWroteIsReported(t *testing.T) {
+	state := []byte(`{"version": 4, "resources": [
+		{"mode": "managed", "type": "aws_lambda_function", "name": "web", "instances": [{"attributes": {"function_name": "shop-web"}}]},
+		{"mode": "managed", "type": "aws_s3_bucket", "name": "files", "instances": [{"attributes": {}}]}]}`)
+	cfg, _ := account(t, "eu-central-1", map[string]string{"FilterLogEvents": `{"events": [{"timestamp": 1, "message": "Error Type: Runtime.InvalidEntrypoint"}]}`})
+	parts := []Part{{Address: "aws_lambda_function.web", Type: "aws_lambda_function", Name: "shop-web", HasLog: true}, {Address: "aws_s3_bucket.files", Name: "files"}}
+	said := LogsOf(context.Background(), cfg, state, parts, 60)
+	if len(said) != 1 || !strings.Contains(said["shop-web"], "Runtime.InvalidEntrypoint") {
+		t.Errorf("said %v", said)
+	}
+	silent, _ := account(t, "eu-central-1", map[string]string{"FilterLogEvents": `400 AccessDeniedException`})
+	if said := LogsOf(context.Background(), silent, state, parts, 60); len(said) != 0 {
+		t.Errorf("a log that may not be read is no log: %v", said)
+	}
+}
+
+func TestAFunctionIsNotWaitedForLikeAContainer(t *testing.T) {
+	function, service := Part{Type: "aws_lambda_function"}, Part{Type: "aws_ecs_service"}
+	if got := PatienceFor([]Part{function}, 5*time.Minute); got != 90*time.Second {
+		t.Errorf("it starts with the first request or not at all: %v", got)
+	}
+	for _, parts := range [][]Part{{function, service}, {service}, {}} {
+		if got := PatienceFor(parts, 5*time.Minute); got != 5*time.Minute {
+			t.Errorf("%v: %v", parts, got)
+		}
+	}
+	if got := PatienceFor([]Part{function}, time.Second); got != time.Second {
+		t.Errorf("never longer than asked: %v", got)
+	}
+}
+
 func TestAnAddressThatAnswersIsReached(t *testing.T) {
 	status := http.StatusBadGateway
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "nobody home", status) }))

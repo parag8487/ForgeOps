@@ -101,6 +101,20 @@ func Running(ctx context.Context, cfg aws.Config, state []byte) ([]Part, map[str
 	return parts, others, nil
 }
 
+// PatienceFor says how long an address may take to answer. A function starts with the request or fails with it, so there is
+// nothing to wait for but the permissions AWS is still spreading.
+func PatienceFor(parts []Part, most time.Duration) time.Duration {
+	for _, part := range parts {
+		if part.Type != "aws_lambda_function" {
+			return most
+		}
+	}
+	if len(parts) == 0 {
+		return most
+	}
+	return min(most, 90*time.Second)
+}
+
 // Watch follows what was just deployed until everything is steady, something cannot recover, or the time is over.
 func Watch(ctx context.Context, cfg aws.Config, state []byte, wait time.Duration, say func(string)) ([]Part, error) {
 	ctx, cancel := context.WithTimeout(ctx, wait)

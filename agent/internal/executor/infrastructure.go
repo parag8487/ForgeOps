@@ -790,8 +790,15 @@ func (x *infrastructure) finishInfrastructure(ctx context.Context, state []byte,
 	x.judge(parts)
 	if x.report.Healthy && strings.HasPrefix(x.report.Address, "http") {
 		x.say(90, "asking %s", x.report.Address)
-		answer, err := cloud.Answers(ctx, x.report.Address, min(x.wait, 5*time.Minute))
+		answer, err := cloud.Answers(ctx, x.report.Address, cloud.PatienceFor(parts, min(x.wait, 5*time.Minute)))
 		if err != nil {
+			// The parts run and nobody answers. What they wrote says why.
+			for name, text := range cloud.LogsOf(ctx, x.cfg, state, parts, 60) {
+				if x.report.Logs == nil {
+					x.report.Logs = map[string]string{}
+				}
+				x.report.Logs[name] = x.masked(tailOf(text, maxLogTail))
+			}
 			x.report.Healthy = false
 			x.report.Workloads = append(x.report.Workloads, WorkloadHealth{Kind: "address", Name: x.report.Address, Detail: err.Error()})
 			x.report.Error = x.masked(err.Error())

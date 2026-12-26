@@ -318,25 +318,27 @@ def _about_aws(module: Sequence[Block], first: str) -> Iterator[tuple[str, str, 
 
 
 def _about_functions(module: Sequence[Block]) -> Iterator[tuple[str, str, bool]]:
-    invoking = [one for one in module if one.type == "aws_lambda_permission" and 'lambda:InvokeFunction"' in one.body]
     for one in module:
-        if one.type == "aws_lambda_function_url" and '"NONE"' in (one.value("authorization_type") or ""):
-            if not invoking:
+        if one.type == "aws_lambda_permission":
+            name = f"`{one.type}.{one.name}`"
+            if re.search(r'"FunctionURLAllow(?:PublicAccess|InvokeAction)"', one.value("statement_id") or ""):
                 yield (
                     one.path,
-                    f"every visitor of `{one.type}.{one.name}` would get a 403: an open address needs a second "
-                    '`aws_lambda_permission` for `lambda:InvokeFunction`, with the principal "*" and '
-                    "`invoked_via_function_url = true`, beside the one for `lambda:InvokeFunctionUrl`",
+                    f'{name} already exists by then: `aws_lambda_function_url` with `authorization_type = "NONE"` makes both '
+                    "permissions it needs itself. Leave this one out",
                     True,
                 )
-            for permission in invoking:
-                if permission.value("principal") == '"*"' and permission.value("invoked_via_function_url") != "true":
-                    yield (
-                        permission.path,
-                        f"`{permission.type}.{permission.name}` lets everybody with an AWS account start the function past "
-                        "its address. It needs `invoked_via_function_url = true`",
-                        True,
-                    )
+            elif (
+                one.value("principal") == '"*"'
+                and '"lambda:InvokeFunction"' in one.body
+                and one.value("invoked_via_function_url") != "true"
+            ):
+                yield (
+                    one.path,
+                    f"{name} lets everybody with an AWS account start the function past its address. It needs "
+                    "`invoked_via_function_url = true`",
+                    True,
+                )
         if one.kind == "resource" and one.type == "aws_lambda_function" and one.value("package_type") == '"Image"':
             name = f"`{one.type}.{one.name}`"
             if one.value("timeout") is None:

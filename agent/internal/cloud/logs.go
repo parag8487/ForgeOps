@@ -69,6 +69,20 @@ func Logs(ctx context.Context, cfg aws.Config, state []byte, address string, lin
 	return "", errors.New("there is no such part in this environment any more")
 }
 
+// LogsOf returns what each of these parts has written lately, by its name. A part that wrote nothing is left out.
+func LogsOf(ctx context.Context, cfg aws.Config, state []byte, parts []Part, lines int) map[string]string {
+	said := map[string]string{}
+	for _, part := range parts {
+		if !part.HasLog {
+			continue
+		}
+		if text, err := Logs(ctx, cfg, state, part.Address, lines); err == nil && strings.TrimSpace(text) != "" {
+			said[part.Name] = text
+		}
+	}
+	return said
+}
+
 // logPlace is a log group, and what the names of the streams in it begin with.
 type logPlace struct{ group, prefix string }
 
