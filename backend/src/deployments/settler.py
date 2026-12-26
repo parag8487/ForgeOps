@@ -15,7 +15,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Final, Protocol, runtime_checkable
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -56,6 +56,12 @@ def _what_works(report: Mapping[str, Any] | None) -> str:
     return (
         f"It answers at {address}." if address else f"Running: {', '.join(running)}." if running else "It was applied."
     )
+
+
+#: What AWS answers to an account it has not verified, and the action that is closed to it until then.
+_SAID_WHEN_TRIED: Final = {
+    "account must be verified before you can add new CloudFront resources": "cloudfront:CreateDistribution",
+}
 
 
 @dataclass(slots=True)
@@ -235,6 +241,7 @@ class DeploymentSettler:
 
     async def _did_not_work(self, session: AsyncSession, row: Any, report: Mapping[str, Any] | None) -> None:
         environment, reason = str(row["environment"]), failure_reason(report)
+        await self._remember_refusal(session, row["id"], str((report or {}).get("error") or ""))
         await self.deployments.fail(
             session,
             deployment_id=row["id"],
@@ -256,6 +263,21 @@ class DeploymentSettler:
         await self._breaker.record_validation_failure(
             session, project_id=row["project_id"], environment=environment, reason=reason
         )
+
+    async def _remember_refusal(self, session: AsyncSession, deployment_id: uuid.UUID, error: str) -> None:
+        """Keep with the AWS account what AWS says only when it is tried. "Look again" at the account forgets it."""
+        for said, action in _SAID_WHEN_TRIED.items():
+            if said in error:
+                await session.execute(
+                    text(
+                        "UPDATE cloud_accounts a SET seen = jsonb_set(coalesce(a.seen, '{}'::jsonb), '{may_not}', "
+                        "coalesce(a.seen -> 'may_not', '[]'::jsonb) || to_jsonb(CAST(:action AS text))) "
+                        "FROM deployments d JOIN environments e ON e.id = d.environment_id "
+                        "WHERE d.id = :id AND a.id = e.cloud_account_id "
+                        "AND NOT coalesce(a.seen -> 'may_not', '[]'::jsonb) ? :action"
+                    ),
+                    {"id": deployment_id, "action": action},
+                )
 
     async def tell_that_it_waits(
         self, session: AsyncSession, *, record: DeploymentRecord, project: str, environment: str, what: str

@@ -489,6 +489,25 @@ async def test_what_was_only_half_made_is_still_there(shop: Shop, client: AsyncC
     assert (await client.post(f"{shop.at}/{deployment}/take-down", json={"confirm": "demo"})).status_code == 202
 
 
+async def test_what_aws_refused_an_account_is_remembered(shop: Shop, client: AsyncClient) -> None:
+    """AWS tells nobody beforehand that CloudFront wants an account verified. The next website would run into it again."""
+    await shop.move_to_aws(name="demo")
+    refusal = (
+        "AccessDenied: Your account must be verified before you can add new CloudFront resources. Contact Support."
+    )
+    for _ in range(2):
+        await shop.agree(await _planned_again(shop))
+        await shop.computer.answers("failed", {"phase": "infrastructure apply", "error": refusal})
+    [account] = (await client.get("/api/v1/cloud/accounts")).json()["accounts"]
+    assert account["may_not"].count("cloudfront:CreateDistribution") == 1
+
+
+async def _planned_again(shop: Shop) -> str:
+    deployment = await shop.start()
+    await shop.computer.answers("planned", planned(*MADE))
+    return deployment
+
+
 async def test_every_environment_shows_what_runs_there_and_what_came_after(shop: Shop) -> None:
     await shop.move_to_aws()
     first = await shop.runs()
