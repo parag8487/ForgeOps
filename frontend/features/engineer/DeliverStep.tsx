@@ -324,7 +324,7 @@ function StepCard({
           >
             {start.isPending
               ? "Starting…"
-              : deployment
+              : deployment && deployment.status !== "discarded"
                 ? "Run it again"
                 : goesToAws(step)
                   ? "Work out what it makes and costs"
@@ -363,7 +363,7 @@ function StepCard({
         />
       ) : null}
       {deployment?.status === "planned" ? (
-        <InfrastructurePlan projectId={project.id} deployment={deployment} />
+        <InfrastructurePlan projectId={project.id} deployment={deployment} onAgain={go} />
       ) : null}
       {deployment && ON_ITS_WAY.includes(deployment.status) ? (
         <DeploymentLogStream

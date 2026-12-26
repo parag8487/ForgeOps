@@ -195,6 +195,29 @@ async def test_nothing_is_made_before_somebody_has_seen_what_it_costs(
     assert "a-real-looking-secret" not in written
 
 
+async def test_a_plan_can_be_answered_with_no(
+    client: AsyncClient, project_id: str, shop: Shop, readiness_app: Any
+) -> None:
+    await shop.move_to_aws()
+    deployment = await shop.start()
+    no = f"{shop.at}/{deployment}/turn-down"
+    assert (await client.post(no)).status_code == 409, "it is still being worked out"
+    await shop.computer.answers("planned", planned(*MADE))
+    refused = await client.post(no)
+    assert refused.status_code == 200 and refused.json()["status"] == "discarded", refused.text
+    assert (await client.post(no)).status_code == 409
+    assert (await shop.agree(deployment)).status_code == 409 and shop.computer.sent("iac.apply") == []
+    async with readiness_app.state.sessionmaker() as session:
+        said = (
+            await session.execute(
+                text("SELECT reason FROM audit_events WHERE action = 'deployment.turned_down' AND project_id = :p"),
+                {"p": project_id},
+            )
+        ).scalar_one()
+    assert said == "Said no to a plan for staging: 2 to create, about $41.51 a month."
+    assert await shop.start() != deployment, "it can be worked out again at once"
+
+
 async def test_a_new_version_of_what_runs_goes_on_by_itself(shop: Shop, client: AsyncClient, project_id: str) -> None:
     await shop.move_to_aws()
     first = await shop.runs()

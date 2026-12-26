@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..audit.writer import AuditDraft, AuditWriter
 from ..auth.dependencies import require_principal, visible_project
 from ..auth.principal import Principal
 from ..core.db import get_session
@@ -118,6 +119,31 @@ async def agree(body: Agreement, record: Own, request: Request, principal: Calle
             plan_digest=body.plan_digest,
         )
     )
+
+
+@router.post("/turn-down", summary="Say no to a plan that was worked out")
+async def refuse(record: Own, request: Request, principal: Caller, session: Database) -> dict[str, Any]:
+    """Nothing of the plan is carried out. It can be worked out again at any time."""
+    environment = await _environment(request, session, record)
+    plans: InfrastructurePlans = request.app.state.infrastructure_plans
+    said = await plans.refuse(session, record=record)
+    writer: AuditWriter = request.app.state.audit_writer
+    await writer.append(
+        session,
+        AuditDraft(
+            action="deployment.turned_down",
+            resource_kind="deployment",
+            resource_id=str(record.id),
+            reason=f"Said no to a plan for {environment.name}: {said}.",
+            outcome="allowed",
+            actor_kind="user",
+            actor_user_id=principal.user_id,
+            tenant_id=principal.tenant_id,
+            project_id=record.project_id,
+        ),
+    )
+    await session.commit()
+    return _as_json(await request.app.state.deployment_service.read(session, deployment_id=record.id))
 
 
 # ── how it is doing ───────────────────────────────────────────────────────────

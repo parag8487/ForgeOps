@@ -32,9 +32,12 @@ const WHAT = {
 export function InfrastructurePlan({
   projectId,
   deployment,
+  onAgain,
 }: {
   projectId: string;
   deployment: Deployment;
+  /** Has it worked out once more, where that can be started. */
+  onAgain?: () => void;
 }) {
   const client = useQueryClient();
   const report = (deployment.report ?? {}) as InfrastructureReport;
@@ -49,6 +52,12 @@ export function InfrastructurePlan({
       ),
     onSettled: () => client.invalidateQueries({ queryKey: queryKeys.deployments.all }),
   });
+  const refuse = useMutation({
+    mutationFn: () => api.post(`/projects/${projectId}/deployments/${deployment.id}/turn-down`),
+    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.deployments.all }),
+  });
+  const error = agree.error ?? refuse.error;
+  const answered = agree.isPending || refuse.isPending;
   const estimate = report.estimate;
   const month = estimate && !estimate.problem ? dollars(estimate.monthly) : null;
   const label = report.destroys
@@ -91,16 +100,26 @@ export function InfrastructurePlan({
           </span>
         </p>
       ) : null}
-      {agree.error ? <Problem text={problemText(agree.error)} /> : null}
-      <Button
-        data-testid="agree-to-plan"
-        variant={report.destroys || lost.length > 0 ? "destructive" : "default"}
-        disabled={agree.isPending || !report.plan_digest}
-        onClick={() => agree.mutate()}
-      >
-        {agree.isPending ? <Loader2 className="animate-spin" /> : null}
-        {label}
-      </Button>
+      {error ? <Problem text={problemText(error)} /> : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          data-testid="agree-to-plan"
+          variant={report.destroys || lost.length > 0 ? "destructive" : "default"}
+          disabled={answered || !report.plan_digest}
+          onClick={() => agree.mutate()}
+        >
+          {agree.isPending ? <Loader2 className="animate-spin" /> : null}
+          {label}
+        </Button>
+        <Button variant="outline" disabled={answered} onClick={() => refuse.mutate()}>
+          No, leave it
+        </Button>
+        {onAgain ? (
+          <Button variant="ghost" disabled={answered} onClick={onAgain}>
+            Work it out again
+          </Button>
+        ) : null}
+      </div>
     </div>
   );
 }

@@ -149,6 +149,34 @@ it("shows the price where the step was started, and nothing of it is done before
   await waitFor(() => expect(server.made("POST", "/d-1/apply")).toHaveLength(1));
 });
 
+it("takes a no, and works the plan out again when somebody wants that", async () => {
+  accounts = [account()];
+  place = { account_id: "a-1", region: "eu-central-1" };
+  const waiting = {
+    id: "d-1",
+    environment_id: "e-1",
+    plan_id: "plan-1",
+    status: "planned",
+    healthy: null,
+    manifests: ["infra"],
+    delivery: { title: "Run it on AWS" },
+    report: plannedReport,
+  };
+  deployments = [waiting];
+  server.on("POST /projects/:p/deployments", { deployment: waiting });
+  server.on("POST /projects/:p/deployments/:d/turn-down", () => {
+    deployments = [{ ...waiting, status: "discarded" }];
+    return deployments[0];
+  });
+  const user = open("manual");
+  await user.click(await screen.findByRole("button", { name: "Work it out again" }));
+  await waitFor(() => expect(server.made("POST", "/projects/p-1/deployments")).toHaveLength(1));
+  await user.click(await screen.findByRole("button", { name: "No, leave it" }));
+  await waitFor(() => expect(screen.queryByTestId("agree-to-plan")).not.toBeInTheDocument());
+  expect(server.made("POST", "/apply")).toHaveLength(0);
+  expect(screen.getByTestId("run-step-0")).toBeEnabled();
+});
+
 it("does not start an automatic deployment that has nowhere to go", async () => {
   accounts = [account({ region: null, suggested_region: "eu-central-1" })];
   server.on("PUT /projects/:p/cloud/places/:e", (body: { account_id: string; region: string }) => {

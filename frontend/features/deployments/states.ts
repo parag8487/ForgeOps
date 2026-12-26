@@ -70,7 +70,7 @@ export function stateOf(status: string, removes = false): State {
     case "failed":
       return { label: "Failed", variant: "destructive" };
     case "discarded":
-      return { label: "Replaced by a newer plan", variant: "outline" };
+      return { label: "Not carried out", variant: "outline" };
     default:
       return { label: status.replaceAll("_", " "), variant: "outline" };
   }
