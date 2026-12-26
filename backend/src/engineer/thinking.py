@@ -415,6 +415,7 @@ Find out why this failed and what fixes it.
 - A port that something else on the computer uses is a reason to publish on a free one, which the error names. Change only the side of the mapping that faces the computer; the application keeps its own port. Do not ask the user to stop other programs.
 - Repair the cause, and keep what protects the deployment. An error never goes away by giving up a user without privileges, a health check, a limit, a pinned version or a password. An image that expects to start as root has a variant made to run without it, or gets the directories it writes to; a check that is too early gets more time.
 - `user_must` is for what no file can fix: Docker that is not running, a missing credential, a network that is down. Write it as steps. Cleaning up after the failure and starting it again are not among them: ForgeOps replaces what the failed attempt left behind and runs the step itself.
+- When only a wait for somebody else helps, such as a provider that has to verify an account, say so, and end `user_must` with where this project could run today instead, by planning it again with another answer.
 - If something was already tried and the same failure came back, the cause was not that. Look further.
 - Say honestly how sure you are.
 """,

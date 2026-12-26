@@ -252,6 +252,44 @@ def test_what_is_right_is_left_alone(module: str) -> None:
     assert _problems(module) == []
 
 
+OPEN = """
+resource "aws_lambda_function_url" "web" {
+  function_name      = aws_lambda_function.web.function_name
+  authorization_type = "NONE"
+}
+resource "aws_lambda_permission" "url" {
+  action                 = "lambda:InvokeFunctionUrl"
+  function_name          = aws_lambda_function.web.function_name
+  principal              = "*"
+  function_url_auth_type = "NONE"
+}
+"""
+INVOKED = """
+resource "aws_lambda_permission" "invoke" {
+  action                   = "lambda:InvokeFunction"
+  function_name            = aws_lambda_function.web.function_name
+  principal                = "*"
+  invoked_via_function_url = true
+}
+"""
+
+
+def test_the_address_of_a_function_lets_visitors_in() -> None:
+    assert _problems(SHOP + OPEN + INVOKED) == []
+    [(said, stops)] = _problems(SHOP + OPEN)
+    assert "403" in said and "`lambda:InvokeFunction`" in said and stops
+    [(said, stops)] = _problems(SHOP + OPEN + INVOKED.replace("  invoked_via_function_url = true\n", ""))
+    assert "invoked_via_function_url = true" in said and stops, "or everybody could start it past its address"
+
+
+def test_a_function_does_not_reserve_what_a_new_account_does_not_have() -> None:
+    [(said, stops)] = _problems(
+        SHOP + 'resource "aws_lambda_function" "web" {\n  reserved_concurrent_executions = 5\n}\n'
+    )
+    assert "10" in said and not stops
+    assert _problems(SHOP + 'resource "aws_lambda_function" "web" {\n  memory_size = 512\n}\n') == []
+
+
 def test_a_website_needs_the_outputs_that_say_where_it_goes() -> None:
     site = {"directory": "public", "bucket": "site_bucket", "distribution": "site_id"}
     assert [m for m, _ in _problems(SHOP, sites=[site])] == [

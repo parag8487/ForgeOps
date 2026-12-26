@@ -184,6 +184,7 @@ def module_problems(
         *_about_forgeops(step, module, first),
         *_about_values(step, module, first, files),
         *_about_aws(module, first),
+        *_about_functions(module),
         *_about_kept_files(module),
         *_about_data(module),
         *_about_secrets_sent_again(
@@ -311,6 +312,35 @@ def _about_aws(module: Sequence[Block], first: str) -> Iterator[tuple[str, str, 
                 one.path,
                 "a NAT gateway costs more every month than a small application. Tasks with a public address and a closed "
                 "security group do not need one",
+                False,
+            )
+
+
+def _about_functions(module: Sequence[Block]) -> Iterator[tuple[str, str, bool]]:
+    invoking = [one for one in module if one.type == "aws_lambda_permission" and 'lambda:InvokeFunction"' in one.body]
+    for one in module:
+        if one.type == "aws_lambda_function_url" and '"NONE"' in (one.value("authorization_type") or ""):
+            if not invoking:
+                yield (
+                    one.path,
+                    f"every visitor of `{one.type}.{one.name}` would get a 403: an open address needs a second "
+                    '`aws_lambda_permission` for `lambda:InvokeFunction`, with the principal "*" and '
+                    "`invoked_via_function_url = true`, beside the one for `lambda:InvokeFunctionUrl`",
+                    True,
+                )
+            for permission in invoking:
+                if permission.value("principal") == '"*"' and permission.value("invoked_via_function_url") != "true":
+                    yield (
+                        permission.path,
+                        f"`{permission.type}.{permission.name}` lets everybody with an AWS account start the function past "
+                        "its address. It needs `invoked_via_function_url = true`",
+                        True,
+                    )
+        if one.type == "aws_lambda_function" and one.value("reserved_concurrent_executions") not in {None, "-1"}:
+            yield (
+                one.path,
+                f"`{one.type}.{one.name}` reserves part of what the account may run at once. A new account has 10 of it in "
+                "all and AWS refuses to reserve any, so leave `reserved_concurrent_executions` out",
                 False,
             )
 

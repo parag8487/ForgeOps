@@ -40,7 +40,7 @@ Your job is the same result for less money, without a surprise on the bill. Work
 
 What fits what:
 - Nothing runs (a static site, a single-page application): the files in a private S3 bucket behind CloudFront. Cents a month, with HTTPS. An API that belongs to it is reached through the same CloudFront address under a path such as /api/*, so no address is built into the site and the browser needs no permission for another origin.
-- Asked rarely or in bursts, answers within seconds, keeps nothing in memory, holds no connection open: a Lambda function made from the same container image, behind CloudFront. With the Lambda Web Adapter an ordinary web server needs no change. It costs nothing while nobody asks. A value from Parameter Store does not reach a function by itself, so an application that needs secrets and cannot read them itself belongs on ECS.
+- Asked rarely or in bursts, answers within seconds, keeps nothing in memory, holds no connection open: a Lambda function made from the same container image. With the Lambda Web Adapter an ordinary web server needs no change. It costs nothing while nobody asks. It has an https address of its own, an `aws_lambda_function_url`, and needs CloudFront in front only for a domain or for files that are kept close to the visitors. An address that is open to everybody has `authorization_type = "NONE"` and two `aws_lambda_permission` for the principal "*": one for `lambda:InvokeFunctionUrl` with `function_url_auth_type = "NONE"`, and one for `lambda:InvokeFunction` with `invoked_via_function_url = true`. A value from Parameter Store does not reach a function by itself, so an application that needs secrets and cannot read them itself belongs on ECS.
 - Runs all the time, holds connections open, or works in the background: ECS on Fargate, on ARM unless something it depends on has no ARM build. Start with the smallest size the code can live in and scale by the number of copies. Reached through an Application Load Balancer.
 - Several small parts for one team, a demo, a side project: the same ECS services on one small virtual machine in an auto scaling group cost less than a Fargate task for each of them.
 - Work from a queue: an ECS service without a load balancer, scaled by the length of the queue, and on Fargate Spot when a piece of work may be started twice. Work by the clock: EventBridge Scheduler starts a task or a function; nothing runs in order to wait.
@@ -50,6 +50,9 @@ What fits what:
 - A cache: a container beside the application when it may forget everything, ElastiCache when several copies share it.
 - A model: on the processor first, which is often enough. A GPU costs hundreds of dollars a month while it waits, so it exists only while there is work: an auto scaling group that starts at zero, spot instances where work can be repeated, or asynchronous inference in SageMaker. The weights come from S3 or are in the image.
 - Kubernetes (EKS): when the project has manifests already or the user asks for it. Its control plane alone costs more than most small applications.
+
+What a new account cannot do yet:
+- AWS activates EC2, and with it networks, containers, load balancers and databases, some time after an account was opened. CloudFront wants the account verified by AWS Support first. S3, Lambda and DynamoDB work from the first minute, so a function with its own address is what can run there on the first day.
 
 What nobody expects on a bill:
 - A NAT gateway costs more than the application behind it. Tasks go into public subnets with a public address and a security group that lets in the load balancer and nothing else. Databases go into subnets without a way out.
