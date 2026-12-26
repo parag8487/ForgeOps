@@ -27,6 +27,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from starlette.requests import HTTPConnection
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from .tenancy import current_tenant_id
 
@@ -127,11 +128,45 @@ async def get_session(connection: HTTPConnection) -> AsyncIterator[AsyncSession]
     async with factory() as session:
         try:
             await apply_tenant_context(session)
+            connection.scope.setdefault("state", {})[_UNSAVED] = session
             yield session
             await session.commit()
         except Exception:
             await session.rollback()
             raise
+        finally:
+            connection.scope.get("state", {}).pop(_UNSAVED, None)
+
+
+#: Where the session of a request waits to be saved.
+_UNSAVED = "unsaved_session"
+
+
+class SaveBeforeAnswering:
+    """Commits a request's session before the first byte of its answer.
+
+    FastAPI ends a dependency after the answer has been sent. So whoever was told that something was made could ask for it
+    before it was there, and when saving failed, nobody was told at all. A stream is left alone: it saves what it does by
+    itself, and what it may read is set for the transaction it is in.
+    """
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self._app(scope, receive, send)
+            return
+
+        async def saved_first(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                kind = dict(message.get("headers") or ()).get(b"content-type", b"")
+                session = (scope.get("state") or {}).get(_UNSAVED)
+                if session is not None and not kind.startswith(b"text/event-stream"):
+                    await session.commit()
+            await send(message)
+
+        await self._app(scope, receive, saved_first)
 
 
 async def apply_tenant_context(session: AsyncSession) -> str | None:

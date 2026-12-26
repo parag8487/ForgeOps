@@ -5948,6 +5948,14 @@ looked at the parts, and none at the page. After a deployment the agent now open
 scripts the way a browser does. It also calls the application by the name a browser uses: as `127.0.0.1` it was answered with
 400, and 400 had counted as an answer.
 
+### A test that fails once has found something
+
+One browser walk in several failed at "Plan the deployment". It had passed the same step a minute before, and it would have
+passed again. The log said 403, fourteen milliseconds after 201. The dependency that commits a request's session ends after
+the answer has been sent, since a newer version of the framework, so every answer that said "saved" was a promise. The same
+order hid something worse: a commit that failed was a success to everybody who had asked. **Running it again would have made
+it green, and left both.**
+
 ### Connected is not the same as working on it
 
 An agent that is started again in the middle of a deployment is connected, and has never heard of the command the one before

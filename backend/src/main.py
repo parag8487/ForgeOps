@@ -47,7 +47,7 @@ from .auth.permissions import may_do_it
 from .auth.sessions import SessionService
 from .auth.verifier import AppTokenVerifier
 from .core.config import Settings, get_settings
-from .core.db import create_db_engine, create_sessionmaker
+from .core.db import SaveBeforeAnswering, create_db_engine, create_sessionmaker
 from .core.errors import PROBLEM_CONTENT_TYPE, TYPE_BASE, ProblemDetail, _render, install_problem_handlers
 from .core.logging import configure_logging
 from .core.middleware import AccessLogMiddleware, RequestIdMiddleware
@@ -1052,7 +1052,8 @@ def create_app() -> FastAPI:
     # authentication, so it reads an already-verified principal rather than trusting a
     # request header (§4.3, §6.7, D-35). Registered FIRST because Starlette reverses
     # the order.
-    app.add_middleware(TenantContextMiddleware)  # executes 7th, innermost
+    app.add_middleware(SaveBeforeAnswering)  # executes 8th, innermost: what is saved is saved before it is said
+    app.add_middleware(TenantContextMiddleware)  # executes 7th
     app.add_middleware(CatchAllExceptionsMiddleware)  # executes 6th, inside CORS to guarantee CORS headers on 500
     cors_origins = [o.strip() for o in settings.cors_allow_origins.split(",") if o.strip()]
     for default_origin in [

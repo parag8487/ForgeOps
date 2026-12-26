@@ -171,7 +171,10 @@ function Steps({
     setAsking("score");
     const done = await stream.run(`/plans/${made.id}/consult`);
     setAsking(null);
-    setPlan(done?.plan ? (done.plan as Plan) : made);
+    // The new plan gets a form of its own, so what went wrong goes there with it.
+    setPlan(
+      done?.plan ? (done.plan as Plan) : { ...made, problem: made.problem ?? stream.lastFailure() },
+    );
   };
 
   if (!plan || plan.stage === "created") {

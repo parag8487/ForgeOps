@@ -53,6 +53,10 @@ engineer found the cause in the log, corrected its files twice, and updated what
   with one repair of its own. Before that it had asked for the address of the database it starts itself, and had called a
   page that nobody serves a success. A project that has a page now has to show it, and a web server's own welcome page is
   none.
+- **Saved first, answered second.** FastAPI ends a request's session after its answer has been sent. So the server said
+  "made" before it was in the database, a quick browser was told "forbidden" about its own new plan, and when saving failed
+  nobody was told at all. Every request is saved before the first byte of its answer now (`SaveBeforeAnswering` in
+  `core/db.py`). GitHub's browser walk found it, on one run in several. The page had also lost the error of that first step.
 - **Nothing is built on a full disk.** A build filled this computer's disk, and Docker stopped with everything that ran in
   it. The agent looks first, and says how to make room.
 - **Less to type and fewer rounds**: a key that only has to be random is made up at a click, an action's version that does

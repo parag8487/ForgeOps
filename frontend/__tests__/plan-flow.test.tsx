@@ -442,6 +442,17 @@ describe("before anything is asked", () => {
     expect(server.made("POST", "/scan")).toHaveLength(1);
   });
 
+  it("says what refused the first step, although a plan was made", async () => {
+    server.on(
+      "POST /plans/:p/consult",
+      new Refusal(403, "You do not have permission to perform this action."),
+    );
+    const user = open();
+    await user.click(await screen.findByTestId("start-plan"));
+    expect(await screen.findByText(/You do not have permission/)).toBeInTheDocument();
+    expect(screen.getByTestId("start-plan")).toBeEnabled();
+  });
+
   it("says why it cannot think, and where that is put right", async () => {
     server.on(
       "POST /projects/:p/plans",

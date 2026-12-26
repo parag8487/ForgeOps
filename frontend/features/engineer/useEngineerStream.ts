@@ -34,6 +34,8 @@ const BROKE_OFF =
 export function useEngineerStream() {
   const [state, setState] = useState<StreamState>(IDLE);
   const mounted = useRef(true);
+  /** Why the last piece of work failed, for somebody who is about to replace the form that shows it. */
+  const failure = useRef<string | null>(null);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -50,6 +52,11 @@ export function useEngineerStream() {
       const set = (change: (current: StreamState) => StreamState) => {
         if (mounted.current) setState(change);
       };
+      const fail = (reason: string) => {
+        failure.current ??= reason;
+        set((s) => ({ ...s, error: s.error ?? reason }));
+      };
+      failure.current = null;
       set(() => ({ ...IDLE, running: true }));
       let result: Data | null = null;
       let begun = false;
@@ -73,18 +80,15 @@ export function useEngineerStream() {
           } else if (event === "complete") {
             result = data;
           } else if (event === "error") {
-            set((s) => ({
-              ...s,
-              error: String(data.detail ?? "It did not work, and no reason was given."),
-            }));
+            fail(String(data.detail ?? "It did not work, and no reason was given."));
           }
         }
         if (result === null && mounted.current) {
-          set((s) => ({ ...s, error: s.error ?? BROKE_OFF }));
+          fail(BROKE_OFF);
         }
       } catch (error) {
         // Once an answer has begun, all that can go wrong here is the line it comes through.
-        set((s) => ({ ...s, error: begun ? BROKE_OFF : problemText(error) }));
+        fail(begun ? BROKE_OFF : problemText(error));
       }
       set((s) => ({ ...s, running: false }));
       return result;
@@ -93,5 +97,6 @@ export function useEngineerStream() {
   );
 
   const reset = useCallback(() => setState(IDLE), []);
-  return { ...state, run, reset };
+  const lastFailure = useCallback(() => failure.current, []);
+  return { ...state, run, reset, lastFailure };
 }
