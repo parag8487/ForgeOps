@@ -723,4 +723,4 @@ sequenceDiagram
 
 #### Q11: "What has not been proven?"
 
-- **Answer**: AWS with a real account. Everything was run against `scripts/ci/pretend_aws.py`, which keeps the resources and really starts the containers, with the real OpenTofu, provider, Docker and registry. Open are the browser sign-in, how long AWS takes, quotas, CloudFront and certificates, and the figures of a bill. Google Cloud and Azure go through OpenTofu without prices or watching. And ForgeOps itself has not been run on a server for several people.
+- **Answer**: More than a function in a real AWS account. A Lambda function was planned, built, repaired and taken down there. Containers, databases, load balancers and CloudFront were run against `scripts/ci/pretend_aws.py`, which keeps the resources and really starts the containers, with the real OpenTofu, provider, Docker and registry. Open are certificates, quotas and the figures of a bill as well. Google Cloud and Azure go through OpenTofu without prices or watching. And ForgeOps itself has not been run on a server for several people.

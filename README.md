@@ -55,11 +55,14 @@ On 26 December 2026:
 
 - **Docker, Compose, Kubernetes and Helm** run for real in the tests: a real Docker, a real cluster, a real browser on the
   pages.
-- **AWS has only been simulated.** The tests use the real OpenTofu and Amazon's real provider, with a pretend account behind
-  them. Nobody has deployed to a real AWS account with it yet. Read the plan and its price before you agree to one.
+- **AWS: a first service ran in a real account.** ForgeOps planned it, built it as a Lambda function with an address of its
+  own, repaired it from its log, and took all of it down again. **Containers, databases, load balancers and CloudFront have
+  only been simulated**, because AWS had not opened them to that account yet. The simulation has the real OpenTofu and
+  Amazon's real provider, with a pretend account behind them. Read the plan and its price before you agree to one.
 - **The model is played by a script in the tests**, so that they give the same result every time. With the real Gemini, three
   projects were planned, written and deployed on the simulated AWS: a Go service that keeps files, a shop with PostgreSQL and
-  a worker, and a static website. The shop needed two repairs, which the engineer worked out from its log.
+  a worker, and a static website. A Django application with a database, a queue and a worker ran on one computer. Most of
+  them needed a repair or two, which the engineer worked out from the log or from the page itself.
 - **The published agent is `v0.2.0`**, built and signed by the release workflow. An older one pairs and scans, and cannot
   deliver a plan.
 - **It is made for one computer or a small team**, not for a server on the internet.

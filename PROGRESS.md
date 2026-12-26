@@ -43,6 +43,16 @@ engineer found the cause in the log, corrected its files twice, and updated what
 - **What that taught**: nobody is sent to a service their account cannot use. Every image a Dockerfile takes something from is
   looked up. Programs in root's home that another user is to start are found before anything is built. A plan can be
   answered with no. An agent that was started again in the middle of a deployment is noticed within a minute.
+- **A Django project with a worker, a queue and a database**, a kind the engineer had never had, showed what a list of
+  checks did not. It was planned as one container, with a database at a provider nobody has an account with, started with
+  the server for developing, and later came without its styles. Now every part that runs is started, what was left to the
+  engineer is decided anew once the user has chosen a place, servers for developing are refused, a program that is started
+  has to be installed, and **after a deployment ForgeOps opens the page like a visitor** and says when its styles or scripts
+  do not come. With that it ran, after two repairs of its own.
+- **Less to type and fewer rounds**: a key that only has to be random is made up at a click, an action's version that does
+  not exist is put right without asking the model again, and broken YAML is told with its line.
+- **Setup against a real Authentik.** GitHub walks through it on every push with the accounts and the client secret an
+  installation gets, not with the ones the tests know.
 - **What the first look at a real AWS account showed**, and the simulation could not: a company that allows one region makes
   AWS refuse every question asked without a region, so ForgeOps said that nothing may be made there. EC2 that is not
   activated answers that the login is wrong, and nobody was told. A login that may not ask for prices left a plan without
@@ -63,8 +73,6 @@ engineer found the cause in the log, corrected its files twice, and updated what
 - "Uninstall" on the page takes an agent's access away. The command beside it removes the program from the computer.
 - Patterns in logs do not become incidents, because nobody has said which ones matter.
 - Pages are missing for the command center, the release pipeline and rollouts.
-- The step of setup that gives an installation its accounts and its client secret was tested against a stand-in for
-  Authentik.
 
 ### 2026-12-24: one engineer, AWS, and rules that count
 

@@ -34,16 +34,16 @@ There are no templates and no predefined file names. `scripts/check-nothing-is-c
 
 ### 1.3 Implementation Status
 
-| Part                                            | State on 2026-12-24                                                                                                                      |
-| :---------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
-| Step by step and Automatic                      | Built, one engine for both                                                                                                               |
-| Docker, Compose, Kubernetes, Helm               | Built. Tests run against a real Docker daemon and a real cluster in CI                                                                   |
-| AWS, from connecting the account to taking down | Built and proven with the real OpenTofu, AWS provider, Docker and registry against a **simulated** AWS. Not yet used with a real account |
-| Google Cloud, Azure                             | Through OpenTofu only: no connection of the account, no prices, no watching                                                              |
-| GitHub, Vercel                                  | Built, through their APIs                                                                                                                |
-| Rules of one's own                              | Built                                                                                                                                    |
-| Command Center, release pipeline, rollouts      | An API and no page yet                                                                                                                   |
-| The published agent (`v0.2.0`)                  | Built, signed and published by the release workflow from this code                                                                       |
+| Part                                            | State on 2026-12-24                                                                                                                                                                                          |
+| :---------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Step by step and Automatic                      | Built, one engine for both                                                                                                                                                                                   |
+| Docker, Compose, Kubernetes, Helm               | Built. Tests run against a real Docker daemon and a real cluster in CI                                                                                                                                       |
+| AWS, from connecting the account to taking down | A Lambda function ran in a **real account**, and was taken down again. Containers, databases and CloudFront are proven with the real OpenTofu, AWS provider, Docker and registry against a **simulated** AWS |
+| Google Cloud, Azure                             | Through OpenTofu only: no connection of the account, no prices, no watching                                                                                                                                  |
+| GitHub, Vercel                                  | Built, through their APIs                                                                                                                                                                                    |
+| Rules of one's own                              | Built                                                                                                                                                                                                        |
+| Command Center, release pipeline, rollouts      | An API and no page yet                                                                                                                                                                                       |
+| The published agent (`v0.2.0`)                  | Built, signed and published by the release workflow from this code                                                                                                                                           |
 
 ---
 
@@ -540,13 +540,13 @@ Until 2026-12-24 the setup script also created `forgeops-e2e-admin`, an administ
 
 ### 23.2 What is proven, and what is not
 
-| Claim                                                               | How it is proven                                                                                                                   |
-| :------------------------------------------------------------------ | :--------------------------------------------------------------------------------------------------------------------------------- |
-| Nothing can change a file or a system except through the chokepoint | `scripts/check-chokepoint.sh` reads both code bases, and Go's compiler refuses an import of `mutate` from elsewhere                |
-| The agent delivers to Docker and to a cluster                       | Tests against the real ones in CI                                                                                                  |
-| AWS from an empty account to an empty account                       | `agent-aws` in CI, with the real OpenTofu, AWS provider, registry and Docker, against `scripts/ci/pretend_aws.py`                  |
-| The same by clicking                                                | `frontend/e2e/aws.spec.ts`, started by hand                                                                                        |
-| A real AWS account                                                  | **Not yet.** Open are the browser sign-in, how long AWS takes, quotas, CloudFront and certificates, and the figures of a real bill |
+| Claim                                                               | How it is proven                                                                                                                                                                                                                    |
+| :------------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Nothing can change a file or a system except through the chokepoint | `scripts/check-chokepoint.sh` reads both code bases, and Go's compiler refuses an import of `mutate` from elsewhere                                                                                                                 |
+| The agent delivers to Docker and to a cluster                       | Tests against the real ones in CI                                                                                                                                                                                                   |
+| AWS from an empty account to an empty account                       | `agent-aws` in CI, with the real OpenTofu, AWS provider, registry and Docker, against `scripts/ci/pretend_aws.py`                                                                                                                   |
+| The same by clicking                                                | `frontend/e2e/aws.spec.ts`, started by hand                                                                                                                                                                                         |
+| A real AWS account                                                  | **For a function**: connecting with a sign-in of this computer, looking, prices, plan, image, repair, log, taking down. Open are containers, databases, load balancers, CloudFront and certificates, and the figures of a real bill |
 
 Numbers of passed tests are not repeated here, because they belong to a run and not to a document. CI shows them for every commit.
 
@@ -606,7 +606,7 @@ A plan has as many steps as the project needs, in the order they depend on each 
 
 ## 27. Limitations, Assumptions, and Known Issues
 
-- **AWS has only been simulated.** See 23.2.
+- **Containers, databases and CloudFront on AWS** have only been simulated. See 23.2.
 - **An agent before `v0.2.0`** cannot deliver a plan, and has to be replaced.
 - **Functions and classes** are found by their declaration lines, in Go, Python, JavaScript and TypeScript, and not from a syntax tree.
 - **Free model keys** answer a limited number of requests a day.
@@ -616,7 +616,7 @@ A plan has as many steps as the project needs, in the order they depend on each 
 
 ## 28. Future Development Roadmap
 
-1. A first real AWS account.
+1. Containers, a database and CloudFront in a real AWS account.
 2. Connecting Google Cloud and Azure accounts, with prices, as for AWS.
 3. Pages for the command center, the release pipeline and rollouts.
 4. Phase 3 of the plan in `phases.md`: scale, collaborate and polish.
@@ -632,7 +632,7 @@ A plan has as many steps as the project needs, in the order they depend on each 
 5. **Show the rules.** On **Policies**, write "Nothing goes to production on a Friday." Show the examples it was tried on, and that a deployment then waits or is refused.
 6. **Deliver to Docker.** Open the address it names, then break something small and let the engineer find it.
 7. **Show who did what.** Open **Audit** and have the chain verified.
-8. **Say what is not proven.** AWS against a simulated account, and the open points of section 27.
+8. **Say what is not proven.** Containers and databases on AWS against a simulated account, and the open points of section 27.
 
 ---
 

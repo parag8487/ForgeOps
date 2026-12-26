@@ -5916,10 +5916,47 @@ then there was no third: the loop took the second version for one that had been 
 test had always repeated the same wrong text, so it never took that path. **A test double that fails in only one way tests only
 one way of failing.** The finding itself said which word was wrong and not on which line, so the model left it where it was.
 
+### What a real account knows that a simulation cannot
+
+A simulation answers the questions somebody thought of. The first look at a real AWS account answered others:
+
+- **A refusal can be about the question.** `iam:SimulatePrincipalPolicy` was asked without a region. The organisation behind
+  the account allows one region, so everything was refused, and the engineer was told that nothing could be made there.
+  Whatever is asked beforehand has to be asked under the conditions it will happen in.
+- **An error can name the wrong thing.** EC2 that is not activated says that the login is wrong, a moment after AWS has said
+  whose login it is. Only codes that were known to mean a refusal were reported, so nobody was told anything.
+- **What was true last year.** An open function address used to need its permission written into the module. The provider
+  writes it itself now, and the second one of the same name fails after five minutes. The first version of the check
+  demanded what the second version forbids. **A rule about somebody else's product needs a run against that product.**
+- **The reason is where nobody looked.** The address said `502 Internal Server Error`. `Runtime.InvalidEntrypoint` was in the
+  function's log, which was only read for parts that said themselves that they were broken.
+
+### Telling a model is not a rule
+
+The engineer was told in one sentence what the account cannot make, and recommended exactly that. It was told to fit its own
+decisions to the place the user had chosen, and kept a database at a provider nobody has an account with. Both times the
+sentence was in the prompt, and both times it became a check of the answer that sends it back with the reason. The same model
+then did it right. **What has to be so belongs in the check. What is worth considering belongs in the prompt.**
+
+A finding also has to reach the file that can put it right. `gunicorn` was missing in the image, the finding went to the
+Compose file that starts it, and that file was written anew three times.
+
+### "It runs" is what a visitor says
+
+Every container was up, the health route answered, the worker worked, and the page came without its styles. All checks had
+looked at the parts, and none at the page. After a deployment the agent now opens the page, and asks for its styles and
+scripts the way a browser does. It also calls the application by the name a browser uses: as `127.0.0.1` it was answered with
+400, and 400 had counted as an answer.
+
+### Connected is not the same as working on it
+
+An agent that is started again in the middle of a deployment is connected, and has never heard of the command the one before
+it was working on. The server saw a living connection and waited 55 minutes. The uptime had been in every heartbeat from the
+beginning. Nobody had compared it with the time the command was sent.
+
 ### What is not proven
 
-- No deployment to a real AWS account.
-- The changed account step of the setup was tested against a stand-in for Authentik, not against a running one.
+- Containers, databases, load balancers and CloudFront in a real AWS account. A function ran in one.
 - What comes next is at the top of [`PROGRESS.md`](../PROGRESS.md).
 
 ## Appendix — how to keep this journal current
