@@ -371,6 +371,7 @@ def test_a_server_that_is_started_is_installed(installed: str, needs: str, refus
     dossier = build_dossier(name="clinic", files=[ProjectFile("requirements.txt", len(needs), "r", needs)])
     said = [m for m in _messages({"Dockerfile": image, "compose.yaml": stack}, dossier) if "nothing installs" in m]
     assert len(said) == (1 if refused else 0), said
+    assert all(m.startswith("Dockerfile: ") for m in said), "seen live: Compose was written anew three times"
     alone = image + 'CMD ["gunicorn", "clinic.wsgi"]\n'
     assert len([m for m in _messages({"Dockerfile": alone}, dossier) if "nothing installs" in m]) == (
         1 if refused else 0

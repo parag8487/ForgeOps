@@ -110,7 +110,9 @@ def check_files(
                 body = files.get(image) or dossier.bodies.get(image) or ""
                 if body:
                     started = " ".join(str(service.get(key) or "") for key in ("entrypoint", "command"))
-                    found += [Finding(path, m) for m in _not_installed(started, logical_dockerfile(body), dossier)]
+                    # The image is where it is put right, so the finding goes there when the image is being written.
+                    where = image if image in files else path
+                    found += [Finding(where, m) for m in _not_installed(started, logical_dockerfile(body), dossier)]
                 if body and (user := _user_of(logical_dockerfile(body))) != "root":
                     found += [Finding(path, message) for message in _roots_directories(service, user)]
         if kind == "kustomization":
