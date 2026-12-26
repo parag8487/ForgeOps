@@ -107,6 +107,8 @@ class References(Protocol):
 
     async def check(self, files: dict[str, str]) -> list[Finding]: ...
 
+    async def corrected(self, files: dict[str, str]) -> dict[str, str]: ...
+
 
 class ReviewFinding(BaseModel):
     path: str
@@ -235,6 +237,7 @@ class GenerationService:
                 written, cut = split_files(result.content)
                 # What is wrong with the form only is put right here. Asking again would cost minutes and a request.
                 written = {p: one_setting_a_line(b) if p.endswith(OPENTOFU) else b for p, b in written.items()}
+                written = await self._at_real_versions(written)
                 outcome.dropped = sorted({*outcome.dropped, *(set(written) - set(paths))})
                 candidate = {**current, **{p: written[p] for p in wanted if p in written}}
                 missing = {
@@ -428,6 +431,15 @@ class GenerationService:
         return None
 
     # ── judging ───────────────────────────────────────────────────────────────
+
+    async def _at_real_versions(self, files: dict[str, str]) -> dict[str, str]:
+        if self._references is None:
+            return files
+        try:
+            return await self._references.corrected(files)
+        except Exception:  # a lookup that fails changes nothing
+            logger.warning("generation: versions could not be corrected", exc_info=True)
+            return files
 
     async def _judge(
         self, files: dict[str, str], order: WritingOrder

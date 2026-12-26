@@ -6,13 +6,14 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from src.core.plan_contract import TOPICS, Answer, Consultation, FileProposal
+from src.core.plan_contract import TOPICS, Answer, Consultation, FileProposal, Service
 from src.core.project_dossier import ProjectDossier, ProjectFile, build_dossier
 from src.engineer.checks import (
     Decision,
     answer_problems,
     applicable_questions,
     consultation_problems,
+    decided_anew,
     fill_recommended,
     ground_consultation,
     normalise_proposal,
@@ -408,3 +409,40 @@ def test_nobody_is_sent_where_their_account_cannot_go(
     assert consultation_problems(c, dossier) == []
     found = consultation_problems(c, dossier, closed=("ECS", "Fargate", "RDS"))
     assert all(says in one for one in found) and len(found) == (4 if says else 0), found
+
+
+def test_every_part_that_runs_is_started(dossier: ProjectDossier) -> None:
+    """Seen live: a Django project with a worker, a queue and a database was planned as one container."""
+    parts = [
+        Service(name="Web", kind="web", runs_with="python manage.py runserver"),
+        Service(name="Worker", kind="worker", runs_with="celery -A clinic worker"),
+        Service(name="Tools", kind="library"),
+    ]
+    [forgotten] = proposal_problems(_proposal(), dossier, parts=parts)
+    assert (
+        "starts 1 container" in forgotten and "Web" in forgotten and "Worker" in forgotten and "Tools" not in forgotten
+    )
+    assert proposal_problems(_proposal(), dossier, parts=parts[:1]) == []
+    same = [Service(name=n, kind=k, runs_with="next start") for n, k in (("Pages", "web"), ("Routes", "api"))]
+    assert proposal_problems(_proposal(), dossier, parts=same) == [], "one program that does both"
+    whole = {"kind": "compose", "title": "Start all of it", "files": ["compose.yaml"], "settings": {}}
+    file = {"path": "compose.yaml", "purpose": "Starts every part"}
+    assert proposal_problems(_proposal(files=[file], delivery=[whole]), dossier, parts=parts) == []
+
+
+def test_only_what_was_left_to_the_engineer_is_decided_anew(dossier: ProjectDossier) -> None:
+    decided = {
+        "target": Decision("Where?", "Your own computer"),
+        "data": Decision("Which database?", "Managed PostgreSQL", left=True),
+    }
+    done = {"files": ["deploy/api.Dockerfile"]}
+    anew = {"decision": "data", "instead": "PostgreSQL in a container beside the application.", **done}
+    fine = _proposal(decisions=[{"decision": "target", **done}, anew])
+    assert proposal_problems(fine, dossier, decided=decided) == []
+    assert decided_anew(fine, decided) == {
+        "data": Answer(text="PostgreSQL in a container beside the application.", by="engineer")
+    }
+    over_their_head = _proposal(decisions=[{"decision": "target", "instead": "Render", **done}, anew])
+    [said] = proposal_problems(over_their_head, dossier, decided=decided)
+    assert "'target'" in said and "the user chose it themselves" in said
+    assert "target" not in decided_anew(over_their_head, decided)

@@ -13,6 +13,7 @@ from ..core.plan_contract import (
     ALWAYS_ASKED,
     CONTAINER_FILE,
     TOPICS,
+    Account,
     Answer,
     Choice,
     Consultation,
@@ -21,6 +22,7 @@ from ..core.plan_contract import (
     FileProposal,
     ImageBuild,
     Question,
+    Service,
     path_problem,
 )
 from ..core.project_dossier import ProjectDossier, looks_like_deployment_file
@@ -223,6 +225,8 @@ class Decision:
 
     asked: str
     answer: str
+    #: The user left it to the engineer, who may think again.
+    left: bool = False
 
 
 def to_carry_out(questions: Sequence[Question], answers: Mapping[str, Answer]) -> dict[str, Decision]:
@@ -232,8 +236,28 @@ def to_carry_out(questions: Sequence[Question], answers: Mapping[str, Answer]) -
         if (answer := answers.get(question.id)) is not None and answer.given:
             labels = {o.id: o.label for o in question.options}
             words = [labels[c] for c in answer.choice if c in labels] or [answer.text.strip()]
-            decided[question.id] = Decision(question.ask, "; ".join(words))
+            decided[question.id] = Decision(question.ask, "; ".join(words), left=answer.by == "engineer")
     return decided
+
+
+def _accounts_of(proposal: FileProposal, decided: Mapping[str, Decision]) -> dict[str, Account]:
+    """What the engineer says becomes of each decision. A model is asked for the id, and may write the question instead."""
+    accounts = {_plain(account.decision): account for account in proposal.decisions}
+    found = {}
+    for decision, what in decided.items():
+        names = map(_plain, (decision, what.asked, f"{decision} {what.asked}"))
+        if (account := next((accounts[n] for n in names if n in accounts), None)) is not None:
+            found[decision] = account
+    return found
+
+
+def decided_anew(proposal: FileProposal, decided: Mapping[str, Decision]) -> dict[str, Answer]:
+    """What the engineer had recommended before it knew what the user chose, and decides differently now."""
+    return {
+        decision: Answer(text=account.instead.strip(), by="engineer")
+        for decision, account in _accounts_of(proposal, decided).items()
+        if account.instead.strip() and decided[decision].left
+    }
 
 
 # ─── files and delivery ───────────────────────────────────────────────────────
@@ -320,11 +344,31 @@ def normalise_proposal(
     return result
 
 
+#: Parts that go on running, each as a program of its own.
+_GOES_ON: Final = frozenset({"web", "api", "worker", "model_server"})
+
+
+def _forgotten_parts(proposal: FileProposal, parts: Sequence[Service]) -> Iterator[str]:
+    """A step of the kind `docker` starts one program. A project that has more of them would run in part only."""
+    kinds = [step.kind for step in proposal.delivery if step.kind not in {"github", "manual"}]
+    programs = {part.runs_with.strip() or part.name: part.name for part in parts if part.kind in _GOES_ON}
+    if kinds and set(kinds) == {"docker"} and len(programs) > len(kinds):
+        yield (
+            f"the delivery starts {len(kinds)} container{'s' if len(kinds) > 1 else ''}, and {len(programs)} parts of this "
+            f"project run at the same time: {', '.join(programs.values())}. Start all of them, together with the database, "
+            "the queue or the cache they need. For one computer that is one step of the kind compose"
+        )
+
+
 def proposal_problems(
-    proposal: FileProposal, dossier: ProjectDossier, *, decided: Mapping[str, Decision] | None = None
+    proposal: FileProposal,
+    dossier: ProjectDossier,
+    *,
+    decided: Mapping[str, Decision] | None = None,
+    parts: Sequence[Service] = (),
 ) -> list[str]:
-    """`decided` is what the files have to carry out."""
-    problems: list[str] = []
+    """`decided` is what the files have to carry out, and `parts` what the project consists of."""
+    problems = list(_forgotten_parts(proposal, parts))
     seen: set[str] = set()
     for file in proposal.files:
         if (reason := path_problem(file.path)) is not None:
@@ -346,11 +390,14 @@ def proposal_problems(
         ]
 
     available = {f.path for f in proposal.files} | dossier.paths
-    accounts = {_plain(account.decision): account for account in proposal.decisions}
+    accounts = _accounts_of(proposal, decided or {})
     for decision, what in (decided or {}).items():
-        # A model is asked for the id, and may write the question instead.
-        names = (decision, what.asked, f"{decision} {what.asked}")
-        account = next((accounts[n] for n in map(_plain, names) if n in accounts), None)
+        account = accounts.get(decision)
+        if account is not None and account.instead.strip() and not what.left:
+            problems.append(
+                f"the decision '{decision}' ({what.answer}) is not yours to change: the user chose it themselves. Leave "
+                "`instead` empty and carry it out"
+            )
         if account is None or not (account.files or account.without_file.strip()):
             problems.append(
                 f"nothing says what becomes of the decision '{decision}' ({what.answer}). It has to be carried out: name in "

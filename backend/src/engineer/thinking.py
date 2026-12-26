@@ -154,7 +154,8 @@ def _answers_given(questions: Sequence[Question], answers: Mapping[str, Answer],
         labels = {o.id: (o.label, o.detail) for o in question.options}
         parts = [f"{labels[c][0]}{f' ({labels[c][1]})' if labels[c][1] else ''}" for c in answer.choice if c in labels]
         if answer.text.strip():
-            parts.append(f'in the user\'s own words: "{answer.text.strip()}"')
+            own = "in the user's own words: " if answer.by == "user" else ""
+            parts.append(f'{own}"{answer.text.strip()}"')
         who = "The user chose" if answer.by == "user" else "The user left this to you, and you chose"
         lines += [f"- {f'[{question.id}] ' if ids else ''}{question.ask}", f"  {who}: {'; '.join(parts)}"]
     return lines
@@ -327,10 +328,12 @@ def propose_instruction(dossier: ProjectDossier, plan: PlanState, abilities: Abi
 Decide exactly which files have to be written or changed to do what was decided, and how the result is delivered.
 
 `decisions`
-- One entry for every decision above that has an id in brackets, in their order: the files that carry it out. What was decided is done. It is not weighed again, whoever decided it.
+- One entry for every decision above that has an id in brackets, in their order: the files that carry it out. What the user chose is done and is not weighed again.
+- What the user left to you is what you recommended before you knew their choices. Keep it where it fits. Where it does not, above all because it belongs to another place than the one they chose, decide it anew for that place and write it in `instead`. On their own computer, for example, no platform manages a database, so it runs beside the application.
 - `without_file` is for a decision that needs nothing written, because ForgeOps or the platform does it by itself or because it was decided to do nothing. Say what does it.
 
 `files`
+- Every part of the project that runs is started, and so is what it needs to run: its database, its queue, its cache.
 - As few as will do the job properly. Every file needs a reason that comes from this project or from a decision above. If a file that exists already does its job, keep it and say so in `left_out`.
 - Follow the project's own layout and naming. If it already has a place for such files, use that place.
 - `kind` is "application" when the change is to the project's own source, for example adding a health route or making the port configurable. Propose one only when the deployment is unsafe or impossible without it.

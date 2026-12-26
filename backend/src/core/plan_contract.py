@@ -322,6 +322,11 @@ class Account(_Contract):
     without_file: str = Field(
         default="", max_length=400, description="Only when nothing has to be written for it: what does it then."
     )
+    instead: str = Field(
+        default="",
+        max_length=400,
+        description="Only for one the user left to you that does not fit what they chose: what you decide now, in a sentence for them.",
+    )
 
 
 class FileProposal(_Contract):

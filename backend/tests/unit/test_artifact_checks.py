@@ -764,3 +764,12 @@ CMD ["npm", "start"]
 def test_nobody_but_root_can_read_what_lies_in_its_home(last: str, refused: bool) -> None:
     said = [f for f in validate_dockerfile(f"FROM python:3.13 AS build\nFROM python:3.13-slim\n{last}") if "/root" in f]
     assert bool(said) is refused, said
+
+
+def test_broken_yaml_is_told_with_its_line_and_what_helps() -> None:
+    """Seen live: "mapping values are not allowed here", three times, and nobody could tell where."""
+    start = "on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n"
+    [found] = validate_github_workflow(start + "      - run: echo Status: done\n")
+    assert "line 6: `- run: echo Status: done`" in found and "a `|` block" in found
+    [found] = validate_compose("services:\n  a:\n    image: x\n   ports: []\n")
+    assert "line 4: `ports: []`" in found and "a `|` block" not in found

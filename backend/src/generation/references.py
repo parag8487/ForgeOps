@@ -54,6 +54,30 @@ class ReferenceChecker:
         answers = await asyncio.gather(*questions, return_exceptions=True)
         return [a for a in answers if isinstance(a, Finding)]
 
+    async def corrected(self, files: Mapping[str, str]) -> dict[str, str]:
+        """The same files, with every action at a version that exists where the one written does not.
+
+        Only the newest release of the same action is put there, by its commit. Which image or which other action would do is
+        for the writer to say.
+        """
+        right = dict(files)
+        for path, content in files.items():
+            if artifact_kind(path, content) != "workflow":
+                continue
+            for found in reversed(
+                list(_USES.finditer(content))
+            ):  # from the end, so that what comes before stays in place
+                repo, ref, said = found["repo"], found["ref"], found["said"]
+                refs = await self._remember(f"refs {repo}", lambda repo=repo: self._refs(repo))
+                if not refs or await self._action(path, repo, ref, said) is None:
+                    continue
+                known = next((t for t in (said, f"v{said}") if said and f"tags/{t}" in refs), None)
+                newest = (known, refs[f"tags/{known}"]) if known else _newest(refs)
+                if newest is not None:
+                    fixed = re.sub("[\"']", "", found.group().split("@", 1)[0]) + f"@{newest[1]} # {newest[0]}"
+                    right[path] = right[path][: found.start()] + fixed + right[path][found.end() :]
+        return right
+
     async def _remember(self, key: str, ask: Callable[[], Awaitable[Any]]) -> Any:
         """The answer, or None when there is none to be had. A failure to ask is not remembered."""
         kept = self._known.get(key)

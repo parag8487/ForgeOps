@@ -24,7 +24,14 @@ from ..core.needed_values import with_its_images
 from ..core.plan_contract import DeliveryStep
 from ..core.project_dossier import ProjectDossier
 from ..secrets.redaction import redact_source
-from .artifact_checks import artifact_kind, default_contexts, in_context, logical_dockerfile, validate_artifacts
+from .artifact_checks import (
+    artifact_kind,
+    default_contexts,
+    in_context,
+    logical_dockerfile,
+    validate_artifacts,
+    yaml_trouble,
+)
 
 __all__ = ["Finding", "artifact_kind", "check_files"]
 
@@ -443,7 +450,7 @@ def _kustomization_problems(path: str, content: str, everything: Iterable[str]) 
     try:
         document = yaml.safe_load(content) or {}
     except yaml.YAMLError as exc:
-        return [f"it is not parsable YAML: {str(exc).splitlines()[0]}"]
+        return [f"it is not parsable YAML: {yaml_trouble(exc, content)}"]
     if not isinstance(document, Mapping):
         return ["it is not a mapping"]
     base = path.rpartition("/")[0]

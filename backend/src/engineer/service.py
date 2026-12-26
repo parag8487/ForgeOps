@@ -123,7 +123,9 @@ class Engineer:
             self._model,
             instruction=propose_instruction(dossier, plan, abilities, budget=self._budget),
             schema=FileProposal,
-            check=lambda value: proposal_problems(settle(value), dossier, decided=decided),
+            check=lambda value: proposal_problems(
+                settle(value), dossier, decided=decided, parts=plan.understanding.services if plan.understanding else ()
+            ),
             on_thought=watcher.thought,
             on_wait=self._waiting(watcher),
             sleep=self._sleep,

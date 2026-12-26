@@ -67,9 +67,20 @@ def _load_documents(content: str) -> tuple[list[Any] | None, str | None]:
     try:
         documents = [doc for doc in yaml.safe_load_all(content) if doc is not None]
     except yaml.YAMLError as exc:
-        # `yaml.YAMLError` renders with line and column, which is exactly what a repair attempt needs.
-        return None, f"is not parsable YAML: {str(exc).splitlines()[0]}"
+        return None, f"is not parsable YAML: {yaml_trouble(exc, content)}"
     return documents, None
+
+
+def yaml_trouble(error: yaml.YAMLError, content: str) -> str:
+    """What is wrong, in which line, and what usually helps. Without the line nobody can put it right."""
+    said, mark = str(error).splitlines()[0], getattr(error, "problem_mark", None)
+    lines = content.splitlines()
+    if mark is None or mark.line >= len(lines):
+        return said
+    said = f"{getattr(error, 'problem', None) or said}, line {mark.line + 1}: `{lines[mark.line].strip()[:160]}`"
+    if "mapping values are not allowed" in said:
+        said += ". A value with a colon and a space in it needs quotes around it, and a command with one a `|` block"
+    return said
 
 
 def validate_dockerfile(content: str) -> list[str]:

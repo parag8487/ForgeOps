@@ -15,6 +15,9 @@ pytestmark = [pytest.mark.asyncio, pytest.mark.mandatory]
 @settings(deadline=None, max_examples=40)
 async def test_property_q09_rubric_non_interference(remarks: list[str], body: int) -> None:
     class Remarks:
+        async def corrected(self, files: dict[str, str]) -> dict[str, str]:
+            return files
+
         async def check(self, files: dict[str, str]) -> list[gate.Finding]:
             return [gate.Finding("settings.json", remark, blocking=False) for remark in remarks]
 

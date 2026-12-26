@@ -123,3 +123,22 @@ async def test_being_offline_is_not_a_finding() -> None:
 
     checker = ReferenceChecker(httpx.AsyncClient(transport=httpx.MockTransport(offline)))
     assert await checker.check({"Dockerfile": "FROM node:0.0.1\n"}) == []
+
+
+async def test_a_version_that_does_not_exist_is_put_right_without_asking_again(checker: ReferenceChecker) -> None:
+    """Seen live: three attempts at one action's version, and all the other files waited for it."""
+
+    def workflow(*uses: str) -> str:
+        steps = "\n".join(f"    - uses: {one}" for one in uses)
+        return f"on: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n{steps}\n"
+
+    path, right = ".github/workflows/ci.yml", f"actions/checkout@{SHA} # v4.2.2"
+    wrong = workflow("actions/checkout@v99", f"actions/checkout@{'3' * 40} # v4.2.2", f"actions/checkout@{'3' * 40}")
+    assert await checker.corrected({path: wrong, "a.txt": wrong}) == {
+        path: workflow(right, right, right),
+        "a.txt": wrong,
+    }
+    said = workflow("actions/checkout@v99 # pinned on purpose", '"actions/checkout@v99"')
+    assert await checker.corrected({path: said}) == {path: workflow(f"{right} # pinned on purpose", right)}
+    good = workflow("actions/checkout@v4.2.2", "actions/checkout@main", "./local", "nobody/nothing@v1")
+    assert await checker.corrected({path: good}) == {path: good}, "what exists stays, and so does what nobody knows"

@@ -60,7 +60,7 @@ from ..core.sse import SSEEventType
 from ..core.structured_output import complete_when_available
 from ..core.tenancy import load_visible_project, tenant_clause, tenant_params
 from .aws import accounts_text, closed_services
-from .checks import answer_problems, fill_recommended
+from .checks import answer_problems, decided_anew, fill_recommended, to_carry_out
 from .diagnosis import (
     Diagnosis,
     Failure,
@@ -401,6 +401,7 @@ async def propose_files(
         outcome = await engineer.propose(dossier=dossier, plan=plan, abilities=abilities, watcher=stream)
         return {
             **_AFTER_ANSWERS,
+            "answers": plan.answers | decided_anew(outcome.value, to_carry_out(plan.questions, plan.answers)),
             "files": outcome.value.files,
             "delivery": outcome.value.delivery,
             "left_out": outcome.value.left_out,

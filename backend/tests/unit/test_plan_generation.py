@@ -170,6 +170,9 @@ async def test_a_provider_failure_is_reported_as_itself(dossier: ProjectDossier)
 
 async def test_a_version_that_does_not_exist_is_corrected(dossier: ProjectDossier) -> None:
     class Registry:
+        async def corrected(self, files: dict[str, str]) -> dict[str, str]:
+            return files
+
         async def check(self, files: dict[str, str]) -> list[Finding]:
             return [Finding(p, "the image 'node:22-slim' does not exist") for p, b in files.items() if "22-slim" in b]
 
