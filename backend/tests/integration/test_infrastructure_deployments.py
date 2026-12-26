@@ -211,7 +211,7 @@ async def test_a_plan_can_be_answered_with_no(
     async with readiness_app.state.sessionmaker() as session:
         said = (
             await session.execute(
-                text("SELECT reason FROM audit_events WHERE action = 'deployment.turned_down' AND project_id = :p"),
+                text("SELECT reason FROM audit_events WHERE action = 'deployment_turned_down' AND project_id = :p"),
                 {"p": project_id},
             )
         ).scalar_one()

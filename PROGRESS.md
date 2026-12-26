@@ -34,6 +34,15 @@ engineer found the cause in the log, corrected its files twice, and updated what
   so Automatic can fetch a repository. A paused workload comes back with as many copies as it had.
 - **Releases**: the workflow was never broken. Files uploaded by hand under the same tag stood in its way, and are replaced
   now.
+- **The first service on real AWS.** Google Gemini planned a small Python service as a Lambda function with an address of its
+  own. ForgeOps built and sent the image, made six resources, found out from the function's log why it did not start, had the
+  file corrected, and it answered over HTTPS. Then everything was taken down, and AWS confirmed that nothing was left but the
+  log Lambda had made for itself. A module now has to bring that log along, so it goes with the rest. A static site got as
+  far as CloudFront, where AWS wants the account verified first. ForgeOps says that in AWS's words, remembers it for the
+  account, and took the half it had made away again.
+- **What that taught**: nobody is sent to a service their account cannot use. Every image a Dockerfile takes something from is
+  looked up. Programs in root's home that another user is to start are found before anything is built. A plan can be
+  answered with no. An agent that was started again in the middle of a deployment is noticed within a minute.
 - **What the first look at a real AWS account showed**, and the simulation could not: a company that allows one region makes
   AWS refuse every question asked without a region, so ForgeOps said that nothing may be made there. EC2 that is not
   activated answers that the login is wrong, and nobody was told. A login that may not ask for prices left a plan without
@@ -45,7 +54,8 @@ engineer found the cause in the log, corrected its files twice, and updated what
 
 **Open, in this order:**
 
-1. A deployment in a real AWS account. The simulation has no HTTPS for CloudFront, none of Amazon's quotas and no bill.
+1. Containers, a database and CloudFront in a real AWS account. The account it was tried in has neither EC2 nor CloudFront
+   yet, because AWS has not activated and verified it.
 
 **Smaller things:**
 

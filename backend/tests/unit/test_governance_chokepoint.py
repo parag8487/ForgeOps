@@ -336,6 +336,7 @@ class TestTheConstants:
             # workspace is as it was, and an operator deciding whether to retry or to inspect needs
             # those apart.
             "change_set_rolled_back",
+            "deployment_turned_down",
         }
 
     def test_a_generated_nonce_is_one_hundred_and_twenty_eight_bits_of_hex(self) -> None:

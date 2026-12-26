@@ -614,7 +614,7 @@ class GovernanceAction(StrEnum):
     #: reached the log. A refusal is exactly as auditable as an approval — arguably more so, since
     #: "who stopped this and why" is the question asked after an incident.
     CHANGE_SET_REJECTED = "change_set_rejected"
-    DEPLOYMENT_TURNED_DOWN = "deployment.turned_down"
+    DEPLOYMENT_TURNED_DOWN = "deployment_turned_down"
     #: A revert was authorised; the reverse change set is named in `after_state`.
     #: The agent applied part of a change set, could not finish, and restored the pre-image from its
     #: own backups. Distinct from a refusal (nothing was attempted) and from `failed` (something may
