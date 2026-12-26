@@ -614,6 +614,7 @@ class GovernanceAction(StrEnum):
     #: reached the log. A refusal is exactly as auditable as an approval — arguably more so, since
     #: "who stopped this and why" is the question asked after an incident.
     CHANGE_SET_REJECTED = "change_set_rejected"
+    DEPLOYMENT_TURNED_DOWN = "deployment.turned_down"
     #: A revert was authorised; the reverse change set is named in `after_state`.
     #: The agent applied part of a change set, could not finish, and restored the pre-image from its
     #: own backups. Distinct from a refusal (nothing was attempted) and from `failed` (something may
@@ -2331,6 +2332,29 @@ class GovernanceChokepoint:
             # No envelope, and the field is explicit rather than defaulted so the absence is a
             # value the caller must handle.
             command=None,
+        )
+
+    async def plan_turned_down(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        deployment_id: uuid.UUID,
+        principal: Principal,
+        reason: str,
+    ) -> None:
+        """Record a no to a plan. It never became a change set, so there is nothing to reject and nothing to deliver."""
+        await self._append_audit(
+            session,
+            principal=principal,
+            admitted=None,
+            action=GovernanceAction.DEPLOYMENT_TURNED_DOWN,
+            outcome="denied",
+            resource_kind="deployment",
+            resource_id=str(deployment_id),
+            reason=reason,
+            tenant_id=principal.tenant_id,
+            project_id=project_id,
         )
 
     async def revert(self, session: AsyncSession, *, change_set_id: uuid.UUID, principal: Principal) -> Submission:

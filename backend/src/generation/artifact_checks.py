@@ -197,7 +197,30 @@ def validate_dockerfile(content: str) -> list[str]:
                 "so monorepo workspace dependencies can be resolved."
             )
     findings.extend(_port_disagreements(content))
+    findings.extend(_out_of_reach(content))
     return findings
+
+
+def _out_of_reach(content: str) -> list[str]:
+    """Programs that lie in root's home and are started by somebody else, who may not look into it."""
+    last = re.split(r"(?im)^\s*FROM\s+", logical_dockerfile(content))[-1]
+    if re.search(r"(?im)^\s*RUN\b.*\bchmod\b.*/root", last):
+        return []
+    user, there = "root", False
+    for line in last.splitlines():
+        if switch := re.match(r"(?i)^\s*USER\s+([^\s:]+)", line):
+            user = switch.group(1)
+        elif re.match(r"(?i)^\s*(?:COPY|ADD)\s.*\s/root(?:/\S*)?\s*$", line):
+            there = True
+        elif user in {"root", "0"} and re.match(r"(?i)^\s*RUN\s.*\bpip3?\s+install\b.*\s--user\b", line):
+            there = True
+    if not there or user in {"root", "0"}:
+        return []
+    return [
+        f"the last stage puts files into /root, which only root may enter, and then runs as '{user}': it will end with "
+        "'permission denied'. Install into a directory everybody can read, for example a virtual environment in /opt/venv "
+        "that is copied from the stage before"
+    ]
 
 
 #: A listen port in a start command: an explicit flag, or the port of a `host:port` listen address.

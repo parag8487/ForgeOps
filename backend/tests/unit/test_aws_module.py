@@ -282,12 +282,37 @@ def test_the_address_of_a_function_lets_visitors_in() -> None:
     assert "invoked_via_function_url = true" in said and stops, "or everybody could start it past its address"
 
 
+SERVER = """
+resource "aws_lambda_function" "web" {
+  function_name = "${var.name}-${var.environment}-web"
+  package_type  = "Image"
+  memory_size   = 512
+  timeout       = 30
+}
+resource "aws_cloudwatch_log_group" "function" {
+  name              = "/aws/lambda/${aws_lambda_function.web.function_name}"
+  retention_in_days = 14
+}
+"""
+
+
+@pytest.mark.parametrize(
+    ("gone", "says"),
+    [
+        ("  timeout       = 30\n", "3 seconds"),
+        ("  memory_size   = 512\n", "128 MB"),
+        ("/aws/lambda/", "stays behind"),
+    ],
+)
+def test_a_server_in_a_function_gets_time_memory_and_a_log(gone: str, says: str) -> None:
+    [(said, stops)] = _problems(SHOP + SERVER.replace(gone, ""))
+    assert says in said and stops
+
+
 def test_a_function_does_not_reserve_what_a_new_account_does_not_have() -> None:
-    [(said, stops)] = _problems(
-        SHOP + 'resource "aws_lambda_function" "web" {\n  reserved_concurrent_executions = 5\n}\n'
-    )
+    [(said, stops)] = _problems(SHOP + SERVER.replace("  timeout ", "  reserved_concurrent_executions = 5\n  timeout "))
     assert "10" in said and not stops
-    assert _problems(SHOP + 'resource "aws_lambda_function" "web" {\n  memory_size = 512\n}\n') == []
+    assert _problems(SHOP + SERVER) == []
 
 
 def test_a_website_needs_the_outputs_that_say_where_it_goes() -> None:

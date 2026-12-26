@@ -747,3 +747,20 @@ CMD ["npm", "start"]
 """
     findings = validate_dockerfile(bad_df)
     assert any("Dockerfile suppresses build or install failure" in f for f in findings)
+
+
+@pytest.mark.parametrize(
+    ("last", "refused"),
+    [
+        ("COPY --from=build /root/.local /root/.local\nUSER 1001\n", True),
+        ("COPY --from=build /root/.local /root/.local\nRUN useradd app\nUSER app\n", True),
+        ("RUN pip install --user flask\nUSER 1001\n", True),
+        ("COPY --from=build /root/.local /home/app/.local\nUSER 1001\n", False),
+        ("COPY --from=build /root/.local /root/.local\nRUN chmod a+rx /root\nUSER 1001\n", False),
+        ("COPY --from=build /root/.local /root/.local\nUSER root\n", False),
+        ("USER 1001\nRUN pip install --user flask\n", False),
+    ],
+)
+def test_nobody_but_root_can_read_what_lies_in_its_home(last: str, refused: bool) -> None:
+    said = [f for f in validate_dockerfile(f"FROM python:3.13 AS build\nFROM python:3.13-slim\n{last}") if "/root" in f]
+    assert bool(said) is refused, said

@@ -205,8 +205,10 @@ class InfrastructurePlans:
             )
         return await self._deployments.read(session, deployment_id=record.id)
 
-    async def refuse(self, session: AsyncSession, *, record: DeploymentRecord) -> str:
-        """End a plan that was not agreed to, and say what it would have done."""
+    async def refuse(
+        self, session: AsyncSession, *, principal: Principal, record: DeploymentRecord, environment_name: str
+    ) -> DeploymentRecord:
+        """End a plan that was not agreed to. Who said no, and to what, is recorded."""
         gone = await session.execute(
             text(
                 "UPDATE deployments SET status = 'discarded', completed_at = now() "
@@ -216,7 +218,16 @@ class InfrastructurePlans:
         )
         if gone.scalar_one_or_none() is None:
             raise problem("deployment-conflict", detail="This plan is not waiting for an answer any more.")
-        return in_words(record.report or {}, record.delivery)
+        said = in_words(record.report or {}, record.delivery)
+        await self._governance().plan_turned_down(
+            session,
+            project_id=record.project_id,
+            deployment_id=record.id,
+            principal=principal,
+            reason=f"Said no to a plan for {environment_name}: {said}.",
+        )
+        await session.commit()
+        return await self._deployments.read(session, deployment_id=record.id)
 
     async def answered(self, session: AsyncSession, *, command_id: str, status: str, output: Any) -> bool:
         """The agent's answer to `start`. False when the command was no plan of a deployment."""
