@@ -42,6 +42,8 @@ TWO USES, AND THEY MUST NOT MIX
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import os
 import pathlib
 import sys
@@ -309,6 +311,10 @@ def main() -> int:
             #
             # creates `parag` (admin), `parag-developer` and `parag-viewer`, all with that passphrase.
             api.close_user(signs_in[0])
+            # The constant of the tests is in the repository, so an installation gets one nobody else has. It comes from the
+            # installation's own random login, so setting it up again gives the same.
+            client_credential = hmac.new(dev_secret.encode(), b"forgeops oidc client", hashlib.sha256).hexdigest()
+            api.use_client_credential(client_credential)
             signs_in = (dev_user, dev_secret)
             for role, group in ROLE_GROUPS.items():
                 # The bare name is the admin, because that is the one a demo signs in as most.

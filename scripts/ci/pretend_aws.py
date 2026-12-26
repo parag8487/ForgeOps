@@ -2,12 +2,13 @@
 
 moto keeps the resources and answers like AWS. What it leaves out is what a deployment is about, so that is added here: an ECS
 service pulls its image and runs it with Docker, with the values from Parameter Store and its EFS volumes, and starts it again
-when it stops. A load balancer's or CloudFront's address answers through it. Prices are entries copied from AWS's own list.
+when it stops. A PostgreSQL database in RDS is a real one, under the address RDS gives it, and refuses whoever does not encrypt.
+A load balancer's or CloudFront's address answers through it. Prices are entries copied from AWS's own list.
 
 No real account is involved, and nothing here can be reached from another computer.
 
 usage: python scripts/ci/pretend_aws.py [port] [registry]
-    needs `pip install "moto[server]"` and Docker. Then set for the agent:
+    needs `pip install "moto[server]"`, which brings `cryptography`, and Docker. Then set for the agent:
     AWS_ENDPOINT_URL=http://127.0.0.1:<port>  FORGEOPS_ECR_HOST=<registry>  HTTP_PROXY=http://127.0.0.1:<port>
 """
 
@@ -16,6 +17,7 @@ from __future__ import annotations
 import atexit
 import fnmatch
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -25,9 +27,13 @@ import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from moto.cloudfront.models import cloudfront_backends
 from moto.ec2.models import ec2_backends
 from moto.ecs.models import EC2ContainerServiceBackend
@@ -36,6 +42,7 @@ from moto.efs.responses import EFSResponse
 from moto.elbv2.models import ELBv2Backend, elbv2_backends
 from moto.iam.access_control import IAMPolicyStatement, PermissionResult
 from moto.moto_server.werkzeug_app import DomainDispatcherApplication, create_backend_app
+from moto.rds.models import RDSBackend, rds_backends
 from moto.resourcegroupstaggingapi.models import resourcegroupstaggingapi_backends
 from moto.s3.models import s3_backends
 from moto.ssm.models import ssm_backends
@@ -44,9 +51,15 @@ from werkzeug.serving import run_simple
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 15555
 REGISTRY = sys.argv[2] if len(sys.argv) > 2 else "127.0.0.1:15000"
 LABEL = "forgeops-pretend-aws"
+#: Where containers find each other by name, as inside a network of AWS.
+NETWORK = "forgeops-pretend-aws"
+#: An address nobody has. Whoever calls it waits, as in front of a closed security group.
+NOBODY = "10.255.255.1"
 ACCOUNT = "123456789012"
 PRICES = pathlib.Path(__file__).resolve().parents[2] / "agent/internal/cloud/testdata/prices.json"
 LOCK = threading.RLock()
+# The policies AWS itself keeps are in every real account. moto leaves them out unless it is told.
+os.environ.setdefault("MOTO_IAM_LOAD_MANAGED_POLICIES", "true")
 
 
 def docker(*arguments: str, limit: float = 240) -> tuple[bool, str]:
@@ -70,7 +83,7 @@ def efs_disk(region: str, volume: dict[str, Any], groups: list[str]) -> str:
     targets = [t for t in backend.mount_targets_by_id.values() if t.file_system_id == wanted]
     if not targets:
         raise NoDisk(f"{failed}Failed to resolve {wanted}.efs.{region}.amazonaws.com: it has no mount target in this zone")
-    if not any(nfs_allowed(region, group, groups) for t in targets for group in t.security_groups or []):
+    if not any(allowed(region, group, groups, 2049) for t in targets for group in t.security_groups or []):
         raise NoDisk(f"{failed}mount.nfs4: Connection timed out")
     known = (volume.get("authorizationConfig") or {}).get("accessPointId") or ""
     point = backend.access_points.get(known)
@@ -96,12 +109,80 @@ def put_backup_policy(self: Any) -> tuple[str, dict[str, str]]:
 EFSResponse.put_backup_policy = put_backup_policy
 
 
-def nfs_allowed(region: str, target_group: str, groups: list[str]) -> bool:
+def allowed(region: str, target_group: str, groups: list[str], wanted: int) -> bool:
     for rule in ec2_backends[ACCOUNT][region].get_security_group_from_id(target_group).ingress_rules:
-        port = str(rule.ip_protocol) == "-1" or int(rule.from_port or 0) <= 2049 <= int(rule.to_port or 0)
-        if port and (rule.ip_ranges or {one.get("GroupId") for one in rule.source_groups} & set(groups)):
+        port = str(rule.ip_protocol) == "-1" or int(rule.from_port or 0) <= wanted <= int(rule.to_port or 0)
+        if port and (rule.ip_range or rule.source_group.get("GroupId") in groups):
             return True
     return False
+
+
+# ── databases ────────────────────────────────────────────────────────────────
+
+#: The rules of RDS for PostgreSQL 15 and newer: whoever comes from outside encrypts.
+RULES = "local all all trust\nhostssl all all all scram-sha-256\n"
+STARTS = (
+    'printf "%s" "$PRETEND_KEY" > /tmp/key && printf "%s" "$PRETEND_CERT" > /tmp/cert && printf "%s" "$PRETEND_RULES" > /tmp/rules && '
+    "chmod 600 /tmp/key && chown postgres /tmp/key && "
+    "exec docker-entrypoint.sh postgres -c ssl=on -c ssl_key_file=/tmp/key -c ssl_cert_file=/tmp/cert -c hba_file=/tmp/rules"
+)
+
+
+def certificate(name: str) -> tuple[str, str]:
+    """The key and the certificate of a database, signed by nobody a container knows, which is how RDS looks from inside one."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    who, now = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name[:64])]), datetime.now(UTC)
+    signed = x509.CertificateBuilder().subject_name(who).issuer_name(who).public_key(key.public_key()).serial_number(x509.random_serial_number())
+    signed = signed.not_valid_before(now - timedelta(days=1)).not_valid_after(now + timedelta(days=30)).sign(key, hashes.SHA256())
+    plain = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    return plain.decode(), signed.public_bytes(serialization.Encoding.PEM).decode()
+
+
+def make_database(_backend: Any, database: Any, asked: dict[str, Any]) -> None:
+    """Behind the entry in moto stands a PostgreSQL. Making it takes until it answers, which is what AWS calls available."""
+    if database.engine != "postgres":
+        return
+    name = f"pretend-db-{database.db_instance_identifier}"
+    major = re.match(r"\d+", str(database.engine_version or "16"))
+    key, signed = certificate(database.address)
+    told = {"POSTGRES_USER": database.master_username, "POSTGRES_DB": database.db_name or "postgres", "PRETEND_KEY": key, "PRETEND_CERT": signed}
+    told |= {"POSTGRES_PASSWORD": asked["master_user_password"], "PRETEND_RULES": RULES}
+    made, said = docker("run", "-d", "--name", name, "--label", LABEL, "--network", NETWORK, "--network-alias", database.address, "--entrypoint", "sh",
+        *(a for k, v in told.items() for a in ("-e", f"{k}={v}")), f"postgres:{major[0] if major else 16}-alpine", "-c", STARTS)  # fmt: skip
+    if not made:
+        raise RuntimeError(f"the database could not be started: {said}")
+    until = time.monotonic() + 60
+    while time.monotonic() < until and not docker("exec", name, "pg_isready", "-h", "127.0.0.1")[0]:
+        time.sleep(1)
+
+
+def change_password(_backend: Any, database: Any, _name: str, asked: dict[str, Any], *_: Any, **__: Any) -> None:
+    if new := asked.get("MasterUserPassword") or asked.get("master_user_password"):
+        said = f"ALTER USER \"{database.master_username}\" PASSWORD '{new}'"
+        docker("exec", f"pretend-db-{database.db_instance_identifier}", "psql", "-U", database.master_username, "postgres", "-c", said)
+
+
+def remove_database(_backend: Any, database: Any, *_: Any, **__: Any) -> None:
+    docker("rm", "-f", "-v", f"pretend-db-{database.db_instance_identifier}")
+
+
+def closed_databases(region: str, groups: list[str]) -> list[str]:
+    """The addresses of databases whose security groups do not let these through."""
+    return [
+        one.address
+        for one in rds_backends[ACCOUNT][region].databases.values()
+        if not any(allowed(region, group, groups, int(one.port)) for group in one.vpc_security_group_ids or [])
+    ]
+
+
+def fits(image: str, processor: str) -> bool:
+    """AWS takes the variant of a public image that fits. Here the one for this computer runs, because some programs refuse to
+    be emulated; what matters is whether AWS would find one."""
+    if image.startswith(REGISTRY):
+        return docker("image", "inspect", "-f", "{{.Architecture}}", image)[1] == processor
+    found, said = docker("manifest", "inspect", image)
+    variants = json.loads(said).get("manifests", []) if found else []
+    return not variants or any(v["platform"]["architecture"] == processor and v["platform"]["os"] == "linux" for v in variants)
 
 
 class Task:
@@ -148,6 +229,7 @@ class Task:
         region = self.service.region_name
         ssm = ssm_backends[ACCOUNT][region]
         wanted = (getattr(self.definition, "runtime_platform", None) or {}).get("cpuArchitecture", "X86_64")
+        groups = self.service.network_configuration["awsvpcConfiguration"].get("securityGroups", [])
         published = [m["containerPort"] for c in waiting for m in c.get("portMappings", [])]
         while waiting:
             container = next(c for c in waiting if not {d["containerName"] for d in c.get("dependsOn", [])} & {w["name"] for w in waiting})
@@ -159,13 +241,17 @@ class Task:
                     environment[secret["name"]] = ssm.get_parameter(name).response_object(decrypt=True)["Value"]
                 except Exception:
                     return f"ResourceInitializationError: unable to pull secrets or registry auth: unable to retrieve secrets from ssm: invalid ssm parameters: {name}"
-            pulled, said = docker("pull", container["image"])
+            image = container["image"]
+            pulled, said = docker("pull", image)
             if not pulled:
                 return f"CannotPullContainerError: {said[-300:]}"
-            built_for = docker("image", "inspect", "-f", "{{.Architecture}}", container["image"])[1]
             name = f"pretend-{self.service.name}-{container['name']}-{int(time.time() * 1000)}"
             command = ["run", "-d", "--name", name, "--label", LABEL]
-            command += ["--network", f"container:{self.names[0]}"] if self.names else [a for p in published for a in ("-p", f"127.0.0.1::{p}")]
+            command += ["--network", f"container:{self.names[0]}"] if self.names else [
+                *("--network", NETWORK),
+                *(a for p in published for a in ("-p", f"127.0.0.1::{p}")),
+                *(a for address in closed_databases(region, groups) for a in ("--add-host", f"{address}:{NOBODY}")),
+            ]
             command += [a for k, v in environment.items() for a in ("-e", f"{k}={v}")]
             try:
                 command += [a for m in container.get("mountPoints") or [] for a in ("-v", self._mount(m, region))]
@@ -174,10 +260,10 @@ class Task:
             command += ["--read-only"] if container.get("readonlyRootFilesystem") else []
             command += ["--user", container["user"]] if container.get("user") else []
             entry = container.get("entryPoint") or []
-            command += (["--entrypoint", entry[0]] if entry else []) + [container["image"], *entry[1:], *(container.get("command") or [])]
+            command += (["--entrypoint", entry[0]] if entry else []) + [image, *entry[1:], *(container.get("command") or [])]
             self.names += [name]
             self.order += [container]
-            if built_for != {"X86_64": "amd64", "ARM64": "arm64"}[wanted]:
+            if not fits(image, {"X86_64": "amd64", "ARM64": "arm64"}[wanted]):
                 container["_ended"] = {"exitCode": 255, "log": "exec /usr/local/bin/docker-entrypoint.sh: exec format error"}
                 return "Essential container in task exited"
             started, said = docker(*command)
@@ -203,7 +289,9 @@ class Task:
         return f"{disk}:{point['containerPath']}" + (":ro" if point.get("readOnly") else "")
 
     def _ended(self, name: str, container: dict[str, Any]) -> dict[str, Any]:
-        known = container.pop("_ended", None) or {"exitCode": int(docker("inspect", "-f", "{{.State.ExitCode}}", name)[1] or 0) if name in self.names else 0, "log": docker("logs", name)[1]}
+        there, code = docker("inspect", "-f", "{{.State.ExitCode}}", name) if name in self.names else (True, "0")
+        # One that somebody deleted leaves no code behind, and was killed.
+        known = container.pop("_ended", None) or {"exitCode": int(code or 0) if there else 137, "log": docker("logs", name)[1]}
         return {"name": container["name"], **known}
 
     def _remove(self) -> None:
@@ -260,6 +348,11 @@ def after(kind: type, name: str, change: Callable[..., Any]) -> None:
     setattr(kind, name, complete)
 
 
+after(RDSBackend, "create_db_instance", make_database)
+after(RDSBackend, "delete_db_instance", remove_database)
+after(RDSBackend, "modify_db_instance", change_password)
+
+
 def describe_services(backend: Any, answer: Any, *_: Any, **__: Any) -> None:
     for service in answer[0]:
         converge(backend, service)
@@ -297,9 +390,16 @@ def run_of(target_group: str) -> tuple[Task, int] | None:
     return None
 
 
+class PassedOn(urllib.request.HTTPRedirectHandler):
+    """A load balancer hands a redirect to the visitor. It does not go there itself."""
+
+    def redirect_request(self, *_: Any) -> None:
+        return None
+
+
 def ask(port: int, path: str, method: str = "GET", body: bytes | None = None, headers: dict[str, str] | None = None) -> tuple[int, dict[str, str], bytes]:
     request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, method=method, headers=headers or {})
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), PassedOn)
     try:
         with opener.open(request, timeout=10) as answer:
             return answer.status, dict(answer.headers), answer.read()
@@ -344,7 +444,9 @@ def events_of(group: str, stream: str) -> list[dict[str, Any]] | None:
     now, lines = int(time.time() * 1000), None
     for task in list(TASKS.values()):
         for container in task.definition.container_definitions:
-            if (container.get("logConfiguration") or {}).get("options", {}).get("awslogs-group") == group:
+            options = (container.get("logConfiguration") or {}).get("options", {})
+            its_own = "/".join(filter(None, (options.get("awslogs-stream-prefix"), container["name"])))
+            if options.get("awslogs-group") == group and (not stream or stream == its_own or stream.startswith(f"{its_own}/")):
                 ended = [c["log"] for t in task.ended if stream.endswith(t["id"]) for c in t["containers"] if c["name"] == container["name"]]
                 lines = (ended[0] if ended else task.log(container["name"])).splitlines()
     return None if lines is None else [{"timestamp": now - len(lines) + i, "ingestionTime": now, "message": line, "eventId": str(i)} for i, line in enumerate(lines)]
@@ -413,7 +515,7 @@ class Pretend:
             told = {"/ListResources": lambda: resources(region), "/GetIndex": lambda: {"State": "ACTIVE", "Type": "LOCAL"}}.get(path, dict)()
         elif service == "logs" and action in ("GetLogEvents", "FilterLogEvents"):
             asked = json.loads(body)
-            events = events_of(asked.get("logGroupName", ""), asked.get("logStreamName", "") if action == "GetLogEvents" else "")
+            events = events_of(asked.get("logGroupName", ""), asked.get("logStreamName") or asked.get("logStreamNamePrefix") or "")
             told = None if events is None else {"events": events}
         elif service == "ecs" and action == "ListTasks" and json.loads(body).get("desiredStatus") == "STOPPED":
             name = json.loads(body).get("serviceName", "")
@@ -482,11 +584,13 @@ def clean_up() -> None:
         docker("rm", "-f", "-v", *left)
     if disks := docker("volume", "ls", "-q", "--filter", f"label={LABEL}")[1].split():
         docker("volume", "rm", "-f", *disks)
+    docker("network", "rm", NETWORK)
 
 
 if __name__ == "__main__":
     clean_up()
     atexit.register(clean_up)
+    docker("network", "create", "--label", LABEL, NETWORK)
     running, said = docker("run", "-d", "--label", LABEL, "--name", "forgeops-pretend-registry", "-p", f"{REGISTRY}:5000", "registry:2")
     if not running:
         sys.exit(f"the registry could not be started: {said}")

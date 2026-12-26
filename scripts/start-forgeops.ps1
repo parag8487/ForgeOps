@@ -1534,7 +1534,7 @@ Write-Host ("      {0} / {1}      (admin)" -f $devUser, $devPass) -ForegroundCol
 Write-Host '      The three role accounts are parag, parag-developer and parag-viewer.' -ForegroundColor DarkGray
 Write-Host ''
 Write-Host '  Also available:' -ForegroundColor White
-Write-Host ("      API docs         http://localhost:{0}/docs" -f $backendPort) -ForegroundColor Gray
+Write-Host ("      API docs         http://localhost:{0}/api/v1/docs" -f $backendPort) -ForegroundColor Gray
 Write-Host ("      Readiness        {0}" -f $readyUrl) -ForegroundColor Gray
 Write-Host ("      Identity         http://localhost:{0}/if/admin/" -f $authentikPort) -ForegroundColor Gray
 Write-Host ''
