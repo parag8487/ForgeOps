@@ -15,7 +15,7 @@ import logging
 import time
 import uuid
 from collections.abc import AsyncGenerator, Mapping, Sequence
-from typing import Annotated, Any
+from typing import Annotated, Any, Final
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
@@ -25,12 +25,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.dependencies import require_principal
 from ..auth.principal import Principal
-from ..core.db import get_session
+from ..core.db import apply_tenant_context, get_session
 from ..core.errors import forbidden_problem, problem
 from ..core.model_choice import choose_model, model_choices
 from ..core.needed_values import with_needed_values
 from ..core.plan_contract import PlannedFile, included_files, steps_that_can_run, waived_findings
 from ..core.plan_store import PlanState, load_plan, update_plan
+from ..core.plan_work import claim, release, respond, signs_of_life
 from ..core.project_dossier import ProjectDossier, load_project_dossier
 from ..core.repair_text import repair_situation
 from ..core.score_change import score_change
@@ -59,6 +60,10 @@ class GenerationRequest(BaseModel):
     #: Where the change is destined. Passed straight to the chokepoint and not defaulted here: `approval.rego` answers
     #: `require_approval` when it is absent, so leaving it out means a human reviews it.
     environment: str | None = Field(default=None, max_length=32)
+
+
+#: What a plan says while its files are being written.
+_WRITING: Final = "writing_files"
 
 
 def _progress(run_id: uuid.UUID, state: str, **extra: object) -> bytes:
@@ -248,6 +253,25 @@ async def create_generation_run(
     sessionmaker = getattr(state, "sessionmaker", None)
     run_id = uuid.uuid4()
     outcome = GenerationOutcome(run_id=run_id)
+    frames: asyncio.Queue[bytes | None] = asyncio.Queue()
+    await claim(session, plan_id=plan.id, label=_WRITING)
+
+    async def work() -> None:
+        """The run, which goes on when nobody reads what it says. It needs a session that outlives the request."""
+        nonlocal session
+        async with sessionmaker() as session:
+            try:
+                await apply_tenant_context(session)
+                async with signs_of_life(sessionmaker, plan_id=plan.id, label=_WRITING):
+                    async for frame in stream():
+                        frames.put_nowait(frame)
+            except Exception:
+                logger.exception("generation: run %s ended without a result", run_id)
+                await session.rollback()
+            finally:
+                with contextlib.suppress(Exception):
+                    await release(session, plan_id=plan.id, label=_WRITING)
+                frames.put_nowait(None)
 
     async def stream() -> AsyncGenerator[bytes]:
         started = time.monotonic()
@@ -279,15 +303,16 @@ async def create_generation_run(
             with contextlib.suppress(Exception):
                 await inner.aclose()
             if not finished:
-                # The page was closed, or something raised. Shielded, so the cancellation that got us here cannot also
+                # Something raised, or the server is stopping. Shielded, so the cancellation that got us here cannot also
                 # cancel the write that records it.
-                reason = f"The run was abandoned while {_phase_description(outcome)}: the page was closed, or the server stopped it."
+                reason = f"The run was abandoned while {_phase_description(outcome)}, because the server stopped it."
                 await asyncio.shield(
                     _abandon_run(sessionmaker, session, run_id=run_id, outcome=outcome, reason=reason, started=started)
                 )
 
     async def _run_stream(started: float) -> AsyncGenerator[bytes]:
-        def end(event: SSEEventType, data: dict[str, Any]) -> bytes:
+        async def end(event: SSEEventType, data: dict[str, Any]) -> bytes:
+            await release(session, plan_id=plan.id, label=_WRITING)  # before anybody hears that it is over
             return format_event(event, {"run_id": str(run_id), "plan_id": str(plan.id), **data}).encode()
 
         yield _progress(run_id, "reading_project")
@@ -298,7 +323,7 @@ async def create_generation_run(
                 "This project has not been scanned, so there is nothing to write files for.",
             )
             await _finish_run(session, run_id=run_id, outcome=outcome)
-            yield end(SSEEventType.ERROR, {"state": "failed", "detail": outcome.failure_reason})
+            yield await end(SSEEventType.ERROR, {"state": "failed", "detail": outcome.failure_reason})
             return
         remembered = await _remembered(request, session, plan.project_id)
         await session.commit()  # nothing may hold a transaction open while the model thinks
@@ -320,7 +345,7 @@ async def create_generation_run(
                 generation_run_id=plan.generation_run_id if body.repair else run_id,
             )
             await session.commit()
-            yield end(
+            yield await end(
                 SSEEventType.ERROR,
                 {
                     "state": "failed",
@@ -359,7 +384,7 @@ async def create_generation_run(
         }
         if not changed:
             await session.commit()
-            yield end(
+            yield await end(
                 SSEEventType.COMPLETE, {**done, "state": "unchanged", "change_set_id": None, "change_set_status": None}
             )
             return
@@ -385,9 +410,11 @@ async def create_generation_run(
             stage = plan.stage if body.repair else "briefed"
             await update_plan(session, plan_id=plan.id, stage=stage, drafts=written, problem=detail)
             await session.commit()
-            yield end(SSEEventType.ERROR, {"state": "submission_refused", "detail": detail, "files": list(written)})
+            yield await end(
+                SSEEventType.ERROR, {"state": "submission_refused", "detail": detail, "files": list(written)}
+            )
             return
-        yield end(
+        yield await end(
             SSEEventType.COMPLETE,
             {
                 **done,
@@ -398,12 +425,7 @@ async def create_generation_run(
             },
         )
 
-    return StreamingResponse(
-        stream(),
-        media_type=SSE_MEDIA_TYPE,
-        # Proxy buffering turns a working stream into one that arrives all at once at the end.
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return respond(state, frames, work())
 
 
 async def _remembered(request: Request, session: AsyncSession, project_id: uuid.UUID) -> str:

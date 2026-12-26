@@ -76,6 +76,9 @@ RISKY_REMEDIES: Final[frozenset[str]] = frozenset(
 
 REMEDIES: Final[frozenset[str]] = SAFE_REMEDIES | RISKY_REMEDIES
 
+#: The kinds in a cluster whose pods the agent can start again.
+_HAS_PODS: Final = frozenset({"deployment", "statefulset", "daemonset"})
+
 #: Ever, for one incident, across all remedies. Three is enough to cover a transient fault that needs one
 #: nudge plus a retry, and low enough that a wrong remedy stops being applied long before it does damage.
 MAX_ATTEMPTS_PER_INCIDENT: Final = 3
@@ -151,9 +154,9 @@ def plan_from_incident(*, source: str, detail: dict[str, Any], remedy: str | Non
             arguments={"action": "restart", "container": container},
             auto=is_auto_executable(chosen),
             rationale=(
-                f"Container {container} exited with code {detail.get('exit_code')}. A restart is the "
-                "smallest action that could return it to service, and if the restart is wrong the container "
-                "exits again and this incident reopens."
+                f"Container {container}: {detail.get('state') or f'exited with code {detail.get("exit_code")}'}. A restart is "
+                "the smallest action that could return it to service, and if the restart is wrong the container "
+                "stops again and this incident stays open."
             ),
         )
 
@@ -164,23 +167,21 @@ def plan_from_incident(*, source: str, detail: dict[str, Any], remedy: str | Non
             raise HealingRefusedError(
                 "the incident does not name a namespace and a workload, so there is nothing to restart."
             )
-        if str(detail.get("kind", "")) != "Pod":
-            # NOT generalised to any kind. Deleting a Deployment is not a restart, and a remedy that treated
-            # every kind the same would do very different things under one name.
+        kind = str(detail.get("kind", "")).lower()
+        if kind not in _HAS_PODS:
             raise HealingRefusedError(
-                f"a {detail.get('kind')!r} is not restartable by this remedy. Only a Pod is: deleting other "
-                "kinds is not a restart, and one remedy meaning different things per kind is how an "
-                "automated action does something nobody intended."
+                f"a {detail.get('kind')!r} is not restartable by this remedy. What has pods is: {', '.join(sorted(_HAS_PODS))}."
             )
         chosen = remedy or "restart_pod"
         return HealingPlan(
             remedy=chosen,
-            operation="kubernetes.pod_action",
-            arguments={"action": "restart", "namespace": namespace, "pod": name},
+            operation="kubernetes.workload_action",
+            arguments={"action": "restart", "namespace": namespace, "kind": kind, "name": name}
+            | ({"context": str(detail["context"])} if detail.get("context") else {}),
             auto=is_auto_executable(chosen),
             rationale=(
-                f"Pod {namespace}/{name} reported {detail.get('reason')}. Restarting it lets its controller "
-                "reschedule; the desired state is unchanged."
+                f"{kind} {namespace}/{name}: {detail.get('reason')}. Its pods are replaced one after another; what is wanted "
+                "of it stays the same."
             ),
         )
 

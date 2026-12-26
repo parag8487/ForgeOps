@@ -66,6 +66,11 @@ def test_everything_that_is_there_for_a_module_is_named() -> None:
     assert "In Parameter Store: nothing, so nothing is read from there. " in told(images=[image])
 
 
+def test_a_push_is_not_said_to_deploy_what_forgeops_delivers() -> None:
+    """Seen live: an option promised it, and the workflow then had a job that printed a sentence instead."""
+    assert "no option says that a push deploys it" in Abilities().text()
+
+
 def test_an_account_can_be_connected_later() -> None:
     told = accounts_text([], {})
     assert "No account is connected yet" in told and "worked out before anything is made" in told

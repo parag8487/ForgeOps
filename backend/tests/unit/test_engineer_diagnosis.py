@@ -162,6 +162,21 @@ def test_a_report_becomes_the_failure_with_nothing_left_out() -> None:
     assert "db: running" not in failure.text  # only what is wrong
 
 
+def test_infrastructure_that_was_made_and_a_program_that_does_not_start_is_a_failure_like_any_other() -> None:
+    """Seen live: here `applied` is a yes, and not a list as it is in a cluster. "Find out why" ended with an error of its own."""
+    said = 'no pg_hba.conf entry for host "10.0.1.4", no encryption'
+    report = {
+        "kind": "opentofu",
+        "applied": True,
+        "phase": "start",
+        "error": "web: tasks failed to start.",
+        "logs": {"web": said},
+    }
+    failure = failure_from_report(report, files=["infra/main.tf"])
+    assert failure.phase == "start" and failure.files == ["infra/main.tf"]
+    assert "tasks failed to start" in failure.text and said in failure.text
+
+
 def test_a_very_long_log_keeps_its_end_and_a_secret_never_survives() -> None:
     key = synthetic_secrets.github_token("b")
     failure = failure_from_report(

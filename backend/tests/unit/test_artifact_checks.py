@@ -207,6 +207,35 @@ def test_a_step_that_is_not_a_mapping_is_refused() -> None:
     assert any("not a mapping" in f for f in findings), findings
 
 
+@pytest.mark.parametrize(
+    "steps",
+    [
+        '      - run: echo "Tests passed. ForgeOps will handle the deployment."\n',
+        "      - uses: actions/checkout@v4\n      - run: |\n          # deploy\n          echo one\n          echo two; echo three\n",
+        "      - run: 'true'\n",
+    ],
+)
+def test_a_job_that_only_prints_a_sentence_is_refused(steps: str) -> None:
+    content = f"---\non:\n  push: {{}}\njobs:\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n{steps}"
+    findings = validate_github_workflow(content)
+    assert any("job `deploy` does nothing" in f for f in findings), findings
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        "      - run: |\n          echo building\n          make\n",
+        '      - run: echo "tag=$(git describe)" >> "$GITHUB_OUTPUT"\n',
+        "      - run: echo ready && ./deploy.sh\n",
+        "      - uses: docker/build-push-action@v6\n      - run: echo built\n",
+        "      - run: exit 1\n",
+    ],
+)
+def test_a_job_that_prints_beside_its_work_is_fine(steps: str) -> None:
+    content = f"---\non:\n  push: {{}}\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n{steps}"
+    assert validate_github_workflow(content) == []
+
+
 def test_an_empty_or_unparsable_workflow_is_reported() -> None:
     assert validate_github_workflow("") == ["GitHub Actions workflow is empty"]
     assert any("not parsable" in f for f in validate_github_workflow("a: 1\n\tb: 2\n"))

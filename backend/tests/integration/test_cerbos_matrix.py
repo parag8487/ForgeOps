@@ -313,7 +313,8 @@ class TestRequirePermissionMapsDecisionsOntoHttp:
     async def test_the_403_body_is_identical_for_a_resource_that_does_not_exist(self, cerbos_client: Any) -> None:
         """§4.2 and Q-20: the shape must not be an enumeration oracle. Two denies, one
         over a resource with real attributes and one over a bare id, must be byte-equal."""
-        import orjson
+        import json
+
         from src.auth.cerbos import CerbosResource
         from src.auth.dependencies import require_permission
         from src.auth.models import UserRole
@@ -334,7 +335,7 @@ class TestRequirePermissionMapsDecisionsOntoHttp:
             payload = caught.value.problem.model_dump()
             payload.pop("instance", None)
             payload.pop("trace_id", None)
-            bodies.append(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS))
+            bodies.append(json.dumps(payload, sort_keys=True))
         assert bodies[0] == bodies[1], bodies
 
     async def test_an_outage_is_503_authorization_unavailable_not_403(self) -> None:

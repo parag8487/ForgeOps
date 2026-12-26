@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Protocol
@@ -249,6 +250,24 @@ def from_container_exit(*, project_id: uuid.UUID, container: str, exit_code: int
         detail={"container": container, "exit_code": exit_code, "image": image},
         origin_kind="container",
         origin_id=container,
+    )
+
+
+def from_stopped_part(
+    *, project_id: uuid.UUID, deployment_id: uuid.UUID, environment: str, part: Mapping[str, Any]
+) -> Observation:
+    """A part of a deployment that worked and stopped. It is named the way the agent can start it again."""
+    said, name = str(part.get("reason") or "it does not work any more"), str(part.get("name"))
+    in_a_cluster = "container" not in part
+    return Observation(
+        project_id=project_id,
+        source="kubernetes_event" if in_a_cluster else "container_exit",
+        severity="critical",
+        title=f"{name} in {environment} stopped working: {said[:200]}",
+        identity=(environment, str(part.get("kind") or "container"), str(part.get("namespace") or ""), name),
+        detail={**part, "environment": environment, "state": said},
+        origin_kind="deployment",
+        origin_id=str(deployment_id),
     )
 
 

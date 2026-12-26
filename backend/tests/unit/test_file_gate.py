@@ -160,6 +160,13 @@ def test_a_real_looking_credential_or_a_blank_to_fill_in_is_never_delivered() ->
     assert any(m.startswith("b.yaml") and "<YOUR_DOMAIN>" in m for m in found)
 
 
+def test_a_blank_is_shown_with_its_line() -> None:
+    """Seen live: told only which word it was, the model left it where it was."""
+    module = 'variable "name" {\n  type = string\n}\nresource "aws_ssm_parameter" "key" {\n  value = "changeme"\n}\n'
+    [said] = [m for m in _messages({"main.tf": module}) if "blank" in m]
+    assert 'line 5: "value = "changeme""' in said
+
+
 def test_broken_structured_files_are_caught_whatever_they_are_for() -> None:
     found = _messages({"x.json": "{,}", "y.toml": "a = = 1", "z.yaml": "a: [1\n"})
     assert {m.split(":")[0] for m in found} == {"x.json", "y.toml", "z.yaml"}

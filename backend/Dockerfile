@@ -44,6 +44,9 @@ FROM python:3.13-slim AS runtime
 ARG GIT_COMMIT=unknown
 LABEL org.opencontainers.image.revision="${GIT_COMMIT}"
 
+# An automatic deployment of a project that is only at an address (a repository) fetches it here.
+RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+
 # Security: run as non-root
 RUN groupadd -r forgeops && useradd --no-log-init -r -g forgeops forgeops
 
@@ -60,6 +63,9 @@ COPY --from=builder /app/config ./config
 COPY --from=builder /app/alembic.ini ./
 COPY --from=builder /app/alembic ./alembic
 COPY --from=builder /app/pyproject.toml ./
+
+# Where a fetched repository goes. The rest of /app stays read-only for the process.
+RUN mkdir .forgeops && chown forgeops:forgeops .forgeops
 
 # Note: requirements-dev.lock is NOT copied into the runtime image.
 # Only requirements.lock is installed in the builder stage.

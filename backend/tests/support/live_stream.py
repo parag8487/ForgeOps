@@ -44,15 +44,16 @@ class LiveStream:
 
 
 @contextlib.asynccontextmanager
-async def live(app: Any, path: str) -> AsyncIterator[LiveStream]:
-    """Open `path` the way a browser does, and leave it when the block ends."""
+async def live(app: Any, path: str, *, send: Any = None) -> AsyncIterator[LiveStream]:
+    """Open `path` the way a browser does, with `send` as what is posted to it, and leave it when the block ends."""
     stream, url, asked = LiveStream(), urlsplit(path), False
+    posted = b"" if send is None else json.dumps(send).encode()
 
     async def receive() -> dict[str, Any]:
         nonlocal asked
         if not asked:
             asked = True
-            return {"type": "http.request", "body": b"", "more_body": False}
+            return {"type": "http.request", "body": posted, "more_body": False}
         await stream.left.wait()
         return {"type": "http.disconnect"}
 
@@ -60,13 +61,13 @@ async def live(app: Any, path: str) -> AsyncIterator[LiveStream]:
         "type": "http",
         "asgi": {"version": "3.0", "spec_version": "2.3"},
         "http_version": "1.1",
-        "method": "GET",
+        "method": "GET" if send is None else "POST",
         "scheme": "http",
         "path": url.path,
         "raw_path": url.path.encode(),
         "root_path": "",
         "query_string": url.query.encode(),
-        "headers": [(b"host", b"test")],
+        "headers": [(b"host", b"test"), (b"content-type", b"application/json")],
         "client": ("127.0.0.1", 1),
         "server": ("test", 80),
         "state": {},

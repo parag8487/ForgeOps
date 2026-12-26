@@ -20,7 +20,6 @@ from typing import Any, Final
 import httpx
 import redis.asyncio as aioredis
 from fastapi import Depends, FastAPI, Request
-from fastapi.responses import ORJSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse, Response
@@ -499,12 +498,14 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     # 2.11: the deployment service files an incident when an apply it sent actually failed. Composed
     # here because this is the only place both domains are in scope -- `deployments` depends on a
     # Protocol it declares itself, so it never names `incidents`.
+    from .incidents.healer import IncidentHealer
     from .incidents.recorders import DeploymentIncidents, IncidentConclusions
     from .secrets.deployment_variables import StoredVariables
     from .secrets.registry_credentials import SecretStoreRegistryCredentials
 
     app.state.deployment_incidents = DeploymentIncidents()
     app.state.incident_conclusions = IncidentConclusions()
+    app.state.incident_healer = IncidentHealer(lambda: app.state.governance_chokepoint)
     app.state.deployment_service = DeploymentService(incidents=app.state.deployment_incidents)
     app.state.environment_service = EnvironmentService(pepper=settings.envelope_pepper.get_secret_value())
 
@@ -688,6 +689,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
             settler=deployment_settler,
             environments=app.state.environment_service,
             chokepoint=lambda: app.state.governance_chokepoint,
+            healer=app.state.incident_healer,
         ).run()
     )
     app.state.governance_chokepoint = GovernanceChokepoint(
@@ -1039,7 +1041,6 @@ def create_app() -> FastAPI:
         openapi_url=f"{settings.api_prefix}/openapi.json",
         docs_url=f"{settings.api_prefix}/docs",
         redoc_url=None,
-        default_response_class=ORJSONResponse,
     )
 
     # Starlette PREPENDS middleware, so registration order is the REVERSE of

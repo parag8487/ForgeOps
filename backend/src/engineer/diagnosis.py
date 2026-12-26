@@ -153,8 +153,9 @@ def failure_from_report(
     logs = report.get("logs")
     if isinstance(logs, Mapping):
         parts += [f"Log of {name}:\n{body}" for name, body in logs.items() if str(body).strip()]
-    # Agents before 0.2 put the container log into the list of what was applied.
-    parts += [str(a) for a in report.get("applied") or [] if "logs:" in str(a)[:40]]
+    # Agents before 0.2 put the container log into the list of what was applied. For infrastructure it is a yes or a no.
+    applied = report.get("applied")
+    parts += [str(a) for a in (applied if isinstance(applied, list) else []) if "logs:" in str(a)[:40]]
     return Failure(
         phase=str(report.get("phase") or "deployment"),
         text=_bounded("\n\n".join(parts) or "The agent reported a failure and gave no detail."),

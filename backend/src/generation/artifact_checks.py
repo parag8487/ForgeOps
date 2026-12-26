@@ -327,6 +327,19 @@ def validate_kubernetes(content: str) -> list[str]:
     return findings
 
 
+#: Actions that only get a job ready to work.
+_ONLY_PREPARES: Final = re.compile(r"actions/(?:checkout|setup-[\w-]+)(?:@|$)", re.I)
+#: A command that says something and changes nothing.
+_ONLY_SAYS: Final = re.compile(r"(?:(?:echo|printf)\b[^|><`$&]*|:|true|set [-+]\w+(?: pipefail)?)")
+
+
+def _does_something(step: Mapping[str, Any]) -> bool:
+    if uses := step.get("uses"):
+        return not _ONLY_PREPARES.match(str(uses))
+    lines = (line.strip() for line in re.split(r"[\n;]", str(step.get("run") or "")))
+    return any(line and not line.startswith("#") and not _ONLY_SAYS.fullmatch(line) for line in lines)
+
+
 def validate_github_workflow(content: str) -> list[str]:
     """Check that a workflow would run: real triggers, real jobs, real steps."""
     documents, reason = _load_documents(content)
@@ -369,6 +382,12 @@ def validate_github_workflow(content: str) -> list[str]:
                 findings.append(f"job `{name}` step {position} is not a mapping")
             elif not (step.get("uses") or step.get("run")):
                 findings.append(f"job `{name}` step {position} has neither `uses` nor `run`")
+        told = [s for s in steps if isinstance(s, Mapping)]
+        if any(s.get("run") for s in told) and not any(_does_something(s) for s in told):
+            findings.append(
+                f"job `{name}` does nothing: it only prints text, and looks as if it did its work. Give it the commands, "
+                "or leave the job out"
+            )
     return findings
 
 

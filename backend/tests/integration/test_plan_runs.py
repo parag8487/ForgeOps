@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import uuid
@@ -17,8 +18,10 @@ from httpx import AsyncClient
 from sqlalchemy import text
 from src.auth.dependencies import require_principal
 from src.auth.device_dependencies import require_device
+from src.generation import routes as generation_routes
 
 from tests.support.consultation import as_answered
+from tests.support.live_stream import live
 
 from .engineer_support import (
     Provider,
@@ -129,6 +132,37 @@ async def test_the_approved_files_become_one_change_set(
     assert (await client.get(f"/api/v1/plans/{plan['id']}")).json()["stage"] == "generated"
     read = (await client.get(f"/api/v1/generation/runs/{done['run_id']}")).json()
     assert read["plan_id"] == plan["id"] and read["status"] == "accepted"
+
+
+async def test_writing_goes_on_when_its_page_is_closed(
+    client: AsyncClient, project_id: str, provider: Provider, readiness_app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The work belongs to the plan and not to a browser tab. Whoever comes back sees that it goes on, and then the files."""
+    plan, go_on, read = (
+        await _briefed(client, project_id, provider),
+        asyncio.Event(),
+        generation_routes.load_project_dossier,
+    )
+
+    async def slowly(*args: Any, **more: Any) -> Any:
+        await go_on.wait()
+        return await read(*args, **more)
+
+    monkeypatch.setattr(generation_routes, "load_project_dossier", slowly)
+    provider.answers = [_files(Dockerfile=DOCKERFILE), CLEAN]
+    body, at = {"plan_id": plan["id"]}, f"/api/v1/plans/{plan['id']}"
+    async with live(readiness_app, "/api/v1/generation/runs", send=body) as page:
+        assert (await page.until(1))[0][1]["state"] == "reading_project"
+    assert (await client.get(at)).json()["working"] == "writing_files"
+    twice = await client.post("/api/v1/generation/runs", json=body)
+    assert twice.status_code == 409 and "already" in twice.json()["detail"], "a second tab must not pay for it again"
+    go_on.set()
+    async with asyncio.timeout(20):
+        while (now := (await client.get(at)).json())["working"]:
+            await asyncio.sleep(0.05)
+    assert now["stage"] == "generated" and now["problem"] is None
+    run = (await client.get(f"/api/v1/generation/runs/{now['generation_run_id']}")).json()
+    assert run["status"] == "accepted" and run["change_set_id"]
 
 
 async def test_a_run_that_cannot_succeed_submits_nothing_and_keeps_what_was_right(

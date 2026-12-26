@@ -259,6 +259,8 @@ class GenerationService:
                     if not any(after.get(p) for p in reverted):
                         candidate, blocking, advice = kept, after, before
                         outcome.notes += [{"path": p, "message": m} for p in reverted for m in complaints.get(p, [])]
+                    else:
+                        reverted = []  # the earlier version does not work either, so the new one is what is corrected
                 current = candidate
                 fresh = {p: [m for m in found if (p, m) not in raised] for p, found in advice.items()}
                 raised |= {(p, m) for p, found in advice.items() for m in found}

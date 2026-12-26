@@ -37,6 +37,7 @@ from ..core.db import get_session
 from ..core.errors import problem
 from ..core.model_choice import everyday_model
 from ..governance.chokepoint import GovernanceChokepoint
+from .healer import carry_out, settle
 from .healing import (
     MAX_ATTEMPTS_PER_INCIDENT,
     RISKY_REMEDIES,
@@ -137,6 +138,7 @@ async def heal(
             ),
         )
 
+    await settle(session, incident_id)
     try:
         await check_guard_rails(session, incident_id=incident_id, remedy=plan.remedy)
     except HealingRefusedError as exc:
@@ -146,47 +148,15 @@ async def heal(
         await session.commit()
         raise problem("healing-refused", detail=str(exc)) from exc
 
-    action_id = await record_action(session, incident_id=incident_id, plan=plan, state="executing")
-    await session.commit()
-
-    try:
-        submission = await chokepoint.transit_host_action(
-            session,
-            project_id=incident["project_id"],
-            principal=principal,
-            operation=plan.operation,
-            target=str(plan.arguments.get("container") or plan.arguments.get("pod") or ""),
-            args=plan.arguments,
-            environment_name=body.environment,
-            # FALSE because the remedy is in the safe set -- which is the ONLY thing that sets this, and it
-            # is read from the closed set rather than from the request. Policy may still require approval on
-            # its own terms; this says only that self-healing is not itself demanding one.
-            environment_requires_approval=False,
-            reason=f"self-healing: {plan.rationale}",
-        )
-    except Exception as exc:  # noqa: BLE001 - a governance refusal is an outcome, not a server fault
-        # A REFUSAL BY GOVERNANCE MARKS THE ACTION FAILED, which disqualifies this remedy for this incident
-        # permanently. That is deliberate: if policy refuses a restart, retrying it every cooldown is an
-        # automated system arguing with its own policy.
-        await session.execute(
-            text("UPDATE healing_actions SET state = 'failed', completed_at = now(), note = :note WHERE id = :id"),
-            {"id": action_id, "note": f"governance refused: {str(exc)[:500]}"},
-        )
-        await session.commit()
-        raise problem(
-            "healing-refused",
-            detail=(
-                f"Governance refused this action: {exc}. It has been recorded as failed, so it will not be "
-                "retried automatically."
-            ),
-        ) from exc
-
-    change_set_id = getattr(submission, "change_set_id", None)
-    await session.execute(
-        text("UPDATE healing_actions SET change_set_id = :cs WHERE id = :id"),
-        {"cs": change_set_id, "id": action_id},
+    action_id, change_set_id = await carry_out(
+        session,
+        incident_id=incident_id,
+        project_id=incident["project_id"],
+        plan=plan,
+        principal=principal,
+        environment=body.environment,
+        chokepoint=chokepoint,
     )
-    await session.commit()
 
     return {
         "action_id": str(action_id),
@@ -245,6 +215,8 @@ async def healing_log(
 ) -> dict[str, Any]:
     """Every healing action for this incident, INCLUDING refusals, with the remaining budget."""
     await visible_incident(session, incident_id, principal)
+    await settle(session, incident_id)
+    await session.commit()
     actions = [
         dict(row)
         for row in (

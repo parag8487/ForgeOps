@@ -14,6 +14,7 @@ import pytest
 import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy import text
+from src.core import plan_work
 from src.core.plan_contract import TOPICS
 from src.core.plan_store import load_plan
 from src.engineer import runner
@@ -227,7 +228,7 @@ async def test_work_that_was_cut_off_by_a_restart_does_not_hold_the_plan(
 async def test_somebody_who_thinks_for_long_keeps_the_plan(
     client: AsyncClient, readiness_app: Any, project_id: str, provider: Provider, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(runner, "SIGN_OF_LIFE_SECONDS", 0.05)
+    monkeypatch.setattr(plan_work, "SIGN_OF_LIFE_SECONDS", 0.05)
     plan = await _started(client, project_id)
 
     async def think(state: Any, stream: Any) -> dict[str, Any]:

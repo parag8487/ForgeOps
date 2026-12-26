@@ -23,7 +23,7 @@ from ..core.plan_contract import (
     Question,
     path_problem,
 )
-from ..core.project_dossier import ProjectDossier
+from ..core.project_dossier import ProjectDossier, looks_like_deployment_file
 
 #: Kinds with nothing running, for which copies and restarts are not a question.
 _NOTHING_RUNS: Final = frozenset({"cli", "library", "mobile", "desktop", "static_site"})
@@ -279,6 +279,14 @@ def normalise_proposal(
             step.settings.directory = _folder_of(step, [f.path for f in result.files], dossier.paths)
         if for_aws and step.kind == "opentofu" and not _ANOTHER_CLOUD.search(f"{step.title} {step.what_happens}"):
             step.settings.cloud = "aws"
+    handed_over = {p for s in result.delivery for p in (*s.files, *(i.dockerfile for i in s.settings.images))}
+    for file in result.files:
+        # The user is warned before their own code is changed, and only then.
+        settings = file.path.rpartition("/")[2].startswith(".env")
+        if settings or file.path in handed_over or looks_like_deployment_file(file.path, None):
+            file.kind = "deployment"
+        elif file.action == "replace" and file.path not in dossier.deployment_files:
+            file.kind = "application"
     for account in result.decisions:
         account.files = [p.replace("\\", "/").removeprefix("./") for p in account.files]
     in_aws = [step for step in result.delivery if step.settings.cloud == "aws"]

@@ -15,7 +15,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.incident_port import Conclusion, EvidenceRecord
-from .ingestion import from_circuit_breaker, from_deployment_failure, ingest
+from .ingestion import from_circuit_breaker, from_deployment_failure, from_stopped_part, ingest
 
 
 class DeploymentIncidents:
@@ -48,6 +48,24 @@ class DeploymentIncidents:
             ),
         )
 
+    async def record_parts_stopped(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        deployment_id: uuid.UUID,
+        environment: str,
+        parts: Sequence[Mapping[str, object]],
+    ) -> None:
+        """One incident for each part that can be started again by itself. Not committed here either."""
+        for part in parts:
+            await ingest(
+                session,
+                from_stopped_part(
+                    project_id=project_id, deployment_id=deployment_id, environment=environment, part=part
+                ),
+            )
+
     async def record_deployment_success(self, session: AsyncSession, *, deployment_id: uuid.UUID) -> None:
         """Close what this deployment put right: the open failures of the same delivery in the same environment.
 
@@ -58,7 +76,8 @@ class DeploymentIncidents:
             text(
                 "UPDATE incidents SET resolved_at = now() FROM deployments works, deployments failed "
                 "WHERE works.id = :id AND incidents.project_id = works.project_id AND incidents.resolved_at IS NULL "
-                "AND incidents.source = 'deployment_failure' AND incidents.origin_id = failed.id::text "
+                "AND incidents.source IN ('deployment_failure', 'container_exit', 'kubernetes_event') "
+                "AND incidents.origin_id = failed.id::text "
                 "AND failed.environment_id = works.environment_id "
                 "AND failed.delivery->>'kind' IS NOT DISTINCT FROM works.delivery->>'kind' "
                 "AND (failed.plan_id IS DISTINCT FROM works.plan_id "

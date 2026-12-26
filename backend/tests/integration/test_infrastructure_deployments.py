@@ -647,7 +647,160 @@ async def watchman(readiness_app: Any, shop: Shop) -> Watchman:
         settler=state.infrastructure_plans._settler,  # noqa: SLF001 - the composed one
         environments=state.environment_service,
         chokepoint=lambda: state.governance_chokepoint,
+        healer=state.incident_healer,
     )
+
+
+async def _runs_here(shop: Shop, app: Any, kind: str, workloads: list[dict[str, Any]], **more: Any) -> str:
+    """A deployment that worked, on the computer or in a cluster."""
+    shop.environment = await environment(shop.client, shop.project_id, "demo", requires_approval=False)
+    deployment = uuid.uuid4()
+    async with app.state.sessionmaker() as session:
+        await session.execute(
+            text(
+                "INSERT INTO deployments (id, project_id, environment_id, tenant_id, status, healthy, stable, manifests, "
+                "manifest_digest, namespace, cluster_context, report, delivery, requested_by, completed_at) "
+                "SELECT :i, p.id, :e, p.tenant_id, 'applied', true, true, CAST(:m AS jsonb), 'sha256:x', 'shop', :context, "
+                "CAST(:r AS jsonb), CAST(:d AS jsonb), :u, now() FROM projects p WHERE p.id = :p"
+            ),
+            {
+                "i": deployment,
+                "p": shop.project_id,
+                "e": shop.environment,
+                "m": json.dumps([f"{kind}.yaml"]),
+                "context": "kind-shop" if kind == "kubernetes" else None,
+                "r": json.dumps({"kind": kind, "workloads": workloads, **more}),
+                "d": json.dumps({"kind": kind, "title": "Run it"}),
+                "u": app.dependency_overrides[require_principal]().user_id,
+            },
+        )
+        await session.commit()
+    return str(deployment)
+
+
+def _asked(shop: Shop, operation: str) -> list[dict[str, Any]]:
+    return [{k: v for k, v in args.items() if k != "change_set_id"} for args in shop.computer.sent(operation)]
+
+
+@wires("incident_healer")
+async def test_a_container_that_does_not_answer_is_started_again(
+    shop: Shop, client: AsyncClient, watchman: Watchman, readiness_app: Any
+) -> None:
+    """Docker starts one again that has ended. One that runs and does not answer, it only calls unhealthy."""
+    deployment = await _runs_here(shop, readiness_app, "docker", [{"kind": "container", "name": "web"}])
+    says, one = (
+        shop.computer.says,
+        {"name": "web", "state": "running", "status": "Up 2 days (healthy)", "health": "healthy"},
+    )
+    says["docker.inventory"] = {"containers": [one]}
+    assert await watchman.round() == 0
+    says["docker.inventory"] = {"containers": [one | {"status": "Up 2 days (unhealthy)", "health": "unhealthy"}]}
+    assert (await watchman.round(), await watchman.round()) == (0, 1)
+    assert (await shop.read(deployment))["status"] == "degraded"
+    assert _asked(shop, "docker.container_action") == [{"action": "restart", "container": "web"}]
+
+    [incident] = (await client.get(f"/api/v1/projects/{shop.project_id}/incidents")).json()["incidents"]
+    assert incident["source"] == "container_exit" and "web" in incident["title"]
+    log = f"/api/v1/incidents/{incident['id']}/healing"
+    assert [a["state"] for a in (await client.get(log)).json()["actions"]] == ["executing"]
+    await shop.computer.answers("applied", {"action": "restart"}, command=shop.computer.last("docker.container_action"))
+    assert [a["state"] for a in (await client.get(log)).json()["actions"]] == ["succeeded"]
+    await watchman.round()
+    assert len(shop.computer.sent("docker.container_action")) == 1, "not again so soon"
+
+    says["docker.inventory"] = {"containers": [one]}
+    assert await watchman.round() == 1
+    assert (await client.get(f"/api/v1/projects/{shop.project_id}/incidents")).json()["incidents"] == []
+
+
+@pytest.mark.parametrize("status", ["Exited (0) 2 hours ago", "Exited (137) 2 hours ago", "Exited (143) 2 hours ago"])
+async def test_what_somebody_stopped_stays_stopped(
+    shop: Shop, watchman: Watchman, readiness_app: Any, status: str
+) -> None:
+    deployment = await _runs_here(shop, readiness_app, "docker", [{"kind": "container", "name": "web"}])
+    shop.computer.says["docker.inventory"] = {"containers": [{"name": "web", "state": "exited", "status": status}]}
+    assert (await watchman.round(), await watchman.round()) == (0, 0)
+    assert (await shop.read(deployment))["status"] == "applied" and not shop.computer.sent("docker.container_action")
+
+
+async def test_a_job_that_is_done_is_nothing_that_broke(shop: Shop, watchman: Watchman, readiness_app: Any) -> None:
+    parts = [{"kind": "container", "name": "prepare"}, {"kind": "container", "name": "web"}]
+    deployment = await _runs_here(shop, readiness_app, "compose", parts, stack="shop")
+    known = {"compose_project": "shop", "state": "running", "status": "Up 2 days"}
+    job = known | {
+        "name": "shop-prepare-1",
+        "compose_service": "prepare",
+        "state": "exited",
+        "status": "Exited (0) 2 days ago",
+    }
+    web = known | {"name": "shop-web-1", "compose_service": "web"}
+    shop.computer.says["docker.inventory"] = {"containers": [job, web]}
+    assert (await watchman.round(), await watchman.round()) == (0, 0)
+    crashed = web | {"state": "exited", "status": "Exited (1) 1 minute ago"}
+    shop.computer.says["docker.inventory"] = {"containers": [job, crashed]}
+    assert (await watchman.round(), await watchman.round()) == (0, 1)
+    assert (await shop.read(deployment))["report"]["error"] == "web: Exited (1) 1 minute ago"
+    assert _asked(shop, "docker.container_action") == [{"action": "restart", "container": "shop-web-1"}]
+
+
+async def test_a_workload_in_a_cluster_is_seen_as_it_is_now(shop: Shop, watchman: Watchman, readiness_app: Any) -> None:
+    deployment = await _runs_here(
+        shop, readiness_app, "kubernetes", [{"kind": "deployment", "name": "web", "ready": True}]
+    )
+
+    def cluster(ready: int, desired: int = 3, *pods: dict[str, Any]) -> dict[str, Any]:
+        workload = {"namespace": "shop", "kind": "Deployment", "name": "web"}
+        return {"workloads": [workload | {"desired_replicas": desired, "ready_replicas": ready}], "pods": list(pods)}
+
+    says = shop.computer.says
+    says["kubernetes.inventory"] = cluster(3)
+    now = (await shop.client.get(f"{shop.at}/{deployment}/now")).json()
+    assert now["parts"] == [
+        {"name": "web", "type": "deployment", "state": "3 of 3 ready", "healthy": True, "detail": ""}
+    ]
+    assert shop.computer.sent("kubernetes.inventory")[0] == {"namespace": "shop", "context": "kind-shop"}
+    assert await watchman.round() == 0
+
+    says["kubernetes.inventory"] = cluster(0, 0)
+    assert (await shop.client.get(f"{shop.at}/{deployment}/now")).json()["paused"] is True
+    assert (await watchman.round(), await watchman.round()) == (0, 0), "scaled to nothing on purpose"
+
+    says["kubernetes.inventory"] = cluster(
+        1, 3, {"namespace": "shop", "name": "web-6b-x2", "reason": "CrashLoopBackOff"}
+    )
+    assert (await watchman.round(), await watchman.round()) == (0, 1)
+    assert (await shop.read(deployment))["report"]["error"] == "web: 1 of 3 ready, CrashLoopBackOff"
+    [restart] = _asked(shop, "kubernetes.workload_action")
+    assert restart == {
+        "action": "restart",
+        "kind": "deployment",
+        "name": "web",
+        "namespace": "shop",
+        "context": "kind-shop",
+    }
+
+
+async def test_a_paused_workload_comes_back_with_as_many_copies(
+    shop: Shop, readiness_app: Any, watchman: Watchman
+) -> None:
+    deployment = await _runs_here(
+        shop, readiness_app, "kubernetes", [{"kind": "deployment", "name": "web", "ready": True}]
+    )
+    there = {"namespace": "shop", "kind": "Deployment", "name": "web", "desired_replicas": 3, "ready_replicas": 3}
+    shop.computer.says["kubernetes.inventory"] = lambda _args: {"workloads": [there]}
+
+    async def act(action: str) -> dict[str, Any]:
+        asked = await shop.client.post(f"{shop.at}/{deployment}/actions", json={"action": action})
+        assert asked.status_code == 202, asked.text
+        await shop.computer.answers(
+            "applied", {"healthy": True}, command=shop.computer.last("kubernetes.workload_action")
+        )
+        return _asked(shop, "kubernetes.workload_action")[-1]
+
+    assert (await act("pause"))["replicas"] == 0
+    there |= {"desired_replicas": 0, "ready_replicas": 0}
+    assert (await act("pause"))["replicas"] == 0, "a second pause must not forget how many there were"
+    assert (await act("resume"))["replicas"] == 3
 
 
 async def test_something_that_breaks_later_is_noticed_and_told(

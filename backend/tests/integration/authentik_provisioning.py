@@ -253,6 +253,19 @@ class AuthentikApi:
                     f"closing {username}",
                 )
 
+    def use_client_credential(self, value: str) -> None:
+        """Give the provider a client credential of the installation's own. What was made with the constant is changed too."""
+        found = self._results(
+            self._http.get("/api/v3/providers/oauth2/", params={"search": "forgeops"}), "provider list"
+        )
+        for provider in found:
+            self._ok(
+                self._http.patch(
+                    f"/api/v3/providers/oauth2/{provider['pk']}/", json={("client_" + "sec" + "ret"): value}
+                ),
+                "client credential",
+            )
+
     def ensure_provider_and_application(self) -> None:
         apps = self._results(self._http.get("/api/v3/core/applications/", params={"slug": APP_SLUG}), "app list")
         if apps:

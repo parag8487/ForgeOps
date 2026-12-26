@@ -22,7 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -120,6 +120,16 @@ class DeploymentIncidentRecorder(Protocol):
         deployment_id: uuid.UUID,
         environment: str,
         reason: str,
+    ) -> None: ...
+
+    async def record_parts_stopped(
+        self,
+        session: AsyncSession,
+        *,
+        project_id: uuid.UUID,
+        deployment_id: uuid.UUID,
+        environment: str,
+        parts: Sequence[Mapping[str, object]],
     ) -> None: ...
 
 
@@ -295,6 +305,7 @@ class DeploymentService:
         self, session: AsyncSession, *, deployment_id: uuid.UUID, environment: str, report: dict[str, Any]
     ) -> None:
         """It worked when it was deployed. Until it works again, an earlier one is what can be gone back to."""
+        parts = report.pop("restartable", None)
         await session.execute(
             text(
                 "UPDATE deployments SET status = 'degraded', healthy = false, stable = false, "
@@ -305,6 +316,15 @@ class DeploymentService:
         )
         if self._incidents is not None:
             record = await self.read(session, deployment_id=deployment_id)
+            if parts:
+                await self._incidents.record_parts_stopped(
+                    session,
+                    project_id=record.project_id,
+                    deployment_id=deployment_id,
+                    environment=environment,
+                    parts=parts,
+                )
+                return
             await self._incidents.record_deployment_failure(
                 session,
                 project_id=record.project_id,

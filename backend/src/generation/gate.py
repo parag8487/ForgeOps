@@ -104,7 +104,9 @@ def check_files(
     everywhere = {**dossier.bodies, **files}
     for step in delivery:
         # A finding about a file nobody writes now, or about the module as a whole, goes to one that is being written.
-        for path, message, blocking in module_problems(with_its_images(step, everywhere), everywhere):
+        for path, message, blocking in module_problems(
+            with_its_images(step, everywhere), everywhere, before=dossier.bodies
+        ):
             written = [path] if path in files else [p for p in files if p in files_of(step, files)][:1]
             found += [Finding(p, message, blocking) for p in written]
 
@@ -286,9 +288,12 @@ def _blanks_and_credentials(content: str) -> list[str]:
         problems.append(
             "it contains FORGEOPS_REDACTED, which stands for a secret that was removed before you saw it; read the value from a named variable instead"
         )
-    if blanks := sorted({m.group(0).strip() for m in _BLANK.finditer(content)}):
+    if blanks := [
+        f'line {n}: "{line.strip()[:160]}"' for n, line in enumerate(content.splitlines(), 1) if _BLANK.search(line)
+    ]:
         problems.append(
-            f"it leaves a blank for somebody to fill in ({', '.join(blanks[:5])}); use a value from the project, or read it from a named variable"
+            f"it leaves a blank for somebody to fill in, or speaks of one ({'; '.join(blanks[:5])}); use a value from the project, "
+            "or read it from a named variable, and keep such words out of comments as well"
         )
     return problems
 

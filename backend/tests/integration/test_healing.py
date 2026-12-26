@@ -272,19 +272,19 @@ class TestAnAutoActionCannotWidenItsScope:
         with pytest.raises(HealingRefusedError, match="no remedy is defined"):
             plan_from_incident(source="build_failure", detail={})
 
-    def test_only_a_pod_is_restartable_not_any_kubernetes_kind(self) -> None:
-        """Deleting a Deployment is not a restart, and one remedy meaning different things per kind is how
-        an automated action does something nobody intended."""
+    def test_only_what_has_pods_is_restartable_not_any_kubernetes_kind(self) -> None:
+        """The agent restarts the pods of a workload. It has no operation for a single pod, and none for a Service."""
         with pytest.raises(HealingRefusedError, match="not restartable"):
             plan_from_incident(
                 source="kubernetes_event",
-                detail={"namespace": "default", "name": "api", "kind": "Deployment"},
+                detail={"namespace": "default", "name": "api", "kind": "Service"},
             )
         plan = plan_from_incident(
             source="kubernetes_event",
-            detail={"namespace": "default", "name": "api", "kind": "Pod", "reason": "CrashLoopBackOff"},
+            detail={"namespace": "default", "name": "api", "kind": "Deployment", "reason": "CrashLoopBackOff"},
         )
-        assert plan.arguments == {"action": "restart", "namespace": "default", "pod": "api"}
+        assert plan.operation == "kubernetes.workload_action"
+        assert plan.arguments == {"action": "restart", "namespace": "default", "kind": "deployment", "name": "api"}
 
     @pytest.mark.asyncio
     async def test_the_executed_arguments_name_the_incidents_own_container(

@@ -126,6 +126,15 @@ async def test_nothing_canned_is_delivered_when_the_model_cannot_do_it(dossier: 
     assert set(outcome.drafts) == {"stack.yaml"}  # what was right is kept for the retry
 
 
+async def test_a_correction_that_is_still_wrong_is_corrected_once_more(dossier: ProjectDossier) -> None:
+    """Seen live: the second version differed from the first and had the same mistake, and nobody asked for a third."""
+    first, second = (DOCKERFILE.replace("COPY server.js ./", f"COPY {name} ./") for name in ("app.js", "main.js"))
+    model = ScriptedModel(*(_answer(Dockerfile=body) for body in (first, second, DOCKERFILE)), CLEAN)
+    outcome, _ = await _run(model, _order(dossier, "Dockerfile"))
+    assert outcome.iterations_used == 3 and outcome.status == "accepted"
+    assert "'main.js', which does not exist" in model.prompts[2] and outcome.files[0].content == DOCKERFILE
+
+
 async def test_a_retry_starts_from_what_was_right(dossier: ProjectDossier) -> None:
     model = ScriptedModel(_answer(Dockerfile=DOCKERFILE), CLEAN)
     outcome, _ = await _run(model, _order(dossier, "Dockerfile", "stack.yaml", drafts={"stack.yaml": STACK}))

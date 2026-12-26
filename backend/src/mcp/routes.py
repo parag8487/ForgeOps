@@ -23,7 +23,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request, Response
-from fastapi.responses import HTMLResponse, ORJSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 from ..auth.dependencies import require_mcp_principal
 from ..core.errors import ProblemException
@@ -56,7 +56,7 @@ def _require(request: Request, attr: str) -> Any:
     return value
 
 
-@router.post("", response_class=ORJSONResponse)
+@router.post("", response_class=JSONResponse)
 async def mcp_ingress(request: Request) -> Response:
     """Single MCP ingress. Dispatch is chosen from headers, never from the body.
 
@@ -80,12 +80,12 @@ async def mcp_ingress(request: Request) -> Response:
     if method == "tools/list":
         # The body is deliberately NOT read on this path.
         result = await gateway.handle_tools_list(authorization=authorization, headers=headers)
-        return ORJSONResponse(result, headers=_trace_response(request))
+        return JSONResponse(result, headers=_trace_response(request))
 
     if method == "tools/call":
         body = await request.body()
         result = await gateway.handle_tools_call(authorization=authorization, headers=headers, body=body)
-        return ORJSONResponse(result, headers=_trace_response(request))
+        return JSONResponse(result, headers=_trace_response(request))
 
     if method.startswith("tasks/"):
         return await _handle_tasks(request, gateway, method, authorization, headers)
@@ -147,7 +147,7 @@ async def _handle_tasks(
 
     if method == "tasks/create":
         record = await store.create(kind=params.get("kind", "generic"), owner="default")
-        return ORJSONResponse(_record_payload(record), headers=_trace_response(request))
+        return JSONResponse(_record_payload(record), headers=_trace_response(request))
 
     if not task_id:
         raise ProblemException(
@@ -213,7 +213,7 @@ async def _handle_tasks(
             detail=f"No task with id '{task_id}'.",
         )
 
-    return ORJSONResponse(_record_payload(record), headers=_trace_response(request))
+    return JSONResponse(_record_payload(record), headers=_trace_response(request))
 
 
 def _record_payload(record: Any) -> dict[str, Any]:
@@ -227,7 +227,7 @@ def _record_payload(record: Any) -> dict[str, Any]:
     return dict(record)
 
 
-@router.get("/servers", response_class=ORJSONResponse)
+@router.get("/servers", response_class=JSONResponse)
 async def list_servers(request: Request) -> Response:
     """Registry introspection. Requires a verified bearer token like every other
     gateway surface, so the registry cannot be enumerated anonymously."""
@@ -244,10 +244,10 @@ async def list_servers(request: Request) -> Response:
         }
         for d in registry.all().values()
     ]
-    return ORJSONResponse({"servers": servers}, headers=_trace_response(request))
+    return JSONResponse({"servers": servers}, headers=_trace_response(request))
 
 
-@router.get("/apps/{name}", response_class=ORJSONResponse)
+@router.get("/apps/{name}", response_class=JSONResponse)
 async def get_app_descriptor(name: str, request: Request) -> Response:
     """MCP App descriptor. The host page is served separately at /apps/{name}/host."""
     registry: McpAppRegistry = getattr(request.app.state, "mcp_app_registry", None) or McpAppRegistry()
@@ -263,7 +263,7 @@ async def get_app_descriptor(name: str, request: Request) -> Response:
 
     headers = _trace_response(request)
     headers["Content-Security-Policy"] = CSP_POLICY
-    return ORJSONResponse(descriptor.to_dict(), headers=headers)
+    return JSONResponse(descriptor.to_dict(), headers=headers)
 
 
 @router.get("/apps/{name}/host", response_class=HTMLResponse)

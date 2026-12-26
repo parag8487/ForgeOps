@@ -112,6 +112,9 @@ class Computer:
     def sent(self, operation: str) -> list[dict[str, Any]]:
         return [c["args"] for c in self.commands if c["operation"] == operation]
 
+    def last(self, operation: str) -> dict[str, Any]:
+        return next(c for c in reversed(self.commands) if c["operation"] == operation)
+
     async def answers(self, status: str, report: Any, *, command: dict[str, Any] | None = None) -> None:
         """The end of the newest command, or of the one that is named, on the way the hub gives it to the server."""
         command_id = (command or self.commands[-1])["command_id"]

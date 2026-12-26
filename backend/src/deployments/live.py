@@ -8,9 +8,10 @@ agent's operations answers, and that is decided here by how the deployment was d
 
 from __future__ import annotations
 
+import re
 import uuid
-from collections.abc import Callable
-from typing import Annotated, Any, Literal
+from collections.abc import Callable, Mapping, Sequence
+from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
@@ -29,6 +30,7 @@ from ..governance.chokepoint import (
     DOCKER_CONTAINER_OPERATION,
     DOCKER_INVENTORY_OPERATION,
     DOCKER_LOGS_OPERATION,
+    KUBERNETES_INVENTORY_OPERATION,
     KUBERNETES_POD_DETAIL_OPERATION,
     KUBERNETES_WORKLOAD_OPERATION,
     GovernanceChokepoint,
@@ -162,22 +164,46 @@ async def look(
         found = await governance.read_inventory(
             session, project_id=record.project_id, principal=principal, operation=DOCKER_INVENTORY_OPERATION, args={}
         )
+        there = [c for c in found.get("containers") or [] if _is_one_of(c, record)]
         return {
             "kind": kind,
-            "parts": [_container(c) for c in found.get("containers") or [] if _is_one_of(c, record)],
+            "parts": [_container(c) for c in there],
+            "paused": bool(there) and all(_was_stopped(c) for c in there),
             "address": (record.report or {}).get("address"),
             "observed_at": found.get("observed_at"),
         }
-    # A cluster has a page of its own that shows it live. Here is how it was when it was deployed.
+    if kind not in {"kubernetes", "helm"}:
+        # Nobody can look at a module for another cloud yet. Here is how it was when it was deployed.
+        return {
+            "kind": kind,
+            "parts": [
+                {"name": w.get("name"), "type": w.get("kind"), "state": w.get("detail"), "healthy": w.get("ready")}
+                for w in _workloads(record)
+            ],
+            "address": (record.report or {}).get("address"),
+            "observed_at": record.completed_at,
+        }
+    found = await governance.read_inventory(
+        session,
+        project_id=record.project_id,
+        principal=principal,
+        operation=KUBERNETES_INVENTORY_OPERATION,
+        args=_in_cluster(record),
+    )
+    wanted = {(str(w.get("kind")).lower(), w.get("name")) for w in _workloads(record)}
+    seen = [w for w in found.get("workloads") or [] if (str(w.get("kind")).lower(), w.get("name")) in wanted]
     return {
         "kind": kind,
-        "parts": [
-            {"name": w.get("name"), "type": w.get("kind"), "state": w.get("detail"), "healthy": w.get("ready")}
-            for w in _workloads(record)
-        ],
+        "parts": [_workload(w, found.get("pods") or []) for w in seen],
+        "paused": bool(seen) and all(w.get("desired_replicas") == 0 for w in seen),
         "address": (record.report or {}).get("address"),
-        "observed_at": record.completed_at,
+        "observed_at": found.get("observed_at"),
     }
+
+
+def _in_cluster(record: DeploymentRecord) -> dict[str, Any]:
+    context = {"context": record.cluster_context} if record.cluster_context else {}
+    return {"namespace": record.namespace or "default", **context}
 
 
 class RunningDeployments:
@@ -223,6 +249,10 @@ class RunningDeployments:
         )
 
 
+#: How Docker words the end of a container that did its work (0) or that was told to stop (137 and 143).
+_ON_PURPOSE: Final = re.compile(r"Exited \((?:0|137|143)\)")
+
+
 def _is_one_of(container: dict[str, Any], record: DeploymentRecord, part: str | None = None) -> bool:
     """A container by its own name, or by the service it is in the deployment's stack: a report names it after that."""
     names = {part} if part else {str(w.get("name")) for w in _workloads(record)}
@@ -232,6 +262,28 @@ def _is_one_of(container: dict[str, Any], record: DeploymentRecord, part: str | 
     return str(container.get("name")) in names
 
 
+def _was_stopped(container: Mapping[str, Any]) -> bool:
+    """Somebody stopped it, or it did its work and ended. One that crashes says so with another code."""
+    return container.get("state") in {"paused", "created"} or (
+        container.get("state") == "exited" and _ON_PURPOSE.match(str(container.get("status"))) is not None
+    )
+
+
+def _workload(workload: Mapping[str, Any], pods: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    ready, desired, name = workload.get("ready_replicas"), workload.get("desired_replicas"), str(workload.get("name"))
+    own = (
+        p for p in pods if str(p.get("name")).startswith(f"{name}-") and p.get("namespace") == workload.get("namespace")
+    )
+    known = ready is not None and desired is not None
+    return {
+        "name": name,
+        "type": str(workload.get("kind")).lower(),
+        "state": f"{ready} of {desired} ready" if known else "nobody knows how many are ready",
+        "healthy": ready >= desired if known else None,
+        "detail": ", ".join(sorted({str(p["reason"]) for p in own if p.get("reason")})),
+    }
+
+
 def _container(container: dict[str, Any]) -> dict[str, Any]:
     running, health = container.get("state") == "running", container.get("health") or ""
     return {
@@ -239,7 +291,9 @@ def _container(container: dict[str, Any]) -> dict[str, Any]:
         "address": container.get("name"),
         "type": "container",
         "state": str(container.get("status") or container.get("state")),
-        "healthy": running and health != "unhealthy" if health != "starting" else None,
+        "healthy": None
+        if (running and health == "starting") or _was_stopped(container)
+        else running and health != "unhealthy",
         "figures": {k: container[k] for k in ("cpu_percent", "memory_bytes") if container.get(k) is not None},
     }
 
@@ -294,6 +348,7 @@ async def act(body: Wanted, record: Own, request: Request, principal: Caller, se
             if _is_one_of(c, record, body.part)
         ]
     else:
+        copies = await _copies(_governance(request), session, principal, record) if body.action != "restart" else {}
         targets = [
             (
                 KUBERNETES_WORKLOAD_OPERATION,
@@ -303,7 +358,7 @@ async def act(body: Wanted, record: Own, request: Request, principal: Caller, se
                     "kind": w.get("kind"),
                     "name": w.get("name"),
                     "namespace": record.namespace or "default",
-                    **({} if body.action == "restart" else {"replicas": 0 if body.action == "pause" else 1}),
+                    **_scaled(body.action, copies.get(str(w.get("name")), 1)),
                     **({"context": record.cluster_context} if record.cluster_context else {}),
                 },
             )
@@ -330,6 +385,36 @@ async def act(body: Wanted, record: Own, request: Request, principal: Caller, se
         )
         asked += [{"change_set_id": str(submission.change_set_id), "status": submission.status, "target": target}]
     return {"action": body.action, "asked": asked}
+
+
+def _scaled(action: str, copies: int) -> dict[str, int]:
+    """`was` is for the change's own record: it is what a later resume reads."""
+    return {"pause": {"replicas": 0, "was": copies}, "resume": {"replicas": copies}}.get(action, {})
+
+
+async def _copies(
+    governance: GovernanceChokepoint, session: AsyncSession, principal: Principal, record: DeploymentRecord
+) -> dict[str, int]:
+    """How many copies each workload has now, or had before it was paused."""
+    rows = await session.execute(
+        text(
+            "SELECT DISTINCT ON (operation_args ->> 'name') operation_args ->> 'name', (operation_args ->> 'was')::int "
+            "FROM change_sets WHERE project_id = :p AND operation_args ->> 'deployment_id' = :id "
+            "AND operation_args ->> 'was' IS NOT NULL ORDER BY operation_args ->> 'name', created_at DESC"
+        ),
+        {"p": record.project_id, "id": str(record.id)},
+    )
+    copies = {str(name): int(was) for name, was in rows if was}
+    seen = await governance.read_inventory(
+        session,
+        project_id=record.project_id,
+        principal=principal,
+        operation=KUBERNETES_INVENTORY_OPERATION,
+        args=_in_cluster(record),
+    )
+    return copies | {
+        str(w.get("name")): int(w["desired_replicas"]) for w in seen.get("workloads") or [] if w.get("desired_replicas")
+    }
 
 
 @router.post("/go-back", status_code=202, summary="Run the version of an earlier deployment again")

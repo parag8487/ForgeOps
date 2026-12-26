@@ -23,14 +23,15 @@ HOW_IT_IS_DONE: Final = """## HOW FORGEOPS CARRIES OUT A MODULE FOR AWS
 Everything the project needs in AWS is one OpenTofu module, delivered by one step of the kind `opentofu` with `settings.cloud` = "aws" and `settings.directory`. ForgeOps does the rest, so the module leaves it out:
 - The user chooses the account and the region on the page. `provider "aws" {}` names no region, no profile and no key. A second provider with an `alias` and region us-east-1 is there only when CloudFront needs a certificate or a firewall.
 - `terraform { backend "s3" {} }` stays empty. ForgeOps keeps the state in a private bucket of that account, which it makes itself. OpenTofu 1.12 and version 6 of the provider `hashicorp/aws` carry the module out.
-- ForgeOps fills in the variables `name` (the project), `environment`, `region`, `secrets_path`, and one `image_<name>` for each image of `settings.images`. The module declares those it uses, without a default. Everything is named after `${var.name}-${var.environment}`, because several environments may share an account; the name of a load balancer or a target group is cut to 32 characters and does not end in a hyphen.
+- ForgeOps fills in the variables `name` (the project), `environment`, `region`, `secrets_path`, and one `image_<name>` for each image of `settings.images`. The module declares those it uses, without a default. Everything is named after `${var.name}-${var.environment}`, because several environments may share an account; the name of a load balancer or a target group is cut to 32 characters and does not end in a hyphen. The names of S3 buckets are shared by everybody who uses AWS, so a bucket gets `bucket_prefix = "${var.name}-${var.environment}-"` and no `bucket`.
 - Images: ForgeOps builds each image of `settings.images`, which has a short `name`, its `dockerfile`, its `context` and the `platform` it runs on, and sends it to the registry of the account. The finished address is in `var.image_<name>`. The module makes no ECR repository. When it runs on another processor than the computer that builds it has, everything a stage does is emulated and many times slower: a stage that compiles or bundles starts with `FROM --platform=$BUILDPLATFORM` and builds for `$TARGETOS` and `$TARGETARCH`, and only the last stage is of the processor it runs on.
 - Values: ForgeOps keeps every name of `settings.environment` encrypted in Parameter Store as `${var.secrets_path}/NAME`, before anything is made, and starts whatever reads one again when it changes. A container gets it with `secrets = [{ name = "NAME", valueFrom = "arn:aws:ssm:…:parameter${var.secrets_path}/NAME" }]`, and its execution role may `ssm:GetParameters` on that path. Nothing else is there: what is no secret, such as a port or a directory, is written in the module as plain `environment`, or left out where the code has the right default. A value is never a variable or a data source of the module, because those are written into the state. Only what the module itself needs, such as an e-mail address for alarms, is `TF_VAR_name` in `settings.environment` and a variable `name`.
-- A password the module needs for its own database is made without being written into the state either: `ephemeral "random_password"`, given to the database as `password_wo` and, inside the finished address, to an `aws_ssm_parameter` at `${var.secrets_path}/DATABASE_URL` as `value_wo`, each with its `…_wo_version`. The parameter has `lifecycle { replace_triggered_by = [the database] }`. Nobody is asked for such a value, so it is not in `settings.environment`.
+- A password the module needs for its own database is made without being written into the state either: `ephemeral "random_password"`, given to the database as `password_wo` and, inside the finished address, to an `aws_ssm_parameter` at `${var.secrets_path}/DATABASE_URL` as `value_wo`, each with its `…_wo_version`. The parameter has `lifecycle { replace_triggered_by = [the database] }`. Such a value is only sent again when its version is raised. Whoever changes the address raises the version of the address and that of the password together, because the random password is another one each time. Nobody is asked for such a value, so it is not in `settings.environment`.
+- PostgreSQL 15 and newer in RDS, and 17 and newer in Aurora, refuse a connection that is not encrypted. The address says so in the words of the project's driver: `?sslmode=require` for most, `?sslmode=no-verify` for node-postgres (`pg`), which would otherwise look for AWS's certificate in the image, and `?ssl=require` for asyncpg.
 - Websites, and nothing else: `settings.sites` says where the finished files are, a directory of the project or a `path` in an image that builds them, and which outputs of the module name the `bucket` and the `distribution`. ForgeOps sends the files after the module is applied, with the right caching, and clears CloudFront. The module makes the bucket and the distribution and no `aws_s3_object`.
 - One output is `url`, the address ForgeOps asks afterwards, with https:// where there is HTTPS.
 - The user is shown everything that would be created, changed and deleted, and what it costs, before it is made. Afterwards ForgeOps watches services, functions, databases and distributions until they work, and reads their logs when they do not. So the module never waits (`wait_for_steady_state`), and it starts no program: no `provisioner`, no `null_resource`, no `external` data source.
-- A pipeline beside it tests the project and builds the image to see that it can be built. It signs in nowhere, pushes nothing and never applies the module: ForgeOps builds and sends the images with every deployment, and two that change the same things undo each other's work.
+- A pipeline beside it tests the project and builds the image to see that it can be built. It signs in nowhere, pushes nothing and never applies the module: ForgeOps builds and sends the images with every deployment, and two that change the same things undo each other's work. It has no job for the delivery, not even one that says so.
 - A new version is another image and another plan of the same module, so there is no `ignore_changes` on an image or a task definition. Where automatic scaling sets the number of copies, `ignore_changes = [desired_count]` belongs to the service.
 - Taking everything down has to work. A bucket has `force_destroy` only when its contents can be made again. There is no `prevent_destroy`, and `deletion_protection` only when the user asked for it: ForgeOps shows what will be deleted and asks twice."""
 
@@ -70,7 +71,12 @@ class Block:
         for found in re.finditer(rf"^[ \t]*{re.escape(setting)}[ \t]*=[ \t]*(.+?)[ \t]*$", self.body, re.M):
             before = self.body[: found.start()]
             if all(before.count(left) == before.count(right) for left, right in ("{}", "()", "[]")):
-                return found[1]
+                value = found[1]
+                for line in self.body[found.end() :].splitlines()[1:]:  # a list may stand on several lines
+                    if value.count("[") <= value.count("]"):
+                        break
+                    value += f" {line.strip()}"
+                return value
         return None
 
 
@@ -164,8 +170,11 @@ def platform_of(module: Sequence[Block]) -> str:
     return "linux/arm64" if re.search(r'"(?:ARM64|arm64)"', body) else "linux/amd64"
 
 
-def module_problems(step: DeliveryStep, bodies: Mapping[str, str]) -> list[tuple[str, str, bool]]:
-    """What would not work, as the file to change, a sentence, and whether it stops the deployment."""
+def module_problems(
+    step: DeliveryStep, bodies: Mapping[str, str], *, before: Mapping[str, str] | None = None
+) -> list[tuple[str, str, bool]]:
+    """What would not work, as the file to change, a sentence, and whether it stops the deployment. `before` is what the
+    project has now, which may run already."""
     files = files_of(step, bodies)
     if not goes_to_aws(step) or not files:
         return []
@@ -176,6 +185,10 @@ def module_problems(step: DeliveryStep, bodies: Mapping[str, str]) -> list[tuple
         *_about_values(step, module, first, files),
         *_about_aws(module, first),
         *_about_kept_files(module),
+        *_about_data(module),
+        *_about_secrets_sent_again(
+            module, [one for path, body in files_of(step, before or {}).items() for one in blocks(path, body)]
+        ),
     ]
 
 
@@ -331,6 +344,162 @@ def _about_kept_files(module: Sequence[Block]) -> Iterator[tuple[str, str, bool]
                 "`deployment_maximum_percent = 100` and `deployment_minimum_healthy_percent = 0`",
                 False,
             )
+
+
+def _secrets(module: Sequence[Block]) -> dict[tuple[str, str], tuple[Block, str, str | None]]:
+    """Every write-only value, by where it is: what it is set to, and its version."""
+    return {
+        (f"{one.type}.{one.name}", setting): (one, one.value(setting) or "", one.value(f"{setting}_version"))
+        for one in module
+        if one.kind == "resource"
+        for setting in re.findall(r"^[ \t]*(\w+_wo)[ \t]*=", one.body, re.M)
+    }
+
+
+def _about_secrets_sent_again(module: Sequence[Block], before: Sequence[Block]) -> Iterator[tuple[str, str, bool]]:
+    """OpenTofu never sees what a write-only value was, so it sends one again only when its version is another."""
+    now, then = _secrets(module), _secrets(before)
+    raised = {at for at in now.keys() & then.keys() if now[at][2] != then[at][2]}
+    for at in now.keys() & then.keys():
+        where, setting = at
+        one, value, version = now[at]
+        made = set(re.findall(r"ephemeral\.[\w-]+\.[\w-]+", value))
+        beside = sorted(k for k in now if k != at and made & set(re.findall(r"ephemeral\.[\w-]+\.[\w-]+", now[k][1])))
+        if value != then[at][1] and at not in raised:
+            others = "".join(
+                f", and with it `{s}_version` of `{w}`, because the random value is another one each time"
+                for w, s in beside
+            )
+            yield (
+                one.path,
+                f"`{where}` has another `{setting}` than before and the same version ({version}), so the old value would stay "
+                f"in the account. Raise `{setting}_version`{others}",
+                True,
+            )
+        elif at not in raised and any(k in raised for k in beside):
+            yield (
+                one.path,
+                f"`{where}` shares a random value with something whose version was raised, and that value is another one each "
+                f"time. Raise its `{setting}_version` as well, or the two no longer agree",
+                True,
+            )
+
+
+#: What holds data, and the setting that keeps it unreadable for whoever gets hold of the disk. It costs nothing.
+_ENCRYPTED: Final = {
+    "aws_db_instance": "storage_encrypted",
+    "aws_rds_cluster": "storage_encrypted",
+    "aws_docdb_cluster": "storage_encrypted",
+    "aws_efs_file_system": "encrypted",
+    "aws_elasticache_replication_group": "at_rest_encryption_enabled",
+}
+#: The host in an address, with whatever is filled into it.
+_HOST: Final = re.compile(
+    r"\b(?:https?|tcp|rediss?|postgres(?:ql)?|mysql|mongodb|amqps?|nats|kafka)://(?:[^\s\"/@]*@)?(?P<host>(?:\$\{[^}]*\}|[\w.-])+)"
+)
+#: The name of a bucket that is made of nothing but the project's own words. One like a domain belongs to its owner.
+_MAY_BE_TAKEN: Final = re.compile(r'(?:var|local)\.\w+|"(?:\$\{\s*(?:var|local)\.\w+\s*\}|[\w-])+"')
+
+
+def _is_ones_own(name: str, module: Sequence[Block]) -> bool:
+    """What a local in the name stands for has something in it that only this account has."""
+    known = [one for one in module if one.kind == "locals"]
+    meant = (one.value(local) or "" for local in re.findall(r"local\.(\w+)", name) for one in known)
+    return any(re.search(r"\b(?:data|random_\w+|aws_\w+)\.", text) for text in meant)
+
+
+_MAKES_NAMES: Final = re.compile(r"service_connect_configuration|service_registries")
+
+
+_POSTGRES: Final = re.compile(r"\bpostgres(?:ql)?(?:\+\w+)?://[^\s\"]+")
+
+
+def _wants_encryption(one: Block) -> bool:
+    if one.kind != "resource" or one.type != "aws_db_instance" or '"postgres"' not in (one.value("engine") or ""):
+        return False
+    version = one.value("engine_version")
+    if version is None:
+        return True  # AWS takes a new one
+    written = re.match(r'"(\d+)', version)
+    return written is not None and int(written[1]) >= 15
+
+
+def _leads_nowhere(host: str) -> bool:
+    """A name of one word. In AWS nobody knows what a service is called, unless the module makes its name known."""
+    filled_in = re.findall(r"\$\{([^}]*)\}", host)
+    written = re.sub(r"\$\{[^}]*\}", "", host)
+    if not written or "." in written or host in {"localhost", "host"}:
+        return False
+    return all(re.match(r"\s*(?:var|local)\.", one) for one in filled_in)
+
+
+def _about_data(module: Sequence[Block]) -> Iterator[tuple[str, str, bool]]:
+    """Where data is kept and how it is reached: what an engineer looks at before anything is made."""
+    tasks = [one for one in module if one.kind == "resource" and one.type == "aws_ecs_task_definition"]
+    wants_encryption = any(map(_wants_encryption, module)) and not any("rds.force_ssl" in one.body for one in module)
+    named = any(one.type.startswith("aws_service_discovery") or _MAKES_NAMES.search(one.body) for one in module)
+    for one in module:
+        if one.kind != "resource":
+            continue
+        where = f"`{one.type}.{one.name}`"
+        name = one.value("bucket") if one.type == "aws_s3_bucket" else None
+        if name is not None and _MAY_BE_TAKEN.fullmatch(name) and not _is_ones_own(name, module):
+            yield (
+                one.path,
+                f"{where} is called {name}, and the names of buckets are shared by everybody who uses AWS, so somebody has it "
+                "already. Write `bucket_prefix` with a hyphen at the end instead of `bucket`, and AWS adds the rest",
+                True,
+            )
+        if one.value("publicly_accessible") == "true":
+            yield (
+                one.path,
+                f"{where} is open to the internet. Leave `publicly_accessible` out: what runs in the same network reaches it "
+                "without",
+                True,
+            )
+        if (setting := _ENCRYPTED.get(one.type)) and (one.value(setting) or "false") == "false":
+            yield (
+                one.path,
+                f"{where} keeps its data readable on the disk. Write `{setting} = true`: it costs nothing, and it cannot be "
+                "switched on later without making the thing anew",
+                False,
+            )
+        for secret in re.findall(r"^[ \t]*(\w+_wo)[ \t]*=", one.body, re.M):
+            if one.value(f"{secret}_version") is None:
+                yield (
+                    one.path,
+                    f"{where} has `{secret}` without its version, which the provider refuses. Write `{secret}_version = 1`",
+                    True,
+                )
+        if wants_encryption and any("ssl" not in address for address in _POSTGRES.findall(one.body)):
+            yield (
+                one.path,
+                f"{where} has an address of PostgreSQL without `sslmode`. PostgreSQL 15 and newer in RDS refuse a connection "
+                'that is not encrypted ("no pg_hba.conf entry … no encryption"). Add `?sslmode=require`, or '
+                "`?sslmode=no-verify` for node-postgres, or `?ssl=require` for asyncpg",
+                True,
+            )
+        for port in sorted(set(re.findall(r"://(?:[^\s\"/@]*@)?(?:localhost|127\.0\.0\.1):(\d+)", one.body))):
+            listening = [t for t in tasks if re.search(rf"\bcontainerPort\"?\s*[=:]\s*{port}\b", t.body)]
+            beside = one in listening or any(len(re.findall(r"\bimage\"?\s*[=:]", t.body)) > 1 for t in listening)
+            if listening and not beside:
+                yield (
+                    one.path,
+                    f"{where} speaks of localhost:{port}, and what listens there runs in a task of its own "
+                    f"(`{listening[0].type}.{listening[0].name}`). localhost is only what is in the same task. Move that "
+                    "container into the task that needs it, and remove its own service",
+                    True,
+                )
+        if not named:
+            for host in sorted({found["host"] for found in _HOST.finditer(one.body)}):
+                if _leads_nowhere(host):
+                    yield (
+                        one.path,
+                        f"{where} speaks of an address at `{host}`, and in AWS nobody knows that name. Use the address a "
+                        "resource of the module has, put both containers into one task and say localhost, or make the name "
+                        "known with ECS Service Connect",
+                        True,
+                    )
 
 
 def _number(value: str | None) -> int | None:

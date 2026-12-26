@@ -88,7 +88,7 @@ class TestPyprojectMetadata:
 
         Inverting it keeps a guard where there was one. What matters now is that the SDK and the
         instrumentation packages are EXACTLY pinned and that their two version lines move together:
-        they version separately (1.30.0 and 0.51b0), and mixing an SDK with instrumentation built for
+        they version separately (1.46.2 and 0.67b2), and mixing an SDK with instrumentation built for
         another raises at import -- which presents as a broken application rather than as a dependency
         mistake.
         """

@@ -81,7 +81,7 @@ class Abilities:
             "- helm: install or upgrade a chart on such a cluster.",
             "- opentofu: plan and apply an OpenTofu or Terraform module with the user's own cloud credentials. This reaches AWS, Google Cloud, Azure and every other provider with a module. For AWS, ForgeOps does everything around it as well: it signs in, builds and stores the images, keeps the values and the state, says what it costs before anything is made, watches it start, and can restart it, pause it, take it back to an earlier version and take it down.",
             "",
-            f"- github: commit the files to a branch and open a pull request. A workflow can then build, test and deploy to anywhere. {github}",
+            f"- github: commit the files to a branch and open a pull request. A workflow can then test and build with every push, and deploy to anywhere, except what ForgeOps delivers itself through one of the steps above: that starts in ForgeOps, so no option says that a push deploys it. {github}",
             f"- vercel: deploy to Vercel. {vercel}",
             "- manual: something only the user can do, written out exactly.",
             "",

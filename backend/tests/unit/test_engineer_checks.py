@@ -289,6 +289,21 @@ def test_a_file_may_have_any_name_and_unknown_finding_ids_are_dropped(dossier: P
     assert proposal.files[0].fixes == ["dockerfile_present"]
 
 
+def test_whose_file_it_is_is_looked_up_as_well(dossier: ProjectDossier) -> None:
+    """Seen live: a Dockerfile and a workflow were shown with the warning that they change the user's own code."""
+    said = [
+        *(
+            (path, "application")
+            for path in ("Dockerfile", ".dockerignore", ".github/workflows/ci.yml", ".env.example")
+        ),
+        *((path, "application") for path in ("infra/main.tf", "src/health.js")),
+        ("server.js", "deployment"),
+    ]
+    files = [{"path": path, "kind": kind, "purpose": "p"} for path, kind in said]
+    proposal = normalise_proposal(_proposal(files=files), dossier, finding_ids=set())
+    assert [f.path for f in proposal.files if f.kind == "application"] == ["src/health.js", "server.js"]
+
+
 def test_whether_a_file_exists_is_looked_up_rather_than_believed(dossier: ProjectDossier) -> None:
     raw = _proposal().model_dump()
     raw["files"].append(

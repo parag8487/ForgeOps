@@ -375,11 +375,11 @@ class TestTheForbiddenBodyIsNotAnEnumerationOracle:
         action=st.sampled_from([a for a in ACTION_VOCABULARY if a not in NON_MUTATING]),
     )
     def test_two_denials_render_identical_bytes(self, kind: str, existing_id: str, absent_id: str, action: str) -> None:
-        import orjson
+        import json
 
         client = self._client()
 
-        rendered: list[bytes] = []
+        rendered: list[str] = []
         for resource_id, owner_value in ((existing_id, PROBE_VIEWER_ID), (absent_id, "")):
             response = client.get(
                 "/probe",
@@ -391,7 +391,7 @@ class TestTheForbiddenBodyIsNotAnEnumerationOracle:
             payload = response.json()
             payload.pop("instance", None)
             payload.pop("trace_id", None)
-            rendered.append(orjson.dumps(payload, option=orjson.OPT_SORT_KEYS))
+            rendered.append(json.dumps(payload, sort_keys=True))
 
         assert rendered[0] == rendered[1], (
             "the 403 body differs between a resource the caller is a member of and one that "

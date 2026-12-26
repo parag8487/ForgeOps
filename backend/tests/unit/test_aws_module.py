@@ -86,6 +86,129 @@ def test_what_would_not_work_is_said_before_anything_is_made(before: str, after:
     assert any(says in message and blocking is stops for message, blocking in found), found
 
 
+SAFE = """
+resource "aws_db_instance" "main" {
+  storage_encrypted   = true
+  password_wo         = ephemeral.random_password.database.result
+  password_wo_version = 1
+}
+resource "aws_ssm_parameter" "redis" {
+  name  = "${var.secrets_path}/REDIS_URL"
+  value = "redis://${aws_elasticache_cluster.main.cache_nodes[0].address}:6379"
+}
+"""
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "says", "stops"),
+    [
+        ("storage_encrypted   = true", "storage_encrypted = true\n  publicly_accessible = true", "open to the internet", True),
+        ("storage_encrypted   = true", "", "cannot be switched on later", False),
+        ("storage_encrypted   = true", "storage_encrypted = false", "cannot be switched on later", False),
+        ("  password_wo_version = 1", "", "`password_wo_version = 1`", True),
+        ("${aws_elasticache_cluster.main.cache_nodes[0].address}", "${local.prefix}-redis", "nobody knows that name", True),
+        ("${aws_elasticache_cluster.main.cache_nodes[0].address}", "redis", "nobody knows that name", True),
+    ],
+)  # fmt: skip
+def test_a_database_is_kept_the_way_an_engineer_would(before: str, after: str, says: str, stops: bool) -> None:
+    """Seen live: a shop whose database anybody could knock at, and whose cache had a name that leads nowhere."""
+    assert _problems(SHOP + SAFE) == []
+    found = _problems(SHOP + SAFE.replace(before, after))
+    assert [blocking for message, blocking in found if says in message] == [stops], found
+
+
+@pytest.mark.parametrize(
+    "around",
+    [
+        'resource "aws_service_discovery_private_dns_namespace" "inside" {}\n',
+        'resource "aws_ecs_service" "redis" {\n  service_connect_configuration {\n    enabled = true\n  }\n}\n',
+    ],
+)
+def test_a_name_that_is_made_known_is_one(around: str) -> None:
+    named = SAFE.replace("${aws_elasticache_cluster.main.cache_nodes[0].address}", "redis")
+    assert _problems(SHOP + named + around) == []
+
+
+@pytest.mark.parametrize(
+    ("version", "address", "more", "refused"),
+    [
+        ('engine_version = "16"', "", "", True),
+        ("", "", "", True),
+        ('engine_version = "16.4"', "?sslmode=no-verify", "", False),
+        ('engine_version = "14"', "", "", False),
+        ("engine_version = var.version", "", "", False),
+        ("", "", 'resource "aws_db_parameter_group" "p" {\n  parameter {\n    name = "rds.force_ssl"\n  }\n}\n', False),
+    ],
+)
+def test_a_database_that_wants_encryption_gets_it(version: str, address: str, more: str, refused: bool) -> None:
+    """PostgreSQL 15 and newer in RDS turns everybody away who does not encrypt, and most drivers do not unless told."""
+    made = DATABASE.replace(
+        "password_wo         =",
+        f'engine = "postgres"\n  storage_encrypted = true\n  {version}\n  password_wo         =',
+    )
+    found = _problems(SHOP + made.replace("/shop", f"/shop{address}").split("locals {")[0] + more)
+    assert [stops for said, stops in found if "sslmode" in said] == ([True] if refused else []), found
+
+
+def test_a_secret_that_changed_is_sent_again() -> None:
+    """Seen live: the address of the database was corrected, its version stayed, and the old one stayed in the account."""
+    before = SHOP + DATABASE.split("locals {")[0].replace(
+        "password_wo         =", "storage_encrypted = true\n  password_wo         ="
+    )
+    after = before.replace("}/shop", "}/shop?sslmode=require")
+
+    def said(now: str) -> list[str]:
+        found = module_problems(_step(), {"infra/main.tf": now}, before={"infra/main.tf": before})
+        assert all(stops for _, _, stops in found)
+        return [message for _, message, _ in found]
+
+    [version] = said(after)
+    assert "`value_wo_version`" in version and "aws_db_instance.main" in version
+    address = after.replace("value_wo_version = 1", "value_wo_version = 2")
+    [password] = said(address)
+    assert "`password_wo_version`" in password, "the random password is another one each time"
+    assert said(address.replace("password_wo_version = 1", "password_wo_version = 2")) == []
+    assert said(before) == [] and said(before.replace("desired_count   = 1", "desired_count = 1")) == []
+
+
+@pytest.mark.parametrize(
+    ("named", "refused"),
+    [
+        ("bucket = local.name", True),
+        ('bucket = "${var.name}-${var.environment}"', True),
+        ('bucket = "${local.name}-${data.aws_caller_identity.me.account_id}"', False),
+        ('bucket = "${local.name}-${random_id.site.hex}"', False),
+        ('bucket_prefix = "${local.name}-"', False),
+        ('bucket = "shop.example"', False),
+        ("bucket = local.own", False),
+        ('bucket = "${local.own}-site"', False),
+        ("force_destroy = true", False),
+    ],
+)
+def test_a_bucket_has_a_name_nobody_else_has(named: str, refused: bool) -> None:
+    """Every customer of AWS shares the names of buckets. A plan does not see it, and the apply ends half way."""
+    found = _problems(
+        SHOP
+        + f'locals {{\n  name = "x"\n  own  = "x-${{data.aws_caller_identity.me.account_id}}"\n}}\nresource "aws_s3_bucket" "site" {{\n  {named}\n}}\n'
+    )
+    assert [stops for said, stops in found if "bucket_prefix" in said] == ([True] if refused else []), found
+
+
+def test_localhost_is_the_task_and_nothing_else() -> None:
+    """Seen live: told that nobody knows the name of its cache, the model wrote localhost and left the cache where it was."""
+    beside = SAFE.replace("${aws_elasticache_cluster.main.cache_nodes[0].address}", "localhost")
+    cache = '{ name = "cache", image = "redis:7", portMappings = [{ containerPort = 6379 }] }'
+    task = 'resource "aws_ecs_task_definition" "%s" {\n  container_definitions = jsonencode([%s])\n}\n'
+    alone = task % ("cache", cache)
+    together = task % ("both", cache + ', { name = "api", image = var.image_web }')
+    assert _problems(SHOP + beside + together) == [], "containers of one task share an address"
+    [(said, stops)] = _problems(SHOP + beside + alone)
+    assert stops and "localhost:6379" in said and "a task of its own" in said
+    assert _problems(SHOP + beside.replace("6379", "9999") + alone) == [], (
+        "who listens there is not known, so nothing is said"
+    )
+
+
 def test_files_that_have_to_stay_are_kept_where_a_task_can_reach_them() -> None:
     """Seen live, in a module that was right apart from these. AWS says the first after everything else was made, and
     the other two only when it is too late."""
@@ -110,6 +233,10 @@ def test_files_that_have_to_stay_are_kept_where_a_task_can_reach_them() -> None:
     careful += "  depends_on = [aws_efs_mount_target.links]"
     right = keeps.replace("authorization_config", encrypted).replace("desired_count   = 1", careful)
     assert _problems(right) == []
+    over_lines = careful.replace("[aws_efs", "[\n    aws_lb_listener.http,\n    aws_efs").replace(
+        ".links]", ".links\n  ]"
+    )
+    assert _problems(right.replace(careful, over_lines)) == [], "a list may stand on several lines"
 
 
 @pytest.mark.parametrize(
