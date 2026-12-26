@@ -30,6 +30,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/parag8487/ForgeOps/agent/internal/cloud"
 	"github.com/parag8487/ForgeOps/agent/internal/validator"
 )
 
@@ -391,6 +392,14 @@ func answers(port int, path string) (ok bool, detail string) {
 		return true, fmt.Sprintf("accepts connections on port %d", port)
 	}
 	return false, fmt.Sprintf("port %d closes every connection, so nothing listens behind it", port)
+}
+
+// missingFromPage looks at the page behind a port that answers. See `cloud.MissingFromPage`.
+func missingFromPage(port int, answers bool) string {
+	if !answers {
+		return ""
+	}
+	return cloud.MissingFromPage(context.Background(), fmt.Sprintf("http://127.0.0.1:%d/", port))
 }
 
 func asNetError(err error, target *net.Error) bool {

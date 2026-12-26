@@ -299,6 +299,9 @@ func judgeContainer(seen inspectedContainer, age time.Duration, hostPort int, he
 	}
 	if hostPort > 0 {
 		ok, said := answers(hostPort, healthPath)
+		if missing := missingFromPage(hostPort, ok); missing != "" {
+			return false, age > 20*time.Second, missing
+		}
 		return ok, false, said
 	}
 	// Nothing to ask, so staying up is the only sign there is. A program that fails on its first query takes a moment.

@@ -803,7 +803,11 @@ func (x *infrastructure) finishInfrastructure(ctx context.Context, state []byte,
 			x.report.Workloads = append(x.report.Workloads, WorkloadHealth{Kind: "address", Name: x.report.Address, Detail: err.Error()})
 			x.report.Error = x.masked(err.Error())
 		} else {
-			x.report.Workloads = append(x.report.Workloads, WorkloadHealth{Kind: "address", Name: x.report.Address, Ready: true, Detail: "answers with " + answer})
+			missing := cloud.MissingFromPage(ctx, x.report.Address)
+			x.report.Workloads = append(x.report.Workloads, WorkloadHealth{Kind: "address", Name: x.report.Address, Ready: missing == "", Detail: nonEmpty(missing, "answers with "+answer)})
+			if missing != "" {
+				x.report.Healthy, x.report.Error = false, x.masked(missing)
+			}
 		}
 	}
 	if !x.report.Healthy {

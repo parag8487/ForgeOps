@@ -292,6 +292,10 @@ func (x *delivery) judgeStack(rows []composeRow, age time.Duration) (workloads [
 				path = x.spec.HealthPath
 			}
 			health.Ready, health.Detail = answers(published, path)
+			if missing := missingFromPage(published, health.Ready); missing != "" {
+				// It may still be building them. Later than this it is as good as it gets.
+				health.Ready, health.Detail, over = false, missing, over || age > 20*time.Second
+			}
 			if health.Ready {
 				address := fmt.Sprintf("http://localhost:%d", published)
 				health.Detail = fmt.Sprintf("live at %s (%s)", address, health.Detail)
