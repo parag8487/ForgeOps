@@ -147,6 +147,8 @@ def main() -> int:
         )
     given.out.parent.mkdir(parents=True, exist_ok=True)
     given.out.write_text(json.dumps({"lessons_in_use": len(known), "runs": results}, indent=2) + "\n", encoding="utf-8")
+    if not known:
+        print("There were no lessons to use, so every difference here is chance.")
     print(f"Written to {given.out}. A few projects show a direction and no proof.")
     return 0
 

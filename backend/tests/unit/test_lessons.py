@@ -28,6 +28,8 @@ from src.core.lessons import (
 from src.core.project_dossier import ProjectDossier, ProjectFile
 from src.engineer.diagnosis import Change, Diagnosis, lesson_to_keep
 
+from tests.synthetic_secrets import github_token
+
 pytestmark = pytest.mark.mandatory
 
 QUOTE = 'exec: "gunicorn": executable file not found in $PATH'
@@ -149,7 +151,7 @@ def test_nothing_that_gives_up_a_safeguard_is_ever_learned(rule: str) -> None:
 
 
 def test_a_secret_never_becomes_a_lesson() -> None:
-    token = "gh" + "p_" + "a1B2" * 9
+    token = github_token()
     assert kept(rule=f"Log in to the registry with {token} before the push.") is None
     found = kept(must_have=token)
     assert found is not None and found.must_have == ""
