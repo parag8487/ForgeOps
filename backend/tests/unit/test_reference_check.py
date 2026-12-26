@@ -29,8 +29,10 @@ def _internet(request: httpx.Request) -> httpx.Response:
             return httpx.Response(404)
         return httpx.Response(401)
     if request.url.host == "public.test":
-        if url.endswith("/v2/tools/adapter/tags/list"):
+        if "/v2/tools/adapter/tags/list" in url:
             return httpx.Response(200, json={"tags": ["0.9.1", "1.0.0", "1.0.0-arm64", "sha256-abc.sig"]})
+        if "/v2/tools/many/tags/list" in url:
+            return httpx.Response(200, json={"tags": ["0.1.0"]}, headers={"link": '</v2/tools/many>; rel="next"'})
         return httpx.Response(200 if url.endswith("/tools/adapter/manifests/1.0.0") else 404)
     if request.url.host == "hub.docker.com":
         return httpx.Response(200, json={"results": [{"name": "22-alpine"}, {"name": "22.12-alpine"}]})
@@ -72,6 +74,11 @@ async def test_an_image_that_only_gives_a_file_is_looked_up_too(checker: Referen
     mounted = "FROM node:22-alpine\nRUN --mount=type=bind,from=public.test/tools/nothing:2,target=/x cp /x/a /a\n"
     [found] = await _found(checker, Dockerfile=mounted)
     assert "public.test/tools/nothing:2" in found and "no image of that name at all, in any version" in found
+
+
+async def test_old_versions_from_half_a_list_are_not_suggested(checker: ReferenceChecker) -> None:
+    [found] = await _found(checker, Dockerfile="FROM public.test/tools/many:9.9.9\n")
+    assert found.endswith("does not exist in its registry.")
 
 
 async def test_images_in_compose_and_kubernetes_files_are_looked_up_too(checker: ReferenceChecker) -> None:

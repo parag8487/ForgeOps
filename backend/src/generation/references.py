@@ -109,9 +109,9 @@ class ReferenceChecker:
     async def _similar_tags(self, registry: str, repository: str, reference: str) -> list[str]:
         number = re.match(r"v?(\d+)", reference)
         if registry != "registry-1.docker.io":
-            answer = await self._asked("GET", registry, repository, "tags/list")
-            if answer is None or answer.status_code != 200:
-                return []
+            answer = await self._asked("GET", registry, repository, "tags/list?n=1000")
+            if answer is None or answer.status_code != 200 or "link" in answer.headers:
+                return []  # the first page of several has the oldest ones
             versions = [t for t in answer.json().get("tags") or [] if re.fullmatch(r"v?\d+(?:\.\d+)*", str(t))]
             return sorted(versions, key=lambda t: [int(n) for n in re.findall(r"\d+", t)])[-6:]
         suffix = reference.rpartition("-")[2] if "-" in reference else ""
