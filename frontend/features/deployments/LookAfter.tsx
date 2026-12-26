@@ -97,6 +97,7 @@ export function LookAfter({
   });
   const act = useMutation({
     mutationFn: async (action: "restart" | "pause" | "resume") => {
+      setUnconfirmed([]); // what was asked before is not what is meant now
       const { asked } = await api.post<{ asked: { change_set_id: string; status: string }[] }>(
         `${base}/actions`,
         { action },

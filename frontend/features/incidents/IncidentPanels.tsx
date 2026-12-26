@@ -23,6 +23,7 @@ import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { EngineerFix } from "@/features/engineer/EngineerFix";
+import { HealingActivityLog } from "@/features/incidents/HealingPanels";
 import { problemText } from "@/features/engineer/useEngineerStream";
 import { api } from "@/lib/api/client";
 
@@ -259,6 +260,8 @@ export function IncidentDetail({
           }
         />
       </section>
+
+      <HealingActivityLog incidentId={incidentId} />
 
       <section
         aria-labelledby="evidence-heading"

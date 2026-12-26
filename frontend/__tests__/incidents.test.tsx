@@ -22,6 +22,7 @@ import {
 } from "@/features/incidents/IncidentPanels";
 
 const get = vi.fn();
+const healing = vi.fn();
 const post = vi.fn();
 
 const push = vi.fn();
@@ -29,7 +30,8 @@ vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 
 vi.mock("@/lib/api/client", () => ({
   api: {
-    get: (...args: unknown[]) => get(...args),
+    get: (...args: unknown[]) =>
+      String(args[0]).endsWith("/healing") ? healing(...args) : get(...args),
     post: (...args: unknown[]) => post(...args),
   },
 }));
@@ -101,9 +103,19 @@ function detailResponse(
   };
 }
 
+const HEALING = {
+  actions: [] as unknown[],
+  attempts_used: 0,
+  attempts_remaining: 3,
+  disqualified_remedies: [],
+  explanation: "No healing action has been attempted for this incident.",
+};
+
 beforeEach(() => {
   get.mockReset();
   post.mockReset();
+  healing.mockReset();
+  healing.mockResolvedValue(HEALING);
 });
 
 describe("the incident list", () => {
@@ -257,6 +269,37 @@ describe("evidence is shown whether or not it answered", () => {
 });
 
 describe("putting it right", () => {
+  it("says what was started again while nobody was looking", async () => {
+    get.mockImplementation(async (path: string) =>
+      path.includes("/plans") ? { plans: [] } : detailResponse(),
+    );
+    healing.mockResolvedValue({
+      ...HEALING,
+      attempts_used: 1,
+      attempts_remaining: 2,
+      explanation: "1 of 3 automated attempts used.",
+      actions: [
+        {
+          id: "a1",
+          remedy: "restart_container",
+          operation: "docker.container_action",
+          arguments: { action: "restart", container: "web" },
+          auto: true,
+          state: "succeeded",
+          change_set_id: "c1",
+          note: "Container web: Up 2 days (unhealthy).",
+          created_at: "2026-12-26T00:00:00Z",
+          completed_at: "2026-12-26T00:00:05Z",
+        },
+      ],
+    });
+    mount(<IncidentDetail incidentId="i1" projectId="p1" />);
+    const row = await screen.findByTestId("healing-action-a1");
+    expect(row).toHaveTextContent("restart container (restart web)");
+    expect(row).toHaveTextContent("Container web: Up 2 days (unhealthy).");
+    expect(screen.getByTestId("healing-log")).toHaveTextContent("What ForgeOps did by itself");
+  });
+
   it("offers the engineer, and no fix that nobody has worked out", async () => {
     get.mockResolvedValue(detailResponse({ analyses: [analysis()] }));
     mount(<IncidentDetail incidentId="i1" projectId="p1" />);

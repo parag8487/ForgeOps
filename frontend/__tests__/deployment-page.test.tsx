@@ -207,6 +207,22 @@ describe("something that runs", () => {
     expect(await screen.findByTestId("confirm-step")).toBeInTheDocument();
   });
 
+  it("does not go on asking once it has been answered", async () => {
+    // Seen in the walk: the box for the pause was still there, and the click meant for "resume" went to it.
+    server
+      .on("POST /projects/:p/deployments/:d/actions", {
+        asked: [{ change_set_id: "c-9", status: "pending_approval", target: "infra" }],
+      })
+      .on("GET /approvals/:id", { id: "c-9", status: "pending_approval", version: 1, items: [] })
+      .on("POST /approvals/:id/approve", { status: "applying" });
+    const user = show();
+    await screen.findByTestId("part-web");
+    await user.click(screen.getByTestId("act-restart"));
+    await user.click(await screen.findByTestId("confirm-step"));
+    await waitFor(() => expect(server.made("POST", "/approve")).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByTestId("confirm-step")).toBeNull());
+  });
+
   it("is delivered again with the code as it is now", async () => {
     server.on("POST /projects/:p/deployments", { deployment: deployment({ id: "d-2" }) });
     const user = show();

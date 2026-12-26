@@ -98,8 +98,14 @@ export function HealingActivityLog({ incidentId }: { incidentId: string }) {
   });
 
   return (
-    <section aria-labelledby="healing-heading" data-testid="healing-log">
-      <h3 id="healing-heading">Automated response</h3>
+    <section
+      aria-labelledby="healing-heading"
+      data-testid="healing-log"
+      className="space-y-2 border-t border-border pt-5 text-sm"
+    >
+      <h3 id="healing-heading" className="text-base font-semibold">
+        What ForgeOps did by itself
+      </h3>
 
       {query.isLoading ? (
         <p role="status">Reading the healing log.</p>
@@ -117,7 +123,7 @@ export function HealingActivityLog({ incidentId }: { incidentId: string }) {
           </p>
 
           {query.data.actions.length === 0 ? null : (
-            <table>
+            <table className="w-full text-left text-sm [&_caption]:pb-2 [&_caption]:text-left [&_caption]:text-xs [&_caption]:text-muted-foreground [&_td]:border-t [&_td]:border-border [&_td]:py-2 [&_td]:pr-4 [&_td]:align-top [&_th]:py-2 [&_th]:pr-4 [&_th]:font-medium">
               <caption>
                 Every action, including the ones a guard rail declined. A declined action is a
                 decision with a reason, not an absence.
@@ -134,7 +140,7 @@ export function HealingActivityLog({ incidentId }: { incidentId: string }) {
                 {query.data.actions.map((action) => (
                   <tr key={action.id} data-testid={`healing-action-${action.id}`}>
                     <td>
-                      {action.remedy}
+                      {action.remedy.replace(/_/g, " ")}
                       {/* The derived target, shown so an operator can confirm the action touched what the
                           incident was about rather than something else. */}
                       <span> ({Object.values(action.arguments).join(" ")})</span>

@@ -1464,6 +1464,15 @@ describe("Supplementary shell route pages", () => {
         return Promise.resolve({ projects: [{ id: "proj-123", name: "shop" }], next_cursor: null });
       }
       if (p.includes("/plans")) return Promise.resolve({ plans: [] });
+      if (p.endsWith("/healing")) {
+        return Promise.resolve({
+          actions: [],
+          attempts_used: 0,
+          attempts_remaining: 3,
+          disqualified_remedies: [],
+          explanation: "No healing action has been attempted.",
+        });
+      }
       if (p.startsWith("/incidents/inc-1")) {
         return Promise.resolve({
           incident: {

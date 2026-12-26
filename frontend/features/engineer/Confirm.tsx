@@ -32,6 +32,8 @@ export function Confirm({
       await queryClient.invalidateQueries({ queryKey: queryKeys.deployments.list(projectId) });
     },
   });
+  // One yes is for one thing. A box that stays would take the click that is meant for the next.
+  if (approve.isSuccess) return null;
   return (
     <div className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
       <p>

@@ -235,6 +235,7 @@ const AT_WORK: Record<string, string> = {
   consulting: "reading your project",
   choosing_files: "working out the files",
   writing_prompt: "writing the prompt",
+  writing_files: "writing the files",
   diagnosing: "looking for the cause of a failure",
   improving: "thinking about what could be better",
 };
@@ -324,7 +325,9 @@ function Planned({
           .
         </p>
       ) : null}
-      {plan.working && !stream.running ? <StillWorking on={plan.working} /> : null}
+      {plan.working && !stream.running && !writing.stream.running ? (
+        <StillWorking on={plan.working} />
+      ) : null}
 
       <ScoreStep
         projectId={project.id}
