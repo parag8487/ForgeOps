@@ -53,7 +53,6 @@ func TestAPageIsLookedAtTheWayAVisitorSeesIt(t *testing.T) {
 	}
 }
 
-
 // Seen live: a React page was built and nobody served it. Its address said "Cannot GET /", and an answer is an answer.
 func TestAVisitorGetsAPageOrSomethingElse(t *testing.T) {
 	answer, status := "", http.StatusOK

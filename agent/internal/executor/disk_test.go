@@ -35,12 +35,13 @@ func TestNothingIsBuiltOnADiskThatIsAlmostFull(t *testing.T) {
 	}
 }
 
-
 func TestAProjectWithAPageHasToShowIt(t *testing.T) {
 	answer := http.StatusNotFound
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(answer) }))
 	defer api.Close()
-	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("<!doctype html><title>Board</title>")) }))
+	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("<!doctype html><title>Board</title>"))
+	}))
 	defer site.Close()
 	one, other := portOf(t, api.Listener.Addr().String()), portOf(t, site.Listener.Addr().String())
 	x := testDelivery(t, t.TempDir(), deliverySpec{Kind: "compose", Page: true}, "stack.yaml")
