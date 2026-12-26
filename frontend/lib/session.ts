@@ -64,6 +64,36 @@ export interface Session {
 let accessToken: string | null = null;
 let currentUser: SessionUser | null = null;
 
+/**
+ * That this tab is signed in, as far as it knows. Not a credential and worth nothing to anybody: the server decides, and
+ * this only says whether a refusal is worth a second question. It stays until the server refuses or the user signs out.
+ */
+const EXPECTED = "forgeops-signed-in";
+
+export function expectSession(): void {
+  try {
+    sessionStorage.setItem(EXPECTED, "1");
+  } catch {
+    // A browser that keeps nothing asks once.
+  }
+}
+
+export function sessionExpected(): boolean {
+  try {
+    return sessionStorage.getItem(EXPECTED) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function forgetSession(): void {
+  try {
+    sessionStorage.removeItem(EXPECTED);
+  } catch {
+    // Nothing was kept.
+  }
+}
+
 /** Notified on every change, so a React tree can re-render without polling. */
 const listeners = new Set<() => void>();
 

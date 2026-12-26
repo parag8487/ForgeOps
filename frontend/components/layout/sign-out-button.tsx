@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import { clearSession, getSession, subscribe } from "@/lib/session";
+import { clearSession, forgetSession, getSession, subscribe } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { useEffect } from "react";
 
@@ -48,6 +48,7 @@ export function SignOutButton() {
           // Deliberately swallowed. The server call is best-effort from the browser's point of view:
           // whether or not it succeeded, this tab must stop holding a credential.
         } finally {
+          forgetSession();
           clearSession();
           setPending(false);
           // `replace`, not `push`: Back should not return to an authenticated screen that will

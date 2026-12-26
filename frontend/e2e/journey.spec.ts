@@ -177,13 +177,18 @@ test.describe("Criterion 10: the end-to-end journey", () => {
 
   test("a page loaded again while it renews the session stays signed in", async ({ page }) => {
     await gotoAsOperator(page, "/projects");
-    const asked = page.waitForRequest("**/auth/refresh");
-    await page.reload({ waitUntil: "commit" });
-    await asked;
-    // The answer to that request has nobody to come back to now. Its cookie has to come all the same.
-    await page.reload();
-    await expect(page.locator("h1").first()).toHaveText(/projects/i, { timeout: 30_000 });
-    expect(new URL(page.url()).pathname).toBe("/projects");
+    // Several times, because it depends on the moment: the same code went well on one run and not on another.
+    for (let n = 1; n <= 5; n++) {
+      const asked = page.waitForRequest("**/auth/refresh");
+      await page.reload({ waitUntil: "commit" });
+      await asked;
+      // The answer to that request has nobody to come back to now. Its cookie has to come all the same.
+      await page.reload();
+      await expect(page.locator("h1").first(), `reload ${n}`).toHaveText(/projects/i, {
+        timeout: 30_000,
+      });
+      expect(new URL(page.url()).pathname).toBe("/projects");
+    }
     await page.context().storageState({ path: SESSION_STATE_PATH });
   });
 

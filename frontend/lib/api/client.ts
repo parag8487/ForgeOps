@@ -1,6 +1,14 @@
 import { reportActivity } from "@/lib/activity";
 import { env } from "@/lib/env";
-import { asRole, clearSession, getAccessToken, setSession } from "@/lib/session";
+import {
+  asRole,
+  clearSession,
+  expectSession,
+  forgetSession,
+  getAccessToken,
+  sessionExpected,
+  setSession,
+} from "@/lib/session";
 import { ApiProblemError, ApiTransportError } from "./errors";
 import { isProblemDetails, PROBLEM_CONTENT_TYPE } from "./problem";
 
@@ -81,30 +89,12 @@ async function withRefreshLock(task: () => Promise<string | null>): Promise<stri
   return task();
 }
 
-/** When this tab began to renew its session. Only the time: nothing in it is worth stealing. */
-const RENEWING = "forgeops-renewing-since";
-const CUT_OFF_WITHIN_MS = 15_000;
+/** How long a page waits for a cookie that is on its way. A renewal at the identity provider can take two seconds. */
 const COOKIE_PAUSE_MS = 700;
 const COOKIE_TRIES = 5;
 
-/** Notes that a renewal begins. True if the one before it never ended, because its page was loaded again. */
-function beginRenewal(): boolean {
-  try {
-    const since = Number(sessionStorage.getItem(RENEWING));
-    sessionStorage.setItem(RENEWING, String(Date.now()));
-    return since > 0 && Date.now() - since < CUT_OFF_WITHIN_MS;
-  } catch {
-    return false;
-  }
-}
-
-function endRenewal(): void {
-  try {
-    sessionStorage.removeItem(RENEWING);
-  } catch {
-    // A browser that keeps nothing has nothing to forget.
-  }
-}
+/** Only the first renewal of a page can have been preceded by one that was cut off. */
+let firstOfThisPage = true;
 
 function askForToken(): Promise<Response> {
   return fetch(`${env.NEXT_PUBLIC_API_BASE_URL}/auth/refresh`, {
@@ -118,21 +108,23 @@ function askForToken(): Promise<Response> {
 }
 
 async function performRefresh(): Promise<string | null> {
-  const cutOff = beginRenewal();
+  // The page before this one may have asked too, and been loaded again before the answer came. Then the server has given up
+  // the cookie this page shows, and the new one is on its way. That a session is expected here was written down long
+  // before: what is written or removed in the moment of a reload cannot be relied on.
+  const mayBeOnItsWay = firstOfThisPage && sessionExpected();
+  firstOfThisPage = false;
+  expectSession();
   let res: Response;
   try {
     res = await askForToken();
-    // The page before this one asked too, and the cookie it was given is on its way. Until it is here, this page shows the
-    // old one, which the server refuses, and has to refuse.
-    for (let n = 1; cutOff && res.status === 401 && n <= COOKIE_TRIES; n++) {
+    for (let n = 1; mayBeOnItsWay && res.status === 401 && n <= COOKIE_TRIES; n++) {
       await new Promise((resolve) => setTimeout(resolve, COOKIE_PAUSE_MS));
       res = await askForToken();
     }
   } catch {
     return null;
-  } finally {
-    endRenewal();
   }
+  if (res.status === 401) forgetSession();
 
   if (!res.ok) {
     clearSession();

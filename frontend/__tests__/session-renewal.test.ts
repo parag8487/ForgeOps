@@ -63,6 +63,44 @@ describe("a page that is loaded again while it renews its session", () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
+  it("still knows it when the page before it tidied up at the last moment", async () => {
+    // Seen on GitHub: nothing that was written or removed in the moment of the reload could be relied on.
+    globalThis.fetch = vi.fn().mockResolvedValue(json({ access_token: "first" }));
+    await (await import("@/lib/api/client")).refreshAccessToken();
+    vi.resetModules();
+    globalThis.fetch = vi.fn().mockRejectedValue(new TypeError("Failed to fetch"));
+    await (await import("@/lib/api/client")).refreshAccessToken();
+    vi.resetModules();
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValue(json({ access_token: "second" }));
+    const renewed = (await import("@/lib/api/client")).refreshAccessToken();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(await renewed).toBe("second");
+  });
+
+  it("does not wait in a page that has renewed its session before", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(json({ access_token: "first" }));
+    const { refreshAccessToken } = await import("@/lib/api/client");
+    await refreshAccessToken();
+    const refused = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+    globalThis.fetch = refused;
+    expect(await refreshAccessToken()).toBeNull();
+    expect(refused).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not wait after signing out", async () => {
+    globalThis.fetch = vi.fn().mockResolvedValue(json({ access_token: "first" }));
+    await (await import("@/lib/api/client")).refreshAccessToken();
+    (await import("@/lib/session")).forgetSession();
+    vi.resetModules();
+    const refused = vi.fn().mockResolvedValue(new Response(null, { status: 401 }));
+    globalThis.fetch = refused;
+    expect(await (await import("@/lib/api/client")).refreshAccessToken()).toBeNull();
+    expect(refused).toHaveBeenCalledTimes(1);
+  });
+
   it("stops asking when no cookie comes, and does not start over at the next page", async () => {
     await cutOff();
     const fetchMock = vi.fn().mockImplementation(async () => new Response(null, { status: 401 }));

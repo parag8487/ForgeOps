@@ -4,6 +4,7 @@
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { env } from "@/lib/env";
+import { expectSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 
 /**
@@ -73,6 +74,7 @@ function SignInPanel() {
         disabled={signingIn}
         onClick={() => {
           setSigningIn(true);
+          expectSession();
           // Full navigation, not fetch: the IdP must become the browser's own location.
           window.location.assign(target);
         }}
