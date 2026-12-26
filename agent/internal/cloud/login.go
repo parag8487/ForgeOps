@@ -161,6 +161,9 @@ func Explain(err error) string {
 			return "AWS knows this access key, but the secret does not belong to it."
 		case code == "ExpiredToken" || code == "ExpiredTokenException" || code == "RequestExpired":
 			return "This AWS login has expired. Sign in again."
+		case code == "AuthFailure":
+			return "AWS accepts this login, and its service EC2 does not. That is usual in a new account until AWS has activated it, which can take a day. " +
+				"Networks, virtual machines, containers and databases have to wait for that. A website or a function outside a network does not."
 		case code == "OptInRequired" || code == "SubscriptionRequiredException":
 			return "This AWS account is not activated for that yet. AWS says: " + refused.ErrorMessage()
 		case Denied(err):

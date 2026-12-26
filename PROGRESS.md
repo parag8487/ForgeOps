@@ -34,6 +34,11 @@ engineer found the cause in the log, corrected its files twice, and updated what
   so Automatic can fetch a repository. A paused workload comes back with as many copies as it had.
 - **Releases**: the workflow was never broken. Files uploaded by hand under the same tag stood in its way, and are replaced
   now.
+- **What the first look at a real AWS account showed**, and the simulation could not: a company that allows one region makes
+  AWS refuse every question asked without a region, so ForgeOps said that nothing may be made there. EC2 that is not
+  activated answers that the login is wrong, and nobody was told. A login that may not ask for prices left a plan without
+  them; they are now read from the lists AWS publishes for everybody, except for virtual machines and NAT gateways, whose
+  list is too large.
 - **`v0.2.0`** is the version of ForgeOps and of the agent. Setup goes by the number, so an installation is updated now, and
   on Windows the agent it offers is as well.
 - **Libraries**: OpenTelemetry 1.46.2, and `orjson` is gone, because only a deprecated response class used it.

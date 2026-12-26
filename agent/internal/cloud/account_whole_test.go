@@ -22,6 +22,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
 )
 
 // spoken plays an account in every language AWS speaks. An operation is named by its header, by the `Action` of a form, or
@@ -131,6 +132,108 @@ func TestTheWholeAccountIsLookedAt(t *testing.T) {
 	}
 	if role, _ := url.ParseQuery(asked.sent("SimulatePrincipalPolicy")[0]); role.Get("PolicySourceArn") != "arn:aws:iam::123456789012:role/deployer" {
 		t.Errorf("a session has no permissions of its own, its role has: %s", role.Get("PolicySourceArn"))
+	}
+}
+
+// A company may allow its accounts one region only. Asked without a region, AWS then answers that everything is refused.
+func TestWhatIsRefusedIsAskedForTheRegionItWillHappenIn(t *testing.T) {
+	cfg, asked := account(t, "ap-southeast-2", map[string]string{"SimulatePrincipalPolicy": `<SimulatePrincipalPolicyResponse><SimulatePrincipalPolicyResult>` +
+		`</SimulatePrincipalPolicyResult></SimulatePrincipalPolicyResponse>`})
+	if _, err := mayNot(context.Background(), cfg, Identity{Account: "1", ARN: "arn:aws:sts::1:assumed-role/deployer/sam"}); err != nil {
+		t.Fatal(err)
+	}
+	where := map[string]string{}
+	for _, body := range asked.sent("SimulatePrincipalPolicy") {
+		form, _ := url.ParseQuery(body)
+		if form.Get("ContextEntries.member.1.ContextKeyName") != "aws:RequestedRegion" {
+			t.Errorf("the region is not said: %s", body)
+		}
+		for key, value := range form {
+			if strings.HasPrefix(key, "ActionNames.") {
+				where[value[0]] = form.Get("ContextEntries.member.1.ContextKeyValues.member.1")
+			}
+		}
+	}
+	if len(where) != len(needed) || where["s3:CreateBucket"] != "ap-southeast-2" || where["rds:CreateDBInstance"] != "ap-southeast-2" {
+		t.Errorf("asked for %v", where)
+	}
+	if where["iam:CreateRole"] != "us-east-1" || where["cloudfront:CreateDistribution"] != "us-east-1" {
+		t.Errorf("roles and CloudFront belong to no region, and AWS counts them as us-east-1: %v", where)
+	}
+}
+
+// EC2 has to be activated for an account, and until then answers that the login is wrong, which every other service accepts.
+func TestAServiceThatIsNotActivatedIsSaidAndTheRegionStays(t *testing.T) {
+	t.Setenv("AWS_ENDPOINT_URL", "http://127.0.0.1:1")
+	answers := map[string]string{
+		"GET /2013-04-01/hostedzone": `<ListHostedZonesResponse><HostedZones></HostedZones></ListHostedZonesResponse>`,
+		"DescribeVpcs":               `401 AuthFailure`, "DescribeRegions": `401 AuthFailure`, "ListClusters": `{"clusterArns": []}`,
+		"DescribeDBInstances":                   `<DescribeDBInstancesResponse><DescribeDBInstancesResult></DescribeDBInstancesResult></DescribeDBInstancesResponse>`,
+		"HEAD /forgeops-state-1-ap-southeast-2": `404 NotFound`, "GetProducts": `{"PriceList": []}`,
+		"SimulatePrincipalPolicy": `<SimulatePrincipalPolicyResponse><SimulatePrincipalPolicyResult></SimulatePrincipalPolicyResult></SimulatePrincipalPolicyResponse>`,
+		"POST /ListResources":     `{"Resources": [{"Arn": "arn:aws:s3:::assets", "ResourceType": "s3:bucket", "Region": "ap-southeast-2"}]}`,
+		"POST /GetIndex":          `{"State": "ACTIVE"}`, "GetParameter": `{"Parameter": {"Value": "Asia Pacific (Sydney)"}}`,
+	}
+	who := Identity{Account: "1", ARN: "arn:aws:sts::1:assumed-role/deployer/sam"}
+	cfg, _ := account(t, "ap-southeast-2", answers)
+	found := Look(context.Background(), cfg, who, "login")
+	if !slices.Contains(found.NotAllowed, "networks") || !slices.Contains(found.NotAllowed, "the list of regions") {
+		t.Errorf("nobody is told: %v", found.NotAllowed)
+	}
+	if len(found.Regions) != 1 || found.Regions[0].Name != "ap-southeast-2" || len(found.Resources) != 1 {
+		t.Errorf("the region of the login is known without the list: %+v, %+v", found.Regions, found.Resources)
+	}
+	if !slices.Contains(found.MayNot, "ec2:CreateSecurityGroup") {
+		t.Errorf("nothing can be made in EC2 until it is activated: %v", found.MayNot)
+	}
+	if found = Look(context.Background(), cfg, who, "nowhere"); len(found.Regions) != 0 {
+		t.Errorf("a region nobody chose is not one to offer: %+v", found.Regions)
+	}
+	_, err := ec2.NewFromConfig(cfg).DescribeVpcs(context.Background(), &ec2.DescribeVpcsInput{})
+	if said := Explain(err); !strings.Contains(said, "EC2") || !strings.Contains(said, "activat") {
+		t.Errorf("said %q", said)
+	}
+}
+
+// AWS publishes its price lists for everybody, so a login that may not ask for prices still gets to know them.
+func TestALoginThatMayNotAskForPricesReadsThePublicList(t *testing.T) {
+	const lists = "GET /offers/v1.0/aws/"
+	cfg, asked := account(t, "ap-southeast-2", map[string]string{
+		"GetProducts": `400 AccessDeniedException`,
+		lists + "AmazonRDS/current/ap-southeast-2/index.json": `{"products": {
+			"A": {"attributes": {"usagetype": "APS2-InstanceUsage:db.t4g.micro", "databaseEngine": "MySQL", "regionCode": "ap-southeast-2"}},
+			"B": {"attributes": {"usagetype": "APS2-InstanceUsage:db.t4g.micro", "databaseEngine": "PostgreSQL", "regionCode": "ap-southeast-2"}}},
+			"terms": {"OnDemand": {"A": {"A.1": {"priceDimensions": {"A.1.1": {"beginRange": "0", "pricePerUnit": {"USD": "9"}}}}},
+				"B": {"B.1": {"priceDimensions": {"B.1.1": {"beginRange": "0", "pricePerUnit": {"USD": "0.025"}}}}}},
+				"Reserved": {"B": {"B.2": {"priceDimensions": {"B.2.1": {"beginRange": "0", "pricePerUnit": {"USD": "0.01"}}}}}}}}`,
+		lists + "AmazonRoute53/current/index.json": `{"products": {"Z": {"attributes": {"usagetype": "HostedZone"}}},
+			"terms": {"OnDemand": {"Z": {"Z.1": {"priceDimensions": {"Z.1.1": {"beginRange": "0", "pricePerUnit": {"USD": "0.5"}}}}}}}}`,
+		lists + "AWSLambda/current/ap-southeast-2/index.json": `404 NotFound`,
+	})
+	ctx, prices := context.Background(), NewPrices(cfg)
+	for range 2 {
+		if amount, err := prices.Of(ctx, database("postgres", "db.t4g.micro", false)); err != nil || amount != 0.025 {
+			t.Fatalf("PostgreSQL costs %v, %v", amount, err)
+		}
+	}
+	if _, err := prices.Of(ctx, database("postgres", "db.m7g.large", false)); !errors.Is(err, ErrNoPrice) {
+		t.Errorf("the list has no such entry: %v", err)
+	}
+	if amount, err := prices.Of(ctx, Price{Service: "AmazonRoute53", Usage: "HostedZone", Global: true}); err != nil || amount != 0.5 {
+		t.Errorf("a zone costs %v, %v", amount, err)
+	}
+	if _, err := prices.Of(ctx, Price{Service: "AWSLambda", Usage: "Lambda-GB-Second-ARM"}); !Denied(err) {
+		t.Errorf("without the list it stays what it was, a refusal: %v", err)
+	}
+	// The list of virtual machines has hundreds of megabytes. Nobody waits for that, and what is missing is said.
+	if _, err := prices.Of(ctx, natGateway); !errors.Is(err, ErrNoPrice) {
+		t.Errorf("a NAT gateway: %v", err)
+	}
+	if everywhere, err := prices.ByRegion(ctx, fargate("ARM64", "GB-Hours")); err != nil || len(everywhere) != 0 {
+		t.Errorf("regions are not compared then: %v, %v", everywhere, err)
+	}
+	if read := len(asked.sent(lists + "AmazonRDS/current/ap-southeast-2/index.json")); read != 1 {
+		t.Errorf("a list of many megabytes was fetched %d times", read)
 	}
 }
 

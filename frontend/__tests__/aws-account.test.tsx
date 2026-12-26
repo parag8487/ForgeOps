@@ -171,6 +171,30 @@ it("warns of what an engineer would warn of", () => {
   expect(screen.getByText(/refuses this login iam:CreateRole/)).toBeInTheDocument();
 });
 
+it("says that EC2 is not open yet, what waits for it, and what does not", () => {
+  open(
+    <AccountCard
+      projectId="p-1"
+      account={account({
+        may_not: ["ec2:CreateSecurityGroup", "ecs:CreateService"],
+        not_allowed: ["networks", "prices"],
+      })}
+    />,
+  );
+  expect(screen.getByText(/EC2 is not open to this login/)).toHaveTextContent(
+    /website or a function/,
+  );
+  expect(screen.getByText(/could not be read: networks, prices/)).toHaveTextContent(
+    /without what it costs/,
+  );
+});
+
+it("says nothing about what could be read", () => {
+  open(<AccountCard projectId="p-1" account={account({ may_not: [], not_allowed: [] })} />);
+  expect(screen.queryByText(/could not be read/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/EC2 is not open/)).not.toBeInTheDocument();
+});
+
 it("does not let go of an account by accident while something runs there", async () => {
   server.on("DELETE /cloud/accounts/:id", null);
   const user = open(

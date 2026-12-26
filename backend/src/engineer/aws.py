@@ -128,6 +128,8 @@ def accounts_text(accounts: Sequence[Any], places: Mapping[str, tuple[str, str]]
             lines.append(
                 f"  This login is refused: {', '.join(may_not)}. A design that needs one of these cannot be made."
             )
+        if "networks" in (seen.get("not_allowed") or []):
+            lines.append("  Its networks could not be read, so do not count on there being one. Say so to the user.")
         if prices := seen.get("prices"):
             listed = "; ".join(f"{p['what']} {_dollars(float(p['dollars']))} a {p['unit']}" for p in prices)
             lines.append(f"  Prices in {seen.get('region') or region} from AWS's price list, in US dollars: {listed}.")

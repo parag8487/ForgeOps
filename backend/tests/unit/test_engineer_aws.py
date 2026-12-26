@@ -36,6 +36,12 @@ def _account(**more: Any) -> Any:
     return SimpleNamespace(**{"name": "The shop", "region": "eu-central-1", "seen": SEEN} | more)
 
 
+def test_a_network_that_could_not_be_read_is_not_taken_for_one_that_is_there() -> None:
+    told = accounts_text([_account(seen=SEEN | {"default_vpc": "", "not_allowed": ["networks"]})], {})
+    assert "networks could not be read" in told and "default network with" not in told
+    assert "networks could not be read" not in accounts_text([_account()], {})
+
+
 def test_a_design_is_chosen_from_what_is_there_and_what_it_costs_there() -> None:
     told = accounts_text([_account()], {"staging": ("The shop", "eu-west-1")})
     for part in (

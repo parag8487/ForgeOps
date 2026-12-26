@@ -6,10 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/pricing"
@@ -33,6 +37,7 @@ var ErrNoPrice = errors.New("cloud: the price list has no such entry")
 type Prices struct {
 	client *pricing.Client
 	region string
+	public string // where the lists are that need no login, or empty
 
 	mu    sync.Mutex
 	known map[string]float64
@@ -53,7 +58,11 @@ func NewPrices(cfg aws.Config) *Prices {
 	default:
 		at.Region = "us-east-1"
 	}
-	return &Prices{client: pricing.NewFromConfig(at), region: region, known: map[string]float64{}}
+	public := nonEmpty(aws.ToString(cfg.BaseEndpoint), "https://pricing.us-east-1.amazonaws.com")
+	if at.Region == "cn-northwest-1" {
+		public = ""
+	}
+	return &Prices{client: pricing.NewFromConfig(at), region: region, public: public, known: map[string]float64{}}
 }
 
 // `APS3-InstanceUsage:...`, `ap-south-1-KMS-Keys`, and nothing at all in the oldest region.
@@ -118,6 +127,9 @@ func (p *Prices) each(ctx context.Context, item Price, region string, next func(
 	pages := pricing.NewGetProductsPaginator(p.client, &pricing.GetProductsInput{ServiceCode: aws.String(item.Service), Filters: filters})
 	for pages.HasMorePages() {
 		page, err := pages.NextPage(ctx)
+		if Denied(err) && p.public != "" {
+			return p.fromPublic(ctx, item, region, next, err)
+		}
 		if err != nil {
 			return err
 		}
@@ -130,29 +142,123 @@ func (p *Prices) each(ctx context.Context, item Price, region string, next func(
 	return nil
 }
 
+// fromPublic looks in the lists that AWS publishes for everybody. There is one file for each service and region.
+func (p *Prices) fromPublic(ctx context.Context, item Price, region string, next func(string, float64) bool, refused error) error {
+	switch {
+	case item.Service == "AmazonEC2": // hundreds of megabytes. What stays without a price is said where it is missing
+		return nil
+	case region == "" && !item.Global: // every region in one file, only to compare them
+		return nil
+	case region != "":
+		region += "/"
+	}
+	entries, err := readPublic(ctx, p.public+"/offers/v1.0/aws/"+item.Service+"/current/"+region+"index.json")
+	if err != nil {
+		return refused
+	}
+	for _, one := range entries {
+		fits := one.of(item.Usage)
+		for field, value := range item.Match {
+			fits = fits && one.attributes[field] == value
+		}
+		if fits && !next(one.attributes["regionCode"], one.dollars) {
+			return nil
+		}
+	}
+	return nil
+}
+
+type publicPrice struct {
+	attributes map[string]string
+	dollars    float64
+}
+
+func (one publicPrice) of(usage string) bool { return isUsage(one.attributes["usagetype"], usage) }
+
+// publicList is one file, kept for a day because some have many megabytes.
+type publicList struct {
+	lock    sync.Mutex
+	read    time.Time
+	entries []publicPrice
+}
+
+var publicLists sync.Map
+
+// mostOfAList is more than the largest list that is asked for, and less than a computer would notice.
+const mostOfAList = 80 << 20
+
+func readPublic(ctx context.Context, address string) ([]publicPrice, error) {
+	kept, _ := publicLists.LoadOrStore(address, &publicList{})
+	list := kept.(*publicList)
+	list.lock.Lock()
+	defer list.lock.Unlock()
+	if time.Since(list.read) < 24*time.Hour {
+		return list.entries, nil
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	answer, err := (&http.Client{Timeout: time.Minute}).Do(request)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = answer.Body.Close() }()
+	if answer.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("the public price list answered %d", answer.StatusCode)
+	}
+	var listed struct {
+		Products map[string]struct {
+			Attributes map[string]string `json:"attributes"`
+		} `json:"products"`
+		Terms struct {
+			OnDemand map[string]map[string]priceTerm `json:"OnDemand"`
+		} `json:"terms"`
+	}
+	if err := json.NewDecoder(io.LimitReader(answer.Body, mostOfAList)).Decode(&listed); err != nil {
+		return nil, err
+	}
+	list.entries = nil
+	for number, product := range listed.Products {
+		if dollars, ok := firstPaidTier(listed.Terms.OnDemand[number]); ok {
+			list.entries = append(list.entries, publicPrice{attributes: product.Attributes, dollars: dollars})
+		}
+	}
+	list.read = time.Now()
+	return list.entries, nil
+}
+
+// priceTerm is what is agreed on for one product, in the login's list and in the public one.
+type priceTerm struct {
+	Dimensions map[string]struct {
+		From    string            `json:"beginRange"`
+		PerUnit map[string]string `json:"pricePerUnit"`
+	} `json:"priceDimensions"`
+}
+
+func isUsage(name, usage string) bool {
+	return name == usage || regionPrefix.ReplaceAllString(name, "") == usage
+}
+
 func onDemand(entry, usage string) (region string, dollars float64, ok bool) {
 	var listed struct {
 		Product struct {
 			Attributes map[string]string `json:"attributes"`
 		} `json:"product"`
 		Terms struct {
-			OnDemand map[string]struct {
-				Dimensions map[string]struct {
-					From    string            `json:"beginRange"`
-					PerUnit map[string]string `json:"pricePerUnit"`
-				} `json:"priceDimensions"`
-			} `json:"OnDemand"`
+			OnDemand map[string]priceTerm `json:"OnDemand"`
 		} `json:"terms"`
 	}
-	if json.Unmarshal([]byte(entry), &listed) != nil {
+	if json.Unmarshal([]byte(entry), &listed) != nil || !isUsage(listed.Product.Attributes["usagetype"], usage) {
 		return "", 0, false
 	}
-	name := listed.Product.Attributes["usagetype"]
-	if name != usage && regionPrefix.ReplaceAllString(name, "") != usage {
-		return "", 0, false
-	}
+	dollars, ok = firstPaidTier(listed.Terms.OnDemand)
+	return listed.Product.Attributes["regionCode"], dollars, ok
+}
+
+func firstPaidTier(terms map[string]priceTerm) (dollars float64, ok bool) {
 	best, lowest, found := 0.0, 0.0, false
-	for _, term := range listed.Terms.OnDemand {
+	for _, term := range terms {
 		for _, tier := range term.Dimensions {
 			amount, err := strconv.ParseFloat(tier.PerUnit["USD"], 64)
 			from, _ := strconv.ParseFloat(tier.From, 64)
@@ -161,7 +267,7 @@ func onDemand(entry, usage string) (region string, dollars float64, ok bool) {
 			}
 		}
 	}
-	return listed.Product.Attributes["regionCode"], best, found
+	return best, found
 }
 
 // SheetPrice is one line of the sheet an engineer plans with.

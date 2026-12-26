@@ -97,9 +97,12 @@ func Look(ctx context.Context, cfg aws.Config, who Identity, regionFrom string) 
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			if err := read(); err != nil && Denied(err) {
+			if err := read(); err != nil && (Denied(err) || notActivated(err)) {
 				lock.Lock()
 				found.NotAllowed = append(found.NotAllowed, name)
+				if name == "networks" && notActivated(err) {
+					found.MayNot = append(found.MayNot, inANetwork...)
+				}
 				lock.Unlock()
 			}
 		}()
@@ -160,13 +163,22 @@ func Look(ctx context.Context, cfg aws.Config, who Identity, regionFrom string) 
 		found.MayNot = append(found.MayNot, refused...)
 		return err
 	})
-	part("regions and resources", func() error {
-		regions, resources, complete, err := everywhere(ctx, cfg)
+	part("the list of regions", func() error {
+		names, unlisted := regionsOf(ctx, cfg)
+		if unlisted != nil && regionFrom != "nowhere" {
+			names = []string{cfg.Region} // the login works there, whoever may read the list
+		}
+		regions, resources, complete, err := everywhere(ctx, cfg, names)
 		found.Regions, found.Resources, found.ResourcesComplete = regions, resources, complete
+		if unlisted != nil {
+			return unlisted
+		}
 		return err
 	})
 	group.Wait()
 	sort.Strings(found.NotAllowed)
+	sort.Strings(found.MayNot)
+	found.MayNot = slices.Compact(found.MayNot)
 	found.Suggested = suggested(found)
 	return found
 }
@@ -191,6 +203,15 @@ var needed = []string{"iam:CreateRole", "iam:PassRole", "s3:CreateBucket", "s3:P
 	"ecs:RegisterTaskDefinition", "logs:CreateLogGroup", "ec2:CreateSecurityGroup", "elasticloadbalancing:CreateLoadBalancer", "cloudfront:CreateDistribution",
 	"lambda:CreateFunction", "rds:CreateDBInstance"}
 
+// inANetwork are the ones that need EC2 to be activated, because what they make stands in a network.
+var inANetwork = []string{"ec2:CreateSecurityGroup", "ecs:CreateService", "elasticloadbalancing:CreateLoadBalancer", "rds:CreateDBInstance"}
+
+// notActivated is what a service answers that AWS has not switched on for this account. EC2 says that the login is wrong,
+// although AWS has just said whose it is.
+func notActivated(err error) bool {
+	return has(err, "AuthFailure", "OptInRequired", "SubscriptionRequiredException")
+}
+
 // mayNot asks AWS what this login would be refused. The root user is refused nothing.
 func mayNot(ctx context.Context, cfg aws.Config, who Identity) ([]string, error) {
 	if who.Root {
@@ -202,27 +223,49 @@ func mayNot(ctx context.Context, cfg aws.Config, who Identity) ([]string, error)
 		parts[2], parts[5] = "iam", "role/"+strings.Split(parts[5], "/")[1]
 		arn = strings.Join(parts, ":")
 	}
-	answer, err := iam.NewFromConfig(cfg).SimulatePrincipalPolicy(ctx, &iam.SimulatePrincipalPolicyInput{PolicySourceArn: aws.String(arn), ActionNames: needed})
-	if err != nil {
-		return nil, nil // a login that may not ask this may still be allowed all of it
+	// Where it will happen belongs to the question: a company may allow one region, and without one all is refused.
+	actions := map[string][]string{}
+	for _, action := range needed {
+		region := cfg.Region
+		if strings.HasPrefix(action, "iam:") || strings.HasPrefix(action, "cloudfront:") {
+			region = anywhere
+		}
+		actions[region] = append(actions[region], action)
 	}
 	var refused []string
-	for _, one := range answer.EvaluationResults {
-		if one.EvalDecision != iamtypes.PolicyEvaluationDecisionTypeAllowed {
-			refused = append(refused, aws.ToString(one.EvalActionName))
+	for region, names := range actions {
+		answer, err := iam.NewFromConfig(cfg).SimulatePrincipalPolicy(ctx, &iam.SimulatePrincipalPolicyInput{PolicySourceArn: aws.String(arn), ActionNames: names,
+			ContextEntries: []iamtypes.ContextEntry{{ContextKeyName: aws.String("aws:RequestedRegion"), ContextKeyType: iamtypes.ContextKeyTypeEnumString, ContextKeyValues: []string{region}}}})
+		if err != nil {
+			return nil, nil // a login that may not ask this may still be allowed all of it
+		}
+		for _, one := range answer.EvaluationResults {
+			if one.EvalDecision != iamtypes.PolicyEvaluationDecisionTypeAllowed {
+				refused = append(refused, aws.ToString(one.EvalActionName))
+			}
 		}
 	}
 	sort.Strings(refused)
 	return refused, nil
 }
 
-// everywhere asks each region the account may use what is in it. Things that belong to no region, such as roles and
-// domains, are listed with the first one.
-func everywhere(ctx context.Context, cfg aws.Config) ([]Region, []Resource, bool, error) {
+// regionsOf are the regions the account may use.
+func regionsOf(ctx context.Context, cfg aws.Config) ([]string, error) {
 	enabled, err := ec2.NewFromConfig(cfg).DescribeRegions(ctx, &ec2.DescribeRegionsInput{})
 	if err != nil {
-		return []Region{}, []Resource{}, false, err
+		return nil, err
 	}
+	names := make([]string, 0, len(enabled.Regions))
+	for _, one := range enabled.Regions {
+		names = append(names, aws.ToString(one.RegionName))
+	}
+	return names, nil
+}
+
+// everywhere asks each of these regions what is in it. Things that belong to no region, such as roles and domains, are
+// listed with the first one.
+func everywhere(ctx context.Context, cfg aws.Config, names []string) ([]Region, []Resource, bool, error) {
+	var err error
 	compared, _ := NewPrices(cfg).ByRegion(ctx, fargate("ARM64", "vCPU-Hours:perCPU"))
 	cheapest := 0.0
 	for _, price := range compared {
@@ -230,17 +273,17 @@ func everywhere(ctx context.Context, cfg aws.Config) ([]Region, []Resource, bool
 			cheapest = price
 		}
 	}
-	regions := make([]Region, len(enabled.Regions))
-	inside := make([][]Resource, len(enabled.Regions))
-	refused := make([]error, len(enabled.Regions))
-	complete := make([]bool, len(enabled.Regions))
+	regions := make([]Region, len(names))
+	inside := make([][]Resource, len(names))
+	refused := make([]error, len(names))
+	complete := make([]bool, len(names))
 	var group sync.WaitGroup
-	for at, one := range enabled.Regions {
+	for at, name := range names {
 		group.Add(1)
 		go func() {
 			defer group.Done()
 			there := cfg.Copy()
-			there.Region = aws.ToString(one.RegionName)
+			there.Region = name
 			inside[at], complete[at], refused[at] = resourcesIn(ctx, there)
 			regions[at] = Region{Name: there.Region, Place: placeOf(ctx, cfg, there.Region), Resources: len(inside[at]), Milliseconds: distance(ctx, there.Region)}
 			if price := compared[there.Region]; price > 0 {

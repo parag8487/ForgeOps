@@ -89,6 +89,8 @@ export function AccountCard({ account, projectId }: { account: CloudAccount; pro
   });
   const error = look.error ?? change.error ?? forget.error;
   const used = account.used_by ?? [];
+  const closed =
+    account.not_allowed.includes("networks") && account.may_not.includes("ec2:CreateSecurityGroup");
   return (
     <article
       className="space-y-4 rounded-lg border border-border p-4"
@@ -163,6 +165,19 @@ export function AccountCard({ account, projectId }: { account: CloudAccount; pro
         <Warning>
           AWS refuses this login {account.may_not.join(", ")}. A deployment that needs one of these
           stops there.
+        </Warning>
+      ) : null}
+      {closed ? (
+        <Warning>
+          EC2 is not open to this login. In a new account that is usual until AWS has activated it.
+          Containers, databases and load balancers have to wait for that. A website or a function
+          can be deployed now.
+        </Warning>
+      ) : null}
+      {account.not_allowed.length > 0 ? (
+        <Warning>
+          This could not be read: {account.not_allowed.join(", ")}.
+          {account.not_allowed.includes("prices") ? " A plan is shown without what it costs." : ""}
         </Warning>
       ) : null}
       {forgetting ? (
