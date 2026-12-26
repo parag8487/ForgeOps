@@ -81,17 +81,57 @@ async function withRefreshLock(task: () => Promise<string | null>): Promise<stri
   return task();
 }
 
+/** When this tab began to renew its session. Only the time: nothing in it is worth stealing. */
+const RENEWING = "forgeops-renewing-since";
+const CUT_OFF_WITHIN_MS = 15_000;
+const COOKIE_PAUSE_MS = 700;
+const COOKIE_TRIES = 5;
+
+/** Notes that a renewal begins. True if the one before it never ended, because its page was loaded again. */
+function beginRenewal(): boolean {
+  try {
+    const since = Number(sessionStorage.getItem(RENEWING));
+    sessionStorage.setItem(RENEWING, String(Date.now()));
+    return since > 0 && Date.now() - since < CUT_OFF_WITHIN_MS;
+  } catch {
+    return false;
+  }
+}
+
+function endRenewal(): void {
+  try {
+    sessionStorage.removeItem(RENEWING);
+  } catch {
+    // A browser that keeps nothing has nothing to forget.
+  }
+}
+
+function askForToken(): Promise<Response> {
+  return fetch(`${env.NEXT_PUBLIC_API_BASE_URL}/auth/refresh`, {
+    method: "POST",
+    // The whole point of the call: the refresh cookie is the only credential presented.
+    credentials: "include",
+    // The request outlives its page. The server has given up the old cookie by then, and the new one still has to arrive.
+    keepalive: true,
+    headers: { Accept: "application/json" },
+  });
+}
+
 async function performRefresh(): Promise<string | null> {
+  const cutOff = beginRenewal();
   let res: Response;
   try {
-    res = await fetch(`${env.NEXT_PUBLIC_API_BASE_URL}/auth/refresh`, {
-      method: "POST",
-      // The whole point of the call: the refresh cookie is the only credential presented.
-      credentials: "include",
-      headers: { Accept: "application/json" },
-    });
+    res = await askForToken();
+    // The page before this one asked too, and the cookie it was given is on its way. Until it is here, this page shows the
+    // old one, which the server refuses, and has to refuse.
+    for (let n = 1; cutOff && res.status === 401 && n <= COOKIE_TRIES; n++) {
+      await new Promise((resolve) => setTimeout(resolve, COOKIE_PAUSE_MS));
+      res = await askForToken();
+    }
   } catch {
     return null;
+  } finally {
+    endRenewal();
   }
 
   if (!res.ok) {

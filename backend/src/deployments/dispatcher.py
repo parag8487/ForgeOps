@@ -48,10 +48,22 @@ class DeploymentDispatcher:
 
         A change set carrying no deployment updates nothing and is not an error -- most change sets are
         generated artifacts, not deployments, and this hook runs for all of them.
+
+        This runs before the command is sent, so a deployment that does not know its change set yet is told here. An
+        agent may answer at once, and an answer to a command no deployment knows is taken up by nobody. It is told last, and
+        its status stays what it is: if the command cannot be sent, the deployment has not begun.
         """
         await session.execute(
             text(
                 "UPDATE deployments SET status = 'applying' WHERE change_set_id = :cs AND status = 'pending_approval'"
+            ),
+            {"cs": change_set_id},
+        )
+        await session.execute(
+            text(
+                "UPDATE deployments d SET change_set_id = c.id FROM change_sets c WHERE c.id = :cs "
+                "AND d.project_id = c.project_id AND CAST(d.id AS text) = c.operation_args->>'deployment_id' "
+                "AND d.change_set_id IS DISTINCT FROM c.id AND d.status IN ('planned', 'pending_approval')"
             ),
             {"cs": change_set_id},
         )

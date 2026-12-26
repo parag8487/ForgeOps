@@ -98,6 +98,9 @@ class Agent:
         self.delivered: list[dict[str, Any]] = []
         #: What working out a deployment to AWS comes to, in order.
         self.plans: list[dict[str, Any]] = []
+        #: It answers before the server has done anything else, the way an agent does that has to refuse.
+        self.at_once = False
+        self._done: set[uuid.UUID] = set()
         self._answers: list[asyncio.Task[Any]] = []
 
     async def send_command(self, *, device_id: uuid.UUID, command: Any) -> Any:
@@ -105,6 +108,8 @@ class Agent:
         wire = command.as_wire()
         if wire["operation"] == IAC_PLAN_OPERATION:
             self._answers += [asyncio.create_task(self._works_out(wire["command_id"], self.plans.pop(0)))]
+        if self.at_once and wire["operation"] in (DEPLOY_OPERATION, IAC_OPERATION):
+            await self._take_up(uuid.UUID(wire["args"]["change_set_id"]), wire["operation"], wire["args"])
         if wire["operation"] != SCAN_OPERATION:
             return None
         files = {p.relative_to(self.workspace).as_posix(): p for p in self.workspace.rglob("*") if p.is_file()}
@@ -118,8 +123,12 @@ class Agent:
         recorder = self.app.state.agent_hub._deps.results  # noqa: SLF001 - the composed one
         assert await recorder.record_read(command_id=command_id, status="planned", output=json.dumps(report))
 
+    async def _take_up(self, change_set: uuid.UUID, operation: str, arguments: dict[str, Any]) -> None:
+        if change_set not in self._done:
+            self._done.add(change_set)
+            await self._carry_out(change_set, operation, arguments)
+
     async def work(self) -> None:
-        done: set[uuid.UUID] = set()
         while True:
             await asyncio.sleep(0.05)
             async with self.app.state.sessionmaker() as session:
@@ -137,9 +146,7 @@ class Agent:
                 ).all()
                 await session.commit()
             for change_set, operation, arguments in rows:
-                if change_set not in done:
-                    done.add(change_set)
-                    await self._carry_out(change_set, str(operation), arguments or {})
+                await self._take_up(change_set, str(operation), arguments or {})
 
     async def _carry_out(self, change_set: uuid.UUID, operation: str, arguments: dict[str, Any]) -> None:
         async with self.app.state.sessionmaker() as session:
@@ -330,6 +337,17 @@ async def test_a_failure_that_stays_is_given_up_after_three_repairs(
     assert [r["iteration"] for r in run["repairs"]] == [1, 2, 3]
 
 
+async def test_an_agent_that_answers_at_once_is_heard(execute: Execute, agent: Agent, provider: Provider) -> None:
+    """Seen on GitHub: the answer was there before the deployment knew which command was its own. Nothing took it up, and
+    the run waited for it for ever."""
+    agent.at_once, agent.reports = True, [BUILD_FAILED, RUNNING]
+    provider.answers = [*PLANNED, _files(Dockerfile=DOCKERFILE), CLEAN]
+    provider.answers += [_diagnosis(), _files(Dockerfile=DOCKERFILE + "# the lockfile too\n"), CLEAN]
+    run = await execute()
+
+    assert run["status"] == "succeeded" and len(agent.delivered) == 2
+
+
 async def _planned(
     client: AsyncClient, project_id: str, provider: Provider, proposal: dict[str, Any], **choice: Any
 ) -> str:
@@ -424,8 +442,15 @@ MODULE = (Path(__file__).resolve().parents[3] / "agent/internal/executor/testdat
 )
 
 
+@pytest.mark.parametrize("at_once", [False, True])
 async def test_a_run_into_aws_waits_until_somebody_agrees_to_what_it_makes(
-    execute: Execute, agent: Agent, provider: Provider, client: AsyncClient, project_id: str, readiness_app: Any
+    execute: Execute,
+    agent: Agent,
+    provider: Provider,
+    client: AsyncClient,
+    project_id: str,
+    readiness_app: Any,
+    at_once: bool,
 ) -> None:
     (agent.workspace / "infra").mkdir()
     plan = await _planned(client, project_id, provider, IN_AWS)
@@ -448,6 +473,7 @@ async def test_a_run_into_aws_waits_until_somebody_agrees_to_what_it_makes(
         await accounts.place(session, environment_id=uuid.UUID(environment), account_id=account, region="eu-central-1")
         await session.commit()
 
+    agent.at_once = at_once
     agent.plans = [planned(*MADE), planned(*NEW_VERSION, now=41.51)]
     provider.answers = [_files(**{"Dockerfile": DOCKERFILE, "infra/main.tf": MODULE}), CLEAN]
     agreed: list[int] = []

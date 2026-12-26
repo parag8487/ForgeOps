@@ -5956,6 +5956,14 @@ the answer has been sent, since a newer version of the framework, so every answe
 order hid something worse: a commit that failed was a success to everybody who had asked. **Running it again would have made
 it green, and left both.**
 
+The next push failed twice more, each time on something that had passed for weeks, and each time there was a user behind it.
+A command was sent to the agent before the deployment had been told which command was its own. An agent that answered within
+those milliseconds, as one does that has to refuse, was heard by nobody, and the deployment was "applying" for ever. And a
+page loaded again while it renewed its session was signed out: the server had exchanged the token, the browser had dropped the
+answer with the new one, and the old one was refused, as it has to be. The server was left as strict as it is. The page's
+request outlives the page now, and the next page waits for its cookie. **Both were made to fail every time before they were
+repaired: an agent that answers at once, and a reload at the worst moment.**
+
 ### Connected is not the same as working on it
 
 An agent that is started again in the middle of a deployment is connected, and has never heard of the command the one before

@@ -57,6 +57,10 @@ engineer found the cause in the log, corrected its files twice, and updated what
   "made" before it was in the database, a quick browser was told "forbidden" about its own new plan, and when saving failed
   nobody was told at all. Every request is saved before the first byte of its answer now (`SaveBeforeAnswering` in
   `core/db.py`). GitHub's browser walk found it, on one run in several. The page had also lost the error of that first step.
+- **An agent that answers at once is heard.** A deployment is told which command is its own before the command is sent, for
+  every way to deploy. An agent that refused immediately left it "applying" for ever, and a run that followed it waited too.
+- **Reloading a page no longer signs anybody out.** It did when the reload came while the session was being renewed. The
+  request outlives its page now, and the new page waits for the cookie. A token that was used is refused as before.
 - **Nothing is built on a full disk.** A build filled this computer's disk, and Docker stopped with everything that ran in
   it. The agent looks first, and says how to make room.
 - **Less to type and fewer rounds**: a key that only has to be random is made up at a click, an action's version that does

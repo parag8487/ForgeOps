@@ -219,7 +219,8 @@ export async function gotoAsOperator(page: Page, targetPath: string): Promise<vo
   for (let attempt = 1; attempt <= 3; attempt++) {
     let currentPath = "";
     try {
-      currentPath = new URL(page.url()).pathname;
+      const { pathname, search } = new URL(page.url());
+      currentPath = pathname + search;
     } catch {
       currentPath = "";
     }

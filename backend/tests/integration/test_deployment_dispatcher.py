@@ -33,6 +33,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.deployments.dispatcher import DeploymentDispatcher
+from src.deployments.service import DeploymentService
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.mandatory]
 
@@ -141,6 +142,51 @@ class TestTheApprovalTimeTransition:
         )
 
         await DeploymentDispatcher().dispatched(conn, change_set_id=change_set_id)
+
+
+async def _not_told_yet(session: AsyncSession, *, status: str) -> tuple[uuid.UUID, uuid.UUID]:
+    """The command exists and names the deployment. The deployment does not know the command."""
+    deployment_id, change_set_id = await _deployment(session, status=status)
+    await session.execute(text("UPDATE deployments SET change_set_id = NULL WHERE id = :id"), {"id": deployment_id})
+    await session.execute(
+        text(
+            "UPDATE change_sets SET operation_args = jsonb_build_object('deployment_id', CAST(:d AS text)) WHERE id = :c"
+        ),
+        {"d": str(deployment_id), "c": change_set_id},
+    )
+    return deployment_id, change_set_id
+
+
+async def _change_set(session: AsyncSession, deployment_id: uuid.UUID) -> uuid.UUID | None:
+    return (
+        await session.execute(text("SELECT change_set_id FROM deployments WHERE id = :id"), {"id": deployment_id})
+    ).scalar_one()
+
+
+class TestADeploymentKnowsItsCommandBeforeItIsSent:
+    @pytest.mark.parametrize("waiting", ["planned", "pending_approval"])
+    async def test_it_is_told_and_has_not_begun(self, conn: AsyncSession, waiting: str) -> None:
+        """A command that cannot be sent leaves the deployment where it was."""
+        deployment_id, change_set_id = await _not_told_yet(conn, status=waiting)
+        await DeploymentDispatcher().dispatched(conn, change_set_id=change_set_id)
+        assert await _change_set(conn, deployment_id) == change_set_id
+        assert await _status(conn, deployment_id) == waiting
+
+    async def test_one_that_is_over_is_left_alone(self, conn: AsyncSession) -> None:
+        deployment_id, change_set_id = await _not_told_yet(conn, status="failed")
+        await DeploymentDispatcher().dispatched(conn, change_set_id=change_set_id)
+        assert await _change_set(conn, deployment_id) is None
+
+    async def test_what_came_of_it_is_not_undone(self, conn: AsyncSession) -> None:
+        """The agent answered before the request that started it was finished."""
+        deployment_id, change_set_id = await _not_told_yet(conn, status="pending_approval")
+        await DeploymentDispatcher().dispatched(conn, change_set_id=change_set_id)
+        service = DeploymentService()
+        await service.complete(conn, deployment_id=deployment_id, healthy=False, report={"error": "the disk is full"})
+        await service.attach_change_set(
+            conn, deployment_id=deployment_id, change_set_id=change_set_id, status="applying"
+        )
+        assert await _status(conn, deployment_id) == "degraded"
 
 
 class TestTheDispatcherSatisfiesTheProtocolTheChokepointDeclares:

@@ -226,11 +226,17 @@ class DeploymentService:
         The deployment row is a PROJECTION for the timeline, not a second source of truth about whether
         the deployment was allowed — that is the change set, its approval and its audit chain. Linking
         them is what lets §2.3's timeline show a refusal next to the reason for it.
+
+        Only a deployment that still waits takes the status. The agent may have answered by now, and what came of the
+        deployment is not undone by the note that it has begun.
         """
         if status not in DEPLOYMENT_STATUSES:
             raise ValueError(f"{status!r} is not a deployment status")
         await session.execute(
-            text("UPDATE deployments SET change_set_id = :cs, status = :status WHERE id = :id"),
+            text(
+                "UPDATE deployments SET change_set_id = :cs, status = :status "
+                "WHERE id = :id AND status IN ('planning', 'planned', 'pending_approval')"
+            ),
             {"cs": change_set_id, "status": status, "id": deployment_id},
         )
 

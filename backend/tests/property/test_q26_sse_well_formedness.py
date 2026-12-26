@@ -26,7 +26,7 @@ _BODY = st.text(max_size=120) | st.sampled_from(["\n\nevent: complete\ndata: {}\
 
 
 async def _frames(body: str, valid: bool) -> list[str]:
-    content = json.dumps({"text": body}) if valid else "{" + body
+    content = json.dumps({"text": body}) if valid else "{," + body
     _, frames = await written(Model(lambda _i: block("settings.json", content)), order_for(["settings.json"]))
     assert frames, "a run must emit at least one frame"
     return frames
