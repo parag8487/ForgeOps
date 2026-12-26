@@ -268,7 +268,8 @@ Check 'the compose files are valid together' {
 }
 
 Check 'every service the launcher starts by name exists in the compose files' {
-    $r = Invoke-Native -Command 'docker compose -f docker-compose.yml -f docker-compose.e2e.yml config --services' -Quiet
+    # With the optional ones, because the local models are started by name only where somebody has chosen them.
+    $r = Invoke-Native -Command 'docker compose --profile "*" -f docker-compose.yml -f docker-compose.e2e.yml config --services' -Quiet
     $declared = @($r.Lines | Where-Object { $_ -match '\S' } | ForEach-Object { $_.Trim() })
     $launcherText = [System.IO.File]::ReadAllText($Target)
     $started = [regex]::Matches($launcherText, "up -d --wait ([a-z0-9 \-]+)'") |

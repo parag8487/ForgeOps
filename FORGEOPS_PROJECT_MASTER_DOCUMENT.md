@@ -43,7 +43,7 @@ There are no templates and no predefined file names. `scripts/check-nothing-is-c
 | GitHub, Vercel                                  | Built, through their APIs                                                                                                                |
 | Rules of one's own                              | Built                                                                                                                                    |
 | Command Center, release pipeline, rollouts      | An API and no page yet                                                                                                                   |
-| The published agent (`v0.1.3`)                  | Older than all of this. It connects and applies files; delivering a plan and AWS need an agent built from this repository                |
+| The published agent (`v0.2.0`)                  | Built, signed and published by the release workflow from this code                                                                       |
 
 ---
 
@@ -607,7 +607,7 @@ A plan has as many steps as the project needs, in the order they depend on each 
 ## 27. Limitations, Assumptions, and Known Issues
 
 - **AWS has only been simulated.** See 23.2.
-- **The published agent is old.** `v0.1.3` cannot deliver a plan. An agent has to be built from this repository until a new release is out.
+- **An agent before `v0.2.0`** cannot deliver a plan, and has to be replaced.
 - **Functions and classes** are found by their declaration lines, in Go, Python, JavaScript and TypeScript, and not from a syntax tree.
 - **Free model keys** answer a limited number of requests a day.
 - **One server for one team.** ForgeOps has not been run on a server for several people.
@@ -616,7 +616,7 @@ A plan has as many steps as the project needs, in the order they depend on each 
 
 ## 28. Future Development Roadmap
 
-1. A first real AWS account, and a new release of the agent.
+1. A first real AWS account.
 2. Connecting Google Cloud and Azure accounts, with prices, as for AWS.
 3. Pages for the command center, the release pipeline and rollouts.
 4. Phase 3 of the plan in `phases.md`: scale, collaborate and polish.

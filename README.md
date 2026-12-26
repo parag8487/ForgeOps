@@ -60,9 +60,8 @@ On 26 December 2026:
 - **The model is played by a script in the tests**, so that they give the same result every time. With the real Gemini, three
   projects were planned, written and deployed on the simulated AWS: a Go service that keeps files, a shop with PostgreSQL and
   a worker, and a static website. The shop needed two repairs, which the engineer worked out from its log.
-- **The published agent `v0.1.3` is older than this code**, cannot deliver a plan, and is not signed. Until there is a new
-  release,
-  [build the agent from this repository](docs/connecting-an-agent.md).
+- **The published agent is `v0.2.0`**, built and signed by the release workflow. An older one pairs and scans, and cannot
+  deliver a plan.
 - **It is made for one computer or a small team**, not for a server on the internet.
   [What is missing for that](docs/deployment.md#before-any-non-local-deployment).
 
@@ -337,7 +336,7 @@ What the release pipeline builds is signed keyless with Cosign (OIDC → Fulcio 
 CycloneDX SBOM and an in-toto SLSA v1 provenance attestation. Nothing needs a shared secret
 to check.
 
-**`v0.1.0` and `v0.1.2` have these. `v0.1.1` and `v0.1.3` do not**: files uploaded by hand stood in the way of the pipeline,
+**`v0.1.0`, `v0.1.2` and `v0.2.0` have these. `v0.1.1` and `v0.1.3` do not**: files uploaded by hand stood in the way of the pipeline,
 so they came out with a `checksums.txt` only.
 
 ```sh

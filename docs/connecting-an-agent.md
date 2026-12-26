@@ -8,10 +8,9 @@ prints every command below already filled in for your platform and shell, includ
 out from the installation you are looking at. A copy button is next to each one. Everything here is the same thing written
 down.
 
-**The published agent is older than this version of ForgeOps.** The page offers the release named by `AGENT_RELEASE_TAG`
-(`v0.1.3` unless your installation says otherwise). That one pairs, scans, applies change sets and restarts containers. It
-does not know the steps of a deployment plan and nothing about AWS. Until a newer release is published, build the agent
-from this repository for that; it needs Go 1.26:
+The page offers the release that belongs to your version of ForgeOps (`AGENT_RELEASE_TAG`, `v0.2.0` at the moment), and setup
+brings it along with an update. **An agent before `v0.2.0` pairs and scans, and cannot deliver a plan**, so replace it the
+same way you installed it. To try a change to the agent itself, build it from this repository; it needs Go 1.26:
 
 ```sh
 cd agent && go build -o forgeops-agent ./cmd/agent
@@ -31,7 +30,7 @@ cannot tell reliably which one you are on:
 | Linux    | `forgeops-agent_<version>_linux_amd64.tar.gz`  | `forgeops-agent_<version>_linux_arm64.tar.gz`  |
 
 Compare the archive with `checksums.txt` of the release. What the release pipeline builds is also signed keyless with Cosign
-and has a CycloneDX SBOM; `v0.1.3` was published by hand and has neither. `make verify-release` in the
+and has a CycloneDX SBOM. `make verify-release` in the
 [README](../README.md#verifying-a-release) checks both without needing a shared secret.
 
 If the page says that this installation offers no download, `AGENT_RELEASE_TAG` is empty. Set it, or build the agent as

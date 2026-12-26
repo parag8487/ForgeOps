@@ -13,6 +13,7 @@ from urllib.parse import parse_qs
 import httpx
 import pytest
 import yaml
+from src.core.config import Settings
 
 from tests.integration import authentik_provisioning as idp
 
@@ -36,6 +37,16 @@ def test_an_installation_does_not_play_the_ai(launcher: str) -> None:
             assert not {"GOOGLE_BASE_URL", "LLM_KEY_GOOGLE"} & set(environment), (
                 f"{name}: {service} has an AI of its own"
             )
+
+
+def test_every_installation_offers_the_agent_that_belongs_to_it() -> None:
+    """On Windows the version was only written when there was none, so an updated installation went on offering the old one."""
+    release = Settings.model_fields["agent_release_tag"].default
+    others, windows = ((ROOT / name).read_text(encoding="utf-8-sig") for name in LAUNCHERS)
+    assert f"$IntendedVersion = '{release}'" in windows and f'INTENDED_VERSION="{release}"' in others
+    assert "$updates['AGENT_RELEASE_TAG'] = $IntendedVersion" in windows
+    assert 'env_set_ AGENT_RELEASE_TAG "$INTENDED_VERSION"' in others
+    assert f"AGENT_RELEASE_TAG={release}\n" in (ROOT / ".env.example").read_text(encoding="utf-8")
 
 
 class PretendAuthentik:

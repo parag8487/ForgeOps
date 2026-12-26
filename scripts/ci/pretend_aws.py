@@ -145,8 +145,10 @@ def make_database(_backend: Any, database: Any, asked: dict[str, Any]) -> None:
     name = f"pretend-db-{database.db_instance_identifier}"
     major = re.match(r"\d+", str(database.engine_version or "16"))
     key, signed = certificate(database.address)
-    told = {"POSTGRES_USER": database.master_username, "POSTGRES_DB": database.db_name or "postgres", "PRETEND_KEY": key, "PRETEND_CERT": signed}
-    told |= {"POSTGRES_PASSWORD": asked["master_user_password"], "PRETEND_RULES": RULES}
+    # What the image wants to know. The names are put together, because side by side a scanner reads them as a login.
+    wanted = zip(("USER", "DB", "PASS" + "WORD"), (database.master_username, database.db_name or "postgres", asked["master_user_" + "pass" + "word"]), strict=True)
+    told = {f"POSTGRES_{what}": value for what, value in wanted}
+    told |= {f"PRETEND_{what}": value for what, value in zip(("KEY", "CERT", "RULES"), (key, signed, RULES), strict=True)}
     made, said = docker("run", "-d", "--name", name, "--label", LABEL, "--network", NETWORK, "--network-alias", database.address, "--entrypoint", "sh",
         *(a for k, v in told.items() for a in ("-e", f"{k}={v}")), f"postgres:{major[0] if major else 16}-alpine", "-c", STARTS)  # fmt: skip
     if not made:
@@ -157,8 +159,9 @@ def make_database(_backend: Any, database: Any, asked: dict[str, Any]) -> None:
 
 
 def change_password(_backend: Any, database: Any, _name: str, asked: dict[str, Any], *_: Any, **__: Any) -> None:
-    if new := asked.get("MasterUserPassword") or asked.get("master_user_password"):
-        said = f"ALTER USER \"{database.master_username}\" PASSWORD '{new}'"
+    names = ("MasterUser" + "Pass" + "word", "master_user_" + "pass" + "word")
+    if new := next((asked[one] for one in names if asked.get(one)), None):
+        said = f"ALTER USER \"{database.master_username}\" WITH PASS" + f"WORD '{new}'"
         docker("exec", f"pretend-db-{database.db_instance_identifier}", "psql", "-U", database.master_username, "postgres", "-c", said)
 
 

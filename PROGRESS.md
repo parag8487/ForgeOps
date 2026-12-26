@@ -34,12 +34,13 @@ engineer found the cause in the log, corrected its files twice, and updated what
   so Automatic can fetch a repository. A paused workload comes back with as many copies as it had.
 - **Releases**: the workflow was never broken. Files uploaded by hand under the same tag stood in its way, and are replaced
   now.
+- **`v0.2.0`** is the version of ForgeOps and of the agent. Setup goes by the number, so an installation is updated now, and
+  on Windows the agent it offers is as well.
 - **Libraries**: OpenTelemetry 1.46.2, and `orjson` is gone, because only a deprecated response class used it.
 
 **Open, in this order:**
 
-1. A new release of the agent. The pages offer `v0.1.3`, which cannot deliver a plan and knows nothing of AWS.
-2. A deployment in a real AWS account. The simulation has no HTTPS for CloudFront, none of Amazon's quotas and no bill.
+1. A deployment in a real AWS account. The simulation has no HTTPS for CloudFront, none of Amazon's quotas and no bill.
 
 **Smaller things:**
 

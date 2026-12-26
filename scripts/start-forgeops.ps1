@@ -533,7 +533,7 @@ if (Test-PythonHasProvisioningDeps -PythonExe $BackendVenvPython) {
 
 Write-Head 'Installation & Self-Repair Audit'
 
-$IntendedVersion = 'v0.1.3'
+$IntendedVersion = 'v0.2.0'
 $InstalledVersion = $null
 $VersionFile = Join-Path $RepoRoot '.forgeops_version'
 $existing = Read-EnvFile -Path $EnvPath
@@ -813,7 +813,6 @@ $tierDefaults = [ordered]@{
     'SELF_HOSTED_SECONDARY_BASE_URL'  = 'http://ollama-secondary:11434/v1'
     'SELF_HOSTED_MODEL_ID'            = 'qwen2.5-coder:7b'
     'SELF_HOSTED_EMBEDDING_MODEL_ID'  = 'bge-m3:567m'
-    'AGENT_RELEASE_TAG'               = 'v0.1.3'
     'AGENT_DOWNLOAD_BASE_URL'         = 'https://github.com/parag8487/ForgeOps/releases/download'
 }
 $localModels = "$($existing['COMPOSE_PROFILES'])" -match '\blocal-models\b'
@@ -832,6 +831,8 @@ if ($installPlan.Mode -eq 'Fresh' -and (Need-Secret -Key $keySeal -Placeholders 
     $updates[$keySeal] = New-RandomSecret -Bytes 32 -Prefix 'local-only-not-a-real-secret-'
     $generated += $keySeal
 }
+# The agent belongs to this version of ForgeOps, so an update brings its version along.
+$updates['AGENT_RELEASE_TAG'] = $IntendedVersion
 $tierAdded = @()
 foreach ($key in $tierDefaults.Keys) {
     if (-not $existing.ContainsKey($key) -or [string]::IsNullOrWhiteSpace($existing[$key])) {
