@@ -28,7 +28,8 @@ func writeFiles(t *testing.T, root string, files map[string]string) {
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(full, []byte(body), 0o600); err != nil {
+		// Readable for everybody, as the agent writes its files: a container that is not root has to read its copy.
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

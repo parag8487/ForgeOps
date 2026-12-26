@@ -1047,8 +1047,10 @@ func resolveModuleDirectory(root, directory string) (string, error) {
 	return candidate, nil
 }
 
+// relativeOrSelf is a path the way the project knows it. Both ends are resolved first, because a folder can be reached
+// through a link, as the temporary ones on macOS are.
 func relativeOrSelf(root, path string) string {
-	if relative, err := filepath.Rel(root, path); err == nil {
+	if relative, err := filepath.Rel(normaliseDeepestExisting(root), normaliseDeepestExisting(path)); err == nil {
 		return filepath.ToSlash(relative)
 	}
 	return filepath.ToSlash(path)

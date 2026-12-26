@@ -297,9 +297,9 @@ func parseEnvFile(body string) map[string]string {
 			if at := strings.Index(value, " #"); at >= 0 {
 				value = strings.TrimSpace(value[:at])
 			}
-		} else if inside, after, closed := cutQuoted(value[1:], quote); closed {
+		} else if inside, _, closed := cutQuoted(value[1:], quote); closed {
 			value = inside
-		} else if inside, after, closed = cutQuoted(value[1:]+"\n"+rest, quote); closed {
+		} else if inside, after, closed := cutQuoted(value[1:]+"\n"+rest, quote); closed {
 			value = inside
 			_, rest, _ = strings.Cut(after, "\n")
 		}
