@@ -1239,6 +1239,7 @@ def dockerfile_missing_copy_sources(dockerfile: str, existing: Iterable[str]) ->
                 continue
         else:
             operands = flags_removed.split()
+        absent = []
         for source in operands[:-1]:
             clean = source.removeprefix("./").rstrip("/")
             if clean in ("", ".") or "://" in clean or "$" in clean or clean.startswith("<<"):
@@ -1249,7 +1250,14 @@ def dockerfile_missing_copy_sources(dockerfile: str, existing: Iterable[str]) ->
             else:
                 matched = any(p == target or p.startswith(target + "/") for p in lowered)
             if not matched:
-                findings.append(f"'{stripped}' copies '{source}', which does not exist in the project")
+                absent.append(source)
+        # A pattern may match nothing as long as something else in the same line is copied.
+        several = len(absent) < len(operands) - 1
+        findings += [
+            f"'{stripped}' copies '{source}', which does not exist in the project"
+            for source in absent
+            if not (several and any(c in source for c in "*?["))
+        ]
     return findings
 
 

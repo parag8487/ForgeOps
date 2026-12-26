@@ -39,6 +39,9 @@ func (x *delivery) docker(ctx context.Context, dockerfile string) (Result, error
 	if down := x.needDocker(ctx); down != nil {
 		return x.failed("docker", "Docker is not running on this computer. Start it and deploy again.", *down)
 	}
+	if full := x.noRoom(); full != "" {
+		return x.failed("docker", full, validator.Outcome{})
+	}
 	name := x.containerName(x.shown(dockerfile))
 	if x.spec.Destroy {
 		return x.takeDownContainer(ctx, name)
@@ -253,6 +256,11 @@ func (x *delivery) awaitContainer(ctx context.Context, name string, hostPort int
 		var seen inspectedContainer
 		if err == nil && outcome.Passed && json.Unmarshal([]byte(outcome.Output), &seen) == nil {
 			ready, over, detail := judgeContainer(seen, time.Since(started), hostPort, x.spec.HealthPath)
+			if ready && hostPort > 0 {
+				if without := x.withoutItsPage([]int{hostPort}); without != "" {
+					ready, over, detail = false, time.Since(started) > 20*time.Second, without
+				}
+			}
 			health.Ready, health.Detail = ready, detail
 			if ready || over {
 				break

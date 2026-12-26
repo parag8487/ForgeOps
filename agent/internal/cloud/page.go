@@ -67,6 +67,20 @@ func MissingFromPage(ctx context.Context, address string) string {
 	return ""
 }
 
+// ShowsPage reports whether a visitor who opens this address gets a page, and what they get instead.
+func ShowsPage(ctx context.Context, address string) (bool, string) {
+	page, status, _ := fetch(ctx, &http.Client{Timeout: 8 * time.Second}, address, 4096)
+	switch {
+	case status == 0:
+		return false, "nothing"
+	case status >= 400:
+		return false, fmt.Sprintf("HTTP %d", status)
+	case !strings.Contains(strings.ToLower(page), "<html") && !strings.Contains(strings.ToLower(page), "<!doctype"):
+		return false, "something that is no page"
+	}
+	return true, ""
+}
+
 // noneComes says what became of the first of these files when not one of them could be had. Files of other addresses are
 // left out: they are not what was deployed.
 func noneComes(ctx context.Context, client *http.Client, page *url.URL, tags []string) string {

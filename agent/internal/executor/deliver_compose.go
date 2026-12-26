@@ -54,6 +54,9 @@ func (x *delivery) compose(ctx context.Context, files []string) (Result, error) 
 	if down := x.needDocker(ctx); down != nil {
 		return x.failed("docker", "Docker is not running on this computer. Start it and deploy again.", *down)
 	}
+	if full := x.noRoom(); full != "" {
+		return x.failed("docker", full, validator.Outcome{})
+	}
 	envFile, missing := x.environment()
 	if len(missing) > 0 && !x.spec.Destroy {
 		return x.failed("configuration", missingVariables(missing), validator.Outcome{})
@@ -221,7 +224,14 @@ func (x *delivery) awaitStack(ctx context.Context, with func(...string) []string
 	for {
 		outcome, err := x.runner.Run(ctx, "docker", with("ps", "-a", "--format", "json")...)
 		if err == nil && outcome.Passed {
-			workloads, over := x.judgeStack(composeRows(outcome.Output), time.Since(started))
+			rows := composeRows(outcome.Output)
+			workloads, over := x.judgeStack(rows, time.Since(started))
+			if len(workloads) > 0 && len(unready(workloads)) == 0 {
+				if without := x.withoutItsPage(portsOf(rows)); without != "" {
+					workloads = append(workloads, WorkloadHealth{Kind: "page", Name: "page", Detail: without})
+					over = time.Since(started) > 20*time.Second
+				}
+			}
 			if len(workloads) > 0 {
 				x.report.Workloads = workloads
 				if over || len(unready(workloads)) == 0 {
@@ -235,12 +245,26 @@ func (x *delivery) awaitStack(ctx context.Context, with func(...string) []string
 		}
 		time.Sleep(2 * time.Second)
 	}
-	for _, w := range x.report.Workloads {
+	containers := slices.DeleteFunc(slices.Clone(x.report.Workloads), func(w WorkloadHealth) bool { return w.Kind == "page" })
+	for _, w := range containers {
 		x.report.Applied = append(x.report.Applied, "container/"+w.Name)
 	}
 	if len(unready(x.report.Workloads)) > 0 || len(x.report.Workloads) == 0 {
-		x.collectComposeLogs(ctx, with, unready(x.report.Workloads))
+		// A page that nobody shows can be the fault of any of them.
+		x.collectComposeLogs(ctx, with, unready(containers))
 	}
+}
+
+// portsOf are the ports of this computer that lead into the stack.
+func portsOf(rows []composeRow) (ports []int) {
+	for _, row := range rows {
+		for _, publisher := range row.Publishers {
+			if publisher.PublishedPort > 0 && publisher.Protocol != "udp" && !slices.Contains(ports, publisher.PublishedPort) {
+				ports = append(ports, publisher.PublishedPort)
+			}
+		}
+	}
+	return ports
 }
 
 // composeRows reads the list in either form Compose has printed it: one object per line, or one array.

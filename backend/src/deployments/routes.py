@@ -359,6 +359,21 @@ async def _repaired_since_failure(session: AsyncSession, *, plan_id: uuid.UUID) 
     return bool(row)
 
 
+async def _has_a_page(session: AsyncSession, plan: PlanState) -> bool:
+    """Whether visitors get a page from this project, so that an address with nothing but "not found" is not its end."""
+    kinds = {service.kind for service in plan.understanding.services} if plan.understanding else set()
+    if not kinds & {"web", "static_site"}:
+        return False
+    found = await session.execute(
+        text(
+            "SELECT EXISTS (SELECT 1 FROM file_tree WHERE project_id = :p AND path ~ '(^|/)index\\.html$' "
+            "AND path !~ '(^|/)(node_modules|docs?|tests?|coverage|examples?)/')"
+        ),
+        {"p": plan.project_id},
+    )
+    return bool(found.scalar_one())
+
+
 async def _deliver_step(
     request: Request,
     session: AsyncSession,
@@ -381,6 +396,8 @@ async def _deliver_step(
         "step": body.step,
         **settings.model_dump(exclude_none=True, exclude_defaults=True, exclude={"namespace"}),
     }
+    if step.kind in {"docker", "compose"} and await _has_a_page(session, plan):
+        delivery["page"] = True
     if step.kind == "opentofu":
         delivery |= {"directory": directory, "var_files": [f for f in step.files if f.endswith(".tfvars")]}
         files = [directory or "."]

@@ -20,7 +20,7 @@ import yaml
 
 from ..core.aws_module import files_of, module_problems
 from ..core.content_regression import regression_findings
-from ..core.needed_values import with_its_images
+from ..core.needed_values import addresses_nobody_has, with_its_images
 from ..core.plan_contract import DeliveryStep
 from ..core.project_dossier import ProjectDossier
 from ..secrets.redaction import redact_source
@@ -554,6 +554,12 @@ def _compose_problems(path: str, content: str, everything: Iterable[str]) -> lis
     base = path.rpartition("/")[0]
     known = {p.lower() for p in everything}
     problems = _starts_too_early(services)
+    problems += [
+        f"service '{service}' takes {name} from outside, and nobody has such a value: {' and '.join(stores)} is started right "
+        f"here. Write the address here, with the name of that service as its host. A password in it may come from outside, "
+        "under a name of its own"
+        for service, name, stores in addresses_nobody_has(services)
+    ]
     for name, service in services.items():
         env_file = service.get("env_file")
         for entry in env_file if isinstance(env_file, list) else [env_file] if env_file else []:

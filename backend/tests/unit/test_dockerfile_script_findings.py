@@ -137,3 +137,15 @@ def test_compose_services_may_not_share_a_host_port_or_publish_the_wrong_one() -
         '  admin:\n    build: ./admin\n    ports: ["127.0.0.1:9003:3000"]\n'
     )
     assert validate_compose(good) == []
+
+
+def test_a_pattern_beside_a_file_that_exists_may_match_nothing() -> None:
+    """Docker takes `COPY package.json package-lock.json* ./` in a project without a lockfile."""
+    from src.generation.artifact_checks import dockerfile_missing_copy_sources
+
+    there = ["client/package.json"]
+    assert dockerfile_missing_copy_sources("COPY client/package.json client/package-lock.json* ./", there) == []
+    [alone] = dockerfile_missing_copy_sources("COPY client/*.lock ./", there)
+    assert "client/*.lock" in alone
+    [named] = dockerfile_missing_copy_sources("COPY client/package.json client/yarn.lock ./", there)
+    assert "client/yarn.lock" in named

@@ -9,6 +9,7 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from ..core.needed_values import STORE_ADDRESS
 from ..core.plan_contract import (
     ALWAYS_ASKED,
     CONTAINER_FILE,
@@ -387,17 +388,10 @@ _RENTED: Final = re.compile(
     re.I,
 )
 
-#: The address of a database, a cache or a queue.
-_STORE_ADDRESS: Final = re.compile(
-    r"^(?:.*_)?(?:MONGO(?:DB)?|DATABASE|DB|POSTGRES(?:QL)?|PG|MYSQL|MARIADB|REDIS|VALKEY|CELERY_BROKER|BROKER|AMQP|RABBITMQ|KAFKA|"
-    r"ELASTIC(?:SEARCH)?)_?(?:URI|URL|DSN|HOST|ADDRESS|CONNECTION(?:_STRING)?|BROKERS|SERVERS)$",
-    re.I,
-)
-
 
 def _asked_for_their_own(step: DeliveryStep, name: str, decided: Mapping[str, Decision]) -> Iterator[str]:
     """The user would have to type the address of something that this very step starts."""
-    asked = [one for one in step.settings.environment if _STORE_ADDRESS.match(one)]
+    asked = [one for one in step.settings.environment if STORE_ADDRESS.match(one)]
     rented = any(_RENTED.search(what.answer) and not what.left for what in decided.values())
     if step.kind == "compose" and asked and not rented:
         yield (

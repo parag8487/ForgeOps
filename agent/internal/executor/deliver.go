@@ -43,6 +43,8 @@ type deliverySpec struct {
 	ContainerPort int    `json:"container_port,omitempty"`
 	HostPort      int    `json:"host_port,omitempty"`
 	HealthPath    string `json:"health_path,omitempty"`
+	// Page says that the project has a page for visitors, so one of the addresses has to show it.
+	Page bool `json:"page,omitempty"`
 	// Volumes are directories in docker's container whose contents outlive it.
 	Volumes []string `json:"volumes,omitempty"`
 	Release string   `json:"release,omitempty"`
@@ -405,6 +407,23 @@ func missingFromPage(port int, answers bool) string {
 		return ""
 	}
 	return cloud.MissingFromPage(context.Background(), fmt.Sprintf("http://localhost:%d/", port))
+}
+
+// withoutItsPage looks for the project's page at the addresses that were published, and says what visitors get instead.
+func (x *delivery) withoutItsPage(ports []int) string {
+	if !x.spec.Page || len(ports) == 0 {
+		return ""
+	}
+	var instead []string
+	for _, port := range ports {
+		address := fmt.Sprintf("http://localhost:%d/", port)
+		shows, what := cloud.ShowsPage(context.Background(), address)
+		if shows {
+			return ""
+		}
+		instead = append(instead, address+" answers with "+what)
+	}
+	return "the project has a page for visitors, and no address shows it: " + strings.Join(instead, ", ")
 }
 
 func asNetError(err error, target *net.Error) bool {

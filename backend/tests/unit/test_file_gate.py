@@ -376,3 +376,27 @@ def test_a_server_that_is_started_is_installed(installed: str, needs: str, refus
     assert len([m for m in _messages({"Dockerfile": alone}, dossier) if "nothing installs" in m]) == (
         1 if refused else 0
     )
+
+
+def test_the_address_of_a_store_in_the_same_file_is_written_there() -> None:
+    """Seen live: MongoDB was started, and its address was asked of the user, who could only wonder."""
+
+    def problems(environment: str, store: str = "mongo:7") -> list[str]:
+        body = f"services:\n  app:\n    build: .\n    environment:\n{environment}\n  store:\n    image: {store}\n"
+        return [
+            m for m in _messages({"compose.yaml": body, "Dockerfile": DOCKERFILE}) if "nobody has such a value" in m
+        ]
+
+    for environment in (
+        "      - MONGO_URI=${MONGO_URI}",
+        "      MONGO_URI: ${MONGO_URI}",
+        '      MONGO_URI: "$MONGO_URI"',
+    ):
+        [said] = problems(environment)
+        assert "service 'app' takes MONGO_URI" in said and "store is started right here" in said
+    assert problems("      - MONGO_URI=mongodb://store:27017/shop") == []
+    assert problems("      - MONGO_URI=${MONGO_URI:-mongodb://store:27017/shop}") == []
+    login = ":".join(("shop", "${POSTGRES_PASSWORD}"))
+    assert problems(f"      - DATABASE_URL=postgres://{login}@store/shop", "postgres:17") == []
+    assert problems("      - JWT_SECRET=${JWT_SECRET}") == []
+    assert problems("      - MONGO_URI=${MONGO_URI}", "nginx:1.29") == [], "the database is somewhere else"

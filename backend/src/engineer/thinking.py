@@ -343,6 +343,7 @@ Decide exactly which files have to be written or changed to do what was decided,
 - Every part of the project that runs is started, and so is what it needs to run: its database, its queue, its cache.
 - As few as will do the job properly. Every file needs a reason that comes from this project or from a decision above. If a file that exists already does its job, keep it and say so in `left_out`.
 - Follow the project's own layout and naming. If it already has a place for such files, use that place.
+- If the project has a page, one address shows it. Where a build makes the page, name what serves the result: the project's own server, when its code does that, or a web server beside it, which also passes the API's paths on, so that the page and its API share one address. A page whose code calls a fixed address such as http://localhost:5000 is changed to call its own.
 - What visitors reach is started with a server for production. The one a framework brings for developing (runserver, flask run, next dev, vite) is not one. If the project has no other, the image installs one that fits, and something serves the static files as well.
 - `kind` is "application" when the change is to the project's own source, for example adding a health route or making the port configurable. Propose one only when the deployment is unsafe or impossible without it.
 - `needed` is true only when the deployment cannot work without the file.

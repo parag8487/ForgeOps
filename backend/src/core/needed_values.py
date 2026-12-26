@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from typing import Any
+from typing import Any, Final
 
 import yaml
 
@@ -27,6 +27,33 @@ from .aws_module import (
     read_parameters,
 )
 from .plan_contract import CONTAINER_FILE, DeliveryStep, ImageBuild
+
+#: The address of a database, a cache or a queue.
+STORE_ADDRESS: Final = re.compile(
+    r"^(?:.*_)?(?:MONGO(?:DB)?|DATABASE|DB|POSTGRES(?:QL)?|PG|MYSQL|MARIADB|REDIS|VALKEY|CELERY_BROKER|BROKER|AMQP|RABBITMQ|KAFKA|"
+    r"ELASTIC(?:SEARCH)?)_?(?:URI|URL|DSN|HOST|ADDRESS|CONNECTION(?:_STRING)?|BROKERS|SERVERS)$",
+    re.I,
+)
+#: The image of something that keeps data or passes work on.
+_STORE_IMAGE: Final = re.compile(
+    r"(?:^|/)(?:mongo|postgres|postgis|pgvector|timescaledb|mysql|mariadb|redis|valkey|rabbitmq|kafka|elasticsearch|opensearch)\b",
+    re.I,
+)
+
+
+def addresses_nobody_has(services: Mapping[str, Mapping[str, Any]]) -> list[tuple[str, str, list[str]]]:
+    """Services that take the address of a store from outside although the same file starts one: service, name, stores."""
+    stores = [name for name, one in services.items() if _STORE_IMAGE.search(str(one.get("image") or ""))]
+    found = []
+    for service, one in services.items() if stores else ():
+        given = one.get("environment") or {}
+        values = given.items() if isinstance(given, Mapping) else (str(v).partition("=")[::2] for v in given)
+        for name, value in values:
+            whole = _INTERPOLATED.fullmatch(str(value if value is not None else "").strip().strip("\"'"))
+            if (whole and not whole["rest"] or value is None) and STORE_ADDRESS.match(str(name)):
+                found.append((service, str(name), stores))
+    return found
+
 
 #: `$NAME`, `${NAME}` and `${NAME:-default}` as Compose reads them. `$$` is a dollar sign.
 _INTERPOLATED = re.compile(r"\$(?:(?P<escaped>\$)|\{(?P<name>[A-Za-z_]\w*)(?P<rest>[^}]*)\}|(?P<plain>[A-Za-z_]\w*))")

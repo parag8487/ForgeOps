@@ -17,6 +17,7 @@ from sqlalchemy import text
 from src.core import plan_work
 from src.core.plan_contract import TOPICS
 from src.core.plan_store import load_plan
+from src.deployments.routes import _has_a_page
 from src.engineer import runner
 from src.engineer.checks import STILL_OPEN
 
@@ -375,3 +376,28 @@ async def test_the_engineer_remembers_what_the_owner_said_and_decided(
     assert "target on AWS" in last_time
     assert "Dockerfile: Health check" in last_time and "deploy/compose.yaml" in last_time and "Port 8080" in last_time
     assert "Never use an image that is built on Alpine." in provider.prompts[-1]
+
+
+@pytest.mark.parametrize(
+    ("kind", "extra", "expected"),
+    [
+        ("web", "client/index.html", True),
+        ("api", "client/index.html", False),
+        ("web", "node_modules/x/index.html", False),
+        ("web", "docs/index.html", False),
+        ("web", "client/index.htm", False),
+    ],
+)
+async def test_a_page_is_expected_where_the_project_has_one(
+    client: AsyncClient, project_id: str, provider: Provider, readiness_app: Any, kind: str, extra: str, expected: bool
+) -> None:
+    await index_project(client, project_id, {**FILES, extra: "<html></html>"})
+    started = await client.post(f"/api/v1/projects/{project_id}/plans", json={})
+    services = [CONSULTATION["understanding"]["services"][0] | {"kind": kind}]
+    provider.answers = [
+        as_answered(CONSULTATION | {"understanding": CONSULTATION["understanding"] | {"services": services}})
+    ]
+    await _step(client, started.json()["id"], "consult")
+    async with readiness_app.state.sessionmaker() as session:
+        plan = await load_plan(session, plan_id=uuid.UUID(started.json()["id"]))
+        assert plan is not None and await _has_a_page(session, plan) is expected

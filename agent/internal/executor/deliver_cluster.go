@@ -319,6 +319,10 @@ func (x *delivery) buildClusterImages(ctx context.Context) (result Result, stop 
 		result, err = x.failed("docker", "Docker is not running on this computer, and the images have to be built with it.", *down)
 		return result, true, err
 	}
+	if full := x.noRoom(); full != "" {
+		result, err = x.failed("docker", full, validator.Outcome{})
+		return result, true, err
+	}
 	for _, image := range x.spec.Images {
 		dockerfile, _, resolveErr := x.d.resolveTarget(image.Dockerfile)
 		if resolveErr != nil {

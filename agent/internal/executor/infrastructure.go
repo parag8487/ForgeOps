@@ -408,6 +408,9 @@ func (x *infrastructure) buildAll(ctx context.Context) (*Result, error) {
 		if down := x.needDocker(ctx); down != nil {
 			return stop("docker", "Docker is not running on this computer, and the code has to be built with it.", down.Output)
 		}
+		if full := x.noRoom(); full != "" {
+			return stop("docker", full, "")
+		}
 	}
 	for _, image := range wanted {
 		if registry == nil {

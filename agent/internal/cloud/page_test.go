@@ -52,3 +52,32 @@ func TestAPageIsLookedAtTheWayAVisitorSeesIt(t *testing.T) {
 		t.Errorf("what does not answer is found by others: %q", said)
 	}
 }
+
+
+// Seen live: a React page was built and nobody served it. Its address said "Cannot GET /", and an answer is an answer.
+func TestAVisitorGetsAPageOrSomethingElse(t *testing.T) {
+	answer, status := "", http.StatusOK
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, answer)
+	}))
+	defer server.Close()
+	for _, one := range []struct {
+		answer string
+		status int
+		shows  bool
+		says   string
+	}{
+		{"<!DOCTYPE html><title>Board</title>", 200, true, ""},
+		{"<html><body>Cannot GET /</body></html>", 404, false, "HTTP 404"},
+		{`{"message": "API"}`, 200, false, "no page"},
+	} {
+		answer, status = one.answer, one.status
+		if shows, says := ShowsPage(context.Background(), server.URL); shows != one.shows || !strings.Contains(says, one.says) {
+			t.Errorf("%q: %v %q", one.answer, shows, says)
+		}
+	}
+	if shows, says := ShowsPage(context.Background(), "http://127.0.0.1:1"); shows || says != "nothing" {
+		t.Errorf("%v %q", shows, says)
+	}
+}
