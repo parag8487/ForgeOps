@@ -43,7 +43,7 @@ There are no templates and no predefined file names. `scripts/check-nothing-is-c
 | GitHub, Vercel                                  | Built, through their APIs                                                                                                                                                                                    |
 | Rules of one's own                              | Built                                                                                                                                                                                                        |
 | Command Center, release pipeline, rollouts      | An API and no page yet                                                                                                                                                                                       |
-| The published agent (`v0.2.0`)                  | Built, signed and published by the release workflow from this code                                                                                                                                           |
+| The published agent (`v0.2.1`)                  | Built, signed and published by the release workflow from this code                                                                                                                                           |
 
 ---
 
@@ -73,6 +73,7 @@ There are no templates and no predefined file names. `scripts/check-nothing-is-c
 - **Delivery** to Docker, Compose, Kubernetes, Helm, AWS, GitHub and Vercel, and through OpenTofu to other providers.
 - **AWS for its whole life**: connecting an account, choosing a region, prices before anything is made, delivery, logs, load, real costs, new versions, going back, changes, taking down.
 - **Repair** from the exact output, at most three times in an automatic run.
+- **Lessons** from repairs after which the deployment really ran, for the other projects of the same organisation.
 - **Incidents**: what fails or stops working is kept with its evidence, its cause and what was done.
 - **Governance**: roles, ForgeOps' own rules, rules of one's own in plain words, approvals, a tamper-evident audit log, backups of every file.
 - **Separate organisations**: every request is answered for the caller's organisation only.

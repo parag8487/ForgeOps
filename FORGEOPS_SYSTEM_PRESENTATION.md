@@ -30,15 +30,17 @@ ForgeOps is a DevOps engineer that people run themselves. It reads the project, 
 - **AWS from the first question to the bill**: account, region, prices before anything is made, a yes to exactly that plan, delivery, watching, changes, going back, taking down.
 - **Governance chokepoint**: roles, ForgeOps' own rules, rules in one's own words, blast radius, approvals, a hash-chained audit log, signed commands.
 - **Repair from the exact output**, with the cause quoted from it.
+- **Learning from repairs**: What a repair taught is used for the other projects, once the corrected deployment really runs. An administrator can make a rule of it.
 - **Vault**: values are sealed, never given back, never written into a file and never shown to a model.
 - **Incidents**: what fails or stops working, with its evidence, its cause and what was done about it.
 
 ### Not Proven Yet
 
+- Whether lessons from repairs raise the number of deployments that run at the first attempt. It is counted, and there are too few yet.
 - Containers, databases and CloudFront in a real AWS account. A Lambda function ran in one and was taken down again; the rest was run against a simulated account, with the real OpenTofu, provider, Docker and registry.
 - Google Cloud and Azure go through OpenTofu without connecting an account, prices or watching.
 - ForgeOps has not been run on a server for several people.
-- The published agent is `v0.2.0`. An older one cannot deliver a plan.
+- The published agent is `v0.2.1`. One before `v0.2.0` cannot deliver a plan.
 
 ---
 

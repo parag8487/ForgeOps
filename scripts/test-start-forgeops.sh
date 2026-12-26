@@ -345,10 +345,11 @@ t_no_crlf() {
   if grep -qU $'\r' "$TARGET"; then echo "the file contains CR characters"; return 1; fi
 }
 
+# With the profile of the local models, which the launcher starts for an installation that asked for them.
 t_compose_services() {
   command -v docker >/dev/null 2>&1 || { echo "docker not available in this image (skipping is not passing)"; return 1; }
   local out
-  out="$(cd "$REPO_ROOT" && docker compose -f docker-compose.yml -f docker-compose.e2e.yml config --services 2>&1)" || {
+  out="$(cd "$REPO_ROOT" && docker compose -f docker-compose.yml -f docker-compose.e2e.yml --profile local-models config --services 2>&1)" || {
     echo "compose config failed: $out"; return 1; }
   local svc
   for svc in postgres redis opa cerbos authentik-server authentik-worker backend frontend agent worker ollama ollama-secondary backend-agent inngest; do

@@ -11,7 +11,7 @@ exactly `completed`, `in-progress`, `not-started` or `blocked`.
 ### 2026-12-27: it learns from its own repairs
 
 A deployment that failed, was corrected and then ran teaches the next project. The design is
-[here](docs/superpowers/specs/2026-12-27-learning-from-repairs-design.md). Not in a release yet.
+[here](docs/superpowers/specs/2026-12-27-learning-from-repairs-design.md). Released with `v0.2.1`.
 
 - **A deployment decides, not the model.** The diagnosis says what the failure teaches other projects, in the same answer. It
   is kept only when the corrected step then runs, and not when its failure came back, when it was a guess, or when it was of a
@@ -85,7 +85,7 @@ engineer found the cause in the log, corrected its files twice, and updated what
   every way to deploy. An agent that refused immediately left it "applying" for ever, and a run that followed it waited too.
 - **Reloading a page no longer signs anybody out.** It did when the reload came while the session was being renewed. The
   request outlives its page now, and the new page waits for the cookie. A token that was used is refused as before. In
-  `v0.2.0` this could still fail on a slow computer; on `main` it does not depend on the moment any more.
+  `v0.2.0` this could still fail on a slow computer; since `v0.2.1` it does not depend on the moment any more.
 - **Nothing is built on a full disk.** A build filled this computer's disk, and Docker stopped with everything that ran in
   it. The agent looks first, and says how to make room.
 - **Less to type and fewer rounds**: a key that only has to be random is made up at a click, an action's version that does
