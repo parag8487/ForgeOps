@@ -5987,6 +5987,10 @@ was kept. The model had written that they concern projects with `django` and `gu
 All tests were green, because the lessons in them had been written by the person who wrote the filter. What is left out now
 stands beside the diagnosis with its reason.
 
+**What the first real lessons showed.** One was about projects with `alpine`, `go` and `sqlite`. Alpine was the image the model
+had chosen for that project a minute before. A new project has no image yet, so nobody would ever have heard of the lesson.
+What a project is made of and what somebody decided for it look the same in its files.
+
 **Something that may not disturb has to be broken on purpose.** Everything about lessons swallows its own errors. A wrong name in
 the code therefore showed up as "nothing was learned" and not as an error. The tests now look into the log as well, and two of
 them break the database and the code to see the deployment go through.

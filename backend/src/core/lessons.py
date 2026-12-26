@@ -142,20 +142,34 @@ def _parts(text: str) -> set[str]:
 
 
 def vocabulary(dossier: ProjectDossier, *, to_aws: bool = False) -> frozenset[str]:
-    """What this project is made of: its languages, what it depends on, and the images it names."""
+    """What this project is made of: its languages, what it depends on, the images it names, and where it goes."""
+    return _by_itself(dossier, to_aws=to_aws) | _images(dossier)
+
+
+def _by_itself(dossier: ProjectDossier, *, to_aws: bool) -> frozenset[str]:
+    """The same without the images. Those are mostly the choice of whoever wrote the files, and a new project has none yet."""
     words: set[str] = {"aws"} if to_aws else set()
     for path, body in dossier.bodies.items():
         name = path.rsplit("/", 1)[-1].lower()
         words |= {language for end, language in _LANGUAGES.items() if name.endswith(end)}
         if _DEPENDENCIES.search(path):
             words |= _parts(body.lower()) - _DECIDED
-        for image in _IMAGES.findall(body) if name.endswith((".yml", ".yaml")) or "dockerfile" in name else ():
-            words.add(term(image.rsplit("/", 1)[-1]))
         if "dockerfile" in name:
             words.add("docker")
         if name in {"docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"}:
             words.add("compose")
     return frozenset(words)
+
+
+def _images(dossier: ProjectDossier) -> frozenset[str]:
+    """The images its Dockerfiles start from and its Compose files run."""
+    return frozenset(
+        term(part)
+        for path, body in dossier.bodies.items()
+        if path.lower().endswith((".yml", ".yaml")) or "dockerfile" in path.lower()
+        for line in _IMAGES.findall(body)
+        for part in (re.split(r"[:@]", line.rsplit("/", 1)[-1])[0], *re.findall(r"alpine|debian|distroless", line))
+    )
 
 
 #: Words a lesson must not speak for. The sentence is dropped, whatever else it says.
@@ -288,6 +302,9 @@ def worth_keeping(lesson: Lesson, *, quote: str, dossier: ProjectDossier, to_aws
     # What was missing cannot be in the project yet, and the failure names it. Any other word that is not true here would
     # send the lesson to the wrong projects, and without it to too many.
     terms = tuple(one for one in terms if one in known or one not in _parts(quote.lower()))
+    # What is only an image was chosen by whoever wrote the files, and the next project has not chosen yet.
+    chosen = known - _by_itself(dossier, to_aws=to_aws)
+    terms = tuple(one for one in terms if one not in chosen) or terms
     if not terms:
         return "it is only about what was missing, so nobody knows which projects need it"
     if missing := set(terms) - known:
@@ -397,9 +414,11 @@ class Taught:
 
 def concerns(terms: Iterable[str], file_kind: str, *, words: frozenset[str], ways: frozenset[str]) -> bool:
     """Whether a lesson is about a project like this one. `ways` is empty while nobody has decided how it is delivered."""
-    missing = set(terms) - words
+    missing = set(terms) - words - ways
     if not ways:
         missing -= _DECIDED
+    elif ways & FILE_KINDS["dockerfile"] - {"github"}:
+        missing.discard("docker")  # it goes into a container, whether or not a file says so yet
     if missing:
         return False
     return not ways or file_kind not in FILE_KINDS or bool(FILE_KINDS[file_kind] & ways)

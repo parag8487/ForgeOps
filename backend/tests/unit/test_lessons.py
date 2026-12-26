@@ -171,6 +171,37 @@ def test_what_was_missing_is_not_asked_of_the_project() -> None:
     assert found is not None and found.terms == ("django",)
 
 
+GO = {
+    "go.mod": "module linkbox\nrequire github.com/mattn/go-sqlite3 v1.14.24\n",
+    "main.go": "package main\n",
+    "Dockerfile": "FROM golang:1.26-alpine AS build\nRUN go build\nFROM alpine:3.22\n",
+}
+
+
+def test_what_the_writer_chose_is_not_asked_of_the_next_project() -> None:
+    """Seen with a real model: `alpine` was in the image it had written itself, and a new project has no image yet."""
+    said = lesson(rule="Link programs that use cgo statically, or give them the linker they expect.")
+    said.for_projects_with = ["alpine", "go", "sqlite"]
+    found = worth_keeping(said, quote="exec /linkbox: no such file or directory", dossier=project("Linkbox", GO))
+    assert isinstance(found, Kept) and found.terms == ("go", "sqlite")
+    new = vocabulary(project("Notebox", {path: body for path, body in GO.items() if path != "Dockerfile"}))
+    for ways in (frozenset(), frozenset({"docker"}), frozenset({"compose"})):
+        assert concerns(found.terms, "dockerfile", words=new, ways=ways)
+
+
+def test_an_image_counts_when_nothing_else_says_what_a_project_needs() -> None:
+    found = kept(for_projects_with=["redis"])
+    assert found is not None and found.terms == ("redis",), "it is a service of its own Compose file"
+
+
+@pytest.mark.parametrize("way", ["docker", "compose", "kubernetes", "opentofu"])
+def test_a_lesson_about_docker_reaches_a_project_that_goes_into_a_container(way: str) -> None:
+    """While its files are written it has none that says so."""
+    words = vocabulary(project(files={"go.mod": "module x\n", "main.go": ""}))
+    assert concerns(("docker", "go"), "dockerfile", words=words, ways=frozenset({way}))
+    assert not concerns(("docker", "go"), "dockerfile", words=words, ways=frozenset({"vercel"}))
+
+
 def test_a_library_is_known_by_its_parts_and_says_nothing_about_the_cloud() -> None:
     files = {
         "go.mod": "module x\nrequire github.com/mattn/go-sqlite3 v1\n",

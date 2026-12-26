@@ -28,6 +28,8 @@ A deployment that failed, was corrected and then ran teaches the next project. T
   deployments go through.
 - **Tried with Google Gemini** on four failures: three lessons that hold for other projects, and none from a network that was
   away. The first try kept none of them, because the filter asked whether the missing program was in the project.
+- **Learned from real deployments, without anybody's help**: a health check that asks with `HEAD` a program that only answers
+  `GET`, and a program with cgo in an image without its linker. Both came from repairs of Go projects on this computer.
 - Schema: revision `0044`, two new tables and one column.
 
 ### 2026-12-26: three projects with a real model on the simulated AWS
