@@ -160,6 +160,8 @@ func Look(ctx context.Context, cfg aws.Config, who Identity, regionFrom string) 
 	})
 	part("its own permissions", func() error {
 		refused, err := mayNot(ctx, cfg, who)
+		lock.Lock()
+		defer lock.Unlock()
 		found.MayNot = append(found.MayNot, refused...)
 		return err
 	})

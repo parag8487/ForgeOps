@@ -29,6 +29,7 @@ from .aws import speaks_of_aws
 from .checks import (
     consultation_problems,
     ground_consultation,
+    is_at_home,
     normalise_proposal,
     proposal_problems,
     to_carry_out,
@@ -124,7 +125,11 @@ class Engineer:
             instruction=propose_instruction(dossier, plan, abilities, budget=self._budget),
             schema=FileProposal,
             check=lambda value: proposal_problems(
-                settle(value), dossier, decided=decided, parts=plan.understanding.services if plan.understanding else ()
+                settle(value),
+                dossier,
+                decided=decided,
+                parts=plan.understanding.services if plan.understanding else (),
+                at_home=is_at_home(plan.questions, plan.answers),
             ),
             on_thought=watcher.thought,
             on_wait=self._waiting(watcher),

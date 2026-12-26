@@ -98,6 +98,7 @@ def check_files(
             ):
                 found.append(Finding(path, message))
             found += [Finding(path, message) for message in _unwritable(body, kept.get(path, ()))]
+            found += [Finding(path, message) for message in _not_installed(_started_by(body), body, dossier)]
             found += [
                 Finding(path, f"`{image}` is another image tomorrow. Name the version it is built on", False)
                 for image in _moving_images(body)
@@ -107,6 +108,9 @@ def check_files(
             for service in _services(content).values():
                 _, image = _built_from(path, service.get("build"))
                 body = files.get(image) or dossier.bodies.get(image) or ""
+                if body:
+                    started = " ".join(str(service.get(key) or "") for key in ("entrypoint", "command"))
+                    found += [Finding(path, m) for m in _not_installed(started, logical_dockerfile(body), dossier)]
                 if body and (user := _user_of(logical_dockerfile(body))) != "root":
                     found += [Finding(path, message) for message in _roots_directories(service, user)]
         if kind == "kustomization":
@@ -331,6 +335,34 @@ _DEVELOPMENT_SERVERS: Final = re.compile(
     r"\b(?:nodemon|ts-node-dev|tsx watch|react-scripts start)\b|\bartisan serve\b|\b(?:npm|pnpm|yarn|bun)(?: run)? dev\b"
 )
 _NODE_SCRIPT: Final = re.compile(r"\b(?:npm|pnpm|yarn|bun)(?: run)? ([\w:.-]+)")
+
+
+#: Programs that serve or run a Python project and come from a package of the same name.
+_PYTHON_PROGRAMS: Final = ("gunicorn", "uvicorn", "hypercorn", "daphne", "waitress", "celery", "granian", "uwsgi")
+_PYTHON_NEEDS: Final = re.compile(
+    r"(?:^|/)(?:requirements[^/]*\.(?:txt|in)|pyproject\.toml|Pipfile|setup\.(?:py|cfg))$"
+)
+
+
+def _started_by(body: str) -> str:
+    """The start command of an image's last stage."""
+    last = re.split(r"(?im)^\s*FROM\s", body)[-1]
+    return " ".join(re.findall(r"(?im)^\s*(?:CMD|ENTRYPOINT)\s+(.+)$", last))
+
+
+def _not_installed(started: str, body: str, dossier: ProjectDossier) -> list[str]:
+    """A program that is started in an image and gets there by no line of it. Only where the image says how it installs."""
+    needs = "\n".join(text for path, text in dossier.bodies.items() if _PYTHON_NEEDS.search(path))
+    installs = "\n".join(re.findall(r"(?im)^\s*RUN\b.*\b(?:pip3?|uv|poetry|pipenv)\b.*$", body))
+    if not installs or not needs:
+        return []
+    return [
+        f"it starts `{program}`, and nothing installs it: neither the project's requirements nor the image. Install it in the "
+        "image, at a version that exists, beside the project's own requirements"
+        for program in _PYTHON_PROGRAMS
+        if re.search(rf"(?<![\w.-]){program}(?:-serve)?(?![\w.=-])", started)
+        and not re.search(rf"(?i)(?<![\w.-]){program}(?![\w-])", f"{needs}\n{installs}")
+    ]
 
 
 def _for_developing(kind: str | None, content: str, scripts: Mapping[str, str]) -> list[str]:

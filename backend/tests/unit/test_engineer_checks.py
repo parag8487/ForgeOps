@@ -16,6 +16,7 @@ from src.engineer.checks import (
     decided_anew,
     fill_recommended,
     ground_consultation,
+    is_at_home,
     normalise_proposal,
     proposal_problems,
 )
@@ -446,3 +447,29 @@ def test_only_what_was_left_to_the_engineer_is_decided_anew(dossier: ProjectDoss
     [said] = proposal_problems(over_their_head, dossier, decided=decided)
     assert "'target'" in said and "the user chose it themselves" in said
     assert "target" not in decided_anew(over_their_head, decided)
+
+
+def test_on_ones_own_computer_nothing_is_rented_unless_the_user_said_so(dossier: ProjectDossier) -> None:
+    """Seen live, twice: the application at home, and its database at a provider nobody had an account with."""
+    done = {"files": ["deploy/api.Dockerfile"]}
+
+    def problems(choice: str, *, left: bool = True, at_home: bool = True, **account: Any) -> list[str]:
+        decided = {"data": Decision("Which database?", choice, left=left)}
+        proposal = _proposal(decisions=[{"decision": "data", **done, **account}])
+        return proposal_problems(proposal, dossier, decided=decided, at_home=at_home)
+
+    for rented in ("Managed PostgreSQL (e.g., Render/Railway)", "External managed PostgreSQL (e.g. Supabase, Neon)"):
+        [said] = problems(rented)
+        assert "`instead`" in said and "their own computer" in said
+        assert problems(rented, instead="PostgreSQL in a container beside it.") == []
+        assert problems(rented, left=False) == [], "the user chose it"
+        assert problems(rented, at_home=False) == []
+    assert problems("PostgreSQL in a container") == [] and problems("Automatic restarts") == []
+
+
+def test_where_somebody_wants_it_is_read_from_their_answer() -> None:
+    questions = _consultation().questions
+    assert is_at_home(questions, {"target": Answer(choice=["a"])})
+    assert not is_at_home(questions, {"target": Answer(choice=["b"])})
+    assert not is_at_home(questions, {"target": Answer(choice=["a", "b"])}), "one of two places is somewhere else"
+    assert not is_at_home(questions, {})

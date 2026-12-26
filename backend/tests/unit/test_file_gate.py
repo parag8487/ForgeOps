@@ -349,3 +349,29 @@ def test_a_stage_that_is_not_the_last_may_do_what_it_likes() -> None:
         'FROM node:22-slim AS dev\nCMD ["npm", "run", "dev"]\nFROM node:22-slim\nUSER node\nCMD ["node", "server.js"]\n'
     )
     assert not [m for m in _messages({"Dockerfile": body}) if "for developing" in m]
+
+
+@pytest.mark.parametrize(
+    ("installed", "needs", "refused"),
+    [
+        ("RUN pip install -r requirements.txt", "Django==5.2\n", True),
+        ("RUN pip install -r requirements.txt gunicorn==23.0.0", "Django==5.2\n", False),
+        ("RUN pip install -r requirements.txt", "Django==5.2\ngunicorn==23.0.0\n", False),
+        ("RUN pip install -r requirements.txt", "Django==5.2\nGunicorn[gevent]>=22\n", False),
+        ("COPY --from=tools /opt/venv /opt/venv", "Django==5.2\n", False),
+    ],
+)
+def test_a_server_that_is_started_is_installed(installed: str, needs: str, refused: bool) -> None:
+    """Seen live: the development server was exchanged for gunicorn, which nobody installs."""
+    image = f"FROM python:3.13-slim\nCOPY requirements.txt ./\n{installed}\nUSER 1001\n"
+    stack = (
+        "services:\n  web:\n    build: .\n    command: sh -c 'python manage.py migrate && gunicorn clinic.wsgi'\n"
+        "  worker:\n    build: .\n    command: python worker.py\n  cache:\n    image: redis:7\n    command: gunicorn\n"
+    )
+    dossier = build_dossier(name="clinic", files=[ProjectFile("requirements.txt", len(needs), "r", needs)])
+    said = [m for m in _messages({"Dockerfile": image, "compose.yaml": stack}, dossier) if "nothing installs" in m]
+    assert len(said) == (1 if refused else 0), said
+    alone = image + 'CMD ["gunicorn", "clinic.wsgi"]\n'
+    assert len([m for m in _messages({"Dockerfile": alone}, dossier) if "nothing installs" in m]) == (
+        1 if refused else 0
+    )

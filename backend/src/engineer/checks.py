@@ -344,6 +344,22 @@ def normalise_proposal(
     return result
 
 
+def is_at_home(questions: Sequence[Question], answers: Mapping[str, Answer]) -> bool:
+    """Whether everything is to run on the user's own computer."""
+    for question in questions:
+        if question.topic == "target" and (answer := answers.get(question.id)) is not None and answer.given:
+            places = [f"{o.label}" for o in question.options if o.id in answer.choice] or [answer.text]
+            return all(_PLACES[0][0].search(place) for place in places)
+    return False
+
+
+#: Services somebody else runs, and an account with them.
+_RENTED: Final = re.compile(
+    r"\bmanaged\b|\bhosted\b|\bexternal\b|\bSupabase\b|\bNeon\b|\bRender\b|\bRailway\b|\bHeroku\b|\bPlanetScale\b|\bUpstash\b|"
+    r"\bRDS\b|\bAurora\b|\bElastiCache\b|\bCloud SQL\b|\bAtlas\b",
+    re.I,
+)
+
 #: Parts that go on running, each as a program of its own.
 _GOES_ON: Final = frozenset({"web", "api", "worker", "model_server"})
 
@@ -366,8 +382,10 @@ def proposal_problems(
     *,
     decided: Mapping[str, Decision] | None = None,
     parts: Sequence[Service] = (),
+    at_home: bool = False,
 ) -> list[str]:
-    """`decided` is what the files have to carry out, and `parts` what the project consists of."""
+    """`decided` is what the files have to carry out, `parts` what the project consists of, and `at_home` whether all of it
+    runs on the user's own computer."""
     problems = list(_forgotten_parts(proposal, parts))
     seen: set[str] = set()
     for file in proposal.files:
@@ -397,6 +415,12 @@ def proposal_problems(
             problems.append(
                 f"the decision '{decision}' ({what.answer}) is not yours to change: the user chose it themselves. Leave "
                 "`instead` empty and carry it out"
+            )
+        if at_home and what.left and _RENTED.search(what.answer) and not (account and account.instead.strip()):
+            problems.append(
+                f"the decision '{decision}' ({what.answer}) was your recommendation before the user chose their own computer. "
+                "It needs an account with somebody else, which nobody has agreed to. Decide it anew for that computer, in "
+                "`instead`, and let the files start it there"
             )
         if account is None or not (account.files or account.without_file.strip()):
             problems.append(
