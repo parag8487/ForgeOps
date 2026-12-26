@@ -25,6 +25,9 @@ func TestAPageIsLookedAtTheWayAVisitorSeesIt(t *testing.T) {
 		"they are elsewhere":     {page(`<link rel="stylesheet" href="https://fonts.invalid/x.css"><script>inline()</script>`), ""},
 		"an icon is no style":    {page(`<link rel="icon" href="/gone.ico">`), ""},
 		"there is nothing to it": {page(""), ""},
+		"nginx greets":           {"<!DOCTYPE html><html><head><title>Welcome to nginx!</title></head><body><h1>Welcome to nginx!</h1></body></html>", "the welcome page of nginx itself"},
+		"so does Apache":         {"<html><body><h1>It works!</h1></body></html>", "the welcome page of Apache itself"},
+		"a project says so too":  {page("<title>Our shop works!</title>"), ""},
 		"it is no page":          {`{"html": "<link rel=\"stylesheet\" href=\"/gone.css\">"}`, ""},
 	} {
 		t.Run(name, func(t *testing.T) {

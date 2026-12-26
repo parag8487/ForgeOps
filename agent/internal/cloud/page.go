@@ -20,11 +20,21 @@ var (
 	reference  = regexp.MustCompile(`(?i)\s(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))`)
 )
 
+// welcomes are the pages a web server shows while nobody has given it any.
+var welcomes = []struct {
+	server string
+	page   *regexp.Regexp
+}{
+	{"nginx", regexp.MustCompile(`(?i)<title>\s*Welcome to (?:nginx|OpenResty)!`)},
+	{"Apache", regexp.MustCompile(`(?i)<title>\s*Apache2 [^<]*Default Page|<body>\s*(?:<h1>|<p>)?\s*It works!\s*(?:</h1>|</p>)?\s*</body>`)},
+	{"Caddy", regexp.MustCompile(`(?i)<title>\s*Caddy works!`)},
+}
+
 // mostLookedUp is how many styles, and how many scripts, are asked for. It is about whether they come at all.
 const mostLookedUp = 6
 
-// MissingFromPage opens a page the way a visitor's browser does and says what does not come with it: none of its styles, or
-// none of its scripts. An application in production often leaves its files to somebody else, and when nobody serves them
+// MissingFromPage opens a page the way a visitor's browser does and says what does not come with it: none of its styles,
+// none of its scripts, or the whole site, when a web server shows its own welcome page. An application in production often leaves its files to somebody else, and when nobody serves them
 // everything looks well from outside but the page. One that is missing among others is the project's own affair. What
 // cannot be found out is no finding.
 func MissingFromPage(ctx context.Context, address string) string {
@@ -34,6 +44,11 @@ func MissingFromPage(ctx context.Context, address string) string {
 	page, status, at := fetch(ctx, client, address, 512<<10)
 	if status != http.StatusOK || !strings.Contains(strings.ToLower(page[:min(len(page), 4096)]), "<html") {
 		return ""
+	}
+	for _, one := range welcomes {
+		if one.page.MatchString(page) {
+			return fmt.Sprintf("the page at %s is the welcome page of %s itself, so nobody gave it the files of the site", nonEmpty(at.Path, "/"), one.server)
+		}
 	}
 	var styles []string
 	for _, tag := range linkTag.FindAllString(page, -1) {
