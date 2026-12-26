@@ -197,6 +197,8 @@ repos:
       - id: end-of-file-fixer
       - id: trailing-whitespace
       - id: check-merge-conflict
+      # A Helm template is no YAML until Helm has filled it in; `helm lint` is what checks one.
       - id: check-yaml
+        exclude: /charts/[^/]+/templates/
       - id: check-added-large-files
         args: [--maxkb=2048]
