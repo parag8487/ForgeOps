@@ -76,12 +76,24 @@ class ReferenceChecker:
             return None
         real = await self._remember(f"tags {image}", lambda: self._similar_tags(registry, repository, reference)) or []
         hint = f" Tags that do exist: {', '.join(real)}." if real else ""
+        if registry != "registry-1.docker.io" and not real:
+            named = await self._remember(f"repository {image}", lambda: self._has_repository(registry, repository))
+            hint = " There is no image of that name at all, in any version." if named is False else ""
         return Finding(path, f"the image '{image}' does not exist in its registry.{hint}")
 
     async def _manifest_exists(self, registry: str, repository: str, reference: str) -> bool | None:
-        url = f"https://{registry}/v2/{repository}/manifests/{reference}"
-        headers = {"Accept": _ACCEPT}
-        response = await self._http.head(url, headers=headers, timeout=_TIMEOUT)
+        response = await self._asked("HEAD", registry, repository, f"manifests/{reference}")
+        return {200: True, 404: False}.get(response.status_code) if response is not None else None
+
+    async def _has_repository(self, registry: str, repository: str) -> bool | None:
+        answer = await self._asked("GET", registry, repository, "tags/list")
+        return {200: True, 404: False}.get(answer.status_code) if answer is not None else None
+
+    async def _asked(self, method: str, registry: str, repository: str, what: str) -> httpx.Response | None:
+        """A registry's answer. Most want a token first, which they give to anybody."""
+        url = f"https://{registry}/v2/{repository}/{what}"
+        headers = {"Accept": _ACCEPT if method == "HEAD" else "application/json"}
+        response = await self._http.request(method, url, headers=headers, timeout=_TIMEOUT)
         challenge = response.headers.get("www-authenticate", "")
         if response.status_code == 401 and challenge.lower().startswith("bearer "):
             fields = dict(re.findall(r'(\w+)="([^"]*)"', challenge))
@@ -91,13 +103,17 @@ class ReferenceChecker:
             fields["scope"] = f"repository:{repository}:pull"
             token = (await self._http.get(realm, params=fields, timeout=_TIMEOUT)).json()
             headers["Authorization"] = "Bear" + f"er {token.get('token') or token.get('access_token')}"
-            response = await self._http.head(url, headers=headers, timeout=_TIMEOUT)
-        return {200: True, 404: False}.get(response.status_code)
+            response = await self._http.request(method, url, headers=headers, timeout=_TIMEOUT)
+        return response
 
     async def _similar_tags(self, registry: str, repository: str, reference: str) -> list[str]:
-        if registry != "registry-1.docker.io":
-            return []
         number = re.match(r"v?(\d+)", reference)
+        if registry != "registry-1.docker.io":
+            answer = await self._asked("GET", registry, repository, "tags/list")
+            if answer is None or answer.status_code != 200:
+                return []
+            versions = [t for t in answer.json().get("tags") or [] if re.fullmatch(r"v?\d+(?:\.\d+)*", str(t))]
+            return sorted(versions, key=lambda t: [int(n) for n in re.findall(r"\d+", t)])[-6:]
         suffix = reference.rpartition("-")[2] if "-" in reference else ""
         response = await self._http.get(
             f"https://hub.docker.com/v2/repositories/{repository}/tags",
@@ -223,4 +239,8 @@ def _base_images(body: str) -> set[str]:
             images.add(image)
         if start.group(2):
             stages.add(start.group(2).lower())
+    # A stage can also take a file out of an image that nothing is built on.
+    for image in re.findall(r"(?im)^\s*(?:COPY|ADD|RUN)\b.*?(?:--from=|,from=)([^\s,]+)", body):
+        if image.lower() not in stages and not image.isdigit() and "$" not in image:
+            images.add(image)
     return images

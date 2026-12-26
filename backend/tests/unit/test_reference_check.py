@@ -28,6 +28,10 @@ def _internet(request: httpx.Request) -> httpx.Response:
         if "/v2/library/node/" in url:
             return httpx.Response(404)
         return httpx.Response(401)
+    if request.url.host == "public.test":
+        if url.endswith("/v2/tools/adapter/tags/list"):
+            return httpx.Response(200, json={"tags": ["0.9.1", "1.0.0", "1.0.0-arm64", "sha256-abc.sig"]})
+        return httpx.Response(200 if url.endswith("/tools/adapter/manifests/1.0.0") else 404)
     if request.url.host == "hub.docker.com":
         return httpx.Response(200, json={"results": [{"name": "22-alpine"}, {"name": "22.12-alpine"}]})
     if "github.com/actions/checkout/info/refs" in url:
@@ -58,6 +62,16 @@ async def test_an_image_that_exists_passes_and_one_that_does_not_is_named_with_r
     assert await _found(checker, Dockerfile="FROM node:22-alpine AS build\nFROM build\nFROM scratch\n") == []
     found = await _found(checker, Dockerfile="ARG V=22.99\nFROM node:${V}-alpine\n")
     assert len(found) == 1 and "node:22.99-alpine" in found[0] and "22.12-alpine" in found[0]
+
+
+async def test_an_image_that_only_gives_a_file_is_looked_up_too(checker: ReferenceChecker) -> None:
+    copied = "FROM node:22-alpine AS build\nCOPY --chown=1:1 --from={} /adapter /opt/\nCOPY --from=build /a /b\nCOPY --from=0 /c /d\n"
+    assert await _found(checker, Dockerfile=copied.format("public.test/tools/adapter:1.0.0")) == []
+    [found] = await _found(checker, Dockerfile=copied.format("public.test/tools/adapter:latest-x86"))
+    assert "public.test/tools/adapter:latest-x86" in found and "0.9.1, 1.0.0" in found and "sig" not in found
+    mounted = "FROM node:22-alpine\nRUN --mount=type=bind,from=public.test/tools/nothing:2,target=/x cp /x/a /a\n"
+    [found] = await _found(checker, Dockerfile=mounted)
+    assert "public.test/tools/nothing:2" in found and "no image of that name at all, in any version" in found
 
 
 async def test_images_in_compose_and_kubernetes_files_are_looked_up_too(checker: ReferenceChecker) -> None:
