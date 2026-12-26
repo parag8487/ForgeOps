@@ -10,6 +10,7 @@ package executor
 // saved plan when the infrastructure has moved since.
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -966,7 +967,20 @@ func (x *infrastructure) configuration(needed []string) iac.TofuConfig {
 	return config
 }
 
+// firstError is the first thing the tool says went wrong. What comes after it is often only a consequence.
+func firstError(lines []string) string {
+	for _, line := range lines {
+		if said, is := strings.CutPrefix(strings.TrimLeft(line, "│ "), "Error: "); is {
+			return strings.TrimSpace(said)
+		}
+	}
+	return ""
+}
+
 func (x *infrastructure) stopped(phase, message string, stdout, stderr []string) (Result, error) {
+	if said := cmp.Or(firstError(stderr), firstError(stdout)); said != "" {
+		message += ": " + said
+	}
 	x.report.Phase, x.report.Error = phase, x.masked(message)
 	x.report.Output = x.masked(tailOf(strings.TrimSpace(strings.Join(append(append([]string{}, stdout...), stderr...), "\n")), maxOutputTail))
 	x.sink.Progress(100, x.stage, phase+" failed: "+lastLine(x.report.Error))

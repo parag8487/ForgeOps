@@ -25,15 +25,21 @@ archives:
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     format_overrides:
       - goos: windows
-        format: zip
+        formats: [zip]
 
 nfpms:
   - id: packages
     package_name: forgeops-agent
     vendor: parag8487
+    maintainer: parag8487 <parag8487@users.noreply.github.com>
     homepage: https://github.com/parag8487/ForgeOps
     license: Apache-2.0
     formats: [deb, rpm]
+
+release:
+  # Pushing a tag is the whole release. Files somebody uploaded by hand under the same tag made three releases fail with
+  # "already_exists"; the ones built, signed and logged here take their place.
+  replace_existing_artifacts: true
 
 checksum:
   name_template: "checksums.txt"

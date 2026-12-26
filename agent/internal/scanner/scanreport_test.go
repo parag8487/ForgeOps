@@ -252,6 +252,36 @@ func TestChunksCarrySymbolKindAndLineRange(t *testing.T) {
 	}
 }
 
+func TestWhatTheProjectLeavesOutOfGitIsNoPartOfIt(t *testing.T) {
+	root := writeTree(t)
+	for rel, body := range map[string]string{
+		".gitignore": "dist/\n*.log\n!keep.log\n", "dist/bundle.js": "app.listen(9999)\n", "dist/deep/Dockerfile": "FROM scratch\n",
+		"run.log": "x\n", "keep.log": "y\n", "app/.gitignore": "made.py\n", "app/made.py": "x = 1\n", "made.py": "x = 2\n",
+	} {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(full), 0o755), os.WriteFile(full, []byte(body), 0o600)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err := newReportScanner(t).BuildReport(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, f := range report.Files {
+		paths = append(paths, f.Path)
+	}
+	all := strings.Join(paths, " ")
+	for _, gone := range []string{"dist/", "run.log", "app/made.py"} {
+		if strings.Contains(all, gone) {
+			t.Errorf("%s is left out by .gitignore, and the score and the model would see it: %s", gone, all)
+		}
+	}
+	if !strings.Contains(all, "keep.log") || !strings.Contains(" "+all, " made.py") {
+		t.Errorf("what is kept on purpose, and what only another folder leaves out, belongs to it: %s", all)
+	}
+}
+
 func TestDependencyEdgesResolveInTreeAndKeepTheRest(t *testing.T) {
 	root := writeTree(t)
 	report, err := newReportScanner(t).BuildReport(context.Background(), root)

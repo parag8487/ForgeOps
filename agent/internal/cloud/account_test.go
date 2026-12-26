@@ -136,7 +136,7 @@ func TestTheEndOfALogIsRead(t *testing.T) {
 		return map[string]any{"events": events}
 	}})
 	for lines, want := range map[int]string{2: "late latest", 3: "earlier late latest", 9: "old earlier late latest"} {
-		text, err := newest(context.Background(), cfg, map[string]string{"shop": ""}, lines)
+		text, err := newest(context.Background(), cfg, []logPlace{{group: "shop"}}, lines)
 		var words []string
 		for _, one := range strings.Split(text, "\n") {
 			words = append(words, one[strings.LastIndex(one, " ")+1:])

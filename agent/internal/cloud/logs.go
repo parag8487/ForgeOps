@@ -45,7 +45,7 @@ func Logs(ctx context.Context, cfg aws.Config, state []byte, address string, lin
 		if one.Address != address {
 			continue
 		}
-		groups := map[string]string{}
+		var places []logPlace // several containers of a task mostly write into one group, each under a name of its own
 		switch one.Type {
 		case "aws_ecs_service", "aws_ecs_express_gateway_service":
 			client := ecs.NewFromConfig(cfg)
@@ -55,25 +55,29 @@ func Logs(ctx context.Context, cfg aws.Config, state []byte, address string, lin
 			}
 			for _, service := range answer.Services {
 				for container, where := range streamsOf(ctx, client, service) {
-					groups[where[0]] = strings.TrimSuffix(where[1]+"/"+container, "/")
+					places = append(places, logPlace{where[0], strings.TrimSuffix(where[1]+"/"+container, "/")})
 				}
 			}
 		case "aws_lambda_function":
-			groups[nonEmpty(one.block("logging_config").text("log_group"), "/aws/lambda/"+one.text("function_name"))] = ""
+			places = append(places, logPlace{group: nonEmpty(one.block("logging_config").text("log_group"), "/aws/lambda/"+one.text("function_name"))})
 		}
-		if len(groups) == 0 {
+		if len(places) == 0 {
 			return "", fmt.Errorf("%s writes no log that can be read here", address)
 		}
-		return newest(ctx, cfg, groups, lines)
+		return newest(ctx, cfg, places, lines)
 	}
 	return "", errors.New("there is no such part in this environment any more")
 }
 
+// logPlace is a log group, and what the names of the streams in it begin with.
+type logPlace struct{ group, prefix string }
+
 // newest reads the end of some logs. AWS only reads from an earlier moment onwards, so it begins with the last minutes and
 // goes back further until there is enough.
-func newest(ctx context.Context, cfg aws.Config, groups map[string]string, lines int) (string, error) {
+func newest(ctx context.Context, cfg aws.Config, places []logPlace, lines int) (string, error) {
 	client, events := cloudwatchlogs.NewFromConfig(cfg), []cwltypes.FilteredLogEvent{}
-	for group, prefix := range groups {
+	for _, place := range places {
+		group, prefix := place.group, place.prefix
 		var best []cwltypes.FilteredLogEvent
 		for _, back := range []time.Duration{3 * time.Minute, time.Hour, 7 * 24 * time.Hour} {
 			input := &cloudwatchlogs.FilterLogEventsInput{LogGroupName: aws.String(group), StartTime: aws.Int64(time.Now().Add(-back).UnixMilli())}

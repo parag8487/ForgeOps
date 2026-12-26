@@ -291,7 +291,7 @@ func TestAFailureOfTheToolIsReportedWithItsPhaseAndItsOwnWords(t *testing.T) {
 				step = applyInfrastructure
 			}
 			status, report := m.run(step)
-			if status != "failed" || report.Applied || !strings.Contains(report.Phase, phase) || report.Error == "" {
+			if status != "failed" || report.Applied || !strings.Contains(report.Phase, phase) || !strings.Contains(report.Error, ": "+phase+" did not work") {
 				t.Fatalf("reported %s %+v", status, report)
 			}
 			if !strings.Contains(report.Output, "Error: "+phase+" did not work") || !strings.Contains(report.Output, "line 3") {

@@ -13,10 +13,9 @@ import (
 	"github.com/parag8487/ForgeOps/agent/internal/fileops"
 )
 
-// WalkFiles applies §1.3's filters plus two the walk was missing, and is the exported entry point
-// for anything outside this package that needs the same file set the index sees.
+// WalkFiles is the exported entry point for anything outside this package that needs the same file set the index sees.
 //
-// TWO REAL GAPS CLOSED HERE, both recorded as partial against the PRD.
+// TWO REAL GAPS ARE CLOSED IN `walkFiles`, both recorded as partial against the PRD.
 //
 // FR-08 — `.gitignore` was not honoured. `walkFiles` skipped four hardcoded directory names
 // (`.git`, `node_modules`, `.pytest_cache`, `.ruff_cache`) and nothing else, so a repository's own
@@ -36,13 +35,9 @@ import (
 // applies to its own subtree the way git applies it. Negations (`!keep-me`) work because the
 // matching is delegated to a real gitignore implementation rather than to prefix comparison.
 func (s *FilteredScanner) WalkFiles(ctx context.Context, targetDir string, visit func(relPath string, content []byte) error) error {
-	ignores := newIgnoreStack(targetDir)
 	return s.walkFiles(targetDir, func(f scannedFile) error {
 		if err := ctx.Err(); err != nil {
 			return err
-		}
-		if ignores.ignored(f.RelPath, false) {
-			return nil
 		}
 		return visit(f.RelPath, f.Content)
 	}, nil)

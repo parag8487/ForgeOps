@@ -225,7 +225,14 @@ func whyTasksStop(ctx context.Context, cfg aws.Config, client *ecs.Client, clust
 		return strings.Join(told, "\n")
 	}
 	streams := streamsOf(ctx, client, service)
-	read := false
+	heard := map[string]bool{}
+	listen := func(name, id string) {
+		if where := streams[name]; where[0] != "" && !heard[name] {
+			if lines := lastLines(ctx, cfg, where[0], where[1]+"/"+name+"/"+id, 60); lines != "" {
+				told, heard[name] = append(told, "Log of "+name+":\n"+lines), true
+			}
+		}
+	}
 	for _, task := range tasks.Tasks {
 		told = append(told, "A task stopped: "+aws.ToString(task.StoppedReason))
 		_, id, _ := cutLast(aws.ToString(task.TaskArn), "/")
@@ -236,10 +243,17 @@ func whyTasksStop(ctx context.Context, cfg aws.Config, client *ecs.Client, clust
 				line += fmt.Sprintf(" exit code %d", *container.ExitCode)
 			}
 			told = append(told, strings.TrimSpace(line+" "+aws.ToString(container.Reason)))
-			if where := streams[name]; where[0] != "" && !read {
-				if lines := lastLines(ctx, cfg, where[0], where[1]+"/"+name+"/"+id, 60); lines != "" {
-					told, read = append(told, "Log of "+name+":\n"+lines), true
-				}
+			// What the one that failed has written is what somebody needs. The others only stopped with it.
+			if container.ExitCode != nil && *container.ExitCode != 0 {
+				listen(name, id)
+			}
+		}
+	}
+	for _, task := range tasks.Tasks {
+		_, id, _ := cutLast(aws.ToString(task.TaskArn), "/")
+		for _, container := range task.Containers {
+			if len(heard) == 0 {
+				listen(aws.ToString(container.Name), id)
 			}
 		}
 	}

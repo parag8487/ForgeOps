@@ -90,6 +90,13 @@ func (s *FilteredScanner) walkFiles(targetDir string, visit func(scannedFile) er
 			skip(SkippedFile{Path: filepath.ToSlash(rel), SizeBytes: size, Reason: reason})
 		}
 	}
+	// What a repository leaves out of git is not its source: build output, logs, a virtual environment. Every caller gets
+	// the same answer, because the score, the index and the model have to look at the same project.
+	ignores := newIgnoreStack(targetDir)
+	ignored := func(path string, isDir bool) bool {
+		rel, err := filepath.Rel(targetDir, path)
+		return err == nil && rel != "." && ignores.ignored(rel, isDir)
+	}
 	return filepath.WalkDir(targetDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return nil // Skip unreadable entries
@@ -112,12 +119,21 @@ func (s *FilteredScanner) walkFiles(targetDir string, visit func(scannedFile) er
 			if name == rollbackStateDirName {
 				return filepath.SkipDir
 			}
+			if ignored(path, true) {
+				left(path, 0, "left out by .gitignore")
+				return filepath.SkipDir
+			}
 			return nil
 		}
 
 		// Handle symlinks or special non-regular files
 		info, err := d.Info()
 		if err != nil || !info.Mode().IsRegular() {
+			return nil
+		}
+
+		if ignored(path, false) {
+			left(path, info.Size(), "left out by .gitignore")
 			return nil
 		}
 
