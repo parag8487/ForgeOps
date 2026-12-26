@@ -55,6 +55,7 @@ from .core.tenancy import TenantContextMiddleware
 from .core.trace import TraceContextMiddleware, current_trace_id
 from .governance.chokepoint import GovernanceChokepoint, file_change_set_analyzer
 from .governance.device_audit import GovernanceDeviceAuditRecorder
+from .governance.lesson_audit import LessonRuleAudit
 from .governance.policy import (
     UnavailableGovernancePolicy,  # noqa: F401 - re-exported for tests and deployments with no bundle
 )
@@ -667,8 +668,14 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         else asyncio.sleep(0)
     )
 
+    from .learning.lessons import Lessons
+
+    app.state.lessons = Lessons()
+    app.state.lesson_decisions = LessonRuleAudit(writer=app.state.audit_writer)
     deployment_settler = DeploymentSettler(
-        deployments=app.state.deployment_service, notifications=app.state.notification_service
+        deployments=app.state.deployment_service,
+        notifications=app.state.notification_service,
+        lessons=app.state.lessons,
     )
     app.state.cloud_accounts = CloudAccounts(pepper=settings.envelope_pepper.get_secret_value())
     app.state.infrastructure_plans = InfrastructurePlans(
@@ -1212,6 +1219,10 @@ def create_app() -> FastAPI:
     from .learning.routes import router as learning_router
 
     app.include_router(learning_router, prefix=settings.api_prefix, dependencies=changes)
+
+    from .learning.lesson_routes import router as lessons_router
+
+    app.include_router(lessons_router, prefix=settings.api_prefix, dependencies=changes)
 
     # 2.13's seam, composed here for the same reason the metrics-evidence port is: this is the only place
     # both sides are in scope, so `generation` depends on `core.memory_port` and never on `learning`.

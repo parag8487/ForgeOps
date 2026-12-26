@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 
 from ..core.aws_module import HOW_IT_IS_DONE, goes_to_aws
 from ..core.hcl import OPENTOFU, one_setting_a_line
+from ..core.lessons import NOTHING, Taught
 from ..core.model_port import ArtifactModelPort, ModelCompletion, plain_reason
 from ..core.plan_contract import DeliveryStep, PlannedFile
 from ..core.project_dossier import ProjectDossier
@@ -66,6 +67,8 @@ class WritingOrder:
     previous: Mapping[str, str] = field(default_factory=dict)
     #: Anything else the writer has to know, such as the failure being repaired.
     situation: str = ""
+    #: What earlier deployments taught. Its rules send a file back once and never stop it.
+    taught: Taught = NOTHING
 
     @property
     def around(self) -> str:
@@ -454,6 +457,8 @@ class GenerationService:
         advice: dict[str, list[str]] = {}
         for finding in findings:
             (blocking if finding.blocking else advice).setdefault(finding.path, []).append(finding.message)
+        for path, message in order.taught.complaints(files):
+            advice.setdefault(path, []).append(message)
         for path, given_up in _given_up(files, order).items():
             advice[path] = [*advice.get(path, []), *given_up]
         return blocking, advice

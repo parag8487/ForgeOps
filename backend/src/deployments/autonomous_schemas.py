@@ -237,6 +237,8 @@ class CreateAutonomousRunRequest(BaseModel):
     environment_id: uuid.UUID | None = None
     #: The model for a plan the engineer makes alone.
     endpoint_id: str | None = Field(default=None, max_length=100)
+    #: False plans as if nothing had been learned yet, to compare the two. Only for a plan the engineer makes alone.
+    lessons: bool = True
     idempotency_key: str | None = None
     dry_run: bool = False
     simulation_mode: bool = False

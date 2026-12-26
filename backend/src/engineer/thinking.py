@@ -56,6 +56,8 @@ class Abilities:
     aws_closed: tuple[str, ...] = ()
     #: What the owner of this project asked to be kept in mind, or what was learned from them.
     remembered: str = ""
+    #: What failed deployments of other projects taught. See `core.lessons`.
+    taught: str = ""
 
     def text(self) -> str:
         agent = (
@@ -95,6 +97,8 @@ class Abilities:
             lines += ["", self.aws]
         if self.remembered.strip():
             lines += ["", self.remembered.strip(), "", "Keep to this unless the owner says otherwise now."]
+        if self.taught:
+            lines += ["", self.taught]
         return "\n".join(lines)
 
 
@@ -432,6 +436,8 @@ Find out why this failed and what fixes it.
 - When only a wait for somebody else helps, such as a provider that has to verify an account, say so, and end `user_must` with where this project could run today instead, by planning it again with another answer.
 - If something was already tried and the same failure came back, the cause was not that. Look further.
 - Say honestly how sure you are.
+- `lesson` is for the engineers of other projects: what they should do so that this never happens to them. Write it only when it is true for every project with the technologies in `for_projects_with`, and never name anything of this one. A safeguard is never given up in it.
+- What earlier deployments taught can be wrong here. If following it caused this, say so in `misled_by`.
 """,
     ]
     head = "\n\n".join(p for p in parts if p)

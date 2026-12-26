@@ -54,6 +54,7 @@ describe("AppSidebar", () => {
     ["/deployments", "Deployments"],
     ["/approvals", "Approvals"],
     ["/policies", "Policies"],
+    ["/lessons", "Lessons"],
     ["/vault", "Vault"],
     // Both existed for months without a link to them, so nobody could get there.
     ["/monitoring", "Monitoring"],

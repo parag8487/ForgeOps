@@ -37,6 +37,7 @@ FOR_ADMINISTRATORS = {
     ("DELETE", "/api/v1/projects/{project_id}"),
     ("DELETE", "/api/v1/secrets/{secret_id}"),
     ("POST", "/api/v1/policies"),
+    ("POST", "/api/v1/lessons/{lesson_id}/rule"),
     ("POST", "/api/v1/policies/publish"),
     ("PATCH", "/api/v1/policies/{policy_id}"),
     ("DELETE", "/api/v1/policies/{policy_id}"),

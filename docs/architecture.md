@@ -134,7 +134,7 @@ prepends middleware, so registration order in the app factory is the reverse of 
 
 ## Data model
 
-`backend/alembic/versions` holds 43 revisions, `0001_initial` to `0043_own_rules`, and 52 tables.
+`backend/alembic/versions` holds 44 revisions, `0001_initial` to `0044_lessons`, and 54 tables.
 [DATABASE-COMMANDS.md](../DATABASE-COMMANDS.md) says what the important ones hold and how to look at them. What matters for the
 shape of it:
 
@@ -254,8 +254,9 @@ delivery works in that environment, or when somebody says that it is over.
 
 On every page a small model may comment on what you just did: only when it is worth saying, never the same thing twice,
 at most 20 times an hour, and it can be switched off. It is told which kind of action it was and what the server knows
-about the project, never what you typed. You can also ask it questions. What you tell it to remember about how you work
-(`src/learning/`) goes into everything it thinks about the project, and can be changed and removed on the project's
+about the project, never what you typed. You can also ask it questions. What a repair taught that made a deployment run is
+used for the other projects of the organisation (`core/lessons.py`, `src/learning/lessons.py`), and the Lessons page shows it.
+What you tell it to remember about how you work (`src/learning/`) goes into everything it thinks about the project, and can be changed and removed on the project's
 deploy page. Drawing conclusions from feedback by itself has an API and no page yet.
 
 ### Which model thinks

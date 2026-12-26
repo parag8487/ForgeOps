@@ -55,6 +55,8 @@ class DeploymentPlan(SQLModel, table=True):
     drafts: dict = _json("drafts", "{}")
     history: list = _json("history", "[]")
     usage: dict = _json("usage", "{}")
+    #: False for a plan that is made as if nothing had been learned yet, to compare the two.
+    lessons: bool = Field(default=True, sa_column_kwargs={"server_default": text("true")})
     #: What the engineer is doing right now, and since when; NULL when nothing is in progress.
     working: str | None = Field(default=None, max_length=32)
     working_since: datetime | None = Field(

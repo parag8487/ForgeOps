@@ -34,7 +34,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Column, DateTime, ForeignKey, Index, Text, Uuid, func
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, String, Text, Uuid, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
@@ -57,6 +57,62 @@ PREFERENCE_SCOPES: tuple[str, ...] = (
     "style",
     "general",
 )
+
+
+#: What can happen to a lesson. The design says what each of them means.
+LESSON_EVENTS: tuple[str, ...] = ("proven", "given", "helped", "came_back", "misled", "objected")
+
+
+class StoredLesson(SQLModel, table=True):
+    """What a repair that worked teaches other projects of the same organisation. It names nothing of its own project."""
+
+    __tablename__ = "lessons"
+    __table_args__ = (
+        Index("ix_lessons_unique_rule", "tenant_id", "rule_digest", unique=True, postgresql_nulls_not_distinct=True),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    tenant_id: uuid.UUID | None = Field(default=None)
+    rule: str = Field(sa_column=Column("rule", Text, nullable=False))
+    rule_digest: str = Field(max_length=64)
+    #: A project is concerned when it has all of these.
+    terms: list[Any] = Field(default_factory=list, sa_column=Column("terms", JSONB, nullable=False))
+    file_kind: str = Field(max_length=16)
+    #: The line of the log, without what differs from one time to the next.
+    sign: str = Field(default="", sa_column=Column("sign", Text, nullable=False, server_default=""))
+    #: Words that were tried on the file before the repair and after it. Empty when nothing can be seen in a file.
+    must_have: str = Field(default="", sa_column=Column("must_have", Text, nullable=False, server_default=""))
+    must_not_have: str = Field(default="", sa_column=Column("must_not_have", Text, nullable=False, server_default=""))
+    #: Somebody's decision. Nothing that is learned later changes it.
+    active: bool = Field(default=True, sa_column=Column("active", Boolean, nullable=False, server_default=text("true")))
+    #: Whether written files are held against it: "" until an administrator says something, then "agreed" or "refused".
+    as_rule: str = Field(default="", sa_column=Column("as_rule", String(16), nullable=False, server_default=""))
+    created_at: datetime = Field(
+        sa_column=Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now())
+    )
+
+
+class LessonEvent(SQLModel, table=True):
+    """One thing that happened to a lesson, once for each plan. The counts are read from here and kept nowhere else."""
+
+    __tablename__ = "lesson_events"
+    __table_args__ = (
+        CheckConstraint(f"kind IN ({', '.join(repr(k) for k in LESSON_EVENTS)})", name="ck_lesson_events_kind"),
+        Index("ix_lesson_events_once", "lesson_id", "plan_id", "kind", unique=True),
+        Index("ix_lesson_events_plan", "plan_id"),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    lesson_id: uuid.UUID = Field(
+        sa_column=Column("lesson_id", Uuid(), ForeignKey("lessons.id", ondelete="CASCADE"), nullable=False)
+    )
+    kind: str = Field(max_length=16)
+    #: Plain ids: what was learned outlives the project it was learned from.
+    project_id: uuid.UUID
+    plan_id: uuid.UUID
+    created_at: datetime = Field(
+        sa_column=Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now())
+    )
 
 
 class LearningFeedback(SQLModel, table=True):

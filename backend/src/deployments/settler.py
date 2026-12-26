@@ -20,6 +20,7 @@ from typing import Any, Final, Protocol, runtime_checkable
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..core.lessons import Delivered, LessonPort
 from .breaker import DeploymentCircuitBreaker
 from .service import DeploymentRecord, DeploymentService, failure_reason
 
@@ -58,6 +59,16 @@ def _what_works(report: Mapping[str, Any] | None) -> str:
     )
 
 
+def _delivered(row: Any, report: Mapping[str, Any] | None) -> Delivered:
+    return Delivered(
+        deployment_id=row["id"],
+        project_id=row["project_id"],
+        tenant_id=row["tenant_id"],
+        plan_id=row["plan_id"],
+        report=dict(report or {}),
+    )
+
+
 #: What AWS answers to an account it has not verified, and the action that is closed to it until then.
 _SAID_WHEN_TRIED: Final = {
     "account must be verified before you can add new CloudFront resources": "cloudfront:CreateDistribution",
@@ -74,6 +85,8 @@ class DeploymentSettler:
     # composition of this settler gets one -- a breaker that only counted when somebody remembered to
     # wire it would be a breaker that never opened in production and always opened in tests.
     _breaker: DeploymentCircuitBreaker = field(default_factory=DeploymentCircuitBreaker)
+    #: Hears how every deployment ended. Without it nothing is learned, and nothing else changes.
+    lessons: LessonPort | None = None
 
     async def settle(
         self,
@@ -166,6 +179,10 @@ class DeploymentSettler:
         # condition outside the manifests.
         await self._breaker.record_success(session, project_id=row["project_id"], environment=environment)
 
+        delivered = _delivered(row, report)
+        if self.lessons is not None:
+            await (self.lessons.it_worked if healthy else self.lessons.it_failed)(session, delivered)
+
         if healthy:
             await self.notifications.raise_notification(
                 session,
@@ -191,7 +208,7 @@ class DeploymentSettler:
     async def _row(self, session: AsyncSession, where: str, value: Any) -> Any:
         result = await session.execute(
             text(
-                "SELECT d.id, d.project_id, d.tenant_id, d.manifests, e.name AS environment "  # noqa: S608
+                "SELECT d.id, d.project_id, d.tenant_id, d.manifests, d.plan_id, e.name AS environment "  # noqa: S608
                 f"FROM deployments d JOIN environments e ON e.id = d.environment_id WHERE {where}"
             ),
             {"value": value},
@@ -242,6 +259,8 @@ class DeploymentSettler:
     async def _did_not_work(self, session: AsyncSession, row: Any, report: Mapping[str, Any] | None) -> None:
         environment, reason = str(row["environment"]), failure_reason(report)
         await self._remember_refusal(session, row["id"], str((report or {}).get("error") or ""))
+        if self.lessons is not None:
+            await self.lessons.it_failed(session, _delivered(row, report))
         await self.deployments.fail(
             session,
             deployment_id=row["id"],

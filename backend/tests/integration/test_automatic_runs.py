@@ -213,6 +213,10 @@ Execute = Callable[..., Any]
 
 @pytest_asyncio.fixture
 async def execute(readiness_app: Any, client: AsyncClient, project_id: str) -> Execute:
+    return runner(readiness_app, client, project_id)
+
+
+def runner(readiness_app: Any, client: AsyncClient, project_id: str) -> Execute:
     """Start a run through the API and carry it out as the worker does."""
 
     async def go(*, context: dict[str, Any] | None = None, **body: Any) -> dict[str, Any]:

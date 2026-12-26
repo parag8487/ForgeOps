@@ -1,12 +1,34 @@
 # PROGRESS
 
 **Current phase:** Phase 2 — Deploy, Manage, Observe & Self-Heal
-**Last updated:** 2026-12-26
+**Last updated:** 2026-12-27
 
 This file is the project's durable progress record (design §18). It is updated in the same
 commit as the work it describes, so a fresh clone answers "where are we?" without reading
 history. Task statuses are exactly `done`, `in-progress` or `pending`; phase statuses are
 exactly `completed`, `in-progress`, `not-started` or `blocked`.
+
+### 2026-12-27: it learns from its own repairs
+
+A deployment that failed, was corrected and then ran teaches the next project. The design is
+[here](docs/superpowers/specs/2026-12-27-learning-from-repairs-design.md). Not in a release yet.
+
+- **A deployment decides, not the model.** The diagnosis says what the failure teaches other projects, in the same answer. It
+  is kept only when the corrected step then runs, and not when its failure came back, when it was a guess, or when it was of a
+  kind that goes away by itself, such as a network that was down.
+- **What is never learned**: a name, a folder, an address or a value of the project, and anything that speaks for giving up a
+  safeguard. Lessons stay inside the organisation.
+- **It unlearns.** A lesson that caused a failure, that did not keep its failure away twice, or that nothing has confirmed for
+  half a year is not used any more. What a person switched off stays off.
+- **A proven lesson can become a rule**, when an administrator agrees. Its words were tried on the file before the repair and
+  after it. A rule sends a file back once and never stops a run, and a deployment that works without it ends it.
+- **The Lessons page** shows all of it, and whether deployments get better: how many ran at the first attempt, with lessons
+  and without, and whether the difference is more than chance. `scripts/measure-lessons.py` deploys the same projects both ways.
+- **Learning cannot break a deployment.** Every step of it has its own savepoint. Tests break its database and its code, and the
+  deployments go through.
+- **Tried with Google Gemini** on four failures: three lessons that hold for other projects, and none from a network that was
+  away. The first try kept none of them, because the filter asked whether the missing program was in the project.
+- Schema: revision `0044`, two new tables and one column.
 
 ### 2026-12-26: three projects with a real model on the simulated AWS
 
@@ -80,6 +102,7 @@ engineer found the cause in the log, corrected its files twice, and updated what
 
 1. Containers, a database and CloudFront in a real AWS account. The account it was tried in has neither EC2 nor CloudFront
    yet, because AWS has not activated and verified it.
+2. Whether lessons help, in figures. The page counts it, and there are not enough deployments yet to say.
 
 **Smaller things:**
 

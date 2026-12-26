@@ -84,6 +84,8 @@ _TABLE: Final[tuple[tuple[str, Asked | str], ...]] = (
     ("/analysis/codebase/**", _PROJECT),
     ("/cloud/**", _PROJECT),
     ("/learning/**", _PROJECT),
+    ("/lessons/*/rule", Asked("policy", "update")),
+    ("/lessons/*", _PROJECT),
     ("/incidents/**", _PROJECT),
     # the rest
     ("/secrets/**", "secret"),

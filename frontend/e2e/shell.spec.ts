@@ -137,6 +137,7 @@ const ROUTES = [
   { path: "/deployments", nav: "Deployments" },
   { path: "/approvals", nav: "Approvals" },
   { path: "/policies", nav: "Policies" },
+  { path: "/lessons", nav: "Lessons" },
   { path: "/vault", nav: "Vault" },
   { path: "/monitoring", nav: "Monitoring" },
   { path: "/incidents", nav: "Incidents" },

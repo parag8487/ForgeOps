@@ -27,6 +27,7 @@ from ..auth.dependencies import require_principal
 from ..auth.principal import Principal
 from ..core.db import apply_tenant_context, get_session
 from ..core.errors import forbidden_problem, problem
+from ..core.lessons import NOTHING, LessonPort, Taught
 from ..core.model_choice import choose_model, model_choices
 from ..core.needed_values import with_needed_values
 from ..core.plan_contract import PlannedFile, included_files, steps_that_can_run, waived_findings
@@ -173,9 +174,11 @@ class GenerationEventEnvelope(BaseModel):
     )
 
 
-def _order_for(plan: PlanState, dossier: ProjectDossier, *, repair: bool, remembered: str = "") -> WritingOrder:
+def _order_for(
+    plan: PlanState, dossier: ProjectDossier, *, repair: bool, remembered: str = "", taught: Taught = NOTHING
+) -> WritingOrder:
     """What this run is asked to write: the approved files, or the ones the newest diagnosis says have to change."""
-    brief = (plan.brief or "") + (f"\n\n{remembered}" if remembered else "")
+    brief = "\n\n".join(part for part in (plan.brief or "", remembered, taught.text) if part)
     delivery = tuple(steps_that_can_run(plan.delivery, plan.files))
     if not repair:
         return WritingOrder(
@@ -184,6 +187,7 @@ def _order_for(plan: PlanState, dossier: ProjectDossier, *, repair: bool, rememb
             dossier=dossier,
             delivery=delivery,
             drafts=plan.drafts,
+            taught=taught,
         )
     changes = {str(c["path"]): str(c["why"]) for c in plan.history[-1].get("changes") or []}
     known = {f.path: f for f in plan.files}
@@ -196,6 +200,7 @@ def _order_for(plan: PlanState, dossier: ProjectDossier, *, repair: bool, rememb
         complaints={path: [why] for path, why in changes.items()},
         previous={path: dossier.bodies[path] for path in changes if path in dossier.bodies},
         situation=repair_situation(plan.history),
+        taught=taught,
     )
 
 
@@ -326,10 +331,14 @@ async def create_generation_run(
             yield await end(SSEEventType.ERROR, {"state": "failed", "detail": outcome.failure_reason})
             return
         remembered = await _remembered(request, session, plan.project_id)
+        lessons: LessonPort | None = getattr(request.app.state, "lessons", None)
+        taught = (
+            await lessons.for_plan(session, plan=plan, dossier=dossier, writing=not body.repair) if lessons else NOTHING
+        )
         await session.commit()  # nothing may hold a transaction open while the model thinks
         outcome.timings["context_seconds"] = round(time.monotonic() - started, 3)
 
-        order = _order_for(plan, dossier, repair=body.repair, remembered=remembered)
+        order = _order_for(plan, dossier, repair=body.repair, remembered=remembered, taught=taught)
         async for frame in service.write(order, outcome=outcome):
             yield frame.encode("utf-8")
 

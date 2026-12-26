@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import re
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any, Final, Literal
 
 from pydantic import BaseModel, Field
@@ -20,11 +21,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.incident_port import Conclusion
+from ..core.lessons import Kept, Lesson, kind_of, tried_on, worth_keeping
 from ..core.plan_contract import Evidence, path_problem
 from ..core.project_dossier import ProjectDossier
 from ..core.repair_text import attempts_text, repair_situation
 from ..core.silent_agent import silence_in
 from ..secrets.redaction import redact_source
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "Diagnosis",
@@ -70,6 +74,16 @@ class Diagnosis(BaseModel):
     changes: list[Change] = Field(default_factory=list, max_length=8)
     user_must: list[str] = Field(
         default_factory=list, max_length=8, description="What only the user can do, step by step."
+    )
+    lesson: Lesson = Field(
+        default_factory=Lesson,
+        description="What this teaches about every other project of this kind. Leave its fields empty when the cause is "
+        "particular to this project, or outside its files.",
+    )
+    misled_by: str = Field(
+        default="",
+        description="When following one of WHAT EARLIER DEPLOYMENTS TAUGHT caused this failure, that sentence, copied. "
+        "Otherwise empty.",
     )
 
 
@@ -117,6 +131,33 @@ def known_cause(failure: Failure) -> Diagnosis | None:
             "Run the step again. ForgeOps looks at what is there already and goes on from it.",
         ],
     )
+
+
+def lesson_to_keep(value: Diagnosis, *, dossier: ProjectDossier, to_aws: bool) -> dict[str, Any]:
+    """What this diagnosis teaches, ready to be stored once a deployment has shown that it is right.
+
+    `lesson_kept` is that, or None, and then `lesson_left_out` says what it was and why, so that nobody has to wonder. A
+    diagnosis is worth having without a lesson, so nothing that goes wrong here reaches it.
+    """
+    try:
+        kept = _lesson_of(value, dossier=dossier, to_aws=to_aws)
+    except Exception:  # noqa: BLE001 - see above
+        logger.warning("lessons: what a diagnosis teaches could not be read", exc_info=True)
+        return {"lesson_kept": None, "lesson_left_out": None}
+    if isinstance(kept, Kept):
+        return {"lesson_kept": asdict(kept), "lesson_left_out": None}
+    left_out = {**value.lesson.model_dump(), "why": kept} if value.lesson.rule.strip() else None
+    return {"lesson_kept": None, "lesson_left_out": left_out}
+
+
+def _lesson_of(value: Diagnosis, *, dossier: ProjectDossier, to_aws: bool) -> Kept | str:
+    if value.sure == "guess" or not value.changes or value.user_must:
+        return "it is a guess, or something only the user can do is part of it"
+    kept = worth_keeping(value.lesson, quote=value.log_quote, dossier=dossier, to_aws=to_aws)
+    if isinstance(kept, str):
+        return kept
+    wrong = {change.path: dossier.bodies.get(change.path) or "" for change in value.changes}
+    return tried_on(kept, [body for path, body in wrong.items() if body and kind_of(path, body) == kept.file_kind])
 
 
 def as_conclusion(value: Diagnosis, failure: Failure) -> Conclusion | None:

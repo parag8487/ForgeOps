@@ -39,6 +39,7 @@ from ..auth.principal import Principal
 from ..core.db import apply_tenant_context, get_session
 from ..core.errors import ProblemException, problem
 from ..core.incident_port import ConclusionRecorder, EvidenceRecord, MetricsEvidencePort
+from ..core.lessons import NOTHING, LessonPort
 from ..core.memory_port import MemoryPort
 from ..core.model_choice import choose_model, everyday_model
 from ..core.model_port import plain_reason
@@ -65,6 +66,7 @@ from .diagnosis import (
     Diagnosis,
     Failure,
     as_conclusion,
+    lesson_to_keep,
     load_automatic_failure,
     load_deployment_failure,
     load_incident_failure,
@@ -98,6 +100,8 @@ class PlanRequest(BaseModel):
     #: The model to use for the whole plan, or None for the installation's default.
     endpoint_id: str | None = Field(default=None, max_length=100)
     wish: str = Field(default="", max_length=4000)
+    #: False makes the plan as if nothing had been learned yet, to compare the two.
+    lessons: bool = True
 
 
 class AnswersRequest(BaseModel):
@@ -247,11 +251,16 @@ async def _read_project(
             memory=_memory(request),
             accounts=request.app.state.cloud_accounts,
         )
+        lessons: LessonPort | None = getattr(request.app.state, "lessons", None)
+        taught = await lessons.for_plan(session, plan=plan, dossier=dossier) if lessons and dossier else NOTHING
+        abilities = replace(abilities, taught=taught.text)
     if dossier is None:
         raise problem("plan-not-ready", detail="This project has not been scanned yet. Scan it, then ask again.")
     await stream.note(
         f"Read {len(dossier.files)} files and found {len(dossier.facts)} facts that matter for a deployment"
     )
+    if count := len(taught.lessons):
+        await stream.note(f"Keeping in mind {count} {'thing' if count == 1 else 'things'} earlier deployments taught")
     return dossier, abilities
 
 
@@ -289,6 +298,7 @@ async def start_plan(
             endpoint_id=body.endpoint_id,
             fingerprint=fingerprint,
             wish=body.wish,
+            lessons=body.lessons,
             readiness=readiness,
         ),
     )
@@ -667,6 +677,17 @@ async def _keep_with_the_incident(
         await session.commit()
 
 
+async def _failed_step(request: Request, failure: Failure) -> str | None:
+    """Which step of the plan it was, so that only the same step can show that the repair worked."""
+    if (deployment_id := failure.source.get("deployment_id")) is None:
+        return None
+    async with request.app.state.sessionmaker() as session:
+        await apply_tenant_context(session)
+        return await session.scalar(
+            text("SELECT delivery->>'title' FROM deployments WHERE id = :id"), {"id": uuid.UUID(deployment_id)}
+        )
+
+
 def _diagnosis_job(request: Request, principal: Principal, engineer: Engineer, reported: Failure) -> Any:
     async def job(plan: PlanState, stream: Stream) -> dict[str, Any]:
         failure = reported
@@ -705,7 +726,11 @@ def _diagnosis_job(request: Request, principal: Principal, engineer: Engineer, r
                     )
                 ]
         entry = {
-            **value.model_dump(mode="json"),
+            **value.model_dump(mode="json", exclude={"lesson"}),
+            **lesson_to_keep(
+                value, dossier=dossier, to_aws=any(step.settings.cloud == "aws" for step in plan.delivery)
+            ),
+            "step": await _failed_step(request, failure),
             "phase": failure.phase,
             "failure": failure.text,
             "source": failure.source,

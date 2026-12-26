@@ -1903,6 +1903,11 @@
             ],
             "title": "Idempotency Key"
           },
+          "lessons": {
+            "default": true,
+            "title": "Lessons",
+            "type": "boolean"
+          },
           "plan_id": {
             "anyOf": [
               {
@@ -4397,6 +4402,11 @@
             ],
             "title": "Endpoint Id"
           },
+          "lessons": {
+            "default": true,
+            "title": "Lessons",
+            "type": "boolean"
+          },
           "mode": {
             "default": "manual",
             "enum": [
@@ -5604,6 +5614,24 @@
         "title": "RollbackRequest",
         "type": "object"
       },
+      "RuleDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "decision": {
+            "enum": [
+              "agreed",
+              "refused"
+            ],
+            "title": "Decision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "decision"
+        ],
+        "title": "RuleDecision",
+        "type": "object"
+      },
       "RuleRequest": {
         "properties": {
           "current": {
@@ -6560,6 +6588,20 @@
           "manifests"
         ],
         "title": "StartPipelineRequest",
+        "type": "object"
+      },
+      "Switch": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "active"
+        ],
+        "title": "Switch",
         "type": "object"
       },
       "SymbolQueryResponse": {
@@ -10873,6 +10915,185 @@
         "summary": "Correct Preference",
         "tags": [
           "learning"
+        ]
+      }
+    },
+    "/api/v1/lessons": {
+      "get": {
+        "operationId": "read_lessons_api_v1_lessons_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Lessons Api V1 Lessons Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "What was learned from repairs that worked, and whether it helps",
+        "tags": [
+          "lessons"
+        ]
+      }
+    },
+    "/api/v1/lessons/{lesson_id}": {
+      "delete": {
+        "description": "It can be learned again. To keep it from being used, switch it off.",
+        "operationId": "forget_api_v1_lessons__lesson_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lesson_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Lesson Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Forget Api V1 Lessons  Lesson Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Forget a lesson",
+        "tags": [
+          "lessons"
+        ]
+      },
+      "patch": {
+        "description": "What is switched off stays off, however often it is confirmed.",
+        "operationId": "switch_api_v1_lessons__lesson_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lesson_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Lesson Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Switch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Switch Api V1 Lessons  Lesson Id  Patch",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Switch a lesson off or on",
+        "tags": [
+          "lessons"
+        ]
+      }
+    },
+    "/api/v1/lessons/{lesson_id}/rule": {
+      "post": {
+        "description": "Only what ForgeOps offers can be agreed to. A rule that was agreed to can be refused at any time.",
+        "operationId": "decide_api_v1_lessons__lesson_id__rule_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lesson_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Lesson Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Decide Api V1 Lessons  Lesson Id  Rule Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agree to hold new files against a lesson, or refuse",
+        "tags": [
+          "lessons"
         ]
       }
     },

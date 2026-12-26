@@ -44,7 +44,7 @@ your installation. Models on your own computer can be switched on, but are too s
 |            |                                                                                                             |
 | :--------- | :---------------------------------------------------------------------------------------------------------- |
 | Languages  | Python (FastAPI), TypeScript (Next.js 16 / React 19), Go agent, Rego policies                               |
-| Test suite | 292 Python, 136 Go and 67 frontend test files, plus mutation testing                                        |
+| Test suite | 302 Python, 140 Go and 69 frontend test files, plus mutation testing                                        |
 | CI         | 5 GitHub Actions workflows: CI, end-to-end, Kubernetes, mutation, signed release                            |
 | Policies   | 7 Rego policy modules and 6 Cerbos resource policies, with their own tests                                  |
 | Services   | 11 containers by default: PostgreSQL + pgvector, Redis, OPA, Cerbos, Authentik, Inngest and ForgeOps itself |
@@ -299,6 +299,10 @@ different, and the whole history of who did what. Something in AWS that stops wo
 The engineer gets the exact output, the files that were used, the whole project and everything tried before. It names the cause
 with a quote from the output, changes only the files that caused it, and the step runs again. Automatic does this at most three
 times. When the cause is in the application's own code, that is where the correction is made, as a change with a backup.
+
+If the corrected deployment really runs, what the failure taught is used for your other projects. The Lessons page shows every
+lesson, whether it helped, and whether deployments get better. You can switch each one off, and one that is wrong is dropped.
+(On `main`, after `v0.2.0`.)
 
 ### Works beside you
 

@@ -2,7 +2,7 @@
 
 | Field                  | Value                                                                                                                                             |
 | :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Snapshot date          | **2026-12-26** for chapter 12. Chapters 2 to 11 were written in July and August 2026 and describe that time                                       |
+| Snapshot date          | **2026-12-27** for chapter 12. Chapters 2 to 11 were written in July and August 2026 and describe that time                                       |
 | Branch                 | `main`, which holds Phases 0 and 1 and the work on Phase 2                                                                                        |
 | Phase                  | Phase 2 — Deploy, Manage, Observe & Self-Heal, `in-progress`                                                                                      |
 | Leaves reflected       | Phase 1: 166 of 166. Phase 2: 121 of the 122 boxes in its `tasks.md`; the open one is a hosted notification service that native adapters replaced |
@@ -5970,8 +5970,30 @@ An agent that is started again in the middle of a deployment is connected, and h
 it was working on. The server saw a living connection and waited 55 minutes. The uptime had been in every heartbeat from the
 beginning. Nobody had compared it with the time the command was sent.
 
+### Learning without believing the model
+
+**What changed**: a repair that made a deployment run becomes a lesson for the next project (`core/lessons.py`,
+`learning/lessons.py`).
+**Why this approach**: the model is as certain of a wrong cause as of a right one, so its word cannot be what decides. A
+deployment that runs after the correction can. Even that is not enough by itself. After a network failure the next attempt works
+whatever was changed, and would prove any sentence. **What teaches superstition is a success that had another reason.** Such
+failures therefore teach nothing.
+**What was rejected**: training a model of our own. A correction would need a new training run, nobody could read what was
+learned, and thousands of proven repairs are missing. A sentence can be read, switched off and withdrawn.
+**What cost was accepted**: one more field in the diagnosis, and lessons that are lost because the filter is careful.
+
+**A filter that says nothing about what it drops is a filter nobody can correct.** With a real model none of three good lessons
+was kept. The model had written that they concern projects with `django` and `gunicorn`, and gunicorn was what had been missing.
+All tests were green, because the lessons in them had been written by the person who wrote the filter. What is left out now
+stands beside the diagnosis with its reason.
+
+**Something that may not disturb has to be broken on purpose.** Everything about lessons swallows its own errors. A wrong name in
+the code therefore showed up as "nothing was learned" and not as an error. The tests now look into the log as well, and two of
+them break the database and the code to see the deployment go through.
+
 ### What is not proven
 
+- Whether lessons make deployments better. It is counted, and the numbers are small.
 - Containers, databases, load balancers and CloudFront in a real AWS account. A function ran in one.
 - What comes next is at the top of [`PROGRESS.md`](../PROGRESS.md).
 

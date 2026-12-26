@@ -55,7 +55,7 @@ _COLUMNS: Final = (
     f"(working IS NOT NULL AND working_since > now() - interval '{GONE_AFTER_SECONDS} seconds') AS at_work, "
     "id, project_id, tenant_id, created_by, mode, stage, endpoint_id, fingerprint, wish, readiness, understanding, questions, settled, "
     "answers, files, delivery, left_out, brief, brief_edited, drafts, history, usage, working, working_since, problem, "
-    "generation_run_id, created_at, updated_at"
+    "generation_run_id, lessons, created_at, updated_at"
 )
 
 
@@ -92,6 +92,8 @@ class PlanState(BaseModel):
     at_work: bool = False
     problem: str | None = None
     generation_run_id: uuid.UUID | None = None
+    #: Whether what earlier deployments taught is used for this plan.
+    lessons: bool = True
     created_at: datetime | None = None
     updated_at: datetime | None = None
 
@@ -126,8 +128,8 @@ async def list_plans(session: AsyncSession, *, project_id: uuid.UUID, limit: int
 async def create_plan(session: AsyncSession, plan: PlanState) -> PlanState:
     await session.execute(
         text(
-            "INSERT INTO deployment_plans (id, project_id, tenant_id, created_by, mode, stage, endpoint_id, fingerprint, wish, readiness) "
-            "VALUES (:id, :project_id, :tenant_id, :created_by, :mode, :stage, :endpoint_id, :fingerprint, :wish, CAST(:readiness AS jsonb))"
+            "INSERT INTO deployment_plans (id, project_id, tenant_id, created_by, mode, stage, endpoint_id, fingerprint, wish, lessons, readiness) "
+            "VALUES (:id, :project_id, :tenant_id, :created_by, :mode, :stage, :endpoint_id, :fingerprint, :wish, :lessons, CAST(:readiness AS jsonb))"
         ),
         {
             **plan.model_dump(
@@ -141,6 +143,7 @@ async def create_plan(session: AsyncSession, plan: PlanState) -> PlanState:
                     "endpoint_id",
                     "fingerprint",
                     "wish",
+                    "lessons",
                 }
             ),
             "readiness": json.dumps(plan.readiness),

@@ -49,7 +49,7 @@ async def owned(readiness_app: Any, client: AsyncClient) -> dict[str, str]:
     assert made.status_code == 201, made.text
     ids = {"project_id": str(made.json()["id"])}
     await pair_agent(readiness_app, ids["project_id"])
-    for name in ("change_set_id", "incident_id", "preference_id", "run_id"):
+    for name in ("change_set_id", "incident_id", "preference_id", "run_id", "lesson_id"):
         ids[name] = str(uuid.uuid4())
     async with readiness_app.state.sessionmaker() as session:
         await _fill(session, ids)
@@ -69,6 +69,8 @@ async def _fill(session: Any, ids: dict[str, str]) -> None:
         "VALUES (:incident_id, :project_id, 'container_exit', 'critical', 'secret title', md5(random()::text), '{}')",
         "INSERT INTO learning_preferences (id, project_id, scope, statement, statement_digest, source, evidence_count) "
         "VALUES (:preference_id, :project_id, 'dockerfile', 'secret wish', 'd', 'stated', 1)",
+        "INSERT INTO lessons (id, tenant_id, rule, rule_digest, terms, file_kind) "
+        "VALUES (:lesson_id, :tenant, 'secret lesson', md5(random()::text), '[\"django\"]', 'dockerfile')",
     ):
         await session.execute(text(statement), values)
 
@@ -158,6 +160,8 @@ async def test_what_has_an_id_of_its_own_is_no_way_around_it(
         "/heal": {"environment": "staging"},
         "/heal/propose": {"environment": "staging"},
         "/learning/preferences/{preference_id}": {"active": False},
+        "/lessons/{lesson_id}": {"active": False},
+        "/lessons/{lesson_id}/rule": {"decision": "agreed"},
         "/agents/{device_id}": {"reason": "x"},
     }
     told = {}

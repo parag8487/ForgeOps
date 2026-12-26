@@ -50,11 +50,13 @@ class PlanClient:
         self._say = say
 
     async def decide_everything(
-        self, project_id: uuid.UUID, *, wish: str, endpoint_id: str | None = None
+        self, project_id: uuid.UUID, *, wish: str, endpoint_id: str | None = None, lessons: bool = True
     ) -> dict[str, Any]:
         """A whole plan made from the engineer's recommendations, for a run the user did not plan."""
         plan = await self._call(
-            "POST", f"/projects/{project_id}/plans", {"mode": "automatic", "wish": wish, "endpoint_id": endpoint_id}
+            "POST",
+            f"/projects/{project_id}/plans",
+            {"mode": "automatic", "wish": wish, "endpoint_id": endpoint_id, "lessons": lessons},
         )
         path = f"/plans/{plan['id']}"
         await self._stream(f"{path}/consult")

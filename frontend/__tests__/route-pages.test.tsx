@@ -509,6 +509,7 @@ const ROUTE_HREFS: Record<string, string> = {
   Readiness: "/readiness",
   Audit: "/audit",
   Policies: "/policies",
+  Lessons: "/lessons",
   Vault: "/vault",
   Approvals: "/approvals",
   Deploy: "/deploy",

@@ -172,7 +172,10 @@ async def write_planned_files(
             plan = await helper.client.read(configuration["plan_id"])
         else:
             plan = await helper.client.decide_everything(
-                run.project_id, wish=_wish(run), endpoint_id=configuration.get("endpoint_id")
+                run.project_id,
+                wish=_wish(run),
+                endpoint_id=configuration.get("endpoint_id"),
+                lessons=configuration.get("lessons", True),
             )
             configuration.update(plan_id=plan["id"], plan_steps=plan["delivery"])
             run.configuration = configuration

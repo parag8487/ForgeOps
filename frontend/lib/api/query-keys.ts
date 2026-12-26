@@ -59,6 +59,7 @@ export const queryKeys = {
     models: () => [...queryKeys.plans.all, "models"] as const,
   },
   /** What the engineer was asked to keep in mind about a project. */
+  lessons: ["lessons"] as const,
   remembered: (projectId: string) => ["remembered", projectId] as const,
   /** One automatic deployment: its record and its log, which are always asked for together. */
   runs: {

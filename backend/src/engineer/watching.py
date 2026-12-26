@@ -53,6 +53,7 @@ _PAGES: Final = {
     "/incidents": "failures and their causes",
     "/audit": "who did what",
     "/policies": "rules for what may be changed",
+    "/lessons": "what was learned from repairs that worked, whether deployments get better, and what could become a rule",
 }
 
 
