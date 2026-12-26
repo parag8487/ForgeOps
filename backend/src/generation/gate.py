@@ -25,6 +25,7 @@ from ..core.plan_contract import DeliveryStep
 from ..core.project_dossier import ProjectDossier
 from ..secrets.redaction import redact_source
 from .artifact_checks import (
+    _package_scripts,
     artifact_kind,
     default_contexts,
     in_context,
@@ -82,12 +83,14 @@ def check_files(
     for message in regression_findings(artifacts, {**existing, **dossier.bodies}):
         found += [Finding(f.path, f.message, blocking=False) for f in _attached(message, files)]
 
+    scripts, _ = _package_scripts(existing)
     everything = {*dossier.paths, *files}
     kept = _kept_directories(files, kinds, delivery)
     for path, content in files.items():
         kind = kinds[path]
         found += [Finding(path, message) for message in _syntax(content, kind)]
         found += [Finding(path, message) for message in _blanks_and_credentials(content)]
+        found += [Finding(path, message) for message in _for_developing(kind, content, scripts)]
         if kind == "dockerfile":
             body = logical_dockerfile(content)
             for message in _image_problems(
@@ -319,6 +322,40 @@ def _image_problems(
     """What would stop this build in EVERY directory it may be built from."""
     per_context = [_problems_in(path, body, context, files, dossier, everything) for context in contexts]
     return min(per_context, key=len) if per_context else []
+
+
+#: Servers that frameworks bring for the person who writes the code, by what starts them.
+_DEVELOPMENT_SERVERS: Final = re.compile(
+    r"\bmanage\.py runserver\b|\bflask\b.* run\b|\bfastapi dev\b|\b(?:uvicorn|gunicorn|hypercorn)\b.* --reload\b|"
+    r"\b(?:next|nuxt|astro|remix|gatsby) dev(?:elop)?\b|\bvite\b(?! (?:build|preview))|\bng serve\b|\bwebpack(?:-dev-server| serve)\b|"
+    r"\b(?:nodemon|ts-node-dev|tsx watch|react-scripts start)\b|\bartisan serve\b|\b(?:npm|pnpm|yarn|bun)(?: run)? dev\b"
+)
+_NODE_SCRIPT: Final = re.compile(r"\b(?:npm|pnpm|yarn|bun)(?: run)? ([\w:.-]+)")
+
+
+def _for_developing(kind: str | None, content: str, scripts: Mapping[str, str]) -> list[str]:
+    """A start command that is right on a developer's screen and wrong for visitors."""
+    if kind == "dockerfile":
+        last = re.split(r"(?im)^\s*FROM\s", logical_dockerfile(content))[-1]
+        commands = re.findall(r"(?im)^\s*(?:CMD|ENTRYPOINT)\s+(.+)$", last)
+    elif kind == "compose":
+        commands = [str(s.get(key) or "") for s in _services(content).values() for key in ("entrypoint", "command")]
+    elif kind == "kubernetes":
+        commands = re.findall(r"(?m)^\s*(?:-\s+)?(?:command|args):\s*(\[.+\])\s*$", content)
+    else:
+        return []
+    found = []
+    for command in commands:
+        plain = " ".join(re.sub(r"[\[\]\"',]", " ", command).split())
+        started = " ".join([plain, *(scripts.get(name, "") for name in _NODE_SCRIPT.findall(plain))])
+        if server := _DEVELOPMENT_SERVERS.search(started):
+            found.append(
+                f"it starts `{server.group()}`, which is a server for developing: it is slow, falls over under load, may show "
+                "the code to visitors, and with debugging off it can leave out the styles and pictures. Start the server the "
+                "application is run with in production, install it here if the project does not have it, build what has to be "
+                "built, and make sure that the static files are served"
+            )
+    return found
 
 
 def _problems_in(

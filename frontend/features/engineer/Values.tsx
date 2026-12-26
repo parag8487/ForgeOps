@@ -146,6 +146,24 @@ export function useValues(
 
 export type Values = ReturnType<typeof useValues>;
 
+/** A value that nobody was given: it only has to be long, random and secret. */
+const ONLY_RANDOM =
+  /SECRET|PASSW(?:OR)?D|SALT|PEPPER|SIGNING|ENCRYPTION|SESSION|JWT|(?:^|_)APP_KEY$/i;
+/** The same words in the name of something another company or a database handed out. */
+const GIVEN_OUT =
+  /URL|URI|DSN|CLIENT|WEBHOOK|OAUTH|OIDC|TOKEN|API|ACCESS|STRIPE|PAYPAL|AWS|AZURE|GOOGLE|GCP|GITHUB|GITLAB|SMTP|MAIL|TWILIO|SENDGRID|SENTRY|SLACK|OPENAI|ANTHROPIC|GEMINI|SUPABASE|FIREBASE/i;
+
+const canBeMadeUp = (name: string) => ONLY_RANDOM.test(name) && !GIVEN_OUT.test(name);
+
+/** 256 random bits in letters that need no escaping, neither in an address nor in a file. */
+function madeUp(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
+}
+
 /**
  * The values only the user has. Asked for before the deployment and not after it failed for want of one. They are sealed
  * on the server, and leave it only inside the signed command that needs them.
@@ -198,12 +216,16 @@ export function ValuesNeeded({
     <div className="space-y-3 rounded-lg border border-border p-4" data-testid="values-needed">
       <div>
         <h3 className="flex items-center gap-2 text-sm font-semibold">
-          <KeyRound className="size-4" /> Values only you have
+          <KeyRound className="size-4" />{" "}
+          {open.every(canBeMadeUp) ? "Values it needs" : "Values only you have"}
         </h3>
         <p className="mt-1 text-sm text-muted-foreground">
           {open.length === 1
             ? "It does not start without this one. It is sealed here, and nobody can read it back."
             : "It does not start without these. They are sealed here, and nobody can read them back."}
+          {open.some(canBeMadeUp)
+            ? " One that only has to be random I can make up, unless it is in use somewhere already."
+            : ""}
         </p>
       </div>
       {elsewhere ? (
@@ -232,15 +254,27 @@ export function ValuesNeeded({
                 <label htmlFor={`value-${name}`}>
                   <code className="text-xs font-semibold">{name}</code>
                 </label>
-                <button
-                  type="button"
-                  aria-label={`It starts without ${name}`}
-                  disabled={without.isPending}
-                  onClick={() => without.mutate(name)}
-                  className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
-                >
-                  It starts without this
-                </button>
+                <span className="flex gap-3">
+                  {canBeMadeUp(name) ? (
+                    <button
+                      type="button"
+                      aria-label={`Make up ${name}`}
+                      onClick={() => setTyped((now) => ({ ...now, [name]: madeUp() }))}
+                      className="text-xs underline underline-offset-4"
+                    >
+                      {typed[name] ? "Make up another" : "Make one up"}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    aria-label={`It starts without ${name}`}
+                    disabled={without.isPending}
+                    onClick={() => without.mutate(name)}
+                    className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+                  >
+                    It starts without this
+                  </button>
+                </span>
               </div>
               <Input
                 id={`value-${name}`}

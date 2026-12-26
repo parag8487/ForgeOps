@@ -89,8 +89,8 @@ describe("where it goes", () => {
 
 describe("the values it needs", () => {
   const onPlan = vi.fn();
-  function Needs() {
-    const values = useValues("p-1", PRODUCTION, ["DATABASE_URL", "STRIPE_KEY"]);
+  function Needs({ names = ["DATABASE_URL", "STRIPE_KEY"] }: { names?: string[] }) {
+    const values = useValues("p-1", PRODUCTION, names);
     return (
       <>
         <ValuesNeeded
@@ -115,6 +115,26 @@ describe("the values it needs", () => {
     expect(await screen.findByLabelText("STRIPE_KEY")).toHaveAttribute("type", "password");
     expect(screen.getByTestId("lacks")).toHaveTextContent("true");
     expect(screen.queryByLabelText("DATABASE_URL")).toBeNull();
+  });
+
+  it("makes up what only has to be random, and nothing that somebody else gave out", async () => {
+    server.on("PUT /projects/:p/environments/:e/variables", {});
+    const user = show(<Needs names={["DJANGO_SECRET_KEY", "STRIPE_SECRET_KEY", "DATABASE_URL"]} />);
+    await user.click(await screen.findByRole("button", { name: "Make up DJANGO_SECRET_KEY" }));
+    expect(screen.queryByRole("button", { name: "Make up STRIPE_SECRET_KEY" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Make up DATABASE_URL" })).toBeNull();
+    const made = (screen.getByLabelText("DJANGO_SECRET_KEY") as HTMLInputElement).value;
+    expect(made).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    await user.click(screen.getByRole("button", { name: "Make up DJANGO_SECRET_KEY" }));
+    const again = (screen.getByLabelText("DJANGO_SECRET_KEY") as HTMLInputElement).value;
+    expect(again).not.toBe(made);
+    await user.click(screen.getByTestId("save-values"));
+    await waitFor(() => expect(server.made("PUT", "/variables")).toHaveLength(1));
+    expect(server.made("PUT", "/variables")[0].body).toMatchObject({
+      key: "DJANGO_SECRET_KEY",
+      value: again,
+      is_secret: true,
+    });
   });
 
   it("asks nothing when everything is there, whichever of the two places it is in", async () => {

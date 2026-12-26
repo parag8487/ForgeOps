@@ -312,3 +312,40 @@ output "url" { value = "x" }
     files = {"infra/main.tf": module, "Dockerfile": 'FROM node:22.12.0-alpine\nUSER node\nCMD ["node", "server.js"]\n'}
     found = [f.message for f in check_files(files, dossier=_dossier(), delivery=[step]) if f.path == "infra/main.tf"]
     assert len(found) == 1 and found[0].startswith("LISTEN is read from Parameter Store"), found
+
+
+@pytest.mark.parametrize(
+    ("command", "refused"),
+    [
+        ('["python", "manage.py", "runserver", "0.0.0.0:8000"]', True),
+        ('sh -c "python manage.py migrate && python manage.py runserver 0.0.0.0:8000"', True),
+        ('["flask", "run", "--host=0.0.0.0"]', True),
+        ('["uvicorn", "app:app", "--reload"]', True),
+        ('["npx", "next", "dev"]', True),
+        ('["npm", "run", "dev"]', True),
+        ('["npm", "run", "preview"]', True),
+        ('["nodemon", "server.js"]', True),
+        ('["gunicorn", "clinic.wsgi", "--bind", "0.0.0.0:8000"]', False),
+        ('["uvicorn", "app:app", "--host", "0.0.0.0"]', False),
+        ('["next", "start"]', False),
+        ('["npm", "start"]', False),
+        ('["celery", "-A", "clinic", "worker"]', False),
+        ('["python", "manage.py", "migrate"]', False),
+    ],
+)
+def test_visitors_do_not_get_a_server_that_is_made_for_developing(command: str, refused: bool) -> None:
+    """Seen live: Django in production with `runserver`, and without its styles."""
+    package = '{"name": "shop", "scripts": {"start": "node server.js", "preview": "vite --host", "dev": "x"}}'
+    dossier = build_dossier(name="shop", files=[ProjectFile("package.json", len(package), "p", package)])
+    image = f"FROM node:22-slim\nUSER node\nCMD {command}\n"
+    stack = f"services:\n  web:\n    image: node:22-slim\n    command: {command}\n"
+    for path, body in (("Dockerfile", image), ("compose.yaml", stack)):
+        said = [m for m in _messages({path: body}, dossier) if "for developing" in m]
+        assert bool(said) is refused, (path, said)
+
+
+def test_a_stage_that_is_not_the_last_may_do_what_it_likes() -> None:
+    body = (
+        'FROM node:22-slim AS dev\nCMD ["npm", "run", "dev"]\nFROM node:22-slim\nUSER node\nCMD ["node", "server.js"]\n'
+    )
+    assert not [m for m in _messages({"Dockerfile": body}) if "for developing" in m]
