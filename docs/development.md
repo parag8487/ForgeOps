@@ -120,7 +120,9 @@ The engine is described in [architecture.md](architecture.md#how-a-deployment-is
 ### AWS without an account
 
 `scripts/ci/pretend_aws.py` is an AWS account that exists only on your computer. It keeps the resources, and really runs the
-containers of a service with Docker. OpenTofu, its AWS provider, the registry and everything of ForgeOps are the real ones.
+containers of a service with Docker. OpenTofu, its AWS provider, the registry and everything of ForgeOps are the real ones. A PostgreSQL
+database in RDS is a real one as well, under the address RDS gives it, and it refuses whoever does not encrypt or whose
+security group is not let in. CloudFront has no HTTPS there.
 
 ```sh
 pip install "moto[server]"

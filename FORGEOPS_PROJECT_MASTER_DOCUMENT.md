@@ -149,7 +149,7 @@ flowchart TD
 | **Docker and Compose**     | Builds and starts the approved files, waits for an answer, puts the old version back when the new one is not healthy. | Agent                 | [`deliver_docker.go`](agent/internal/executor/deliver_docker.go), [`deliver_compose.go`](agent/internal/executor/deliver_compose.go)             | Docker has to run on that computer.                                                                                                                                   |
 | **Kubernetes and Helm**    | Applies manifests, Kustomize or a chart to a chosen context and follows the rollout.                                  | Agent                 | [`deliver_cluster.go`](agent/internal/executor/deliver_cluster.go)                                                                               | Needs `kubectl`, and `helm` for charts.                                                                                                                               |
 | **AWS**                    | Account, region, plan with prices, yes, apply, watching, day two.                                                     | Agent, deployments    | [`agent/internal/cloud/`](agent/internal/cloud), [`cloud/`](backend/src/cloud), [`infrastructure.py`](backend/src/deployments/infrastructure.py) | Not yet with a real account.                                                                                                                                          |
-| **Watchman**               | Asks every five minutes how the deployments in AWS are doing.                                                         | Deployments           | [`watchman.py`](backend/src/deployments/watchman.py)                                                                                             | AWS only.                                                                                                                                                             |
+| **Watchman**               | Looks every five minutes at what runs, and starts a container or a workload again that does not work any more.        | Deployments           | [`watchman.py`](backend/src/deployments/watchman.py)                                                                                             | Needs a connected agent.                                                                                                                                              |
 | **GitHub publishing**      | Commits or opens a pull request with only the files that differ.                                                      | Deployments           | [`github_publish.py`](backend/src/deployments/github_publish.py)                                                                                 | Needs a connected account or token.                                                                                                                                   |
 | **Vercel**                 | Deploys, stores the variables in the Vercel project, checks the production address.                                   | Deployments           | [`autonomous_gates.py`](backend/src/deployments/autonomous_gates.py)                                                                             | Needs a token.                                                                                                                                                        |
 | **Incidents**              | Failures and what broke while running, counted, with evidence and cause.                                              | Incidents             | [`incidents/`](backend/src/incidents/README.md)                                                                                                  | Looks after AWS by itself; elsewhere when somebody looks or something fails.                                                                                          |
@@ -400,7 +400,7 @@ Every minute the backend looks for runs whose lease has run out. One is taken ov
 
 ### 14.3 When something breaks later
 
-A failed deployment, and something in AWS that stops working in two rounds of the watchman, become incidents with their log. The engineer can work on them like on any failure. They close by themselves when the same delivery works in that environment.
+A failed deployment, and anything that stops working in two rounds of the watchman, become incidents with their log. In Docker and in a cluster, the container or workload that does not work any more is started again by itself: at most three times, five minutes apart, and never again after it failed. AWS does that on its own. What somebody stopped on purpose stays stopped. The engineer can work on them like on any failure. They close by themselves when the same delivery works in that environment.
 
 ---
 
@@ -608,10 +608,8 @@ A plan has as many steps as the project needs, in the order they depend on each 
 
 - **AWS has only been simulated.** See 23.2.
 - **The published agent is old.** `v0.1.3` cannot deliver a plan. An agent has to be built from this repository until a new release is out.
-- **The scan ignores `.gitignore`.** Build folders inside the project are indexed.
 - **Functions and classes** are found by their declaration lines, in Go, Python, JavaScript and TypeScript, and not from a syntax tree.
 - **Free model keys** answer a limited number of requests a day.
-- **A closed page** ends a writing run that was started step by step.
 - **One server for one team.** ForgeOps has not been run on a server for several people.
 
 ---

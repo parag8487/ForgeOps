@@ -101,7 +101,7 @@ The score and the engineer work on the real project and not on a description of 
 
 #### How It Is Implemented
 
-- **Scanning**: The agent walks the folder and leaves out `.git`, `node_modules`, its own backups, binaries and files over 1 MB. `.env`, `.pem` and SSH or AWS credentials are never opened. The project's `.gitignore` is not read, so build folders inside it are indexed.
+- **Scanning**: The agent walks the folder and leaves out `.git`, `node_modules`, its own backups, binaries and files over 1 MB. `.env`, `.pem` and SSH or AWS credentials are never opened. What the project's `.gitignore` leaves out is left out here as well.
 - **Redaction**: Gitleaks' rules replace every secret before the report exists. Its place shows which kind it was.
 - **Functions and classes** are found by their declaration lines in Go, Python, JavaScript and TypeScript.
 - **What external tools say** about files that exist, such as `docker compose config` or `kubectl`, is part of the report.
@@ -325,7 +325,7 @@ The steps of a plan carried out in order, by a person or by a worker in the back
 - **Repair**: The engineer gets the exact output, the files, the whole project and everything tried before. It quotes the line that shows the cause and changes only the files that caused it. Automatic does this at most three times.
 - **A run survives its worker**: It has a lease, and another worker goes on at the stage that was reached. A number that only grows keeps the old one from interfering.
 - **A receipt** at the end says what was verified and when, signed with a key of this installation.
-- **Incidents**: A failure is filed with its output. So is something in AWS that stops working later, which a watchman notices by looking every five minutes.
+- **Incidents**: A failure is filed with its output. So is anything that stops working later, which a watchman notices by looking every five minutes. A container or a workload is started again by itself, within limits, and the incident says so.
 
 ---
 

@@ -289,10 +289,8 @@ forgeops-agent scan --project <id>
 ```
 
 A scan leaves out `.git`, `node_modules`, `.pytest_cache`, `.ruff_cache` and `.forgeops-rollback`, and files that are
-binary or larger than 1 MB. It never opens `.env` files (`.env.example` it does), `.pem` files or anything in `~/.ssh` and
-`~/.aws`, and it lists the files it left out. **It does not read your `.gitignore`**: a build folder or a virtual
-environment inside the project is indexed like everything else, so keep them outside or accept a slower scan and a larger
-index. Secrets in the files it does read are replaced before anything leaves the computer.
+binary or larger than 1 MB, and what the `.gitignore` files of your project leave out. It never opens `.env` files (`.env.example` it does), `.pem` files or anything in `~/.ssh` and
+`~/.aws`, and it lists what it left out. Secrets in the files it does read are replaced before anything leaves the computer.
 
 ## Where the credential lives
 

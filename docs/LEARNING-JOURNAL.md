@@ -2,7 +2,7 @@
 
 | Field                  | Value                                                                                                                                             |
 | :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Snapshot date          | **2026-12-24** for chapter 12. Chapters 2 to 11 were written in July and August 2026 and describe that time                                       |
+| Snapshot date          | **2026-12-26** for chapter 12. Chapters 2 to 11 were written in July and August 2026 and describe that time                                       |
 | Branch                 | `main`, which holds Phases 0 and 1 and the work on Phase 2                                                                                        |
 | Phase                  | Phase 2 — Deploy, Manage, Observe & Self-Heal, `in-progress`                                                                                      |
 | Leaves reflected       | Phase 1: 166 of 166. Phase 2: 121 of the 122 boxes in its `tasks.md`; the open one is a hosted notification service that native adapters replaced |
@@ -5888,10 +5888,37 @@ On 24 December the setup scripts were read in order to describe them, and two fa
 **The pattern**: the test stack and the installation were partly the same thing, so whatever was good for the tests reached
 the user. `backend/tests/unit/test_setup_is_real.py` now asks what an installation contains, and not only whether it starts.
 
+### The simulation has to be as strict as the real thing
+
+On 26 December the real model planned, wrote and deployed three projects on the simulated AWS: a Go service that keeps its data
+in a file, a shop with PostgreSQL, Redis and a worker, and a static website. Each time something failed, the first question
+was whose fault it was: the model's, ForgeOps', or the simulation's.
+
+**What changed**: A database in the simulation used to be an entry in a list. Now a PostgreSQL stands behind it, under the
+address RDS gives it, and it turns away whoever does not encrypt, as RDS does since version 15. The shop failed at once, with
+the sentence a real account would have shown. Nobody had thought of it: not the model, not the checks, not the person who
+wrote them.
+**Why this approach**: A stand-in that says yes to everything proves that the calls are made, and not that the result works.
+**What was rejected**: Noting it down as a limit of the simulation. It would have been found by the first user with a real
+account, after twenty resources had been made.
+**What cost was accepted**: The simulation is a program of its own that can be wrong. Five of the failures of that day were
+its own, and each looked like a mistake of the model at first.
+
+**The write-only trap.** The engineer corrected the address of the database, the plan was carried out, and the same error came
+back. The file was right. OpenTofu never sees what a write-only value was, so it sends one again only when its version number
+is raised. ForgeOps now compares the file with the one before and says so. The random password in the address is another one
+each time, so the version of the password has to go up with it.
+
+### Give a finding its place, and count to three properly
+
+The writer gets three attempts. With a real model the second one often differs from the first and has the same mistake, and
+then there was no third: the loop took the second version for one that had been put back, and had nothing left to correct. The
+test had always repeated the same wrong text, so it never took that path. **A test double that fails in only one way tests only
+one way of failing.** The finding itself said which word was wrong and not on which line, so the model left it where it was.
+
 ### What is not proven
 
 - No deployment to a real AWS account.
-- The plan that the real model made for AWS was accepted by OpenTofu. Applying it was not repeated after the last corrections.
 - The changed account step of the setup was tested against a stand-in for Authentik, not against a running one.
 - What comes next is at the top of [`PROGRESS.md`](../PROGRESS.md).
 

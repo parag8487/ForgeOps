@@ -1,12 +1,54 @@
 # PROGRESS
 
 **Current phase:** Phase 2 — Deploy, Manage, Observe & Self-Heal
-**Last updated:** 2026-12-24
+**Last updated:** 2026-12-26
 
 This file is the project's durable progress record (design §18). It is updated in the same
 commit as the work it describes, so a fresh clone answers "where are we?" without reading
 history. Task statuses are exactly `done`, `in-progress` or `pending`; phase statuses are
 exactly `completed`, `in-progress`, `not-started` or `blocked`.
+
+### 2026-12-26: three projects with a real model on the simulated AWS
+
+Google Gemini planned, wrote and deployed three projects, and each of them answered: a Go service that keeps its data in a
+file, a shop with PostgreSQL, Redis, a migration and a worker, and a static website. The shop did not start at first. The
+engineer found the cause in the log, corrected its files twice, and updated what was half there.
+
+- **The simulated AWS is stricter.** A database in RDS is a real PostgreSQL there, and refuses whoever does not encrypt.
+  Security groups count for databases, and AWS's own policies exist.
+- **What an engineer looks at before anything is made** (`core/aws_module.py`): a database open to the internet, data that is
+  not encrypted on the disk, an address of PostgreSQL without encryption, a service name nobody knows, `localhost` for
+  something in another task, a bucket name somebody else has, a secret without its version, and a secret that changed while
+  its version did not.
+- **Writing has its three attempts.** A second version that was wrong in another way ended the run before. A blank is named
+  with its line, and a job in a pipeline that only prints a sentence is refused.
+- **"Find out why" works after infrastructure was made.** It ended with an internal error when the program did not start.
+- **Every container is heard.** Several in one task mostly share a log group, and the page showed one of them by chance. In a
+  report, the one that failed comes first.
+- **Self-healing hears of everything that runs.** The watchman looks at Docker, Compose and clusters as well, starts again
+  what does not work any more within its limits, and the incident shows what was done. What somebody stopped stays stopped.
+- **Writing goes on when the page is closed**, and a second tab cannot start it again.
+- **A question that was answered goes away.** The box for "pause" stayed, and took the click that was meant for "resume".
+- **`.gitignore` counts.** What a project leaves out of git is neither scored nor shown to the model.
+- **An installation has its own client secret** at its Authentik. The backend's image has `git` and a folder it may write to,
+  so Automatic can fetch a repository. A paused workload comes back with as many copies as it had.
+- **Releases**: the workflow was never broken. Files uploaded by hand under the same tag stood in its way, and are replaced
+  now.
+- **Libraries**: OpenTelemetry 1.46.2, and `orjson` is gone, because only a deprecated response class used it.
+
+**Open, in this order:**
+
+1. A new release of the agent. The pages offer `v0.1.3`, which cannot deliver a plan and knows nothing of AWS.
+2. A deployment in a real AWS account. The simulation has no HTTPS for CloudFront, none of Amazon's quotas and no bill.
+
+**Smaller things:**
+
+- An infrastructure plan counts as one action for the blast radius. What protects data there is the person who agrees to it.
+- "Uninstall" on the page takes an agent's access away. The command beside it removes the program from the computer.
+- Patterns in logs do not become incidents, because nobody has said which ones matter.
+- Pages are missing for the command center, the release pipeline and rollouts.
+- The step of setup that gives an installation its accounts and its client secret was tested against a stand-in for
+  Authentik.
 
 ### 2026-12-24: one engineer, AWS, and rules that count
 
@@ -37,30 +79,7 @@ The designs are
 - **The documents describe the code as it is now**: the README, the architecture and deployment pages, the descriptions at
   the root, the module pages, the API reference and [chapter 12 of the learning journal](docs/LEARNING-JOURNAL.md).
 
-**Development is paused here. Open, in this order:**
-
-1. Apply the module that the real model wrote against the simulated AWS (its plan stands: 19 resources), then a service with a
-   database and a static site the same way.
-2. A new release of the agent. The pages offer `v0.1.3`, which cannot deliver a plan and knows nothing of AWS. The release
-   workflow failed for `v0.1.1`, `v0.1.2` and `v0.1.3`, so it has to be repaired first. `v0.1.1` and `v0.1.3` were published
-   by hand and have no signatures.
-3. A deployment in a real AWS account.
-
-**Found while the documents were written, and still to do:**
-
-- Self-healing only hears of failed deliveries and of what stops working in AWS. Nothing files a failed build, a cluster
-  warning, a container that exited or a pattern in a log, and the remedy for a pod names an operation the agent does not have.
-- A writing run that was started step by step ends when its page is closed. An automatic run does not.
-- Automatic cannot fetch a project from a repository address in an installation, because `git` is not in the backend's image.
-- The score reads what `.gitignore` leaves out, so a build folder in the project counts and may reach the model.
-- An infrastructure plan counts as one action for the blast radius. What protects data there is the person who agrees to it.
-- "Uninstall" on the page takes an agent's access away. It does not remove the program from the computer.
-- Setup prints `/docs` as the address of the API reference. It is `/api/v1/docs`.
-- Every installation has the same client secret between ForgeOps and its own Authentik, a constant from the tests. PKCE and
-  fixed return addresses limit what it is good for. Setup should make one for each installation.
-- The `audit` job names two Python libraries with known holes. `opentelemetry-api` is repaired in 1.45.2, which moves the
-  whole family of packages; `orjson` has no repaired version yet.
-- CI is not green yet. Besides `audit`, an unused assignment (linter), one test on macOS and the coverage of the pages are left.
+What was open on that day is dealt with above, or named there.
 
 ### 2026-10-31: ForgeOps Control Plane Dashboard v2.4 & Modernization
 

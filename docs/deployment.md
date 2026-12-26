@@ -148,8 +148,9 @@ The agent is released through GoReleaser for six `CGO_ENABLED=0` targets, with S
 CycloneDX SBOMs, Cosign keyless signatures, and SLSA provenance. `make sbom`,
 `make release-snapshot`, and `make verify-release` cover generation, unpublished validation,
 and verification of a published artifact. An artifact that cannot be verified is not a
-release. Keyless signing needs network access to Sigstore at release time. `v0.1.1` and `v0.1.3` break this rule: the
-workflow had failed, and they were published by hand with checksums only.
+release. Keyless signing needs network access to Sigstore at release time. Pushing the tag is the whole release: files that
+somebody uploads by hand under the same tag are replaced. `v0.1.1` and `v0.1.3` are from before that. The files uploaded by
+hand stood in the way of the workflow, so these two have checksums only.
 
 Each artifact is published alongside `.sig` and `.pem` (Cosign keyless signature and Fulcio
 certificate), `.sbom.json` (CycloneDX), `.intoto.jsonl` (the signed DSSE envelope carrying
@@ -188,8 +189,8 @@ supported way. The committed compose file is not made for it:
 - **Passwords of your own** for PostgreSQL. `setup.sh` makes the other secrets, and not the database passwords.
 - **No account of the tests.** An installation from before 24 December 2026 has `forgeops-e2e-admin`, an administrator whose
   password is in the repository. Running `setup.sh` again closes it. Look in Authentik that it is inactive.
-- **A client secret of your own** between ForgeOps and Authentik, in `.env` and at the provider in Authentik. Setup uses the
-  same constant from the tests everywhere.
+- **A client secret of your own** between ForgeOps and Authentik. Setup makes one for each installation. One from before
+  26 December 2026 has a constant that is in the repository; running `setup.sh` again replaces it on both sides.
 - **A backup** of the PostgreSQL volume, and apart from it of `LOCAL_SECRET_SEAL_KEY` and `ENVELOPE_PEPPER`. Without those two
   nobody can open the values in the backup, and every agent has to be paired again.
 - **The agents' port.** They connect out to `backend-agent` with a client certificate (`AGENT_CONNECT_HOST`). It is the only

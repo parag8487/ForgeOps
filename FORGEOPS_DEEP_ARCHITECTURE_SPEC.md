@@ -284,7 +284,7 @@ POST /api/v1/analysis/codebase/{project_id}/index  (with the device token, over 
 ### 4.1 Local Static Scanning (`agent/internal/scanner/`)
 
 - **Redaction before sending**: A report without a redactor cannot be built. The hash of a file is taken from its redacted text, so that nothing derived from a secret leaves the computer.
-- **Whole project**: A project's `.gitignore` is not read, so build folders inside it are indexed.
+- **What belongs to the project**: What the project's `.gitignore` files leave out is left out here as well, nested ones included, so a build folder neither counts in the score nor reaches the model.
 - **A full report** replaces the index of the project. A partial one, from `watch`, changes only the files it names.
 
 ### 4.2 Functions, Classes and Imports
