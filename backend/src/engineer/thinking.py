@@ -52,6 +52,8 @@ class Abilities:
     environments: tuple[str, ...] = ()
     #: What is known of the connected AWS accounts and of the prices there. See `aws.accounts_text`.
     aws: str = ""
+    #: The AWS services none of these accounts can use now. See `aws.closed_services`.
+    aws_closed: tuple[str, ...] = ()
     #: What the owner of this project asked to be kept in mind, or what was learned from them.
     remembered: str = ""
 

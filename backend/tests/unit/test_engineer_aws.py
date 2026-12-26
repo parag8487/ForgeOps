@@ -9,7 +9,7 @@ from typing import Any
 
 from src.core.plan_contract import Answer, Choice, DeliveryStep, Question, Settled
 from src.core.plan_store import PlanState
-from src.engineer.aws import accounts_text, speaks_of_aws
+from src.engineer.aws import accounts_text, closed_services, speaks_of_aws
 from src.engineer.thinking import Abilities, delivery_text
 
 SEEN: dict[str, Any] = {
@@ -34,6 +34,19 @@ SEEN: dict[str, Any] = {
 
 def _account(**more: Any) -> Any:
     return SimpleNamespace(**{"name": "The shop", "region": "eu-central-1", "seen": SEEN} | more)
+
+
+CLOSED = SEEN | {"may_not": ["ec2:CreateSecurityGroup", "ecs:CreateService", "rds:CreateDBInstance"]}
+
+
+def test_what_an_account_cannot_make_is_named_by_what_people_call_it() -> None:
+    closed = closed_services([_account(seen=CLOSED)])
+    assert {"ECS", "Fargate", "EC2", "RDS", "EKS"} <= set(closed) and "Lambda" not in closed
+    assert closed_services([_account(seen=CLOSED), _account(seen=SEEN | {"may_not": []})]) == (), "the other one can"
+    assert closed_services([]) == () and closed_services([_account(seen=None)]) == ()
+    told = accounts_text([_account(seen=CLOSED)], {})
+    assert "Closed there for now: " in told and "Lambda function with its own address" in told
+    assert "Closed there" not in accounts_text([_account(seen=SEEN | {"may_not": []})], {})
 
 
 def test_a_network_that_could_not_be_read_is_not_taken_for_one_that_is_there() -> None:

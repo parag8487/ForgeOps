@@ -440,7 +440,12 @@ jobs:
           python -m pip install --quiet httpx
           # Credentials for step 1, appended to the job environment. The password is the synthetic,
           # self-labelling value the provisioning module defines; it is not a real credential.
-          python scripts/ci/provision-authentik.py > provisioned.env
+          # The way `setup` does it for an installation: an account for each role and a client secret of its own, not the
+          # ones the tests know. So what a new user gets is what is walked through here, against a real Authentik.
+          phrase="$(openssl rand -hex 20)"
+          echo "::add-mask::${phrase}"
+          env FORGEOPS_DEV_USERNAME=journey "FORGEOPS_DEV_PASSPHRASE=${phrase}" \
+            python scripts/ci/provision-authentik.py > provisioned.env
           cat provisioned.env >> "$GITHUB_ENV"
           # AND INTO `.env`, because the BACKEND CONTAINER does not read the job environment.
           #

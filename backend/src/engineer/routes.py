@@ -59,7 +59,7 @@ from ..core.running_port import RunningPort
 from ..core.sse import SSEEventType
 from ..core.structured_output import complete_when_available
 from ..core.tenancy import load_visible_project, tenant_clause, tenant_params
-from .aws import accounts_text
+from .aws import accounts_text, closed_services
 from .checks import answer_problems, fill_recommended
 from .diagnosis import (
     Diagnosis,
@@ -211,6 +211,7 @@ async def load_abilities(
     )
     return Abilities(
         aws=accounts_text(connected, {str(row.name): (str(row.account), str(row.region)) for row in places}),
+        aws_closed=closed_services(connected),
         remembered=remembered.content if remembered is not None else "",
         agent_connected=seen is not None and datetime.now(UTC) - seen < timedelta(seconds=60),
         github_connected=github is not None,

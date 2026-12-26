@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -98,8 +98,28 @@ def _offer_every_place(consultation: Consultation) -> None:
     where.options = [*where.options, *(place.model_copy() for place in missing)]
 
 
-def consultation_problems(consultation: Consultation, dossier: ProjectDossier) -> list[str]:
-    problems: list[str] = []
+#: An option that says itself that it cannot be had today.
+_HAS_TO_WAIT: Final = re.compile(r"\bwait|\buntil\b|\bnot yet\b|\bonce AWS\b|activat|verif", re.I)
+
+
+def _about_closed(question: Question, closed: Collection[str]) -> Iterator[str]:
+    """Options that need a service AWS refuses this login. Carried out, they would stop half-way."""
+    for option in question.options:
+        said = f"{option.label} {option.detail}"
+        if not (names := [name for name in closed if re.search(rf"\b{re.escape(name)}\b", said)]):
+            continue
+        needs = f"needs {', '.join(names)}, and AWS refuses that to the user's account now"
+        if option.id in question.recommended:
+            yield f"question '{question.id}' recommends '{option.label}', which {needs}. Recommend what can be made today"
+        elif not _HAS_TO_WAIT.search(said):
+            yield f"the option '{option.label}' of question '{question.id}' {needs}. It has to say that it waits for AWS"
+
+
+def consultation_problems(
+    consultation: Consultation, dossier: ProjectDossier, *, closed: Collection[str] = ()
+) -> list[str]:
+    """What is wrong with the engineer's questions. `closed` are the AWS services the user's account cannot use now."""
+    problems = [found for question in consultation.questions for found in _about_closed(question, closed)]
     asked = {q.topic for q in consultation.questions}
     settled = {s.topic for s in consultation.settled}
     for topic in TOPICS:

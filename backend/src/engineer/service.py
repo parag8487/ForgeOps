@@ -95,7 +95,7 @@ class Engineer:
                 dossier, readiness, abilities, budget=self._budget, wish=wish, earlier=earlier
             ),
             schema=ConsultationAnswer,
-            check=lambda value: consultation_problems(value.consultation(), dossier),
+            check=lambda value: consultation_problems(value.consultation(), dossier, closed=abilities.aws_closed),
             on_thought=watcher.thought,
             on_wait=self._waiting(watcher),
             sleep=self._sleep,

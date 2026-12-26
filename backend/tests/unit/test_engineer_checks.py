@@ -389,3 +389,22 @@ def test_a_delivery_step_that_could_not_run_is_sent_back(
 ) -> None:
     problems = proposal_problems(normalise_proposal(_proposal(delivery=[step]), dossier, finding_ids=set()), dossier)
     assert any(said in p for p in problems), problems
+
+
+@pytest.mark.parametrize(
+    ("recommended", "detail", "says"),
+    [
+        ("b", "About 15 dollars a month.", "recommends 'On AWS Fargate'"),
+        ("a", "About 15 dollars a month.", "has to say that it waits"),
+        ("a", "It has to wait until AWS has activated the account.", ""),
+    ],
+)
+def test_nobody_is_sent_where_their_account_cannot_go(
+    dossier: ProjectDossier, recommended: str, detail: str, says: str
+) -> None:
+    c = _consultation()
+    for question in c.questions:
+        question.options[1].detail, question.recommended = detail, [recommended]
+    assert consultation_problems(c, dossier) == []
+    found = consultation_problems(c, dossier, closed=("ECS", "Fargate", "RDS"))
+    assert all(says in one for one in found) and len(found) == (4 if says else 0), found
