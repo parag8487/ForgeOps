@@ -527,6 +527,26 @@ describe("the files", () => {
     });
   });
 
+  it("can be more than the engineer thought of", async () => {
+    const user = await upTo("files");
+    const add = async (path: string, purpose: string) => {
+      await user.type(screen.getByLabelText("Path of the file"), path);
+      await user.type(screen.getByLabelText("What it is for"), purpose);
+      await user.click(screen.getByRole("button", { name: "Add it" }));
+    };
+    await user.click(screen.getByText("Add another file"));
+    await add("docs/runbook.md", "What to do at night");
+    await add("ops/old.sh", "Not needed after all");
+    expect(screen.getByLabelText("Path of the file")).toHaveValue("");
+    await user.click(screen.getAllByRole("button", { name: "Remove" })[1]);
+    expect(screen.queryByText("ops/old.sh")).toBeNull();
+    await user.click(screen.getByTestId("files-done"));
+    await screen.findByTestId("generate-prompt");
+    expect(server.made("PUT", "/files")[0].body).toMatchObject({
+      add: [{ path: "docs/runbook.md", purpose: "What to do at night" }],
+    });
+  });
+
   it("warn before a file goes that the deployment needs", async () => {
     const user = await upTo("files");
     await user.click(screen.getByRole("switch", { name: "Write Dockerfile" }));

@@ -182,3 +182,68 @@ it("does not let go of an account by accident while something runs there", async
   await user.click(screen.getByTestId("forget-account"));
   await waitFor(() => expect(server.made("DELETE", "/cloud/accounts/a-1")).toHaveLength(1));
 });
+
+it("finds what is in the account by name, kind or region, whoever made it", async () => {
+  const whole = account({
+    kind: "browser",
+    resource_count: 2,
+    resources_complete: false,
+    resources: [
+      { arn: "arn:1", type: "s3:bucket", region: "eu-central-1", name: "pictures" },
+      { arn: "arn:2", type: "rds:db", region: "us-east-1", name: "orders", project: "p-1" },
+    ],
+    prices: [{ what: "A small container", unit: "month", dollars: 9.02 }],
+  });
+  server
+    .on("GET /cloud/accounts/:id", whole)
+    .on("POST /projects/:p/cloud/accounts/:id/prepare", { change_set_id: "c-2" });
+  const user = open(<AccountCard projectId="p-1" account={whole} />);
+  expect(screen.getByText(/signed in with the browser/)).toBeInTheDocument();
+  await user.click(screen.getByText(/What is in it: 2 things/));
+  expect(await screen.findByText("made by ForgeOps")).toBeInTheDocument();
+  expect(screen.getByText("A small container")).toBeInTheDocument();
+  const search = screen.getByLabelText("Search in this account");
+  await user.type(search, "rds us-east");
+  expect(screen.getByText("orders")).toBeInTheDocument();
+  expect(screen.queryByText("pictures")).toBeNull();
+  await user.clear(search);
+  await user.type(search, "a queue");
+  expect(screen.getByText("Nothing like that is in it.")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Set it up" }));
+  await waitFor(() => expect(server.made("POST", "/prepare")).toHaveLength(1));
+});
+
+it("looks again when asked to, and keeps an account that was not to be forgotten", async () => {
+  server.on("POST /projects/:p/cloud/accounts/:id/look", { change_set_id: "c-3" });
+  const user = open(
+    <AccountCard projectId="p-1" account={account({ kind: "key", access_key_hint: "…2345" })} />,
+  );
+  expect(screen.getByText(/with the access key …2345/)).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Forget" }));
+  await user.click(screen.getByRole("button", { name: "Keep it" }));
+  expect(screen.queryByTestId("forget-account")).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Look again" }));
+  await waitFor(() => expect(server.made("POST", "/look")).toHaveLength(1));
+  expect(server.made("DELETE", "/cloud/accounts")).toHaveLength(0);
+});
+
+it("asks for the token that belongs to a temporary key, and for a role in somebody else's account", async () => {
+  server.on("POST /projects/:p/cloud/accounts", account({ kind: "key" }));
+  const user = open(<ConnectAws projectId="p-1" />);
+  await user.click(await screen.findByTestId("aws-way-key"));
+  expect(screen.queryByLabelText(/Session token/)).toBeNull();
+  const temporary = ["AS", "IA-MADE-UP-FOR-A-TEST"].join("");
+  await user.type(screen.getByLabelText("Access key ID"), temporary);
+  await user.type(screen.getByLabelText("Secret access key"), "a-secret-that-is-long-enough");
+  await user.type(screen.getByLabelText(/Session token/), "the-token-of-it");
+  await user.type(screen.getByLabelText("Role"), "arn:aws:iam::123456789012:role/deploy");
+  await user.type(screen.getByLabelText(/External ID/), "shop-42");
+  await user.click(screen.getByTestId("connect-aws-submit"));
+  await waitFor(() => expect(server.made("POST", "/cloud/accounts")).toHaveLength(1));
+  expect(server.made("POST", "/cloud/accounts")[0].body).toMatchObject({
+    access_key_id: temporary,
+    session_token: "the-token-of-it",
+    role_arn: "arn:aws:iam::123456789012:role/deploy",
+    external_id: "shop-42",
+  });
+});
