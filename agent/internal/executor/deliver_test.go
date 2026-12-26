@@ -123,6 +123,26 @@ func TestAPortCountsOnlyWhenSomethingBehindItAnswers(t *testing.T) {
 		t.Errorf("a failing health route passed: %s", detail)
 	}
 
+	// An application may answer only under the names it knows, and a browser on this computer calls it localhost.
+	strict := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case !strings.HasPrefix(r.Host, "localhost:"):
+			w.WriteHeader(http.StatusBadRequest)
+		case r.URL.Path == "/":
+			_, _ = w.Write([]byte(`<html><link rel="stylesheet" href="/static/gone.css"></html>`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer strict.Close()
+	port = portOf(t, strict.Listener.Addr().String())
+	if ok, detail := answers(port, ""); !ok || !strings.Contains(detail, "HTTP 200") {
+		t.Errorf("it was called by a name it does not know: %s", detail)
+	}
+	if said := missingFromPage(port, true); !strings.Contains(said, "/static/gone.css") {
+		t.Errorf("its page was not looked at: %q", said)
+	}
+
 	listen := func(handle func(net.Conn)) int {
 		listener, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {

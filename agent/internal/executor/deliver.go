@@ -369,7 +369,12 @@ func answers(port int, path string) (ok bool, detail string) {
 		Timeout:       4 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	response, err := client.Get("http://" + address + path)
+	request, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://"+address+path, nil)
+	if err != nil {
+		return false, err.Error()
+	}
+	request.Host = fmt.Sprintf("localhost:%d", port) // what a browser on this computer calls it
+	response, err := client.Do(request)
 	if err == nil {
 		_, _ = io.CopyN(io.Discard, response.Body, 512)
 		_ = response.Body.Close()
@@ -399,7 +404,7 @@ func missingFromPage(port int, answers bool) string {
 	if !answers {
 		return ""
 	}
-	return cloud.MissingFromPage(context.Background(), fmt.Sprintf("http://127.0.0.1:%d/", port))
+	return cloud.MissingFromPage(context.Background(), fmt.Sprintf("http://localhost:%d/", port))
 }
 
 func asNetError(err error, target *net.Error) bool {
