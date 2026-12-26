@@ -61,8 +61,9 @@ On 26 December 2026:
   Amazon's real provider, with a pretend account behind them. Read the plan and its price before you agree to one.
 - **The model is played by a script in the tests**, so that they give the same result every time. With the real Gemini, three
   projects were planned, written and deployed on the simulated AWS: a Go service that keeps files, a shop with PostgreSQL and
-  a worker, and a static website. A Django application with a database, a queue and a worker ran on one computer. Most of
-  them needed a repair or two, which the engineer worked out from the log or from the page itself.
+  a worker, and a static website. A Django application with a database, a queue and a worker, and a React page with an
+  Express API and MongoDB, ran on one computer. Most of them needed a repair or two, which the engineer worked out from
+  the log or from the page itself.
 - **The published agent is `v0.2.0`**, built and signed by the release workflow. An older one pairs and scans, and cannot
   deliver a plan.
 - **It is made for one computer or a small team**, not for a server on the internet.

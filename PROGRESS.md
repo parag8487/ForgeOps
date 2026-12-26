@@ -49,6 +49,12 @@ engineer found the cause in the log, corrected its files twice, and updated what
   engineer is decided anew once the user has chosen a place, servers for developing are refused, a program that is started
   has to be installed, and **after a deployment ForgeOps opens the page like a visitor** and says when its styles or scripts
   do not come. With that it ran, after two repairs of its own.
+- **React, Express and MongoDB, on Automatic**: from nothing to a page that keeps its tasks in 2 minutes and 40 seconds,
+  with one repair of its own. Before that it had asked for the address of the database it starts itself, and had called a
+  page that nobody serves a success. A project that has a page now has to show it, and a web server's own welcome page is
+  none.
+- **Nothing is built on a full disk.** A build filled this computer's disk, and Docker stopped with everything that ran in
+  it. The agent looks first, and says how to make room.
 - **Less to type and fewer rounds**: a key that only has to be random is made up at a click, an action's version that does
   not exist is put right without asking the model again, and broken YAML is told with its line.
 - **Setup against a real Authentik.** GitHub walks through it on every push with the accounts and the client secret an
