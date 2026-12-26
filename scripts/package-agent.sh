@@ -27,8 +27,9 @@
 # build, the archive shape and the file names are what this asserts, and they are shared.
 #
 # Usage: scripts/package-agent.sh [<dest-dir>]
-#   With no argument the archives are left in `agent/dist`. With one, the archive and checksum file for the
-#   HOST platform are copied there, which is what a caller that then runs the printed command wants.
+#   With no argument all platforms are built, and the archives are left in `agent/dist`. With one, only the archive of the
+#   HOST platform is built and copied there, which is what a caller that then runs the printed command wants. Six
+#   platforms take over ten minutes on a runner since the agent speaks to AWS, and the `supply` job builds them all.
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -47,19 +48,32 @@ fi
 # `--snapshot` because there is no tag: it derives a version from the commit rather than refusing. `--clean`
 # so a stale archive from an earlier commit can never be the one a caller installs — that failure mode looks
 # exactly like a successful install of the wrong bytes.
-(
-  cd "$AGENT_DIR"
-  goreleaser release --snapshot --clean --skip=publish,sign,sbom,announce
-)
-
+CONFIG=.goreleaser.yaml
 if [ -n "$DEST" ]; then
-  mkdir -p "$DEST"
-
   # The HOST platform, resolved from the Go toolchain rather than from `uname`, because the archive names
   # come from GoReleaser's `{{ .Os }}_{{ .Arch }}` and those are Go's spellings. `uname -m` says `x86_64`
   # where Go says `amd64`, and a mismatch here would silently copy nothing.
   GOOS="$(cd "$AGENT_DIR" && go env GOOS)"
   GOARCH="$(cd "$AGENT_DIR" && go env GOARCH)"
+  # The release's own configuration, with one platform in the lists of `goos` and `goarch` and nothing else changed.
+  CONFIG="$(mktemp "${TMPDIR:-/tmp}/goreleaser-XXXXXX")"
+  mv "$CONFIG" "$CONFIG.yaml"
+  CONFIG="$CONFIG.yaml"
+  trap 'rm -f "$CONFIG"' EXIT
+  sed -E "s/^( *goos: ).*/\\1[$GOOS]/; s/^( *goarch: ).*/\\1[$GOARCH]/" "$AGENT_DIR/.goreleaser.yaml" > "$CONFIG"
+  if [ "$(grep -cE "^ *(goos: \[$GOOS\]|goarch: \[$GOARCH\])\$" "$CONFIG")" -ne 2 ]; then
+    echo "package-agent: .goreleaser.yaml no longer lists its platforms on one line each, so none could be chosen." >&2
+    exit 1
+  fi
+fi
+
+(
+  cd "$AGENT_DIR"
+  goreleaser release --config "$CONFIG" --snapshot --clean --skip=publish,sign,sbom,announce
+)
+
+if [ -n "$DEST" ]; then
+  mkdir -p "$DEST"
 
   found=0
   for f in "$AGENT_DIR"/dist/*_"${GOOS}"_"${GOARCH}".tar.gz "$AGENT_DIR"/dist/*_"${GOOS}"_"${GOARCH}".zip; do

@@ -18,6 +18,7 @@ from src.core import plan_work
 from src.core.plan_contract import TOPICS
 from src.core.plan_store import load_plan
 from src.engineer import runner
+from src.engineer.checks import STILL_OPEN
 
 from tests.support.consultation import as_answered
 
@@ -85,6 +86,10 @@ PROPOSAL = {
         {"kind": "compose", "title": "Compose it", "files": ["deploy/compose.yaml"]},
     ],
 }
+#: The same when the user chose AWS, which was not recommended. What they left to the engineer is decided with the files then.
+ON_AWS = PROPOSAL | {
+    "decisions": [ACCOUNTS[0], *({"decision": t, "instead": f"For AWS: {t}."} for t in ASKED if t != "target")]
+}
 BRIEF = "## Goal\nRun the shop.\n\n## Files\n\n### Dockerfile\nNode 22.\n\n## Rules\nNothing else.\n"
 
 
@@ -136,10 +141,11 @@ async def test_from_the_score_to_the_prompt(client: AsyncClient, project_id: str
     assert refused.status_code == 422 and "no answer yet" in refused.json()["detail"]
     answered = await client.put(f"/api/v1/plans/{plan['id']}/answers", json={"answers": answers, "decide_for_me": True})
     assert {k: v["by"] for k, v in answered.json()["answers"].items()}["target"] == "user"
-    assert answered.json()["answers"]["scaling"] == {"choice": ["here"], "text": "", "by": "engineer"}
+    assert answered.json()["answers"]["scaling"] == {"choice": [], "text": STILL_OPEN, "by": "engineer"}
 
-    provider.answers = [json.dumps(PROPOSAL)]
+    provider.answers = [json.dumps(ON_AWS)]
     plan = (await _step(client, plan["id"], "files"))[-1][1]["plan"]
+    assert plan["answers"]["scaling"] == {"choice": [], "text": "For AWS: scaling.", "by": "engineer"}
     assert "target on AWS" in provider.prompts[1]
     assert [f["path"] for f in plan["files"]] == ["Dockerfile", "deploy/compose.yaml"]
 
@@ -345,7 +351,7 @@ async def test_the_engineer_remembers_what_the_owner_said_and_decided(
     kept = await client.post(f"/api/v1/projects/{project_id}/learning/preferences", json=said)
     assert kept.status_code == 200, kept.text
     first = await _started(client, project_id)
-    provider.answers = [as_answered(CONSULTATION), json.dumps(PROPOSAL)]
+    provider.answers = [as_answered(CONSULTATION), json.dumps(ON_AWS)]
     await _step(client, first["id"], "consult")
     assert "Never use an image that is built on Alpine." in provider.prompts[0]
     assert "LAST TIME" not in provider.prompts[0]

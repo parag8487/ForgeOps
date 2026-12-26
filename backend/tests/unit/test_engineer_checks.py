@@ -505,3 +505,22 @@ def test_another_place_than_the_recommended_one_leaves_the_rest_open(dossier: Pr
     assert "'recovery'" in said and "is open" in said and "`instead`" in said
     short = _proposal(decisions=[{"decision": "target", **done}, *({**a, "files": []} for a in answered)])
     assert proposal_problems(short, dossier, decided=decided) == [], "a decision made now needs no second account"
+
+
+def test_nobody_is_asked_for_the_address_of_what_is_started_for_them(dossier: ProjectDossier) -> None:
+    """Seen live: ForgeOps starts the MongoDB, and asked its owner for MONGO_URI, a value nobody had."""
+    file = {"path": "compose.yaml", "purpose": "Starts every part"}
+
+    def problems(*names: str, kind: str = "compose", **decided: Decision) -> list[str]:
+        settings = {"environment": list(names), "container_port": 80 if kind == "docker" else None}
+        step = {"kind": kind, "title": "Start it", "files": ["compose.yaml"], "settings": settings}
+        done = [{"decision": one, "files": ["compose.yaml"]} for one in decided]
+        proposal = _proposal(files=[file], delivery=[step], decisions=done)
+        return proposal_problems(proposal, dossier, decided=decided)
+
+    [said] = problems("MONGO_URI", "JWT_SECRET", "REDIS_URL", "DATABASE_URL")
+    assert "MONGO_URI, REDIS_URL, DATABASE_URL" in said and "JWT_SECRET" not in said
+    assert problems("JWT_SECRET", "POSTGRES_PASSWORD", "WEBHOOK_URL", "S3_ENDPOINT_URL") == []
+    assert problems("MONGO_URI", kind="docker") == [], "one container has no database beside it"
+    theirs = Decision("Where is the database?", "MongoDB Atlas, managed", left=False)
+    assert problems("MONGO_URI", data=theirs) == [], "they have one with somebody else"

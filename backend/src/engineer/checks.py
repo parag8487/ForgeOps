@@ -107,13 +107,14 @@ _HAS_TO_WAIT: Final = re.compile(r"\bwait|\buntil\b|\bnot yet\b|\bonce AWS\b|act
 def _about_closed(question: Question, closed: Collection[str]) -> Iterator[str]:
     """Options that need a service AWS refuses this login. Carried out, they would stop half-way."""
     for option in question.options:
-        said = f"{option.label} {option.detail}"
+        # A detail may name services as an example. Only where it runs and where its data is does it say what is needed.
+        said = f"{option.label} {option.detail if question.topic in {'target', 'data'} else ''}"
         if not (names := [name for name in closed if re.search(rf"\b{re.escape(name)}\b", said)]):
             continue
         needs = f"needs {', '.join(names)}, and AWS refuses that to the user's account now"
         if option.id in question.recommended:
             yield f"question '{question.id}' recommends '{option.label}', which {needs}. Recommend what can be made today"
-        elif not _HAS_TO_WAIT.search(said):
+        elif not _HAS_TO_WAIT.search(f"{option.label} {option.detail}"):
             yield f"the option '{option.label}' of question '{question.id}' {needs}. It has to say that it waits for AWS"
 
 
@@ -386,6 +387,26 @@ _RENTED: Final = re.compile(
     re.I,
 )
 
+#: The address of a database, a cache or a queue.
+_STORE_ADDRESS: Final = re.compile(
+    r"^(?:.*_)?(?:MONGO(?:DB)?|DATABASE|DB|POSTGRES(?:QL)?|PG|MYSQL|MARIADB|REDIS|VALKEY|CELERY_BROKER|BROKER|AMQP|RABBITMQ|KAFKA|"
+    r"ELASTIC(?:SEARCH)?)_?(?:URI|URL|DSN|HOST|ADDRESS|CONNECTION(?:_STRING)?|BROKERS|SERVERS)$",
+    re.I,
+)
+
+
+def _asked_for_their_own(step: DeliveryStep, name: str, decided: Mapping[str, Decision]) -> Iterator[str]:
+    """The user would have to type the address of something that this very step starts."""
+    asked = [one for one in step.settings.environment if _STORE_ADDRESS.match(one)]
+    rented = any(_RENTED.search(what.answer) and not what.left for what in decided.values())
+    if step.kind == "compose" and asked and not rented:
+        yield (
+            f"{name} asks the user for {', '.join(asked)}, the address of something the Compose file starts itself, so they "
+            "have no such value. Leave it out of settings.environment and write the address in the Compose file, with the "
+            "name of the service. Only a password in it comes from the user, under a name of its own"
+        )
+
+
 #: Parts that go on running, each as a program of its own.
 _GOES_ON: Final = frozenset({"web", "api", "worker", "model_server"})
 
@@ -469,6 +490,7 @@ def proposal_problems(
         ]
     for index, step in enumerate(proposal.delivery, start=1):
         name = f"delivery step {index} ({step.kind})"
+        problems += _asked_for_their_own(step, name, decided or {})
         problems += [
             f"{name} uses '{p}', which neither exists nor is one of your files"
             for p in step.files
