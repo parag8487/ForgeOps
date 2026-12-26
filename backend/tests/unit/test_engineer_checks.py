@@ -9,6 +9,7 @@ import pytest
 from src.core.plan_contract import TOPICS, Answer, Consultation, FileProposal, Service
 from src.core.project_dossier import ProjectDossier, ProjectFile, build_dossier
 from src.engineer.checks import (
+    STILL_OPEN,
     Decision,
     answer_problems,
     applicable_questions,
@@ -19,6 +20,7 @@ from src.engineer.checks import (
     is_at_home,
     normalise_proposal,
     proposal_problems,
+    to_carry_out,
 )
 from src.engineer.thinking import decisions_text
 
@@ -160,6 +162,7 @@ def test_a_question_is_put_only_when_an_earlier_answer_makes_it_matter() -> None
 
 def test_letting_the_engineer_decide_takes_every_recommendation_and_keeps_what_the_user_said() -> None:
     questions = _questions()
+    questions[0].recommended = ["b"]  # the place that is chosen here
     filled = fill_recommended(questions, {"target": Answer(choice=["b"])})
     assert filled["target"].by == "user"
     assert filled["packaging"].choice == ["a"] and filled["packaging"].by == "engineer"
@@ -473,3 +476,32 @@ def test_where_somebody_wants_it_is_read_from_their_answer() -> None:
     assert not is_at_home(questions, {"target": Answer(choice=["b"])})
     assert not is_at_home(questions, {"target": Answer(choice=["a", "b"])}), "one of two places is somewhere else"
     assert not is_at_home(questions, {})
+
+
+def test_another_place_than_the_recommended_one_leaves_the_rest_open(dossier: ProjectDossier) -> None:
+    """Seen live: serverless scaling and a rented database were kept as decisions for somebody's own computer."""
+    questions = _consultation().questions
+    for there in (Answer(choice=["b"]), Answer(text="on my brother's server")):
+        filled = fill_recommended(questions, {"target": there})
+        assert filled["target"] == there
+        assert filled["scaling"] == Answer(text=STILL_OPEN, by="engineer")
+        assert answer_problems(questions, filled) == []
+    chosen = fill_recommended(questions, {"target": Answer(choice=["b"]), "scaling": Answer(choice=["a"])})
+    assert chosen["scaling"].choice == ["a"], "what the user chose stays"
+    assert fill_recommended(questions, {})["scaling"].choice == ["a"], "at the recommended place it all fits"
+
+    told = decisions_text(questions, filled, [], ids=True)
+    assert "[scaling]" in told and "It is open" in told and "On AWS Fargate" in told, (
+        "what was thought of is still known"
+    )
+    decided = to_carry_out(questions, filled)
+    done = {"files": ["deploy/api.Dockerfile"]}
+    answered = [{"decision": d, "instead": f"One copy, {d}.", **done} for d in ("packaging", "scaling", "recovery")]
+    whole = _proposal(decisions=[{"decision": "target", **done}, *answered])
+    assert proposal_problems(whole, dossier, decided=decided) == []
+    assert decided_anew(whole, decided)["scaling"].text == "One copy, scaling."
+    bare = _proposal(decisions=[{"decision": "target", **done}, *answered[:2], {"decision": "recovery", **done}])
+    [said] = proposal_problems(bare, dossier, decided=decided)
+    assert "'recovery'" in said and "is open" in said and "`instead`" in said
+    short = _proposal(decisions=[{"decision": "target", **done}, *({**a, "files": []} for a in answered)])
+    assert proposal_problems(short, dossier, decided=decided) == [], "a decision made now needs no second account"

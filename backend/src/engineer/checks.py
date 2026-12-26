@@ -185,17 +185,39 @@ def applicable_questions(questions: Sequence[Question], answers: Mapping[str, An
     return kept
 
 
+#: What stands on the page for a decision the engineer makes later.
+STILL_OPEN: Final = "I decide this together with the files, so that it fits the place you chose"
+
+
+def _goes_elsewhere(questions: Sequence[Question], answers: Mapping[str, Answer]) -> bool:
+    """Whether the user chose another place than the recommended one. Every other recommendation was made for that one."""
+    return any(
+        question.topic == "target"
+        and question.kind != "text"
+        and (answer := answers.get(question.id)) is not None
+        and answer.by == "user"
+        and answer.given
+        and set(answer.choice) != set(question.recommended)
+        for question in questions
+    )
+
+
 def fill_recommended(questions: Sequence[Question], answers: Mapping[str, Answer]) -> dict[str, Answer]:
     """Every open question answered with the recommendation, and marked as the engineer's decision.
 
-    One at a time, because an answer taken here can make a later question matter.
+    One at a time, because an answer taken here can make a later question matter. For another place than the recommended one
+    the other recommendations are worth nothing, so they stay open until the files are chosen.
     """
     filled = {key: value for key, value in answers.items() if value.given}
+    elsewhere = _goes_elsewhere(questions, filled)
     while True:
         missing = next((q for q in applicable_questions(questions, filled) if q.id not in filled), None)
         if missing is None:
             return filled
         text = missing.kind == "text"
+        if elsewhere and not text:
+            filled[missing.id] = Answer(text=STILL_OPEN, by="engineer")
+            continue
         filled[missing.id] = Answer(
             choice=[] if text else list(missing.recommended),
             text=missing.recommended[0] if text and missing.recommended else "",
@@ -227,6 +249,10 @@ class Decision:
     answer: str
     #: The user left it to the engineer, who may think again.
     left: bool = False
+
+    @property
+    def open(self) -> bool:
+        return self.answer == STILL_OPEN
 
 
 def to_carry_out(questions: Sequence[Question], answers: Mapping[str, Answer]) -> dict[str, Decision]:
@@ -416,13 +442,21 @@ def proposal_problems(
                 f"the decision '{decision}' ({what.answer}) is not yours to change: the user chose it themselves. Leave "
                 "`instead` empty and carry it out"
             )
-        if at_home and what.left and _RENTED.search(what.answer) and not (account and account.instead.strip()):
+        instead = account.instead.strip() if account is not None else ""
+        if what.open:
+            if not instead:
+                problems.append(
+                    f"the decision '{decision}' ({what.asked}) is open: the user left it to you and chose another place than you "
+                    "had recommended. Decide it now for that place, and write what you decide in `instead`"
+                )
+            continue
+        if at_home and what.left and _RENTED.search(what.answer) and not instead:
             problems.append(
                 f"the decision '{decision}' ({what.answer}) was your recommendation before the user chose their own computer. "
                 "It needs an account with somebody else, which nobody has agreed to. Decide it anew for that computer, in "
                 "`instead`, and let the files start it there"
             )
-        if account is None or not (account.files or account.without_file.strip()):
+        if account is None or not (account.files or account.without_file.strip() or (what.left and instead)):
             problems.append(
                 f"nothing says what becomes of the decision '{decision}' ({what.answer}). It has to be carried out: name in "
                 "`decisions` the files that do it, or what does it without a file"

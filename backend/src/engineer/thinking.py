@@ -27,7 +27,7 @@ from ..core.plan_contract import (
 from ..core.plan_store import PlanState
 from ..core.project_dossier import ProjectDossier
 from .aws import CHOOSING, speaks_of_aws
-from .checks import NOT_KNOWN, applicable_questions
+from .checks import NOT_KNOWN, STILL_OPEN, applicable_questions
 from .diagnosis import Failure, attempts_text
 
 PERSONA: Final = """You are the senior DevOps engineer responsible for getting this project into production. You have shipped everything from static sites to GPU model serving, and you have been woken at night by most of the ways they fail.
@@ -150,6 +150,13 @@ def _answers_given(questions: Sequence[Question], answers: Mapping[str, Answer],
         if answer is None or not answer.given:
             if question.kind == "text":
                 lines += [f"- {question.ask}", f"  The user left it empty. {NOT_KNOWN}"]
+            continue
+        if answer.text == STILL_OPEN and answer.by == "engineer":
+            lines += [
+                f"- {f'[{question.id}] ' if ids else ''}{question.ask}",
+                "  The user left this to you. It is open, because they chose another place than you had recommended. You had "
+                f"thought of: {'; '.join(o.label for o in question.options) or 'nothing yet'}",
+            ]
             continue
         labels = {o.id: (o.label, o.detail) for o in question.options}
         parts = [f"{labels[c][0]}{f' ({labels[c][1]})' if labels[c][1] else ''}" for c in answer.choice if c in labels]
@@ -329,7 +336,7 @@ Decide exactly which files have to be written or changed to do what was decided,
 
 `decisions`
 - One entry for every decision above that has an id in brackets, in their order: the files that carry it out. What the user chose is done and is not weighed again.
-- What the user left to you is what you recommended before you knew their choices. Keep it where it fits. Where it does not, above all because it belongs to another place than the one they chose, decide it anew for that place and write it in `instead`. On their own computer, for example, no platform manages a database, so it runs beside the application.
+- One that is open you decide now, for the place the user chose, and write it in `instead`, in a sentence for them. On their own computer, for example, no platform manages a database, so it runs beside the application. Another one they left to you stays as it is, unless it does not fit what they chose; then `instead` says what you decide.
 - `without_file` is for a decision that needs nothing written, because ForgeOps or the platform does it by itself or because it was decided to do nothing. Say what does it.
 
 `files`
