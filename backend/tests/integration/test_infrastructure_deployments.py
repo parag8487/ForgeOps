@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import replace
@@ -256,7 +257,9 @@ async def test_a_plan_without_a_change_only_looks_whether_it_runs(shop: Shop) ->
     assert (ended["status"], ended["stable"]) == ("degraded", False)
 
 
-@pytest.mark.parametrize("told", ["by the agent", "by an error of the agent", "by nobody"])
+@pytest.mark.parametrize(
+    "told", ["by the agent", "by an error of the agent", "by nobody", "by one that was started again"]
+)
 async def test_a_plan_that_could_not_be_worked_out_ends(
     shop: Shop, client: AsyncClient, project_id: str, readiness_app: Any, told: str
 ) -> None:
@@ -269,6 +272,20 @@ async def test_a_plan_that_could_not_be_worked_out_ends(
     elif told == "by an error of the agent":
         why = "the module directory is outside the workspace root"
         await hub._on_failure({"command_id": command_id, "message": why})  # noqa: SLF001 - what its socket calls
+    elif told == "by one that was started again":
+        why, agent, redis = "disconnected before reporting a result", uuid.uuid4(), readiness_app.state.redis
+        async with readiness_app.state.sessionmaker() as session:
+            await session.execute(
+                text("UPDATE deployments SET created_at = now() - interval '50 seconds' WHERE id = :d"),
+                {"d": deployment},
+            )
+            await session.commit()
+        await redis.set(f"forgeops:agentsession:{agent}", "connected", ex=60)
+        await redis.set(f"forgeops:cmddevice:{command_id}", f"{agent} {time.time() - 50}", ex=60)
+        await redis.set(f"forgeops:agentstarted:{agent}", str(time.time() - 300), ex=60)
+        assert await hub.settle_unanswered_commands() == 0, "the same agent is still at it"
+        await redis.set(f"forgeops:agentstarted:{agent}", str(time.time() - 20), ex=60)
+        assert await hub.settle_unanswered_commands() == 1
     else:
         why = "disconnected before reporting a result"
         async with readiness_app.state.sessionmaker() as session:

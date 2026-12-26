@@ -48,6 +48,7 @@ import contextlib
 import json
 import logging
 import ssl
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
@@ -141,7 +142,15 @@ _RESULT_CHANNEL: Final[str] = "forgeops:cmdresult:{command_id}"
 
 #: Which device a command was delivered to, so an unanswered command can be judged against THAT device's
 #: connection rather than against whichever agent happens to be connected to the project now.
+#: With the moment it was sent, separated by a space.
 _COMMAND_DEVICE: Final[str] = "forgeops:cmddevice:{command_id}"
+#: Since when the device's agent runs, from the uptime in its heartbeat. One that was started after a command was sent
+#: never heard of it, however connected it is.
+_AGENT_STARTED: Final[str] = "forgeops:agentstarted:{device_id}"
+#: An uptime is told in whole seconds, and is some time on its way.
+_STARTED_MARGIN_SECONDS: Final[float] = 5.0
+#: How old a command is before anybody asks what became of it.
+_LOOKED_AFTER_SECONDS: Final[int] = 30
 
 #: The agent ends any command after 45 minutes, and its session after 50 (`session/serve.go`, `MaxCommandTime`). A change
 #: set still `applying` past that can no longer receive a result.
@@ -673,6 +682,9 @@ class AgentHub:
         """
         await self._refresh_session_key(local.device_id, local.session_id)
         await self._touch_last_seen(local.device_id, queue_depth=params.get("queue_depth"))
+        with contextlib.suppress(Exception):
+            started = time.time() - float(params["uptime_seconds"])
+            await self._deps.redis.set(_AGENT_STARTED.format(device_id=local.device_id), str(started), ex=86400)
 
         result: dict[str, Any] = {
             "server_time": self._now_iso(),
@@ -851,7 +863,9 @@ class AgentHub:
                 )
         with contextlib.suppress(Exception):
             await self._deps.redis.set(
-                _COMMAND_DEVICE.format(command_id=command_id), str(device_id), ex=_COMMAND_CHANGE_SET_TTL_SECONDS
+                _COMMAND_DEVICE.format(command_id=command_id),
+                f"{device_id} {time.time()}",
+                ex=_COMMAND_CHANGE_SET_TTL_SECONDS,
             )
 
         # Refuse rather than enqueue for a device with no live session, and fail closed when Redis
@@ -900,9 +914,10 @@ class AgentHub:
         THE STUCK "applying". A change set leaves `applying` only when its agent answers. When the answer
         never comes -- the agent process was restarted or killed mid-command, or it is past its own
         execution limit -- nothing moved it, and the deployment it carried read "applying, no
-        output yet" for ever (2026-11-02). Two verdicts, each with a reason the operator can act on:
+        output yet" for ever (2026-11-02). Three verdicts, each with a reason the operator can act on:
 
         * the device the command was delivered to has had no live session for DISCONNECTED_GRACE_SECONDS;
+        * its agent was started again since then, so it is connected and knows nothing of the command;
         * the change set has been applying longer than UNANSWERED_COMMAND_LIMIT_SECONDS.
 
         A deployment whose plan is being worked out has no change set yet, and is ended by its command.
@@ -925,7 +940,7 @@ class AgentHub:
                         "WHERE status = 'planning' AND command_id IS NOT NULL "
                         "AND created_at < now() - make_interval(secs => :grace)"
                     ),
-                    {"grace": DISCONNECTED_GRACE_SECONDS},
+                    {"grace": _LOOKED_AFTER_SECONDS},
                 )
             ).all()
         settled = 0
@@ -934,11 +949,16 @@ class AgentHub:
             if float(age) > UNANSWERED_COMMAND_LIMIT_SECONDS:
                 reason = no_result_within(UNANSWERED_COMMAND_LIMIT_SECONDS // 60)
             else:
-                device_id: str | None = None
+                sent = ""
                 with contextlib.suppress(Exception):
                     raw = await self._deps.redis.get(_COMMAND_DEVICE.format(command_id=command_id))
-                    device_id = raw.decode() if isinstance(raw, bytes) else raw
-                if device_id and not await self._has_live_session(uuid.UUID(str(device_id))):
+                    sent = (raw.decode() if isinstance(raw, bytes) else raw) or ""
+                gone = (
+                    bool(sent)
+                    and float(age) >= DISCONNECTED_GRACE_SECONDS
+                    and not await self._has_live_session(uuid.UUID(sent.split()[0]))
+                )
+                if gone or await self._forgot(sent):
                     reason = AGENT_WENT_AWAY
             if reason is None:
                 continue
@@ -955,6 +975,16 @@ class AgentHub:
             except Exception:  # noqa: BLE001 - one bad row must not stop the sweep
                 logger.exception("could not settle an unanswered command", extra={"change_set_id": str(change_set_id)})
         return settled
+
+    async def _forgot(self, sent: str) -> bool:
+        """Whether the agent was started after a command was sent to it. `sent` is the device and the moment."""
+        device_id, _, moment = sent.partition(" ")
+        if not moment:
+            return False
+        with contextlib.suppress(Exception):
+            started = await self._deps.redis.get(_AGENT_STARTED.format(device_id=device_id))
+            return started is not None and float(started) - _STARTED_MARGIN_SECONDS > float(moment)
+        return False
 
     async def run_unanswered_command_sweeper(self, *, interval_seconds: float = 30.0) -> None:
         """Run `settle_unanswered_commands` for as long as the process lives."""

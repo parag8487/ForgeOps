@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import time
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -321,6 +322,18 @@ class TestTheHandshake:
 
         assert socket.close_code == CLOSE_REVOKED
         assert socket.results() == []
+
+
+async def test_a_heartbeat_says_since_when_the_agent_runs(redis_client: Any, device: StubDevice) -> None:
+    """An agent that was started again is connected, and has forgotten the command the one before it was working on."""
+    hub = build_hub(redis_client, StubDirectory(redis_client), CollectingProgress())
+    beat = {"jsonrpc": "2.0", "id": "2", "method": "session.heartbeat", "params": {"seq": 1, "uptime_seconds": 40}}
+    await hub.serve(FakeSocket([connect_frame(device), beat, RuntimeError("peer gone")]), device=device)
+    asked = time.time()
+    assert not await hub._forgot(f"{device.device_id} {asked - 20}")  # noqa: SLF001 - sent to the one that runs now
+    assert await hub._forgot(f"{device.device_id} {asked - 120}")  # noqa: SLF001 - sent to the one before
+    assert not await hub._forgot(str(device.device_id))  # noqa: SLF001 - nobody wrote down when
+    assert not await hub._forgot(f"{uuid.uuid4()} {asked - 120}")  # noqa: SLF001 - an agent nobody heard of
 
 
 # ─── per-message revocation: Q-16 ───────────────────────────────────────────
