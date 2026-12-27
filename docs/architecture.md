@@ -259,6 +259,13 @@ used for the other projects of the organisation (`core/lessons.py`, `src/learnin
 What you tell it to remember about how you work (`src/learning/`) goes into everything it thinks about the project, and can be changed and removed on the project's
 deploy page. Drawing conclusions from feedback by itself has an API and no page yet.
 
+Told to do something, it answers with a **job**: a goal and its steps, each one of the things in `engineer/catalogue.py`. The
+browser asks `POST /engineer/jobs/{id}/go` what comes next, makes the calls with the user's own rights, says what came of
+them, and asks again. The server looks at how things stand before each answer, so a job survives a reload and does nothing
+twice. One press starts a job that changes something; what deletes, goes live or takes a protection away is asked about when its
+turn comes. An error is put right from a list of known ones, and otherwise by the model, which gets the error, the project and
+what was tried (`engineer/solving.py`). [The design](superpowers/specs/2026-12-27-engineer-does-the-work-design.md) says why.
+
 ### Which model thinks
 
 | Setting                        | Default                                                                             | Used for                                                                                                                                                                               |

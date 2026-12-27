@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: Apache-2.0
+/** The engineer does what it was told: each step is made with the user's rights, shown on its page, and can be steered. */
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { FakeServer, Frames, Refusal } from "./support/fake-server";
+
+const push = vi.fn();
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/projects",
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push, replace: vi.fn() }),
+}));
+
+import { EngineerPanel } from "@/features/engineer/EngineerPanel";
+import { find } from "@/features/engineer/job/hand";
+import type { Job, JobStep, Now } from "@/features/engineer/job/types";
+import { useJobStore, useShowMe } from "@/features/engineer/job/useJob";
+import { useCurrentProjectStore } from "@/lib/current-project";
+import { clearSession, setSession } from "@/lib/session";
+
+const PROJECT = "22222222-2222-2222-2222-222222222222";
+const step = (more: Partial<JobStep> = {}): JobStep => ({
+  id: "s1",
+  label: "Fill in test values",
+  care: "free",
+  state: "todo",
+  say: "",
+  because: "",
+  link: null,
+  solved: [],
+  ...more,
+});
+const now = (more: Partial<Now>): Now => ({
+  kind: "do",
+  say: "Filling them in.",
+  path: "/vault",
+  spots: [],
+  calls: [],
+  choices: [],
+  token: "t1",
+  ...more,
+});
+const job = (more: Partial<Job> = {}): Job => ({
+  id: "j1",
+  goal: "Shop has its values",
+  status: "running",
+  project_id: PROJECT,
+  at: 0,
+  said: "",
+  show: "",
+  elsewhere: false,
+  now: null,
+  steps: [step()],
+  ...more,
+});
+const store = { method: "POST", path: "/secrets", body: { key: "A" }, keep: {} } as const;
+
+let server: FakeServer;
+beforeEach(() => {
+  push.mockReset();
+  localStorage.clear();
+  setSession("a.b.c", { subject: "me", sessionId: null, role: "admin" });
+  useCurrentProjectStore.setState({ projectId: PROJECT, gone: [] });
+  useJobStore.setState({ job: null, note: "", holding: false });
+  useShowMe.setState({ on: true });
+  Element.prototype.scrollIntoView = vi.fn();
+  server = new FakeServer().install();
+  server
+    .on("GET /engineer/jobs", { jobs: [] })
+    .on("POST /engineer/observe", { remark: null, why: null });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  clearSession();
+});
+
+function show(more: React.ReactNode = null) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      {more}
+      <EngineerPanel />
+    </QueryClientProvider>,
+  );
+  return userEvent.setup();
+}
+
+/** Each "what now?" gets the next of these. The last one stays. */
+function answers(...views: Job[]) {
+  let at = 0;
+  server.on("POST /engineer/jobs/j1/go", () => views[Math.min(at++, views.length - 1)]);
+}
+const said = () =>
+  server.made("POST", "/engineer/jobs/j1/go").map((call) => call.body as Record<string, unknown>);
+
+async function tell(user: ReturnType<typeof userEvent.setup>, words: string, made: Job) {
+  server.on(
+    "POST /engineer/ask",
+    new Frames([["complete", { state: "done", answer: "I am on it.", job: made }]]),
+  );
+  await user.click(await screen.findByTestId("engineer-open"));
+  await user.type(screen.getByLabelText("Ask the engineer"), words);
+  await user.click(screen.getByRole("button", { name: "Ask" }));
+}
+
+it("does what it was told, goes to the page, and says what came of it", async () => {
+  server.on("POST /secrets", { id: "s1" });
+  answers(
+    job({
+      now: now({
+        calls: [store, { ...store, body: { key: "B" } }],
+        spots: [{ at: "id:secret-key", text: "A" }],
+      }),
+    }),
+    job({
+      status: "done",
+      at: 1,
+      said: "Both are there.",
+      steps: [step({ state: "done", say: "Both are there." })],
+    }),
+  );
+  const user = show(<input id="secret-key" />);
+  await tell(user, "add dummy values", job());
+  expect(await screen.findByText("Both are there.")).toBeInTheDocument();
+  expect(server.made("POST", "/secrets").map((call) => call.body)).toEqual([
+    { key: "A" },
+    { key: "B" },
+  ]);
+  expect(push).toHaveBeenCalledWith("/vault");
+  expect(said()[1].did).toEqual({ token: "t1", ok: true, kept: {} });
+  // The hand pointed at the field and left it as it was.
+  expect(screen.getByTestId("engineer-hand")).toHaveTextContent("Engineer");
+  expect(document.getElementById("secret-key")).toHaveValue("");
+  // The panel made room for the page, and what came of it is in the conversation.
+  expect(screen.queryByTestId("engineer-panel")).not.toBeInTheDocument();
+  await user.click(screen.getByTestId("engineer-open"));
+  expect(screen.getByTestId("engineer-panel")).toHaveTextContent("Both are there.");
+});
+
+it("does nothing before Start is pressed, and nothing after No", async () => {
+  answers(job({ status: "stopped", said: "Stopped." }));
+  const user = show();
+  await tell(
+    user,
+    "should I?",
+    job({ status: "proposed", steps: [step({ label: "Deploy it", care: "yes" })] }),
+  );
+  expect(await screen.findByText("Deploy it")).toBeInTheDocument();
+  expect(server.made("POST", "/engineer/jobs/j1/go")).toHaveLength(0);
+  await user.click(screen.getByRole("button", { name: "No" }));
+  await waitFor(() => expect(said()).toEqual([{ by: expect.any(String), word: "stop" }]));
+});
+
+it("uses what one call returned in the next, and tells the server what it was asked to keep", async () => {
+  server.on("POST /runs", { id: "r7", more: 1 }).on("POST /runs/r7/start", {});
+  const calls = [
+    { method: "POST", path: "/runs", body: null, keep: { id: "run_id" } },
+    { method: "POST", path: "/runs/{run_id}/start", body: null, keep: {} },
+  ] as Now["calls"];
+  answers(job({ now: now({ calls }) }), job({ status: "done", said: "It runs." }));
+  const user = show();
+  await tell(user, "deploy it", job());
+  await waitFor(() => expect(said()).toHaveLength(2));
+  expect(server.made("POST", "/runs/r7/start")).toHaveLength(1);
+  expect(said()[1].did).toEqual({ token: "t1", ok: true, kept: { run_id: "r7" } });
+});
+
+it("says exactly what went wrong, has it thought about, and goes on", async () => {
+  server.on("POST /secrets", new Refusal(409, "It is there already."));
+  server.on("POST /engineer/jobs/j1/solve", {});
+  answers(
+    job({ now: now({ calls: [store] }) }),
+    job({ now: now({ kind: "solve", say: "I am looking for the cause.", path: "" }) }),
+    job({
+      status: "done",
+      at: 2,
+      said: "Now it is right.",
+      steps: [
+        step({ state: "changed", say: "It was there." }),
+        step({ id: "s2", state: "done", say: "Now it is right." }),
+      ],
+    }),
+  );
+  const user = show();
+  await tell(user, "add it", job());
+  expect(await screen.findByLabelText("Solved in another way")).toBeInTheDocument();
+  expect(said()[1].did).toMatchObject({ ok: false, status: 409, detail: "It is there already." });
+  expect(server.made("POST", "/engineer/jobs/j1/solve")).toHaveLength(1);
+});
+
+it("asks before what cannot be undone, with the words the server chose", async () => {
+  const ask = now({
+    kind: "ask",
+    say: "Delete the project? Nobody can bring it back.",
+    choices: [
+      { word: "yes", label: "Delete the project" },
+      { word: "skip", label: "Leave it out" },
+      { word: "stop", label: "Stop" },
+    ],
+  });
+  answers(job({ now: ask }), job({ status: "done", said: "It is deleted." }));
+  const user = show();
+  await tell(user, "delete it", job());
+  const button = await screen.findByRole("button", { name: "Delete the project" });
+  expect(screen.getByText(/Nobody can bring it back/)).toBeInTheDocument();
+  await user.click(button);
+  await waitFor(() => expect(said().at(-1)).toMatchObject({ word: "yes" }));
+});
+
+it("goes on with a job from before the page was loaded, and can be paused", async () => {
+  const waits = job({ now: now({ kind: "wait", say: "RUN npm install", path: "/run" }) });
+  server.on("GET /engineer/jobs", { jobs: [waits] });
+  answers(waits);
+  const user = show();
+  expect(await screen.findByText("RUN npm install")).toBeInTheDocument();
+  expect(push).toHaveBeenCalledWith("/run");
+  answers(job({ status: "paused" }));
+  await user.click(screen.getByRole("button", { name: "Pause" }));
+  expect(await screen.findByRole("button", { name: "Go on" })).toBeInTheDocument();
+  await waitFor(() => expect(said().at(-1)).toMatchObject({ word: "pause" }));
+});
+
+it("leaves the pages alone when nobody wants to watch", async () => {
+  useShowMe.setState({ on: false });
+  server.on("POST /secrets", {});
+  answers(job({ now: now({ calls: [store] }) }), job({ status: "done", said: "Done it." }));
+  const user = show();
+  await tell(user, "quietly, please", job());
+  expect(await screen.findByText("Done it.")).toBeInTheDocument();
+  expect(push).not.toHaveBeenCalled();
+});
+
+it("finds a place by its test id, its id, its label and its words, and never in its own panel", () => {
+  render(
+    <div>
+      <button data-testid="a-b">Save it</button>
+      <label htmlFor="name-x">Name</label>
+      <input id="name-x" />
+      <div data-engineer>
+        <button>Stop</button>
+      </div>
+    </div>,
+  );
+  expect(find("testid:a-b")).toBe(find("text:Save it"));
+  expect(find("label:Name")).toBe(find("id:name-x"));
+  expect(find("text:Stop")).toBeNull();
+  act(() => undefined);
+});

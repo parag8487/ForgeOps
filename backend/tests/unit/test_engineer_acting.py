@@ -1,57 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
-"""What the engineer does when it is told to: only what is on the list, and nothing that costs or deletes without a button."""
+"""What the engineer can do, how its words become steps, and what is done about an error that is known."""
 
 from __future__ import annotations
 
 import json
 import random
+import re
+from pathlib import Path
+from typing import Any
 
 import pytest
-from src.engineer.acting import Ability, AsItIsWritten, actions_of, how_to_act, placeholder, visible_part
+from src.engineer.acting import AsItIsWritten, block_of, placeholder, visible_part
+from src.engineer.catalogue import CATALOGUE, NOT_DONE, draft_of, goes_further, how_to_act, step, with_what_it_needs
+from src.engineer.solving import NewStep, Rescue, Word, known_remedy, rescue_problems
 
-PROJECT = "11111111-1111-1111-1111-111111111111"
-VALUES = Ability("store_placeholders", "x", ("ABLY_KEY", "SESSION_SECRET"), {"vault": "dev", "project_id": PROJECT})
-RUNS = Ability(
-    "take_down",
-    "x",
-    ("Site in live",),
-    {"project_id": PROJECT, "rows": {"Site in live": {"id": "d1", "environment": "live"}}},
-)
-CAN = [Ability("open_page", "x", ("/vault",)), VALUES, RUNS, Ability("read_project", "x", (), {"project_id": PROJECT})]
+ROOT = Path(__file__).resolve().parents[3]
 
 
-def _said(*actions: object, text: str = "I am filling them in.") -> str:
-    return f"{text}\n\n```do\n{json.dumps({'actions': actions})}\n```"
-
-
-def test_dummy_values_are_filled_in_when_the_user_asked_for_them() -> None:
-    [one] = actions_of(_said({"do": "store_placeholders", "asked": True}), CAN)
-    assert one.ask is False and [c["body"]["key"] for c in one.calls] == ["ABLY_KEY", "SESSION_SECRET"]
-    assert all(c["path"] == "/secrets" and c["body"]["environment"] == "dev" and c["body"]["value"] for c in one.calls)
-    assert "ABLY_KEY, SESSION_SECRET are in the vault (dev)" in one.done
-    [idea] = actions_of(_said({"do": "store_placeholders", "names": ["SESSION_SECRET"], "asked": False}), CAN)
-    assert idea.ask is True and len(idea.calls) == 1, "its own idea is a button"
-
-
-def test_nothing_that_is_not_on_the_list_is_done() -> None:
-    for wrong in (
-        {"do": "delete_everything", "asked": True},
-        {"do": "open_page", "names": ["https://example.com"], "asked": True},
-        {"do": "take_down", "names": ["Another one"], "asked": True},
-        "take_down",
-    ):
-        assert actions_of(_said(wrong), CAN) == []
-    # A value that is stored already is not on the list, so it cannot be overwritten.
-    [one] = actions_of(_said({"do": "store_placeholders", "names": ["STRIPE_KEY", "ABLY_KEY"], "asked": True}), CAN)
-    assert [c["body"]["key"] for c in one.calls] == ["ABLY_KEY"]
-    assert actions_of("no block at all", CAN) == [] and actions_of("```do\nnot json\n```", CAN) == []
-
-
-def test_what_deletes_is_always_a_button() -> None:
-    [one] = actions_of(_said({"do": "take_down", "names": ["Site in live"], "asked": True}), CAN)
-    assert one.ask is True
-    assert one.calls[0]["path"] == f"/projects/{PROJECT}/deployments/d1/take-down"
-    assert one.calls[0]["body"] == {"confirm": "live"}
+def _said(*steps: object, text: str = "I am filling them in.", asked: bool = True) -> str:
+    return f"{text}\n\n```do\n{json.dumps({'goal': 'x', 'asked': asked, 'steps': steps})}\n```"
 
 
 def test_the_block_is_never_shown_however_the_answer_arrives() -> None:
@@ -86,7 +53,163 @@ def test_a_secret_nobody_hands_out_is_random_and_long() -> None:
     assert len(placeholder("SESSION_SECRET")) >= 32 and placeholder("SESSION_SECRET") != placeholder("SESSION_SECRET")
 
 
-def test_the_engineer_is_told_what_it_can_do_and_never_a_value() -> None:
-    told = how_to_act(CAN)
-    assert '"ABLY_KEY", "SESSION_SECRET"' in told and "never send them to a page" in told
-    assert PROJECT not in told
+def test_words_become_steps_and_nothing_is_guessed() -> None:
+    wanted = block_of(
+        _said({"do": "deploy", "with": {"where": "Vercel", "nonsense": "x"}}, {"do": "delete_everything"})
+    )
+    assert wanted is not None
+    draft = draft_of(wanted)
+    [one] = draft.steps
+    assert one["label"] == "Deploy it to Vercel" and one["args"] == {"where": "Vercel"} and one["care"] == "yes"
+    assert draft.asked is True and draft.wrong == ["there is nothing called 'delete_everything'"]
+    assert draft_of({"steps": [{"do": "add_environment"}]}).wrong == ["'add_environment' needs name"]
+    assert block_of("no block at all") is None and block_of("```do\nnot json\n```") is None
+
+
+def test_the_engineer_is_told_everything_it_can_do() -> None:
+    told = how_to_act("Their projects: 'Shop'.")
+    assert all(f"- {name}: " in told for name in CATALOGUE) and "Their projects: 'Shop'." in told
+    assert "never send them to a page" in told
+
+
+def test_what_deletes_or_unlocks_always_gets_a_press_of_its_own() -> None:
+    for name, ability in CATALOGUE.items():
+        if re.match(r"delete|remove|take_down|disconnect", name):
+            assert ability.care == "alone", name
+        if ability.care == "alone" or ability.careful:
+            assert ability.means, f"{name} has to say what it means"
+    assert step("confirm_deployments", {"environment": "live", "on": "off"})["care"] == "alone"
+    assert step("confirm_deployments", {"environment": "live", "on": "on"})["care"] == "free"
+    assert step("switch_rule", {"rule": "x", "on": "off"})["care"] == "alone"
+    assert step("container", {"container": "db", "action": "remove"})["care"] == "alone"
+
+
+def test_what_a_step_needs_is_put_before_it_once() -> None:
+    steps = [step("add_project", {"repository": "me/shop"}), step("deploy", {"where": "Cloudflare"}), step("restart")]
+    names = [(s["do"], s["args"].get("account")) for s in with_what_it_needs(steps, {"project", "agent"})]
+    assert names == [
+        ("connect_account", "GitHub"),
+        ("add_project", None),
+        ("connect_account", "Cloudflare"),
+        # The computer is connected to the project from before, and not to the new one.
+        ("connect_agent", None),
+        ("deploy", None),
+        ("restart", None),
+    ]
+    assert [s["do"] for s in with_what_it_needs([step("deploy", {"where": "vercel"})], {"project", "vercel"})] == [
+        "deploy"
+    ]
+
+
+def test_dummy_values_for_a_deployment_are_filled_in_when_it_is_known_which() -> None:
+    draft = draft_of({"steps": [{"do": "store_placeholders"}, {"do": "deploy", "with": {"where": "this computer"}}]})
+    assert [(s["do"], s["args"]) for s in draft.steps] == [
+        ("deploy", {"where": "this computer", "missing_values": "test values"})
+    ]
+    named = draft_of({"steps": [{"do": "store_placeholders", "with": {"names": "A_KEY"}}, {"do": "deploy"}]})
+    assert [s["do"] for s in named.steps] == ["store_placeholders", "deploy"], (
+        "names that were said are filled in at once"
+    )
+
+
+def test_every_change_forgeops_can_make_is_in_the_catalogue_or_has_a_reason_not_to_be() -> None:
+    paths = json.loads((ROOT / "docs/openapi.json").read_text(encoding="utf-8"))["paths"]
+    source = "".join(p.read_text(encoding="utf-8") for p in (ROOT / "backend/src/engineer/abilities").glob("*.py"))
+    called = {
+        re.sub(r"\{[^}]*\}", "{}", c) for c in re.findall(r'"(?:STREAM|POST|PUT|PATCH|DELETE)",\s*f?"([^"]+)"', source)
+    }
+    # Paths that are put together from a page's own address.
+    called |= {
+        "{}/deployments/{}/take-down", "{}/deployments/{}/actions", "{}/autonomous-deploy", "{}/autonomous-deploy/{}/start",
+        "{}/autonomous-deploy/{}/retry", "{}/autonomous-deploy/{}/cancel", "{}/tags", "{}/tags/{}", "/integrations/github",
+        "/integrations/vercel", "/integrations/cloudflare", "/plans/{}/consult", "/plans/{}/answers", "/plans/{}/files",
+        "/plans/{}/prompt", "/projects/{}/favourite",
+    }  # fmt: skip
+    forgotten = []
+    for path, methods in paths.items():
+        if not set(methods) - {"get"} or any(
+            path.startswith(known) if known.endswith("/") else path == known for known in NOT_DONE
+        ):
+            continue
+        plain = re.sub(r"\{[^}]*\}", "{}", path).removeprefix("/api/v1")
+        if plain not in called and re.sub(r"^/projects/\{\}", "{}", plain) not in called:
+            forgotten.append(path)
+    assert not forgotten, f"give each an ability, or a reason in NOT_DONE: {forgotten}"
+
+
+def test_every_place_the_hand_points_at_is_on_the_website() -> None:
+    pages = "".join(
+        p.read_text(encoding="utf-8")
+        for folder in ("app", "features", "components")
+        for p in (ROOT / "frontend" / folder).rglob("*.tsx")
+    )
+    spots = set()
+    for p in (ROOT / "backend/src/engineer/abilities").glob("*.py"):
+        spots |= set(re.findall(r'"((?:testid|id|text|label|open):[^"]+)"', p.read_text(encoding="utf-8")))
+    assert len(spots) > 30
+    missing = []
+    for spot in spots:
+        kind, name = spot.split(":", 1)
+        begins = name.split("{", 1)[0]
+        fits = {
+            "testid": begins in pages or f"{name.rsplit('-', 1)[0]}-${{" in pages,
+            "id": f'id="{begins}' in pages or f'id: "{begins}' in pages,
+            "text": re.search(rf"[>\"\s]{re.escape(name)}[<\"\s]", pages) is not None,
+            "open": name in pages,
+            "label": re.search(rf">\s*{re.escape(name)}\s*<", pages) is not None,
+        }[kind]
+        if not fits:
+            missing.append(spot)
+    assert not missing, f"not on any page: {missing}"
+
+
+# ─── errors ───────────────────────────────────────────────────────────────────
+
+
+def _failed(*tries: tuple[str, str], name: str = "deploy", **args: str) -> dict[str, Any]:
+    return step(name, args) | {"tries": [{"code": code, "error": "x", "remedy": remedy} for code, remedy in tries]}
+
+
+def test_known_errors_are_put_right_without_a_model() -> None:
+    first = known_remedy(_failed(), "no-agent", "The agent is not connected.")
+    assert first is not None and first.name == "before" and first.steps[0]["do"] == "connect_agent"
+    account = known_remedy(_failed(), "github-link-absent", "x")
+    assert account is not None and account.steps[0]["args"] == {"account": "GitHub"}
+    waits, tries = [], []
+    while (busy := known_remedy(_failed(*tries), "dependency-unavailable", "x")) is not None:
+        waits.append(busy.seconds)
+        tries.append(("dependency-unavailable", "wait"))
+    assert waits == [4, 12, 30], "longer each time, and then it is thought about"
+    again = known_remedy(_failed(), "environment-invalid", "it exists", 409)
+    assert again is not None and again.name == "again"
+    assert known_remedy(_failed(("environment-invalid", "again")), "environment-invalid", "it exists", 409) is None
+    assert known_remedy(_failed(), "run-failed", "npm ci failed") is None
+
+
+def test_a_no_is_a_no_and_an_empty_account_is_said() -> None:
+    refused = known_remedy(_failed(), "policy-denied", "Nobody deploys on a Friday.")
+    assert refused is not None and refused.name == "stop" and "Friday" in refused.say
+    empty = known_remedy(_failed(), "generation-unavailable", "429 RESOURCE_EXHAUSTED: quota for today")
+    assert empty is not None and empty.name == "stop" and "tomorrow" in empty.say
+
+
+def _rescue(*steps: tuple[str, dict[str, str]], **more: Any) -> Rescue:
+    made = [NewStep(do=do, words=[Word(name=k, value=v) for k, v in words.items()]) for do, words in steps]
+    return Rescue(cause="because of x", say="I do it differently.", solvable=True, steps=made, **more)
+
+
+def test_an_error_is_never_solved_by_deleting_or_by_doing_the_same_again_and_again() -> None:
+    failed = _failed(("run-failed", "thinking"), where="vercel")
+    assert rescue_problems(_rescue(("deploy", {"where": "vercel", "wish": "use node 22"})), failed, [failed]) == []
+    assert "never done to get rid" in rescue_problems(_rescue(("take_down", {}), ("deploy", {})), failed, [failed])[0]
+    assert rescue_problems(_rescue(("deploy", {"where": "vercel"})), failed, [failed]) == [], "once more is all right"
+    twice = _failed(("run-failed", "thinking"), ("run-failed", "thinking"), where="vercel")
+    assert "do something different" in rescue_problems(_rescue(("deploy", {"where": "vercel"})), twice, [twice])[0]
+    hopeless = Rescue(cause="the card was refused", say="AWS wants a payment.", solvable=False)
+    assert rescue_problems(hopeless, failed, [failed]) == ["`left_for_the_user` is empty although it is not solvable"]
+
+
+def test_another_place_than_the_agreed_one_is_asked_about() -> None:
+    agreed = [step("deploy", {"where": "aws"})]
+    assert goes_further([step("deploy", {"where": "aws", "wish": "smaller"})], agreed) == []
+    assert goes_further([step("store_placeholders"), step("deploy", {"where": "vercel"})], agreed)

@@ -1326,6 +1326,10 @@ def create_app() -> FastAPI:
 
     app.include_router(engineer_router, dependencies=changes)
 
+    from .engineer.job_routes import router as engineer_jobs_router
+
+    app.include_router(engineer_jobs_router, dependencies=changes)
+
     from .secrets.routes import router as secrets_router
 
     app.include_router(secrets_router, dependencies=changes)

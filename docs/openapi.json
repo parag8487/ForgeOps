@@ -2518,38 +2518,6 @@
         "title": "DeviceStatus",
         "type": "string"
       },
-      "DidRequest": {
-        "properties": {
-          "method": {
-            "enum": [
-              "POST",
-              "PUT",
-              "PATCH",
-              "DELETE"
-            ],
-            "title": "Method",
-            "type": "string"
-          },
-          "path": {
-            "maxLength": 400,
-            "title": "Path",
-            "type": "string"
-          },
-          "status": {
-            "maximum": 599.0,
-            "minimum": 100.0,
-            "title": "Status",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "method",
-          "path",
-          "status"
-        ],
-        "title": "DidRequest",
-        "type": "object"
-      },
       "DisconnectResponse": {
         "properties": {
           "credential_kind": {
@@ -3774,6 +3742,37 @@
         "title": "GitHubPublishingMode",
         "type": "string"
       },
+      "GoRequest": {
+        "properties": {
+          "by": {
+            "maxLength": 40,
+            "minLength": 4,
+            "title": "By",
+            "type": "string"
+          },
+          "did": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/src__engineer__job_routes__DidRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "word": {
+            "default": "",
+            "maxLength": 20,
+            "title": "Word",
+            "type": "string"
+          }
+        },
+        "required": [
+          "by"
+        ],
+        "title": "GoRequest",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -4225,7 +4224,7 @@
         "properties": {
           "did": {
             "items": {
-              "$ref": "#/components/schemas/DidRequest"
+              "$ref": "#/components/schemas/src__engineer__routes__DidRequest"
             },
             "maxItems": 12,
             "title": "Did",
@@ -7451,6 +7450,53 @@
         "title": "WorkloadActionRequest",
         "type": "object"
       },
+      "src__engineer__job_routes__DidRequest": {
+        "description": "What came of the calls the page was told to make.",
+        "properties": {
+          "code": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Code",
+            "type": "string"
+          },
+          "detail": {
+            "default": "",
+            "maxLength": 8000,
+            "title": "Detail",
+            "type": "string"
+          },
+          "kept": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "maxProperties": 12,
+            "title": "Kept",
+            "type": "object"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "status": {
+            "default": 0,
+            "maximum": 599.0,
+            "minimum": 0.0,
+            "title": "Status",
+            "type": "integer"
+          },
+          "token": {
+            "maxLength": 16,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "ok"
+        ],
+        "title": "DidRequest",
+        "type": "object"
+      },
       "src__engineer__routes__AskRequest": {
         "properties": {
           "finding": {
@@ -7502,6 +7548,38 @@
           "question"
         ],
         "title": "AskRequest",
+        "type": "object"
+      },
+      "src__engineer__routes__DidRequest": {
+        "properties": {
+          "method": {
+            "enum": [
+              "POST",
+              "PUT",
+              "PATCH",
+              "DELETE"
+            ],
+            "title": "Method",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 400,
+            "title": "Path",
+            "type": "string"
+          },
+          "status": {
+            "maximum": 599.0,
+            "minimum": 100.0,
+            "title": "Status",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "method",
+          "path",
+          "status"
+        ],
+        "title": "DidRequest",
         "type": "object"
       },
       "src__knowledge__routes__AskRequest": {
@@ -9855,6 +9933,161 @@
           }
         },
         "summary": "Ask the engineer about this project",
+        "tags": [
+          "engineer"
+        ]
+      }
+    },
+    "/api/v1/engineer/jobs": {
+      "get": {
+        "operationId": "read_jobs_api_v1_engineer_jobs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "active",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Active",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Read Jobs Api V1 Engineer Jobs Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "What the engineer has done and is doing for you",
+        "tags": [
+          "engineer"
+        ]
+      }
+    },
+    "/api/v1/engineer/jobs/{job_id}/go": {
+      "post": {
+        "operationId": "go_api_v1_engineer_jobs__job_id__go_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Go Api V1 Engineer Jobs  Job Id  Go Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Say what was done, and hear what comes next",
+        "tags": [
+          "engineer"
+        ]
+      }
+    },
+    "/api/v1/engineer/jobs/{job_id}/solve": {
+      "post": {
+        "operationId": "solve_api_v1_engineer_jobs__job_id__solve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Solve Api V1 Engineer Jobs  Job Id  Solve Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Find out why a step failed, and change the steps",
         "tags": [
           "engineer"
         ]

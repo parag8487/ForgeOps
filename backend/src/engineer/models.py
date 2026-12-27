@@ -68,3 +68,27 @@ class DeploymentPlan(SQLModel, table=True):
     generation_run_id: uuid.UUID | None = Field(default=None)
     created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()))
     updated_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()))
+
+
+class EngineerJob(SQLModel, table=True):
+    """What the engineer does for somebody, step by step. `jobs.py` reads and writes it."""
+
+    __tablename__ = "engineer_jobs"
+    __table_args__ = (
+        CheckConstraint(
+            _one_of("status", ("proposed", "running", "paused", "done", "stopped", "failed")),
+            name="ck_engineer_jobs_status",
+        ),
+        Index("ix_engineer_jobs_user", "user_id", "created_at"),
+    )
+
+    id: uuid.UUID = Field(default_factory=uuid.uuid4, primary_key=True)
+    tenant_id: uuid.UUID | None = Field(default=None)
+    user_id: uuid.UUID | None = Field(default=None, foreign_key="users.id", ondelete="CASCADE")
+    project_id: uuid.UUID | None = Field(default=None, foreign_key="projects.id", ondelete="SET NULL")
+    goal: str = Field(sa_column=Column("goal", Text, nullable=False))
+    question: str = Field(default="", sa_column=Column("question", Text, nullable=False, server_default=""))
+    status: str = Field(max_length=16)
+    document: dict = Field(sa_column=Column("document", JSONB, nullable=False))
+    created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()))
+    updated_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()))

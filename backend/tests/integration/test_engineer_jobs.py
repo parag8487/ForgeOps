@@ -1,0 +1,516 @@
+# SPDX-License-Identifier: Apache-2.0
+# ruff: noqa: F811 - pytest finds a fixture by its name, which is also how a test asks for it
+"""What the engineer does for somebody, from the sentence in the chat to the result. `Browser` stands for the page: it makes
+the calls it is told to make, to the real app, and says what came of them."""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import text
+
+from tests.support.consultation import as_answered
+
+from .engineer_support import Provider, frames, index_project
+from .readiness_app_support import USER
+from .test_engineer_plans import BRIEF as ONE_FILE
+from .test_engineer_plans import CONSULTATION, PROPOSAL
+from .test_plan_runs import provider, readiness_app  # noqa: F401 - the app with real policies and an agent
+
+#: The same brief for both files of the proposal, since the job takes all that are proposed.
+BRIEF = ONE_FILE.replace("## Rules", "### deploy/compose.yaml\nRuns it.\n\n## Rules")
+
+
+def do(*steps: dict[str, Any], say: str = "I am on it.", asked: bool = True, goal: str = "x") -> str:
+    return f"{say}\n\n```do\n{json.dumps({'goal': goal, 'asked': asked, 'steps': steps})}\n```"
+
+
+class Browser:
+    def __init__(self, client: AsyncClient, tab: str = "tab-one") -> None:
+        self.client, self.tab, self.calls = client, tab, []  # type: ignore[var-annotated]
+
+    async def ask(self, question: str, project_id: str | None) -> dict[str, Any]:
+        response = await self.client.post("/api/v1/engineer/ask", json={"question": question, "project_id": project_id})
+        event, data = frames(response.text)[-1]
+        assert event == "complete", data
+        return data
+
+    async def go(self, job: str, **body: Any) -> dict[str, Any]:
+        response = await self.client.post(f"/api/v1/engineer/jobs/{job}/go", json={"by": self.tab, **body})
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    async def make(self, now: dict[str, Any]) -> dict[str, Any]:
+        """The calls of one step, one after another, the way the page makes them."""
+        kept: dict[str, str] = {}
+        for call in now["calls"]:
+            path = "/api/v1" + re.sub(r"\{(\w+)\}", lambda m: kept[m[1]], call["path"])
+            self.calls.append((call["method"], call["path"]))
+            response = await self.client.request(call["method"].replace("STREAM", "POST"), path, json=call["body"])
+            if response.status_code >= 400:
+                problem = response.json()
+                code = problem["type"].rsplit("/", 1)[-1]
+                return {
+                    "token": now["token"],
+                    "ok": False,
+                    "code": code,
+                    "status": response.status_code,
+                    "detail": problem["detail"],
+                }
+            data = {} if response.status_code == 204 else response.json() if call["method"] != "STREAM" else None
+            if data is None:
+                event, data = frames(response.text)[-1]
+                if event != "complete":
+                    return {"token": now["token"], "ok": False, "code": "engineer-failed", "detail": data["detail"]}
+            for path_in, name in call["keep"].items():
+                found: Any = data
+                for part in path_in.split("."):
+                    found = found.get(part) if isinstance(found, dict) else None
+                kept[name] = str(found or "")
+        return {"token": now["token"], "ok": True, "kept": kept}
+
+    async def run(self, job: str, **body: Any) -> dict[str, Any]:
+        """Until something is needed that a page cannot do by itself."""
+        view = await self.go(job, **body)
+        for _ in range(40):
+            now = view["now"]
+            if now is None or now["kind"] not in {"do", "solve"}:
+                return view
+            if now["kind"] == "solve":
+                answer = await self.client.post(f"/api/v1/engineer/jobs/{job}/solve")
+                assert answer.status_code == 200, answer.text
+                view = await self.go(job)
+            else:
+                view = await self.go(job, did=await self.make(now))
+        raise AssertionError(f"it goes round in circles: {self.calls[-6:]}")
+
+
+@pytest.fixture
+def browser(client: AsyncClient) -> Browser:
+    return Browser(client)
+
+
+async def _sql(app: Any, query: str, **values: Any) -> list[Any]:
+    async with app.state.sessionmaker() as session:
+        result = await session.execute(text(query), values)
+        await session.commit()
+        return list(result.all()) if result.returns_rows else []
+
+
+def _states(view: dict[str, Any]) -> list[tuple[str, str]]:
+    return [(one["label"], one["state"]) for one in view["steps"]]
+
+
+async def test_what_is_harmless_goes_at_once_and_is_really_done(
+    browser: Browser, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    provider.answers = [
+        do(
+            {"do": "add_environment", "with": {"name": "Try-out", "kind": "test"}},
+            {"do": "store_placeholders", "with": {"names": "SESSION_KEY, DATABASE_URL", "environment": "Try-out"}},
+            {"do": "tag_project", "with": {"tag": "shop"}},
+        )
+    ]
+    said = await browser.ask("add an environment for trying things out, with dummy values, and tag it shop", project_id)
+    assert said["answer"] == "I am on it." and said["job"]["status"] == "running"
+    view = await browser.run(said["job"]["id"])
+    assert view["status"] == "done" and [s["state"] for s in view["steps"]] == ["done"] * 3, view
+    assert "SESSION_KEY" in view["steps"][1]["say"] and "(test)" in view["steps"][1]["say"]
+    stored = await _sql(readiness_app, "SELECT key FROM secrets WHERE project_id = :p", p=uuid.UUID(project_id))
+    assert {row.key for row in stored} == {"SESSION_KEY", "DATABASE_URL"}
+    assert (
+        len(
+            await _sql(
+                readiness_app,
+                "SELECT 1 FROM project_tags WHERE project_id = :p AND tag = 'shop'",
+                p=uuid.UUID(project_id),
+            )
+        )
+        == 1
+    )
+
+    # Once more: everything is there already, so nothing is done a second time.
+    browser.calls.clear()
+    provider.answers = [
+        do(
+            {"do": "add_environment", "with": {"name": "Try-out"}},
+            {"do": "store_placeholders", "with": {"names": "SESSION_KEY", "environment": "Try-out"}},
+        )
+    ]
+    again = await browser.run((await browser.ask("again", project_id))["job"]["id"])
+    assert again["status"] == "done" and browser.calls == []
+    assert "had a value already" in again["steps"][1]["say"]
+
+
+async def test_its_own_idea_and_what_changes_something_wait_for_one_press(
+    browser: Browser, project_id: str, provider: Provider
+) -> None:
+    provider.answers = [do({"do": "tag_project", "with": {"tag": "idea"}}, asked=False)]
+    idea = (await browser.ask("what would you do?", project_id))["job"]
+    assert idea["status"] == "proposed" and (await browser.run(idea["id"]))["now"] is None and browser.calls == []
+    done = await browser.run(idea["id"], word="start")
+    assert done["status"] == "done" and browser.calls == [("PUT", f"/projects/{project_id}/tags")]
+
+
+async def test_deleting_needs_its_own_press_whatever_was_agreed(
+    browser: Browser, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    provider.answers = [
+        do({"do": "tag_project", "with": {"tag": "old"}}, {"do": "delete_project"}, {"do": "read_messages"})
+    ]
+    job = (await browser.ask("delete this project", project_id))["job"]
+    assert job["status"] == "running", "it asks when its turn comes, and once is enough"
+    view = await browser.run(job["id"])
+    assert view["now"]["kind"] == "ask" and "nobody can bring them back" in view["now"]["say"]
+    assert [c["word"] for c in view["now"]["choices"]] == ["yes", "skip", "stop"]
+    assert await _sql(readiness_app, "SELECT 1 FROM projects WHERE id = :p", p=uuid.UUID(project_id)), (
+        "it is still there"
+    )
+    stopped = await browser.run(job["id"], word="stop")
+    assert stopped["status"] == "stopped" and _states(stopped)[2][1] == "todo"
+    assert await _sql(readiness_app, "SELECT 1 FROM projects WHERE id = :p", p=uuid.UUID(project_id))
+
+    provider.answers = [do({"do": "delete_project"})]
+    job = (await browser.ask("yes, really", project_id))["job"]
+    await browser.run(job["id"])
+    gone = await browser.run(job["id"], word="yes")
+    assert gone["status"] == "done" and gone["project_id"] is None, "the job outlives the project it deleted"
+    assert not await _sql(readiness_app, "SELECT 1 FROM projects WHERE id = :p", p=uuid.UUID(project_id))
+
+
+async def _run_ends(app: Any, project_id: str, status: str, error: str = "") -> None:
+    await _sql(
+        app,
+        "UPDATE autonomous_deployments SET status = :s, error_summary = :e, completed_at = now() WHERE project_id = :p AND status IN ('pending', 'running')",
+        s=status, e=error or None, p=uuid.UUID(project_id),
+    )  # fmt: skip
+
+
+async def test_from_one_sentence_to_a_running_deployment(
+    browser: Browser, client: AsyncClient, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    await index_project(client, project_id)
+    await _sql(
+        readiness_app,
+        "UPDATE agent_devices SET last_seen = now() - interval '1 hour' WHERE project_id = :p",
+        p=uuid.UUID(project_id),
+    )
+    provider.answers = [do({"do": "deploy", "with": {"where": "this computer"}}, goal="Shop runs here")]
+    job = (await browser.ask("deploy it on my pc", project_id))["job"]
+    assert [s["label"] for s in job["steps"]] == ["Connect your computer", "Deploy it to this computer, with Docker"]
+    assert job["steps"][0]["because"], "it says why this is needed first"
+
+    waiting = await browser.run(job["id"], word="start")
+    assert waiting["now"]["kind"] == "user" and "forgeops-agent run" in waiting["now"]["say"]
+    assert waiting["now"]["path"] == f"/pairing?project={project_id}"
+    await _sql(
+        readiness_app, "UPDATE agent_devices SET last_seen = now() WHERE project_id = :p", p=uuid.UUID(project_id)
+    )
+
+    provider.answers = [as_answered(CONSULTATION), json.dumps(PROPOSAL), BRIEF]
+    view = await browser.run(job["id"])
+    # The model chose, the page did it, and the run is on its way.
+    assert view["now"]["kind"] == "wait" and "/autonomous-deploy/" in view["now"]["path"], view
+    made = [path for _, path in browser.calls]
+    assert made[0].endswith("/environments") and made[1].endswith("/plans")
+    assert [p.rsplit("/", 1)[-1] for p in made[2:]] == [
+        "consult",
+        "answers",
+        "files",
+        "files",
+        "prompt",
+        "autonomous-deploy",
+        "start",
+    ]
+    [row] = await _sql(
+        readiness_app, "SELECT wish, answers FROM deployment_plans WHERE project_id = :p", p=uuid.UUID(project_id)
+    )
+    assert row.wish == "Deploy it to this computer, with Docker."
+
+    await _run_ends(readiness_app, project_id, "succeeded")
+    done = await browser.run(job["id"])
+    assert done["status"] == "done" and done["said"].startswith("It runs")
+    assert done["steps"][1]["link"]["path"].startswith(f"/projects/{project_id}/autonomous-deploy/")
+
+
+async def _deploying(browser: Browser, client: AsyncClient, project_id: str, provider: Provider) -> str:
+    await index_project(client, project_id)
+    provider.answers = [
+        do({"do": "deploy", "with": {"where": "this computer"}}),
+        as_answered(CONSULTATION),
+        json.dumps(PROPOSAL),
+        BRIEF,
+    ]
+    job = str((await browser.ask("deploy it on my pc", project_id))["job"]["id"])
+    view = await browser.run(job, word="start")
+    assert view["now"] and view["now"]["kind"] == "wait", json.dumps([view["said"], view["steps"]])[:1500]
+    return job
+
+
+def _rescue(
+    *steps: dict[str, Any], say: str = "The lock file is old, so I have it built with npm install.", **more: Any
+) -> str:
+    named = [{"do": s["do"], "words": [{"name": k, "value": v} for k, v in s.get("with", {}).items()]} for s in steps]
+    return json.dumps(
+        {"cause": "package-lock.json does not have ably", "say": say, "solvable": True, "steps": named, **more}
+    )
+
+
+async def test_an_error_is_thought_about_and_solved(
+    browser: Browser, client: AsyncClient, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    job = await _deploying(browser, client, project_id, provider)
+    await _run_ends(readiness_app, project_id, "failed", "npm ci: Missing: ably@2.3.0 from lock file")
+    provider.prompts.clear()
+    fix = {"do": "deploy", "with": {"where": "this computer", "wish": "Use npm install instead of npm ci."}}
+    provider.answers = [_rescue(fix), as_answered(CONSULTATION), json.dumps(PROPOSAL), BRIEF]
+    view = await browser.run(job)
+    assert "Missing: ably@2.3.0 from lock file" in provider.prompts[0] and "deploy it on my pc" in provider.prompts[0]
+    assert "[FAILED, this is the one] deploy" in provider.prompts[0]
+    assert _states(view) == [
+        ("Deploy it to this computer, with Docker", "changed"),
+        ("Deploy it to this computer, with Docker", "doing"),
+    ]
+    assert view["steps"][0]["say"] == "The lock file is old, so I have it built with npm install."
+    assert view["now"]["kind"] == "wait", "it goes on by itself, because it is what was agreed"
+    wishes = await _sql(
+        readiness_app,
+        "SELECT wish FROM deployment_plans WHERE project_id = :p ORDER BY created_at DESC",
+        p=uuid.UUID(project_id),
+    )
+    assert wishes[0].wish == "Deploy it to this computer, with Docker. Use npm install instead of npm ci."
+    await _run_ends(readiness_app, project_id, "succeeded")
+    assert (await browser.run(job))["status"] == "done"
+
+
+async def test_what_the_agent_does_is_done_when_the_agent_has_done_it(
+    browser: Browser, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    """Being accepted is not being done. A restart of a container that does not exist was once reported as a success."""
+
+    async def becomes(status: str, **result: str) -> None:
+        await _sql(
+            readiness_app,
+            "UPDATE change_sets SET status = :s, result = CAST(:r AS jsonb) WHERE project_id = :p AND status NOT IN ('rolled_back', 'applied')",
+            s=status, r=json.dumps(result), p=uuid.UUID(project_id),
+        )  # fmt: skip
+
+    restart = {"do": "container", "with": {"container": "shop-web", "action": "restart"}}
+    provider.answers = [do(restart)]
+    job = (await browser.ask("restart shop-web", project_id))["job"]["id"]
+    waiting = await browser.run(job, word="start")
+    assert waiting["now"]["kind"] == "user" and waiting["now"]["path"] == "/approvals", waiting["steps"]
+    await becomes("applying")
+    assert (await browser.run(job))["now"]["kind"] == "wait"
+    await becomes("rolled_back", error="No such container: shop-web")
+    provider.answers = [
+        _rescue(restart | {"with": {"container": "shop", "action": "restart"}}, say="It is called 'shop'.")
+    ]
+    view = await browser.run(job)
+    assert "No such container: shop-web" in provider.prompts[-1]
+    assert _states(view) == [("Restart the container shop-web", "changed"), ("Restart the container shop", "doing")]
+    await becomes("applied", output="shop")
+    assert (await browser.run(job))["said"] == "shop: restart is done."
+
+
+async def test_stopping_the_job_stops_the_deployment(
+    browser: Browser, client: AsyncClient, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    job = await _deploying(browser, client, project_id, provider)
+    view = await browser.run(job, word="stop")
+    assert browser.calls[-1][1].endswith("/cancel") and view["status"] in {"running", "stopped"}
+    await _sql(
+        readiness_app,
+        "UPDATE autonomous_deployments SET status = 'cancelled' WHERE project_id = :p",
+        p=uuid.UUID(project_id),
+    )
+    view = await browser.run(job)
+    assert view["status"] == "stopped" and _states(view)[-1] == ("Stop the deployment", "done")
+
+
+async def test_an_agent_in_the_wrong_folder_is_noticed_before_anything_is_planned(
+    browser: Browser, client: AsyncClient, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    await index_project(client, project_id)
+    elsewhere = json.dumps({"last_read": {"folder": "/srv/projects", "files": 3, "at": datetime.now(UTC).isoformat()}})
+    await _sql(
+        readiness_app,
+        "UPDATE projects SET settings = CAST(:s AS jsonb) WHERE id = :p",
+        s=elsewhere,
+        p=uuid.UUID(project_id),
+    )
+    provider.answers = [do({"do": "deploy", "with": {"where": "this computer"}})]
+    job = (await browser.ask("deploy it", project_id))["job"]["id"]
+    view = await browser.run(job, word="start")
+    assert view["now"]["kind"] == "ask" and '--workspace "/srv/projects/indexed"' in view["now"]["say"]
+    assert len(provider.prompts) == 1 and browser.calls == [], "nothing was thought about or made"
+
+
+async def test_going_somewhere_else_is_asked_about_first(
+    browser: Browser, client: AsyncClient, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    job = await _deploying(browser, client, project_id, provider)
+    await _run_ends(readiness_app, project_id, "failed", "Docker cannot be used here")
+    browser.calls.clear()
+    provider.answers = [
+        _rescue({"do": "deploy", "with": {"where": "vercel"}}, say="Docker cannot be used here, and Vercel can.")
+    ]
+    view = await browser.run(job)
+    assert view["now"]["kind"] == "ask" and "more than you agreed to" in view["now"]["say"] and browser.calls == []
+    view = await browser.run(job, word="yes")
+    assert view["now"]["kind"] == "user" and "vercel.com" in view["now"]["say"], "the account is needed for it"
+    assert view["steps"][-1]["label"] == "Deploy it to Vercel"
+
+
+async def test_what_cannot_be_solved_is_said_with_what_is_left_to_do(
+    browser: Browser, client: AsyncClient, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    job = await _deploying(browser, client, project_id, provider)
+    await _run_ends(readiness_app, project_id, "failed", "the licence server refused the key")
+    hopeless = {"cause": "the licence has ended", "say": "The licence of the font server has ended.", "solvable": False}
+    deleting = _rescue({"do": "take_down"}, {"do": "deploy"})
+    # Its first idea is to delete something. That goes back to it, and it has to be honest.
+    provider.answers = [
+        deleting,
+        json.dumps(hopeless | {"left_for_the_user": "Renew it at fonts.example, then tell me to go on."}),
+    ]
+    provider.prompts.clear()
+    view = await browser.run(job)
+    assert "never done to get rid of an error" in provider.prompts[1]
+    assert view["status"] == "failed" and view["said"].endswith("Renew it at fonts.example, then tell me to go on.")
+
+    # Asked afterwards, it knows what it did itself.
+    provider.answers = ["The licence has ended."]
+    await browser.ask("what happened?", project_id)
+    assert "Your last job, 'x', is failed: The licence of the font server has ended." in provider.prompts[-1]
+
+
+async def test_a_no_of_a_rule_is_not_worked_around(browser: Browser, project_id: str, provider: Provider) -> None:
+    provider.answers = [do({"do": "tag_project", "with": {"tag": "x"}})]
+    job = (await browser.ask("tag it", project_id))["job"]["id"]
+    now = (await browser.go(job))["now"]
+    refused = {
+        "token": now["token"],
+        "ok": False,
+        "code": "policy-denied",
+        "status": 403,
+        "detail": "Nobody changes this on a Friday.",
+    }
+    view = await browser.go(job, did=refused)
+    assert (
+        view["status"] == "failed" and "Nobody changes this on a Friday." in view["said"] and len(provider.prompts) == 1
+    )
+
+
+async def test_something_that_is_only_busy_is_tried_again_by_itself(
+    browser: Browser, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    provider.answers = [do({"do": "tag_project", "with": {"tag": "busy"}})]
+    job = (await browser.ask("tag it", project_id))["job"]["id"]
+    now = (await browser.go(job))["now"]
+    view = await browser.go(
+        job, did={"token": now["token"], "ok": False, "code": "transport-error", "detail": "Failed to fetch"}
+    )
+    assert view["now"]["kind"] == "wait" and "again in 4 seconds" in view["now"]["say"]
+    assert (await browser.go(job))["now"]["kind"] == "wait", "not before the time"
+    await _sql(
+        readiness_app,
+        "UPDATE engineer_jobs SET document = jsonb_set(document, '{steps,0,kept,wait_until}', to_jsonb(CAST(:t AS text))) WHERE id = :j",
+        t=(datetime.now(UTC) - timedelta(seconds=1)).isoformat(),
+        j=uuid.UUID(job),
+    )
+    done = await browser.run(job)
+    assert done["status"] == "done" and done["steps"][0]["solved"] == ["Failed to fetch"] and len(provider.prompts) == 1
+
+
+async def test_a_page_that_is_loaded_again_goes_on_and_a_second_tab_only_watches(
+    browser: Browser, client: AsyncClient, project_id: str, provider: Provider
+) -> None:
+    provider.answers = [
+        do({"do": "add_environment", "with": {"name": "one"}}, {"do": "add_environment", "with": {"name": "two"}})
+    ]
+    job = (await browser.ask("two environments", project_id))["job"]["id"]
+    first = (await browser.go(job))["now"]
+    other = await Browser(client, "tab-two").go(job)
+    assert other["elsewhere"] is True and other["now"]["kind"] == "wait"
+    # The call was made and the page was closed before it could say so. Looking again shows that it is done.
+    await browser.make(first)
+    active = (await client.get("/api/v1/engineer/jobs?active=true")).json()["jobs"]
+    assert job in {one["id"] for one in active}
+    browser.calls.clear()
+    view = await browser.run(job)
+    assert view["status"] == "done" and len(browser.calls) == 1, "only the second one was still to do"
+    late = await browser.go(job, did={"token": first["token"], "ok": False, "code": "x", "detail": "too late"})
+    assert late["status"] == "done"
+
+
+async def test_pause_holds_it_and_another_word_goes_on(browser: Browser, project_id: str, provider: Provider) -> None:
+    provider.answers = [do({"do": "tag_project", "with": {"tag": "held"}})]
+    job = (await browser.ask("tag it", project_id))["job"]["id"]
+    held = await browser.go(job, word="pause")
+    assert held["status"] == "paused" and held["now"] is None and (await browser.run(job))["now"] is None
+    assert (await browser.run(job, word="resume"))["status"] == "done"
+
+
+async def test_a_job_that_was_left_alone_does_not_go_on_by_itself(
+    browser: Browser, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    provider.answers = [do({"do": "tag_project", "with": {"tag": "late"}})]
+    job = (await browser.ask("tag it", project_id))["job"]["id"]
+    await _sql(
+        readiness_app, "UPDATE engineer_jobs SET updated_at = now() - interval '1 hour' WHERE id = :j", j=uuid.UUID(job)
+    )
+    assert (await browser.run(job))["status"] == "paused" and browser.calls == []
+    assert (await browser.run(job, word="resume"))["status"] == "done"
+
+
+async def test_nobody_sees_the_job_of_somebody_else(
+    browser: Browser, client: AsyncClient, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    provider.answers = [do({"do": "tag_project", "with": {"tag": "mine"}})]
+    job = (await browser.ask("tag it", project_id))["job"]["id"]
+    await _sql(
+        readiness_app,
+        "INSERT INTO users (id, email, name, role, idp_subject, is_active) VALUES (:i, 'o@example.invalid', 'O', 'admin', 'o', true) ON CONFLICT DO NOTHING",
+        i=uuid.UUID(int=77),
+    )
+    await _sql(
+        readiness_app, "UPDATE engineer_jobs SET user_id = :o WHERE id = :j", o=uuid.UUID(int=77), j=uuid.UUID(job)
+    )
+    assert (await client.post(f"/api/v1/engineer/jobs/{job}/go", json={"by": "tab-one"})).status_code == 404
+    assert (await client.post(f"/api/v1/engineer/jobs/{job}/solve")).status_code == 404
+    assert job not in {one["id"] for one in (await client.get("/api/v1/engineer/jobs")).json()["jobs"]}
+
+
+async def test_words_that_are_not_on_the_list_go_back_once(
+    browser: Browser, project_id: str, provider: Provider
+) -> None:
+    right = json.dumps({"steps": [{"do": "tag_project", "words": [{"name": "tag", "value": "right"}]}]})
+    provider.answers = [do({"do": "label_project", "with": {"label": "right"}}), right]
+    job = (await browser.ask("label it 'right'", project_id))["job"]
+    assert "there is nothing called 'label_project'" in provider.prompts[1]
+    assert [s["label"] for s in job["steps"]] == ["Add the tag 'right'"]
+    provider.answers = [httpx.Response(200, json={}) for _ in range(0)] + ["No block, only words."]
+    assert (await browser.ask("hello there", project_id))["job"] is None
+
+
+async def test_what_looks_like_a_secret_is_typed_by_the_user(
+    browser: Browser, client: AsyncClient, project_id: str, provider: Provider
+) -> None:
+    provider.answers = [do({"do": "enter_values", "with": {"names": "STRIPE_SECRET"}})]
+    job = (await browser.ask("store my stripe secret", project_id))["job"]["id"]
+    view = await browser.run(job)
+    assert view["now"]["kind"] == "user" and "I do not see it" in view["now"]["say"]
+    assert {"at": "id:secret-key", "text": "STRIPE_SECRET"} in view["now"]["spots"]
+    body = {"project_id": project_id, "environment": "dev", "key": "STRIPE_SECRET", "value": "typed-by-hand"}
+    assert (await client.post("/api/v1/secrets", json=body)).status_code < 300
+    done = await browser.run(job)
+    assert done["status"] == "done" and "typed-by-hand" not in json.dumps(done)
+    assert USER is not None

@@ -52,7 +52,7 @@ from src.deployments.models import (  # noqa: F401, E402
     Deployment,
     DeploymentCircuitBreaker,
 )
-from src.engineer.models import DeploymentPlan  # noqa: F401, E402
+from src.engineer.models import DeploymentPlan, EngineerJob  # noqa: F401, E402
 from src.environments.models import (  # noqa: F401, E402
     Environment,
     EnvironmentVariable,

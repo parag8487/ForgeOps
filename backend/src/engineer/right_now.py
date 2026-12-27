@@ -34,6 +34,7 @@ HOW_IT_WORKS: Final = """## HOW FORGEOPS WORKS
 - What runs is under Deployments, with its address, its log, its costs, and buttons to restart, pause, go back and take down. A website on Vercel or Cloudflare Pages is there as well.
 - For AWS nothing is made before the user has seen what it is and what it costs, and has said yes. When a first deployment fails for good, what it had made is taken down by itself.
 - Before a deployment starts, ForgeOps checks whether it can work with what is connected, and refuses with the reason and another way when it cannot.
+- What the user tells you to do becomes a job: they see its steps, a pointer shows each of them on its page, and they can pause or stop it. A job waits for slow things by itself and solves errors on the way. It goes on while a page of ForgeOps is open.
 - What a user asks to be remembered is kept for the project. What repairs taught is under Lessons."""
 
 

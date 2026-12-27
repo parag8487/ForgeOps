@@ -272,26 +272,3 @@ async def test_a_running_deployment_is_the_first_thing_the_engineer_knows(
 
     # While it runs nobody is spoken to unasked, because a repair may need what the provider still allows today.
     assert await _observe(client, project_id) == {"remark": None, "why": "deploying"} and len(provider.prompts) == 1
-
-
-async def test_the_engineer_does_what_it_is_told_and_the_values_are_really_there(
-    client: AsyncClient, project_id: str, provider: Provider, readiness_app: Any
-) -> None:
-    await _planned(client, project_id, provider)
-    provider.answers = [
-        'I am filling them in.\n\n```do\n{"actions": [{"do": "store_placeholders", "asked": true}]}\n```'
-    ]
-    done = await _ask(client, project_id, "go to the vault and add dummy values")
-    assert done["answer"] == "I am filling them in."
-    [action] = done["actions"]
-    assert action["ask"] is False and action["calls"]
-    names = {call["body"]["key"] for call in action["calls"]}
-    for call in action["calls"]:
-        kept = await client.request(call["method"], f"/api/v1{call['path']}", json=call["body"])
-        assert kept.status_code == 200, kept.text
-    listed = (await client.get(f"/api/v1/secrets?project_id={project_id}")).json()
-    assert names <= {one["key"] for one in listed}
-
-    # Now that they are there, nobody can overwrite them this way.
-    provider.answers = ['Done.\n```do\n{"actions": [{"do": "store_placeholders", "asked": true}]}\n```']
-    assert (await _ask(client, project_id, "again"))["actions"] == []

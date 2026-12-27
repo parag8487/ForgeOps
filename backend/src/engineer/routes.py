@@ -62,7 +62,7 @@ from ..core.running_port import RunningPort
 from ..core.sse import SSEEventType
 from ..core.structured_output import complete_when_available
 from ..core.tenancy import load_visible_project, tenant_clause, tenant_params
-from .acting import AsItIsWritten, abilities_now, actions_of, visible_part
+from .acting import AsItIsWritten, visible_part
 from .aws import accounts_text, closed_services
 from .checks import answer_problems, decided_anew, fill_recommended, to_carry_out
 from .diagnosis import (
@@ -75,6 +75,8 @@ from .diagnosis import (
     load_incident_failure,
 )
 from .improving import changes_of
+from .job_routes import job_of_answer
+from .jobs import job_lines
 from .right_now import right_now
 from .ruling import RuleFacts, write_rule
 from .runner import Stream, run_and_stream
@@ -1042,6 +1044,22 @@ async def write_a_rule(
     return stream.respond(request.app.state, work())
 
 
+async def _around(session: AsyncSession, principal: Principal, project_id: uuid.UUID | None) -> str:
+    """The names a step can use: the projects, and which of them is open."""
+    rows = await session.execute(
+        text(
+            f"SELECT id, name, archived_at FROM projects WHERE {tenant_clause(principal.tenant_id)} "  # noqa: S608
+            "ORDER BY updated_at DESC LIMIT 40"
+        ),
+        tenant_params(principal.tenant_id),
+    )
+    listed = [
+        f"'{row.name}'{' (this one is open)' if row.id == project_id else ''}{' (archived)' if row.archived_at else ''}"
+        for row in rows.all()
+    ]
+    return f"\nTheir projects: {', '.join(listed) or 'none yet'}. The steps are about the one that is open until a step chooses or adds another.\n"
+
+
 @router.post("/engineer/ask", summary="Ask the engineer about this project", response_class=StreamingResponse)
 async def ask(body: AskRequest, request: Request, principal: PrincipalDep, session: SessionDep) -> StreamingResponse:
     settings = await _settings_of(session, principal, body.project_id)
@@ -1059,7 +1077,8 @@ async def ask(body: AskRequest, request: Request, principal: PrincipalDep, sessi
         if body.finding:
             readiness = await readiness_snapshot(session, project_id=body.project_id, settings=settings)
             finding = next((c for c in (readiness or {}).get("checks", []) if c["id"] == body.finding), None)
-    can = await abilities_now(session, project_id=body.project_id, plan=plan, pages=pages)
+    now = "\n".join([now or "## RIGHT NOW\n", *await job_lines(session, user_id=principal.user_id)])
+    around = await _around(session, principal, body.project_id)
     await session.commit()
     prompt = answer_instruction(
         situation,
@@ -1070,7 +1089,7 @@ async def ask(body: AskRequest, request: Request, principal: PrincipalDep, sessi
         history=[(line.who, line.text) for line in body.history],
         pages=pages,
         now=now,
-        can=can,
+        around=around,
     )
     stream = Stream()
     stream.send(SSEEventType.STATUS, {"state": "thinking"})
@@ -1092,9 +1111,19 @@ async def ask(body: AskRequest, request: Request, principal: PrincipalDep, sessi
                 store_in_cache=False,
             )
             if result.ok and result.content:
-                actions = [one.as_json() for one in actions_of(result.content, can)]
+                async with request.app.state.sessionmaker() as own:
+                    await apply_tenant_context(own)
+                    job = await job_of_answer(
+                        own,
+                        model,
+                        result.content,
+                        question=body.question,
+                        principal=principal,
+                        project_id=body.project_id,
+                    )
+                    await own.commit()
                 answer = visible_part(result.content) or "I am on it."
-                stream.send(SSEEventType.COMPLETE, {"state": "done", "answer": answer, "actions": actions})
+                stream.send(SSEEventType.COMPLETE, {"state": "done", "answer": answer, "job": job})
             else:
                 detail = plain_reason("; ".join(result.failure_reasons))
                 stream.send(SSEEventType.ERROR, {"state": "engineer_failed", "detail": detail})

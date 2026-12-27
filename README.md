@@ -18,6 +18,8 @@ get least help with. ForgeOps does the whole of it:
   that way.
 - **You decide, with advice.** Where it runs, how it is packaged, scaling, recovery, databases, secrets: every question comes
   with a recommendation and its reason. The prompt is written when you press the button, and you can change it.
+- **Say it, and it is done.** "Add my project from this folder and deploy it here." The engineer does it in front of you, waits for
+  what takes time, and solves what goes wrong. What cannot be undone gets its own question.
 - **One engine.** _Step by step_ and _Automatic_ use the same plan, the same checks and the same agent. Automatic only presses
   the buttons for you.
 - **AWS from the first question to the bill.** Connect the account with a browser sign-in. ForgeOps works out the plan, shows

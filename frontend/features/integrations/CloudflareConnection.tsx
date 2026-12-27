@@ -72,6 +72,7 @@ export function CloudflareConnection() {
               variant="outline"
               size="sm"
               disabled={disconnect.isPending}
+              data-testid="cloudflare-disconnect"
               onClick={() => disconnect.mutate()}
             >
               Disconnect

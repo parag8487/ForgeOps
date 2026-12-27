@@ -1,0 +1,235 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The jobs of the engineer: which there are, what comes next in one, and thinking about what went wrong."""
+
+from __future__ import annotations
+
+import logging
+import uuid
+from datetime import UTC, datetime
+from typing import Annotated, Any, Final
+
+from fastapi import APIRouter, Depends, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..auth.dependencies import require_principal
+from ..auth.principal import Principal
+from ..core.db import get_session
+from ..core.errors import problem
+from ..core.model_choice import question_model
+from ..core.model_port import ArtifactModelPort, plain_reason
+from ..core.plan_store import list_plans
+from ..core.project_dossier import load_project_dossier
+from ..core.structured_output import ask_structured
+from ..core.tenancy import tenant_clause, tenant_params
+from .acting import block_of
+from .catalogue import Draft, draft_of, goes_further, how_to_act, with_what_it_needs
+from .jobs import (
+    Did,
+    Job,
+    being_solved,
+    change_steps,
+    go_on,
+    jobs_of,
+    load_job,
+    make_job,
+    save_job,
+    shown,
+    what_is_there,
+)
+from .right_now import HOW_IT_WORKS, right_now
+from .solving import NewStep, Rescue, as_steps, rescue_instruction, rescue_problems
+from .thinking import PERSONA
+
+logger = logging.getLogger(__name__)
+#: How much of the project is read to find the cause of an error.
+_CODE: Final = 120_000
+router = APIRouter(prefix="/api/v1/engineer/jobs", tags=["engineer"], dependencies=[Depends(require_principal)])
+
+SessionDep = Annotated[AsyncSession, Depends(get_session)]
+PrincipalDep = Annotated[Principal, Depends(require_principal)]
+
+
+class DidRequest(BaseModel):
+    """What came of the calls the page was told to make."""
+
+    token: str = Field(max_length=16)
+    ok: bool
+    kept: dict[str, str] = Field(default_factory=dict, max_length=12)
+    #: The last part of the problem's type, such as `device-not-connected`.
+    code: str = Field(default="", max_length=80)
+    status: int = Field(default=0, ge=0, le=599)
+    detail: str = Field(default="", max_length=8000)
+
+
+class GoRequest(BaseModel):
+    #: The tab that is at it. One tab drives a job, and the others watch.
+    by: str = Field(min_length=4, max_length=40)
+    #: What the user pressed: start, pause, resume, stop, skip, or one of the words that were offered.
+    word: str = Field(default="", max_length=20)
+    did: DidRequest | None = None
+
+
+async def _mine(session: AsyncSession, principal: Principal, job_id: uuid.UUID) -> Job:
+    job = await load_job(session, job_id, user_id=principal.user_id, lock=True)
+    if job is None or job.tenant_id != principal.tenant_id:
+        raise problem("resource-absent", detail="There is no such job.")
+    return job
+
+
+@router.get("", summary="What the engineer has done and is doing for you")
+async def read_jobs(
+    principal: PrincipalDep, session: SessionDep, active: bool = False, limit: int = 20
+) -> dict[str, Any]:
+    jobs = await jobs_of(session, user_id=principal.user_id, active=active, limit=max(1, min(limit, 100)))
+    return {"jobs": [shown(job) for job in jobs]}
+
+
+@router.post("/{job_id}/go", summary="Say what was done, and hear what comes next")
+async def go(job_id: uuid.UUID, body: GoRequest, principal: PrincipalDep, session: SessionDep) -> dict[str, Any]:
+    job = await _mine(session, principal, job_id)
+    did = Did(**body.did.model_dump()) if body.did else None
+    answer = await go_on(session, job, by=body.by, word=body.word, did=did)
+    await save_job(session, job)
+    return answer
+
+
+@router.post("/{job_id}/solve", summary="Find out why a step failed, and change the steps")
+async def solve(job_id: uuid.UUID, request: Request, principal: PrincipalDep, session: SessionDep) -> dict[str, Any]:
+    job = await _mine(session, principal, job_id)
+    if job.status != "running" or not job.document.get("unsolved") or being_solved(job):
+        return shown(job)
+    job.document["solving"] = datetime.now(UTC).isoformat()
+    await save_job(session, job)
+    plan, now = None, HOW_IT_WORKS
+    if job.project_id is not None:
+        plan = next(iter(await list_plans(session, project_id=job.project_id, limit=1)), None)
+        now = f"{HOW_IT_WORKS}\n\n{await right_now(session, project_id=job.project_id, plan=plan)}"
+    dossier = await load_project_dossier(session, project_id=job.project_id) if job.project_id else None
+    code = dossier.render(budget_chars=_CODE) if dossier is not None else ""
+    project = "\n\n".join(one for one in (code, _plan_text(plan)) if one)
+    failed = job.step
+    assert failed is not None  # an unsolved job stands at the step that failed
+    instruction = rescue_instruction(
+        persona=PERSONA,
+        goal=job.goal,
+        question=job.question,
+        steps=job.steps,
+        at=job.at,
+        now=now,
+        project=project,
+    )
+    # The row is let go before the model is asked, which can take a minute. `solving` keeps a second question away.
+    await session.commit()
+    try:
+        answer = await ask_structured(
+            question_model(request.app.state),
+            instruction=instruction,
+            schema=Rescue,
+            check=lambda rescue: rescue_problems(rescue, failed, job.steps),
+        )
+        rescue, failure = answer.value, plain_reason(answer.failure or "")
+    except Exception:
+        logger.exception("engineer: an error of a job could not be thought about")
+        rescue, failure = None, "Something went wrong inside ForgeOps."
+
+    job = await _mine(session, principal, job_id)
+    job.document.pop("solving", None)
+    if job.status == "running" and job.document.pop("unsolved", None):
+        await _apply(session, job, rescue, failure)
+    await save_job(session, job)
+    return shown(job)
+
+
+async def _apply(session: AsyncSession, job: Job, rescue: Rescue | None, failure: str) -> None:
+    failed = job.step
+    assert failed is not None
+    error = failed["tries"][-1]["error"] if failed["tries"] else failed["say"]
+    if rescue is None or not rescue.solvable:
+        failed["state"] = "failed"
+        said = (
+            f"{rescue.say} {rescue.left_for_the_user}" if rescue else f"{error} I could not think about it: {failure}"
+        )
+        failed["say"] = rescue.say if rescue else error
+        job.end("failed", said.strip())
+        return
+    steps, _ = as_steps(rescue)
+    steps = with_what_it_needs(steps, await what_is_there(session, job.user_id, job.tenant_id, job.project_id))
+    failed["say"] = rescue.say
+    if goes_further(steps, job.steps):
+        job.document["proposal"] = {"say": rescue.say, "steps": steps}
+    else:
+        change_steps(job, steps, rescue.say)
+
+
+def _plan_text(plan: Any) -> str:
+    if plan is None or not plan.delivery:
+        return ""
+    steps = "\n".join(f"- {one.kind}: {one.title}. {one.what_happens}" for one in plan.delivery)
+    history = "\n".join(f"- {one.get('cause') or one.get('summary') or ''}" for one in plan.history[-3:])
+    return f"## THE PLAN OF THE DEPLOYMENT\n\n{steps}\n" + (f"\nRepaired in it so far:\n{history}\n" if history else "")
+
+
+# ─── from an answer to a job ──────────────────────────────────────────────────
+
+
+class _Steps(BaseModel):
+    steps: list[NewStep] = Field(max_length=20)
+
+
+async def job_of_answer(
+    session: AsyncSession,
+    model: ArtifactModelPort,
+    answer: str,
+    *,
+    question: str,
+    principal: Principal,
+    project_id: uuid.UUID | None,
+) -> dict[str, Any] | None:
+    """The job an answer asks for. Words that are not in the catalogue go back to the model once, with what is wrong."""
+    wanted = block_of(answer)
+    if wanted is None:
+        return None
+    draft = draft_of(wanted)
+    if draft.wrong:
+        await session.commit()
+        put_right = await ask_structured(
+            model,
+            instruction=f"{how_to_act()}\n\nThe user said: {question}\n\nThese were your steps: {wanted.get('steps')}\n"
+            f"They cannot be used: {'; '.join(draft.wrong)}. Name all the steps again, the right ones.",
+            schema=_Steps,
+            check=lambda value: draft_of(_wanted(value)).wrong,
+            attempts=2,
+        )
+        if put_right.value is not None:
+            draft = Draft(draft.goal, draft.asked, draft_of(_wanted(put_right.value)).steps)
+        else:
+            draft.steps = []
+    if not draft.steps:
+        return None
+    if project_id is None:
+        project_id = await _only_project(session, principal)
+    job = await make_job(
+        session,
+        draft,
+        question=question,
+        user_id=principal.user_id,
+        tenant_id=principal.tenant_id,
+        project_id=project_id,
+    )
+    return shown(job)
+
+
+def _wanted(value: _Steps) -> dict[str, Any]:
+    return {"steps": [{"do": one.do, "with": one.named()} for one in value.steps]}
+
+
+async def _only_project(session: AsyncSession, principal: Principal) -> uuid.UUID | None:
+    """The project that is meant when there is only one."""
+    rows = await session.execute(
+        text(f"SELECT id FROM projects WHERE archived_at IS NULL AND {tenant_clause(principal.tenant_id)} LIMIT 2"),  # noqa: S608
+        tenant_params(principal.tenant_id),
+    )
+    found = list(rows.scalars())
+    return found[0] if len(found) == 1 else None

@@ -8,6 +8,28 @@ commit as the work it describes, so a fresh clone answers "where are we?" withou
 history. Task statuses are exactly `done`, `in-progress` or `pending`; phase statuses are
 exactly `completed`, `in-progress`, `not-started` or `blocked`.
 
+### 2026-12-27: the engineer does the work
+
+Not released yet. Told in the chat what is wanted, the engineer does it in ForgeOps while the user watches
+([design](docs/superpowers/specs/2026-12-27-engineer-does-the-work-design.md)).
+
+- **50 things it can do** (`engineer/catalogue.py`, `engineer/abilities/`), from adding a project to taking a deployment down. The
+  model is asked once and answers with all steps. What each of them does is code, and the calls are the ones a page makes, with
+  the user's own rights. A test holds the list against every endpoint that changes something.
+- **A job looks before each step** (`engineer/jobs.py`, table `engineer_jobs`, schema `0046`). So it goes on after a reload, does
+  nothing twice, and puts what is missing before the step that needs it, such as a connected computer.
+- **It solves its errors** (`engineer/solving.py`): known ones at once, the others by reading the error, the project and what was
+  tried. Never the same way twice, never by deleting or by switching a protection off, and never somewhere else than agreed
+  without asking. After five it stops and says what is left to do.
+- **Done means done.** What the agent carries out is followed until the agent has done it. The first version said "done" about a
+  container that did not exist, because the request had been accepted.
+- **One press for the whole job, and its own press for what cannot be undone.** Secrets are typed by the user.
+- **It is shown on the pages** (`frontend/features/engineer/job/`): a pointer goes to each field and button. It is drawn over the
+  page and changes nothing in a form. The job waits while the user works on the page, and can be paused and stopped.
+- Tried with real Gemini, a real agent and Docker: a folder to a running application in 112 seconds, about 45 of them waiting for
+  a yes; 14 changes on 6 pages in 7 seconds; a container that does not exist found out and put right.
+- Not done: going on while no page is open, undo, saved jobs, a page with the history.
+
 ### 2026-12-27: live pages, an engineer who acts, and deployments that say beforehand what cannot work
 
 Not released yet. One afternoon of real use found all of it; the causes stand in the
@@ -18,7 +40,7 @@ Not released yet. One afternoon of real use found all of it; the causes stand in
   sentence, without a model. A project that was just added is the one every page goes on with.
 - **The engineer knows what is going on, and does what it is told.** What runs now, its step, its age and the end of its log
   stand first in what it is given (`engineer/right_now.py`). It can fill in test values, read the project, deploy again, stop,
-  restart, pause and take down (`engineer/acting.py`). Each is a call the page could make too, with the user's own rights. What
+  restart, pause and take down. Each is a call the page could make too, with the user's own rights. What
   costs money or deletes something waits for a button, and a value that is there is never overwritten.
 - **What cannot work is refused before anything is built** (`core/feasibility.py`): services AWS has not opened for the account,
   a step named after another platform than it goes to, a missing login, an agent that is too old. It says what to choose instead.

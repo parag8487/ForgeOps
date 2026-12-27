@@ -15,15 +15,17 @@ import { onTold, type Remark } from "@/lib/told";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
+import { JobCard } from "./job/JobCard";
+import { over, type Job } from "./job/types";
+import { useJob, useJobStore, useShowMe } from "./job/useJob";
 import { Switch } from "./parts";
 import { useRemember } from "./Remembered";
 import { Said } from "./Said";
-import { useActions, type Action } from "./useActions";
-import { problemText, useEngineerStream } from "./useEngineerStream";
+import { useEngineerStream } from "./useEngineerStream";
 
 type Line =
   | { who: "engineer"; remark: Remark }
-  | { who: "user" | "engineer"; text: string; actions?: Action[]; remark?: undefined };
+  | { who: "user" | "engineer"; text: string; remark?: undefined };
 type Entry = Line & { id: number };
 
 /** Whether the engineer looks along without being asked. The user's choice, kept in this browser. */
@@ -76,7 +78,6 @@ export function EngineerPanel() {
   const counter = useRef(0);
   const did = useRef<Activity[]>([]);
   const end = useRef<HTMLDivElement | null>(null);
-  const act = useActions();
 
   const add = useCallback((line: Line) => {
     counter.current += 1;
@@ -97,25 +98,29 @@ export function EngineerPanel() {
         add({ who: "engineer", remark });
         // Somebody who is looking at it already sees it. It is still written down for later.
         if (remark.open?.path.split("?")[0] === where.current.pathname) return;
+        // While a job is being done, its card says how it goes.
+        if (useJobStore.getState().job?.status === "running") return;
         setBubble(remark);
         setUnread((count) => count + 1);
       }),
     [add],
   );
 
-  const carryOut = useCallback(
-    async (action: Action) => {
-      try {
-        const said = await act(action);
-        if (said) add({ who: "engineer", text: said });
-      } catch (error) {
-        add({
-          who: "engineer",
-          text: `That did not work: ${problemText(error)}`,
-        });
-      }
-    },
-    [act, add],
+  // ── doing it ──
+  const ended = useCallback((done: Job) => add({ who: "engineer", text: whatCameOf(done) }), [add]);
+  const job = useJob(ended);
+  const takeJob = useJobStore((state) => state.set);
+  // While it works on the pages, the panel makes room for them. The card stays in the corner.
+  useEffect(
+    () =>
+      useJobStore.subscribe(({ job: now }, { job: before }) => {
+        const begins =
+          now?.status === "running" && (before?.id !== now.id || before.status !== "running");
+        if (!begins) return;
+        setBubble(null);
+        if (useShowMe.getState().on) setOpen(false);
+      }),
+    [],
   );
 
   useEffect(() => {
@@ -124,6 +129,8 @@ export function EngineerPanel() {
     let gone = false;
     const look = async () => {
       if (gone || getAccessToken() === null) return;
+      // What a job does is no news to the engineer, and each look costs a request that the job may need.
+      if (useJobStore.getState().job?.status === "running") return void did.current.splice(0);
       const seen = did.current.splice(0, 12);
       setLooking(true);
       try {
@@ -135,7 +142,7 @@ export function EngineerPanel() {
         setSilence(said.why);
         if (said.remark) {
           add({ who: "engineer", remark: said.remark });
-          setBubble(said.remark);
+          if (useJobStore.getState().job?.status !== "running") setBubble(said.remark);
           setUnread((count) => count + 1);
         }
       } catch {
@@ -201,19 +208,14 @@ export function EngineerPanel() {
         },
       );
       if (done) {
-        const actions = (done.actions ?? []) as Action[];
-        add({
-          who: "engineer",
-          text: String(done.answer ?? written),
-          actions: actions.filter((one) => one.ask),
-        });
-        setAnswer("");
-        // What the user asked for goes at once. What costs money or deletes something waits for the button.
-        for (const action of actions.filter((one) => !one.ask)) await carryOut(action);
+        add({ who: "engineer", text: String(done.answer ?? written) });
+        // A job that is on its way is finished first. The new one is the next.
+        const busy = useJobStore.getState().job;
+        if (done.job && (!busy || busy.status !== "running")) takeJob(done.job as Job);
       }
       setAnswer("");
     },
-    [add, carryOut, entries, show, stream],
+    [add, entries, show, stream, takeJob],
   );
   useEffect(() => {
     const asked: Asked = (question) => void ask(question);
@@ -225,12 +227,30 @@ export function EngineerPanel() {
 
   useEffect(() => {
     if (open) end.current?.scrollIntoView({ block: "end" });
-  }, [open, entries, answer]);
+  }, [open, entries, answer, job?.at, job?.status]);
 
   const busy = looking || stream.running;
   if (!open) {
     return (
-      <div className="pointer-events-none fixed bottom-5 right-5 z-40 flex max-w-sm flex-col items-end gap-3">
+      <div
+        data-engineer
+        className="pointer-events-none fixed bottom-5 right-5 z-40 flex max-w-sm flex-col items-end gap-3"
+      >
+        {job ? (
+          <div className="pointer-events-auto relative max-h-[70vh] w-80 max-w-[calc(100vw-2.5rem)] overflow-y-auto rounded-xl shadow-lg">
+            {over(job) ? (
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => takeJob(null)}
+                className="absolute right-2 top-2 rounded p-1 text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-4" />
+              </button>
+            ) : null}
+            <JobCard job={job} />
+          </div>
+        ) : null}
         {bubble ? (
           <div
             role="status"
@@ -309,6 +329,7 @@ export function EngineerPanel() {
     <aside
       aria-label="The engineer"
       data-testid="engineer-panel"
+      data-engineer
       className="fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l border-border bg-card shadow-2xl"
     >
       <header className="flex items-center justify-between gap-3 border-b border-border px-5 py-3">
@@ -347,13 +368,14 @@ export function EngineerPanel() {
                 , and I am here on every page.
               </>
             ) : (
-              "Ask me anything, or tell me what to do: fill in test values, deploy again, take something down. I know what is going on here at every moment, and I have read your code. What you type into a form I never see."
+              "Tell me what you want, and I do it while you watch: add a project, fill in test values, deploy it, look after what runs. If something goes wrong on the way, I find out why and solve it. What deletes something or goes live waits for your click, and real passwords you type yourself."
             )}
           </p>
         ) : null}
         {entries.map((entry) => (
-          <Message key={entry.id} entry={entry} projectId={projectId} onAct={carryOut} />
+          <Message key={entry.id} entry={entry} projectId={projectId} />
         ))}
+        {job && !over(job) ? <JobCard job={job} /> : null}
         {stream.running ? (
           <div className="space-y-2 text-sm">
             {answer ? (
@@ -443,38 +465,18 @@ function UserSaid({ text, projectId }: { text: string; projectId: string | null 
   );
 }
 
-function Message({
-  entry,
-  projectId,
-  onAct,
-}: {
-  entry: Entry;
-  projectId: string | null;
-  onAct: (action: Action) => Promise<void>;
-}) {
-  const [pressed, setPressed] = useState<string[]>([]);
+/** The end of a job in the conversation, so that it is still there when the card is gone. */
+function whatCameOf(job: Job): string {
+  if (job.status !== "done") return job.said;
+  const said = job.steps
+    .filter((step) => step.state === "done" && step.say)
+    .map((step) => step.say);
+  return said.length > 1 ? said.map((one) => `- ${one}`).join("\n") : (said[0] ?? job.said);
+}
+
+function Message({ entry, projectId }: { entry: Entry; projectId: string | null }) {
   if (entry.who === "user") return <UserSaid text={entry.text ?? ""} projectId={projectId} />;
-  if (!entry.remark) {
-    return (
-      <div className="space-y-2.5">
-        <Said text={entry.text} />
-        {entry.actions?.map((action) => (
-          <Button
-            key={action.id}
-            size="sm"
-            variant="outline"
-            disabled={pressed.includes(action.id)}
-            onClick={() => {
-              setPressed((now) => [...now, action.id]);
-              void onAct(action);
-            }}
-          >
-            {action.label}
-          </Button>
-        ))}
-      </div>
-    );
-  }
+  if (!entry.remark) return <Said text={entry.text} />;
   const { remark } = entry;
   return (
     <div

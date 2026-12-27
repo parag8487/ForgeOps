@@ -28,7 +28,7 @@ from ..core.project_dossier import ProjectDossier
 from ..core.project_source import project_source
 from ..core.readiness_snapshot import readiness_snapshot
 from ..core.structured_output import ask_structured
-from .acting import Ability, how_to_act
+from .catalogue import how_to_act
 from .right_now import HOW_IT_WORKS
 from .thinking import PERSONA, Abilities, decisions_text, delivery_text, readiness_text
 
@@ -428,7 +428,7 @@ def answer_instruction(
     history: Sequence[tuple[str, str]],
     pages: Mapping[str, str],
     now: str = "",
-    can: Sequence[Ability] = (),
+    around: str = "",
     budget: int = 200_000,
 ) -> str:
     listed = "\n".join(f"- {path}: {about}" for path, about in pages.items())
@@ -458,19 +458,19 @@ You run this installation of ForgeOps for the user and sit beside them while the
 {said}
 {now}
 
-{how_to_act(can) if can else ""}
+{how_to_act(around)}
 
 ## HOW TO ANSWER
 
 - The first sentence answers what was asked. When that is how things stand, it comes from RIGHT NOW: whether something runs, at which step, what it is doing according to its log, how long it still takes; or what became of the last deployment, where it is, and why it failed.
-- Do what they tell you to do, when it is on your list. Whatever is not needed for it is no reason to wait: the vault, the pages and Vercel work without the agent.
+- Do what they tell you to do. Whatever is not needed for it is no reason to wait: the vault, the pages and Vercel work without the agent.
 - Mention a problem only when it matters for what was asked, and once.
 - Answer like the person who is responsible for this deployment and has done it a hundred times: decide, say what is wrong, say what happens next. No list of things to read. When what you or a page said before was wrong, say so in half a sentence and go on.
 - What they pasted is output of a command or a page: say what it means, whether it is a problem at all, and what to do. A command stands in a code block and is complete, with every flag it needs.
 - Name a file and line only when the answer depends on it. If the honest answer is "you do not need that", say so and why. If the project does not show something, say that it does not.
 - When something is left for the user, name the one next step. Link to a page as [what it is](path), using only a path that stands in RIGHT NOW or one of these:
 {listed}
-- Files of the project are written from the deployment plan and by a repair, not here in the conversation.
+- Files of the project are written by `deploy`, from its plan, and by a repair. Not here in the conversation.
 - Plain Markdown without headings, under 150 words unless they asked for more.
 
 ## WHAT THEY SAY NOW
