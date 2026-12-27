@@ -130,12 +130,60 @@ _REMEDIES = (
         "The AI provider is overloaded right now. Try again in a minute, or choose another model.",
     ),
     ("rate_limited", "The AI provider is limiting how often it can be called. Wait a minute and try again."),
-    ("quota_exceeded", "The AI provider's quota is used up. Wait until it resets, or choose another model."),
+    (
+        "quota_exceeded",
+        "The limit of your AI key is reached. Wait until it resets, use another key on the Models page, or choose another model.",
+    ),
     ("model_unavailable", "The AI provider does not offer this model. Choose another model."),
 )
 
 
 _ALLOWANCE = re.compile(r"daily limit of (\d+) requests.*?returns in (\d+) hours", re.S)
+
+
+@dataclass(frozen=True, slots=True)
+class SpentLimit:
+    """One model that has used up what its key allows. The numbers are None when the provider does not name them."""
+
+    model: str
+    requests: int | None = None
+    hours: int | None = None
+
+
+def spent_limits(reasons: Sequence[str]) -> list[SpentLimit]:
+    found: dict[str, SpentLimit] = {}
+    for reason in re.split(r"(?=endpoint \S+ -> )", "; ".join(reasons)):
+        named = re.match(r"endpoint (\S+) -> ", reason)
+        if named is None or "quota_exceeded" not in reason:
+            continue
+        numbers = _ALLOWANCE.search(reason)
+        limit = SpentLimit(named[1], *(int(n) for n in numbers.groups())) if numbers else SpentLimit(named[1])
+        found[named[1]] = limit
+    return list(found.values())
+
+
+def limit_in_words(spent: Sequence[SpentLimit]) -> str:
+    """The AI key's limit, said so that nobody takes it for a slow provider. Empty when none is reached."""
+    if not spent:
+        return ""
+    names = [one.model for one in spent]
+    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    known = next((one for one in spent if one.requests and one.hours), None)
+    numbers = (
+        f" ({known.requests} requests a day for each model with a free key, back in about {known.hours} hours)"
+        if known
+        else ""
+    )
+    return f"The limit of your AI key is reached for {listed}{numbers}."
+
+
+def waiting_in_words(seconds: float, reasons: str) -> str:
+    """Why it waits: a limit of the key, or a provider that is really busy."""
+    spent = limit_in_words(spent_limits([reasons]))
+    again = f"Trying again in {seconds:.0f} seconds."
+    if "rate_limited" in reasons:
+        return f"{spent} The key's limit for one minute is reached{' for the others' if spent else ''}. {again}".strip()
+    return f"{spent} The other models are busy. {again}" if spent else f"The AI provider is busy. {again}"
 
 
 def plain_reason(failure: str | None) -> str:
@@ -149,10 +197,10 @@ def plain_reason(failure: str | None) -> str:
     if allowance := _ALLOWANCE.search(text):
         limit, hours = allowance.groups()
         spent = (
-            f"Google allows {limit} requests a day for each model with a free key, and today's are used up. They return "
+            f"The limit of your AI key is reached. Google allows {limit} requests a day for each model with a free key, and today's are used up. They return "
             f"in about {hours} hours. With billing switched on for the key there is no such limit."
         )
-        said = spent if said is None or "quota" in said else f"{said} {spent}"
+        said = spent if said is None or "limit of your AI key" in said else f"{said} {spent}"
     return said or text
 
 

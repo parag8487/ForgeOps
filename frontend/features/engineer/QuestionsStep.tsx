@@ -17,6 +17,9 @@ import {
   type Understanding,
 } from "./types";
 
+/** The reason the server gives when a recommendation comes from the user's own words. */
+const WHAT_YOU_SAID = "That is what you said.";
+
 const SEVERITY = {
   blocker: { label: "Blocks the deployment", variant: "destructive" },
   warning: { label: "Will cause trouble", variant: "warning" },
@@ -27,6 +30,15 @@ export function describeAnswer(question: Question, answer: Answer | undefined): 
   if (!answer) return "";
   const labels = question.options.filter((o) => answer.choice.includes(o.id)).map((o) => o.label);
   return [...labels, answer.text.trim()].filter(Boolean).join(", ");
+}
+
+/** What the user said before the questions came, as their answer. They see it chosen and can still change it. */
+function alreadySaid(questions: Question[]): Record<string, Answer> {
+  return Object.fromEntries(
+    questions
+      .filter((question) => question.because === WHAT_YOU_SAID)
+      .map((question) => [question.id, { choice: question.recommended, text: "", by: "user" }]),
+  );
 }
 
 /** What the engineer understood, what worries it, and what it wants to know. The answers are the user's to give. */
@@ -45,7 +57,10 @@ export function QuestionsStep({
   onAnswer: (answers: Record<string, Answer>, decideForMe: boolean) => void;
   onReopen: () => void;
 }) {
-  const [answers, setAnswers] = useState<Record<string, Answer>>(plan.answers);
+  const [answers, setAnswers] = useState<Record<string, Answer>>(() => ({
+    ...alreadySaid(plan.questions),
+    ...plan.answers,
+  }));
   const questions = applicableQuestions(plan.questions, answers);
   // What only the user knows may stay empty: "there is none" is an answer too.
   const missing = questions.filter((q) => q.kind !== "text" && !isAnswered(answers[q.id]));
@@ -212,7 +227,10 @@ function QuestionCard({
       <legend className="text-sm font-semibold">
         {number}. {question.ask}
       </legend>
-      <p className="text-sm text-muted-foreground">{question.why}</p>
+      <p className="text-sm text-muted-foreground">
+        {question.why}
+        {question.kind === "many" ? " You can choose several." : ""}
+      </p>
       <Seen evidence={question.evidence} />
       {question.kind !== "text" ? (
         <div className="grid gap-2 md:grid-cols-2">
@@ -222,6 +240,7 @@ function QuestionCard({
             return (
               <label
                 key={option.id}
+                data-testid={`option-${question.id}-${option.id}`}
                 className={cn(
                   "flex cursor-pointer gap-3 rounded-lg border p-3 text-sm transition-colors",
                   "has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring",

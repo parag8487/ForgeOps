@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Sequence
@@ -32,6 +33,7 @@ from .autonomous_service import (
     plan_steps,
     runs_by_itself,
 )
+from .build_log import reason_in
 from .infrastructure import in_words
 from .plan_client import PlanClient
 
@@ -40,8 +42,10 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: How often a failure is diagnosed and repaired before a person has to look.
+#: How often one and the same error is repaired before a person has to look.
 MAX_REPAIRS: Final = 3
+#: The most repairs of a step, when each of them brings it to another error. That is progress, and worth going on.
+MAX_REPAIRS_IN_ALL: Final = 6
 #: A delivery that has not ended by then is reported as such. Longer than the agent's own limit for one.
 _DELIVERY_SECONDS: Final = 60 * 60
 #: How long a deployment waits for somebody's yes.
@@ -472,6 +476,16 @@ class Repair:
     diagnosis: dict[str, Any] = field(default_factory=dict)
 
 
+def same_error(message: str, details: Any) -> str:
+    """What an error is recognised by when it comes back: its first line, without the numbers that change each time."""
+    output = str(details.get("output") or "") if isinstance(details, dict) else ""
+    return re.sub(r"[\d\s]+", " ", reason_in(output, lines=2) or message)[:300].strip().lower()
+
+
+def may_repair(errors: Sequence[str], error: str) -> bool:
+    return list(errors).count(error) < MAX_REPAIRS and len(errors) < MAX_REPAIRS_IN_ALL
+
+
 def continue_from(run: AutonomousDeployment, stages: Sequence[Any], failed: int, changed: Sequence[str]) -> int:
     """Which stage comes next after a repair: the first one that had delivered a file which is different now.
 
@@ -480,8 +494,14 @@ def continue_from(run: AutonomousDeployment, stages: Sequence[Any], failed: int,
     steps = plan_steps(run)
     named = {str(path) for step in steps for path in step.get("files") or []}
     for index, stage in enumerate(stages[:failed]):
-        if stage.stage_name in (STAGE_GITHUB_RELEASE, STAGE_VERCEL_DEPLOY):
+        if stage.status in ("failed", "skipped"):
+            continue
+        if stage.stage_name == STAGE_GITHUB_RELEASE:
             return index
+        if stage.stage_name == STAGE_VERCEL_DEPLOY:
+            own = {str(path) for step in steps if step.get("kind") == "vercel" for path in step.get("files") or []}
+            if set(changed) & own or set(changed) - named or not steps:
+                return index
         if stage.stage_name.startswith(DELIVERY_STAGE_PREFIX):
             step = steps[int(stage.stage_name.removeprefix(DELIVERY_STAGE_PREFIX)) - 1]
             if set(changed) & {str(path) for path in step.get("files") or []} or set(changed) - named:
@@ -514,9 +534,10 @@ async def repair_failure(
     await session.commit()
     try:
         async with engineer(session, run, context, stage=stage) as helper:
-            found = await helper.client.diagnose(
-                run.project_id, run_id=run.id, deployment_id=details.get("deployment_id")
-            )
+            # The agent reports into a deployment of ours. What a platform calls its deployment is no name we know, and
+            # everything it printed is in the stage's log.
+            ours = details.get("deployment_id") if stage.startswith(DELIVERY_STAGE_PREFIX) else None
+            found = await helper.client.diagnose(run.project_id, run_id=run.id, deployment_id=ours)
         diagnosis = found["diagnosis"]
         configuration = {**(run.configuration or {}), "plan_id": found["plan"]["id"]}
         if not configuration.get("plan_steps"):

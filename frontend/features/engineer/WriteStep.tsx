@@ -98,7 +98,8 @@ export function useWriting(plan: Plan, onWritten: () => void) {
           typeof data.state === "string" &&
           data.state in WORKING
         ) {
-          if (data.state !== "thinking") setDoing(WORKING[data.state]);
+          if (data.state !== "thinking")
+            setDoing(typeof data.said === "string" ? data.said : WORKING[data.state]);
         } else if (event === "validation") {
           setFindings((data.findings as string[] | undefined) ?? []);
         }

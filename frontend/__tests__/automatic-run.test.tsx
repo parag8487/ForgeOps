@@ -9,6 +9,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AutonomousRunPublicResponse,
+  DeliveredPlace,
   RunLogLine,
   StageStatus,
 } from "@/features/deployments/run-types";
@@ -226,6 +227,59 @@ describe("what the user can do", () => {
     const user = open();
     await user.click(await screen.findByTestId("cancel-run"));
     await waitFor(() => expect(screen.getByTestId("run-status")).toHaveTextContent("Stopping"));
+  });
+
+  it("shows every place with its links as it gets there, and what is left when one fails", async () => {
+    const place = (
+      kind: string,
+      name: string,
+      state: DeliveredPlace["state"],
+      links: string[] = [],
+    ) => ({
+      stage: kind,
+      kind,
+      place: name,
+      title: "",
+      state,
+      links: links.map((url) => ({ label: url.replace("https://", ""), url })),
+      error: state === "failed" ? "'super' keyword outside a method" : "",
+    });
+    const here = place("docker", "this computer, with Docker", "online", ["http://localhost:3000"]);
+    run = {
+      ...run,
+      places: [here, place("vercel", "Vercel", "working"), place("github", "GitHub", "waiting")],
+    };
+    server
+      .on("POST /projects/:p/autonomous-deploy/:r/retry", { id: "r-2" })
+      .on("POST /projects/:p/autonomous-deploy/:r/start", {});
+    const user = open();
+    const panel = await screen.findByTestId("run-places");
+    expect(within(panel).getByText("1 of 3 places done")).toBeInTheDocument();
+    expect(within(panel).getByRole("link", { name: /localhost:3000/ })).toHaveAttribute(
+      "href",
+      "http://localhost:3000",
+    );
+    expect(within(panel).getByTestId("place-vercel")).toHaveTextContent("On its way");
+    expect(within(panel).getByTestId("place-github")).toHaveTextContent("Has its turn later");
+
+    run = {
+      ...run,
+      status: "failed",
+      error_summary: "1 of 3 places did not work.\n- this computer: …",
+      places: [
+        here,
+        place("vercel", "Vercel", "failed"),
+        place("github", "GitHub", "sent", ["https://github.com/me/shop"]),
+      ],
+    };
+    ring(9);
+    expect(await screen.findByText("1 of 3 places did not work.")).toBeInTheDocument();
+    expect(screen.getByTestId("run-status")).toHaveTextContent("2 of 3 places done");
+    expect(within(panel).getByRole("link", { name: /github.com\/me\/shop/ })).toBeInTheDocument();
+    expect(within(panel).getByTestId("place-vercel")).toHaveTextContent("'super' keyword");
+    expect(screen.getByTestId("retry-run")).toHaveTextContent("Try the rest again");
+    await user.click(screen.getByTestId("retry-run"));
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/projects/p-1/autonomous-deploy/r-2"));
   });
 
   it("has a failure explained, or tries again as it is", async () => {

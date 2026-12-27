@@ -75,6 +75,7 @@ class Provider:
 def install_provider(app: Any) -> Provider:
     """Point every hosted default at one scripted provider, through the real router."""
     provider = Provider()
+    app.state.error_lookup = None  # it asks GitHub, and a test does not
     names = [n.strip() for n in app.state.settings.generation_default_endpoints.split(",")]
     endpoints = {
         name: EndpointDescriptor(

@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from src.deployments.autonomous_service import build_stage_graph, plan_steps, runs_by_itself
-from src.deployments.plan_delivery import _new_lines, continue_from, repair_failure
+from src.deployments.plan_delivery import _new_lines, continue_from, may_repair, repair_failure, same_error
 
 STEPS = [
     {"kind": "opentofu", "title": "Create the server", "files": ["infra/main.tf"]},
@@ -25,7 +25,9 @@ def _run(steps: list[dict[str, Any]] = STEPS) -> Any:
 
 
 def _stages(run: Any) -> list[Any]:
-    return [SimpleNamespace(stage_name=name) for name, _ in build_stage_graph("plan", plan_steps(run))]
+    return [
+        SimpleNamespace(stage_name=name, status="succeeded") for name, _ in build_stage_graph("plan", plan_steps(run))
+    ]
 
 
 def test_each_step_that_runs_by_itself_is_a_stage_and_keeps_the_plans_number() -> None:
@@ -80,3 +82,21 @@ async def test_the_agents_output_is_passed_on_once_and_nonsense_is_ignored() -> 
             return messages.pop(0) if messages else None
 
     assert await _new_lines(Channel(), seconds=0.05) == ["Building", "Started"]
+
+
+def test_one_error_is_repaired_three_times_and_progress_is_no_failure() -> None:
+    first = same_error(
+        "The image could not be built", {"output": "#14 29.21 Module parse failed: 'super' keyword (310:16)"}
+    )
+    again = same_error(
+        "The image could not be built", {"output": "#15 31.07 Module parse failed: 'super' keyword (312:9)"}
+    )
+    other = same_error(
+        "The image could not be built", {"output": "Error: 'ably' conflicts with serverExternalPackages"}
+    )
+    assert first == again != other and same_error("It broke in 12 s", None) == same_error("It broke in 9 s", {})
+    assert may_repair([first, first], first) and not may_repair([first, first, first], first)
+    assert may_repair([first, first, other], first), (
+        "another error in between was a step forward, and is counted by itself"
+    )
+    assert not may_repair([str(n) for n in range(6)], other), "at some point somebody has to look"

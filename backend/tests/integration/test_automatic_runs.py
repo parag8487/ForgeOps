@@ -423,6 +423,7 @@ async def test_a_run_carries_out_the_plan_the_user_made(
 
 IN_AWS = {
     "decisions": ACCOUNTS,
+    "left_out": [{"what": "Your own computer", "because": "It is to run for everybody, and this computer sleeps."}],
     "files": [
         {"path": "Dockerfile", "purpose": "Builds the image", "needed": True},
         {"path": "infra/main.tf", "purpose": "Everything it needs in AWS", "needed": True},

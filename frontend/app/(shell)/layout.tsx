@@ -5,6 +5,7 @@ import { ProjectGuard } from "@/components/layout/project-guard";
 import { RoleNotice } from "@/components/layout/role-notice";
 import { EngineerPanel } from "@/features/engineer/EngineerPanel";
 import { LiveUpdates } from "@/features/live/LiveUpdates";
+import { AiLimitNotice } from "@/features/models/AiLimitNotice";
 
 export default function ShellLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -24,6 +25,7 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
               guarding, the panels that fetch are. */}
           <AuthBoundary>
             <RoleNotice />
+            <AiLimitNotice />
             <ProjectGuard>{children}</ProjectGuard>
           </AuthBoundary>
         </main>

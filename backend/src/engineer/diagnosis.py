@@ -272,11 +272,15 @@ async def load_automatic_failure(
             {"id": run_id, "s": error.get("stage_name")},
         )
     ).scalars()
+    # What an earlier attempt printed was answered by a repair already, and would only lead astray.
+    newest: list[str] = []
+    for line in lines:
+        newest = [] if str(line).startswith("Repaired. Trying again:") else [*newest, str(line)]
     report = {
         **details,
         "phase": error.get("stage_name"),
         "error": error.get("message"),
-        "output": "\n".join(str(line) for line in lines),
+        "output": "\n".join(newest),
     }
     configuration = run["configuration"] or {}
     plan_id = configuration.get("plan_id") if isinstance(configuration, Mapping) else None

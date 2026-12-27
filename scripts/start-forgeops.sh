@@ -858,6 +858,7 @@ default_() { [ -n "$(env_get_ "$1" || true)" ] || env_set_ "$1" "$2"; }
 default_ GENERATION_DEFAULT_ENDPOINTS   'gemini-3.8-flash,gemini-3.6-flash,gemini-2.5-flash,gemini-3.5-flash-lite'
 default_ QUESTION_ENDPOINTS             'gemini-3.8-flash,gemini-3.6-flash,gemini-2.5-flash,gemini-3.5-flash-lite'
 default_ EVERYDAY_ENDPOINTS             'gemini-3.1-flash-lite,gemini-3.5-flash-lite'
+default_ LOOK_UP_ERRORS                 'true'
 default_ GENERATION_TIER                'self_hosted'
 default_ EMBEDDING_BACKEND              'none'
 default_ SELF_HOSTED_BASE_URL           'http://ollama:11434/v1'

@@ -28,6 +28,7 @@ import { Gates } from "./Gates";
 import { RunLog } from "./RunLog";
 import type { Deployment } from "./DeploymentDashboard";
 import { InfrastructurePlan } from "./InfrastructurePlan";
+import { WhereItIs } from "./WhereItIs";
 import {
   formatElapsedTime,
   isActive,
@@ -117,7 +118,11 @@ export function RunView({
   const ended = run.status === "failed" && found.length > 0 && !found.at(-1)?.corrected_by;
   const repairs = ended ? found.slice(0, -1) : found;
   const last = log.at(-1);
-  const status = STATUS[run.status] ?? { label: run.status, variant: "outline" as const };
+  const there = (run.places ?? []).filter((one) => one.state === "online" || one.state === "sent");
+  const partly = run.status === "failed" && there.length > 0;
+  const status = partly
+    ? { label: `${there.length} of ${run.places?.length} places done`, variant: "warning" as const }
+    : (STATUS[run.status] ?? { label: run.status, variant: "outline" as const });
   const before = run.initial_readiness?.score;
   const after = run.post_generation_readiness?.score;
   const mine = steps.filter((step) => step.kind === "manual");
@@ -175,7 +180,7 @@ export function RunView({
                 disabled={retry.isPending}
                 onClick={() => retry.mutate()}
               >
-                <RotateCcw /> Try again
+                <RotateCcw /> {partly ? "Try the rest again" : "Try again"}
               </Button>
             ) : null}
           </div>
@@ -214,6 +219,8 @@ export function RunView({
       </header>
 
       <Gates gates={run.gates ?? []} />
+
+      <WhereItIs places={run.places ?? []} />
 
       {unconfirmed?.change_set_id ? (
         <Confirm
@@ -287,7 +294,12 @@ export function RunView({
         <section aria-label="The failure" className="space-y-4">
           {ended ? null : (
             <Problem
-              text={run.error_summary ?? "The deployment failed, and no reason was recorded."}
+              // With several places, what happened to each of them stands above.
+              text={
+                ((run.places ?? []).length > 1
+                  ? run.error_summary?.split("\n")[0]
+                  : run.error_summary) ?? "The deployment failed, and no reason was recorded."
+              }
             />
           )}
           <EngineerFix

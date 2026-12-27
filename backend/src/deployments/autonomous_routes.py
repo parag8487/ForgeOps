@@ -41,8 +41,10 @@ from ..auth.dependencies import require_principal, visible_project
 from ..auth.principal import Principal
 from ..core.db import get_session
 from ..core.errors import ProblemException, problem
+from ..core.places import place_of
 from ..core.plan_store import load_plan
 from ..core.sse import SSE_MEDIA_TYPE, SSEEventType, format_event
+from ..core.where_it_is import places_of
 from .autonomous_models import AutonomousDeployment, AutonomousDeploymentOutbox
 from .autonomous_outbox import AutonomousOutboxPublisher, get_autonomous_event_channel
 from .autonomous_recovery import CancellationSettlement
@@ -52,7 +54,7 @@ from .autonomous_schemas import (
     LogEntryPublicResponse,
     PaginatedLogsResponse,
 )
-from .autonomous_service import AutonomousDeploymentService
+from .autonomous_service import AutonomousDeploymentService, next_event, plan_steps
 from .gates_view import gates_of
 from .preflight import refuse_the_impossible
 
@@ -151,6 +153,7 @@ async def create_run(
         plan = await load_plan(session, plan_id=body.plan_id)
         if plan is not None and plan.project_id == project_id:
             asked = plan.delivery if body.step is None else plan.delivery[body.step : body.step + 1]
+            asked = [one for one in asked if (place := place_of(one.kind)) is None or place.id not in body.without]
             await refuse_the_impossible(
                 request, session, principal, plan=plan, steps=asked, environment_id=body.environment_id
             )
@@ -206,6 +209,7 @@ async def get_run(
     resp = AutonomousRunPublicResponse.model_validate(run)
     resp.agent_connected = agent_connected
     resp.gates = await _gates(session, run)
+    resp.places = places_of(plan_steps(run), run.stages)
     return resp
 
 
@@ -372,10 +376,10 @@ async def start_run(
     run.dispatch_status = "dispatching"
     run.dispatch_requested_at = now
 
-    run.outbox_sequence_counter += 1
+    event_seq = await next_event(session, run)
     outbox = AutonomousDeploymentOutbox(
         run_id=run.id,
-        event_seq=run.outbox_sequence_counter,
+        event_seq=event_seq,
         event_type="run_started",
         payload={
             "run_id": str(run.id),
@@ -481,10 +485,10 @@ async def cancel_run(
         )
     elif run.status == "running":
         run.status = "cancelling"
-        run.outbox_sequence_counter += 1
+        event_seq = await next_event(session, run)
         outbox = AutonomousDeploymentOutbox(
             run_id=run.id,
-            event_seq=run.outbox_sequence_counter,
+            event_seq=event_seq,
             event_type="run_cancelling",
             payload={"run_id": str(run.id), "status": "cancelling"},
             status="pending",

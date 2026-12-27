@@ -241,6 +241,7 @@ PROJECT_CONFIG_KEYS: frozenset[str] = frozenset(
         "GENERATION_DEFAULT_ENDPOINTS",
         "QUESTION_ENDPOINTS",
         "EVERYDAY_ENDPOINTS",
+        "LOOK_UP_ERRORS",
         "GENERATION_TIER",
         # Governance, policy, audit (§1.7 §1.9 §1.10)
         "GOVERNANCE_POLICY_PACKAGE",
@@ -639,6 +640,9 @@ class Settings(BaseSettings):
     #: from the documents. Small ones of their own, because a free Google key allows 20 requests a day for each model,
     #: and a remark must never use up what a plan needs. Empty means the models above.
     everyday_endpoints: str = "gemini-3.1-flash-lite,gemini-3.5-flash-lite"
+    #: Search GitHub's public issues for an error before it is diagnosed. Only the words of the error and the name of a public
+    #: package are sent, and nothing of the project.
+    look_up_errors: bool = True
 
     # ─── Phase 1 §1.7 §1.9 §1.10 governance, policy, audit ───────────────────
     governance_policy_package: str = Field(default="forgeops/governance")

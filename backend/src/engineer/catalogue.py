@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final
 
+from ..core.places import in_order, places_named, places_said
 from .abilities import accounts, deploying, keeping, projects, values
 from .acting import FENCE
 from .doing import Ability, Care
@@ -94,6 +96,7 @@ To do something, end your answer with this block and nothing after it:
 {FENCE}
 {{"goal": "what is to be reached, in a few words", "asked": true, "steps": [{{"do": "name", "with": {{"word": "value"}}}}]}}
 ```
+- First go through what they said, word by word, and list for yourself everything they want: which project and from where, into which folder, every place it goes to, the names they give, the values. Each of these has to be in a step. What they said counts more than what is usual, and more than what is there already.
 - Put all of it into one block: every step that is needed to reach what they want, in order, and nothing they did not ask for. You are asked again only when something goes wrong.
 - `asked` is true only when the user told you to do this in THIS message. When it is your own idea, it is false, and they get a button for it.
 - What a step needs before it, such as a connected computer or account, is put before it by ForgeOps. A step waits until it is really finished. Do not add steps that only look or open a page, unless the page is what they want.
@@ -159,6 +162,93 @@ def draft_of(wanted: Mapping[str, Any]) -> Draft:
     if not draft.goal and draft.steps:
         draft.goal = draft.steps[-1]["label"]
     return draft
+
+
+#: A folder in a sentence, on Windows or elsewhere. Where it ends nobody can tell, because its name may have spaces.
+_FOLDER: Final = re.compile(r"\b[A-Za-z]:[\\/][^\s\"']+|(?<![\w.:/])[~/](?:[\w.-]+/)+[\w.-]+")
+
+
+def held_against(sentence: str, steps: list[dict[str, Any]], folders: Sequence[str] = ()) -> list[str]:
+    """What somebody said and no step does. Places are added at once; for the rest the model is told what is missing.
+
+    `folders` are the ones of their projects. A sentence that names one of those means the project in it.
+    """
+    deploys = [one for one in steps if one["do"] == "deploy"]
+    if deploys and (said := places_said(sentence)):
+        _one_deploy_for_all(steps, deploys, said)
+    for one in (one for one in steps if one["do"] == "deploy"):
+        if words := _said_beside(sentence, one["args"]):
+            one.update(step("deploy", one["args"] | words, because=one.get("because", "")) | {"id": one["id"]})
+    missed = []
+    given = [str(value) for one in steps for value in one["args"].values()]
+    for match in _FOLDER.finditer(sentence):
+        rest = _plain_path(sentence[match.start() :].split("\n")[0])
+        used = any(
+            _begins_with(rest, one) or _begins_with(rest, one.rpartition("/")[0]) for one in map(_plain_path, given)
+        )
+        if used or any(_begins_with(rest, one) for one in map(_plain_path, folders)):
+            continue
+        if any(one["do"] in {"add_project", "use_project", "deploy"} for one in steps):
+            missed.append(
+                f"the user named the folder that begins with '{match.group(0)}', and no step uses it. Put the project there with "
+                "`add_project` and its `folder`, written as they wrote it"
+            )
+            break
+    return missed
+
+
+_REPOSITORY_NAME: Final = re.compile(
+    r"\brepo(?:sitory)?\b[^.\n]{0,40}?\b(?:named|called|by the name of|with the name)\s+(?:as\s+)?[\"'`]?([A-Za-z0-9][\w.-]{0,98}\w)",
+    re.I,
+)
+_PUBLIC: Final = re.compile(r"\bpublic\s+(?:git\s?hub\s+)?repo", re.I)
+_MADE_UP: Final = re.compile(
+    r"\b(?:dummy|fake|placeholder|made[- ]up|test)\s+(?:secr\w+|values?|keys?|variables?|env\w*|credentials?)|"
+    r"\b(?:secr\w+|values?|keys?|variables?|env\w*)\s+(?:as|with|to be)\s+(?:a\s+)?(?:dummy|fake|placeholder|made[- ]up|test)\b",
+    re.I,
+)
+
+
+def _said_beside(sentence: str, args: Mapping[str, str]) -> dict[str, str]:
+    """The names and values that go with a deployment, where the step does not have them."""
+    found = {}
+    if "github" in places_named(args.get("where", ""))[0]:
+        if not args.get("repository") and (name := _REPOSITORY_NAME.search(sentence)):
+            found["repository"] = name.group(1)
+        if not args.get("visibility") and _PUBLIC.search(sentence):
+            found["visibility"] = "public"
+    if not args.get("missing_values") and _MADE_UP.search(sentence):
+        found["missing_values"] = "test values"
+    return found
+
+
+def _plain_path(path: str) -> str:
+    return path.strip().replace("\\", "/").rstrip("/").casefold()
+
+
+def _begins_with(said: str, folder: str) -> bool:
+    """Whether what was said begins with this folder, and not with another one whose name only begins alike."""
+    return (
+        len(folder) > 3
+        and "/" in folder
+        and said.startswith(folder)
+        and not said[len(folder) : len(folder) + 1].isalnum()
+    )
+
+
+def _one_deploy_for_all(steps: list[dict[str, Any]], deploys: Sequence[dict[str, Any]], said: Sequence[str]) -> None:
+    """Every place they named, in one step: it is one project, one plan and one page to watch."""
+    first = deploys[0]
+    if len({one["args"].get("environment", "") for one in deploys}) > 1:
+        return  # different environments are different deployments
+    wanted = in_order({*said, *(p for one in deploys for p in places_named(one["args"].get("where", ""))[0])})
+    merged: dict[str, str] = {}
+    for one in deploys:
+        merged |= {key: value for key, value in one["args"].items() if key not in merged}
+    args = merged | {"where": ", ".join("this computer" if p == "computer" else p for p in wanted)}
+    steps[steps.index(first)] = step("deploy", args)
+    for other in deploys[1:]:
+        steps.remove(other)
 
 
 def _filled_in_later(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:

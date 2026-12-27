@@ -27,6 +27,7 @@ from starlette.responses import JSONResponse, Response
 from .ai.custom_endpoints import load_custom_endpoints, merge_custom_endpoints
 from .ai.embeddings import EmbeddingOrchestrator, SelfHostedEmbedder
 from .ai.generation_port import build_artifact_model
+from .ai.limits import ModelLimits
 from .ai.provider_credentials import LayeredKeyResolver
 from .ai.rate_limit.redis_bucket import RedisTokenBucketLimiter
 from .ai.routes import AIDeps
@@ -934,6 +935,9 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         tier_config=tier_config,
         tier_name=settings.generation_tier,
     )
+    app.state.model_limits = ModelLimits(redis_client)
+    if app.state.artifact_model is not None:
+        app.state.artifact_model.limits = app.state.model_limits
     if app.state.artifact_model is None:
         logger.info(
             "generation: no model is configured for tier %s; a request to generate is refused with that reason",
@@ -947,9 +951,11 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         )
 
     # Looks up the image tags and action versions a generated file names, in the registries themselves.
+    from .engineer.looking_up import ErrorLookup
     from .generation.references import ReferenceChecker
 
     app.state.reference_checker = ReferenceChecker()
+    app.state.error_lookup = ErrorLookup() if settings.look_up_errors else None
 
     # ORPHANED GENERATION RUNS. A run streams inside its HTTP request, so no run outlives the process that
     # served it; one still `running` past the run deadline was abandoned and would otherwise read as

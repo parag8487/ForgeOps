@@ -31,16 +31,16 @@ prove themselves in another way.
 
 ## A deployment through the API
 
-| | Request | Answer |
-| :- | :- | :- |
-| 1 | `POST /projects/{id}/plans` | the plan, from the readiness score |
-| 2 | `POST /plans/{id}/consult`, then `PUT /plans/{id}/answers` | the engineer's questions; `{"decide_for_me": true}` takes what it recommends |
-| 3 | `POST /plans/{id}/files`, then `PUT /plans/{id}/files` | the files it proposes, kept or dropped |
-| 4 | `POST /plans/{id}/prompt`, `PUT /plans/{id}/prompt` | the prompt, which can be edited |
-| 5 | `POST /generation/runs` with `plan_id` | the files, streamed, and one change set with all of them |
-| 6 | `POST /approvals/{change_set}/approve` | the agent writes them, with a backup |
-| 7 | `POST /projects/{id}/deployments` with `environment_id`, `plan_id` and `step` | the deployment |
-| 8 | for infrastructure: `POST …/deployments/{d}/apply` with the `plan_digest` that was seen | exactly that plan is carried out. `…/turn-down` says no to it |
+|     | Request                                                                                 | Answer                                                                       |
+| :-- | :-------------------------------------------------------------------------------------- | :--------------------------------------------------------------------------- |
+| 1   | `POST /projects/{id}/plans`                                                             | the plan, from the readiness score                                           |
+| 2   | `POST /plans/{id}/consult`, then `PUT /plans/{id}/answers`                              | the engineer's questions; `{"decide_for_me": true}` takes what it recommends |
+| 3   | `POST /plans/{id}/files`, then `PUT /plans/{id}/files`                                  | the files it proposes, kept or dropped                                       |
+| 4   | `POST /plans/{id}/prompt`, `PUT /plans/{id}/prompt`                                     | the prompt, which can be edited                                              |
+| 5   | `POST /generation/runs` with `plan_id`                                                  | the files, streamed, and one change set with all of them                     |
+| 6   | `POST /approvals/{change_set}/approve`                                                  | the agent writes them, with a backup                                         |
+| 7   | `POST /projects/{id}/deployments` with `environment_id`, `plan_id` and `step`           | the deployment                                                               |
+| 8   | for infrastructure: `POST …/deployments/{d}/apply` with the `plan_digest` that was seen | exactly that plan is carried out. `…/turn-down` says no to it                |
 
 Steps 2, 3, 4 and 5 are streams. `POST /projects/{id}/fix` diagnoses a deployment that failed, and
 `POST /projects/{id}/improve` changes one that works. Afterwards `GET …/deployments/{d}/now`, `…/log`, `…/actions`,
@@ -77,11 +77,11 @@ not RFC 9457 conforming.
 
 ## Health and readiness
 
-| Route                | Purpose                 | Dependency I/O                                         | Success                                                                                    | Failure                                                           |
-| :------------------- | :---------------------- | :----------------------------------------------------- | :----------------------------------------------------------------------------------------- | :---------------------------------------------------------------- |
+| Route                | Purpose                 | Dependency I/O                                         | Success                                                                                | Failure                                                           |
+| :------------------- | :---------------------- | :----------------------------------------------------- | :------------------------------------------------------------------------------------- | :---------------------------------------------------------------- |
 | `GET /health`        | Liveness                | none                                                   | `200 {"status":"ok","version":"…","commit":"…"}`, including during a dependency outage | only when the process is dead or wedged                           |
-| `GET /health/ready`  | Readiness               | PostgreSQL `SELECT 1` + Redis `PING`, 2 s timeout each | `200 {"status":"ready","checks":{"postgres":"ok","redis":"ok"}}`                           | RFC 9457 `503`, one `errors[]` item per failed or timed-out check |
-| `GET /api/v1/health` | Versioned liveness echo | none                                                   | `200`                                                                                      | process-level failure only                                        |
+| `GET /health/ready`  | Readiness               | PostgreSQL `SELECT 1` + Redis `PING`, 2 s timeout each | `200 {"status":"ready","checks":{"postgres":"ok","redis":"ok"}}`                       | RFC 9457 `503`, one `errors[]` item per failed or timed-out check |
+| `GET /api/v1/health` | Versioned liveness echo | none                                                   | `200`                                                                                  | process-level failure only                                        |
 
 `/health` is the container liveness check. `/health/ready` is the gate polled by
 `scripts/dev-up.sh` after startup.
@@ -128,9 +128,9 @@ ships one descriptor, for the agent's `agent.health` tool.
 
 ## Model routing
 
-| Route                 | Method | Notes                                                                                                                            |
-| :-------------------- | :----- | :------------------------------------------------------------------------------------------------------------------------------- |
-| `/api/v1/ai/tiers`    | `GET`  | The six tiers with protocol, availability reason, and circuit-breaker state                                                      |
+| Route                 | Method | Notes                                                                                                                    |
+| :-------------------- | :----- | :----------------------------------------------------------------------------------------------------------------------- |
+| `/api/v1/ai/tiers`    | `GET`  | The six tiers with protocol, availability reason, and circuit-breaker state                                              |
 | `/api/v1/ai/complete` | `POST` | Fixed order: OIDC verify → require `claims.sub` → Redis token-bucket limiter → semantic cache → registry/router/provider |
 
 Before admission completes, no semantic-cache or provider operation runs. Invalid bearer
@@ -158,7 +158,7 @@ An agent and the backend speak JSON-RPC 2.0 over a WebSocket that the agent open
 <!-- Generated by scripts/dump-openapi.py from the live app. Do not edit by hand:
      `python scripts/dump-openapi.py --check` fails the build when this drifts. -->
 
-The application publishes **215 operations across 183 paths**.
+The application publishes **216 operations across 184 paths**.
 
 ### `agents`
 
@@ -187,6 +187,7 @@ The application publishes **215 operations across 183 paths**.
 | `DELETE` | `/api/v1/ai/endpoints/custom/{endpoint_id}` | Delete Custom Endpoint | principal |
 | `POST` | `/api/v1/ai/endpoints/probe` | Probe Arbitrary Endpoint | principal |
 | `POST` | `/api/v1/ai/endpoints/{endpoint_id}/test` | Test Endpoint Connection | principal |
+| `GET` | `/api/v1/ai/limits` | Which models have used up what their key allows | principal |
 | `GET` | `/api/v1/ai/tiers` | List Tiers | principal |
 
 ### `analysis`

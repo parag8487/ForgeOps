@@ -58,6 +58,8 @@ IN_AWS = {
         },
     ],
 }
+#: Whatever order a plan was made in, the user's own computer comes first, and what costs money after it.
+TO_AWS = 1
 
 
 class Shop:
@@ -81,7 +83,7 @@ class Shop:
 
     async def deploy(self, **more: Any) -> Any:
         return await self.client.post(
-            self.at, json={"environment_id": self.environment, "plan_id": self.plan, "step": 0, **more}
+            self.at, json={"environment_id": self.environment, "plan_id": self.plan, "step": TO_AWS, **more}
         )
 
     async def start(self) -> str:
@@ -431,7 +433,7 @@ async def test_it_can_be_looked_at_and_looked_after(shop: Shop, client: AsyncCli
 
 async def test_a_container_of_this_computer_has_the_same_page(shop: Shop, client: AsyncClient, project_id: str) -> None:
     shop.environment = await environment(client, project_id, requires_approval=False)
-    started = await shop.deploy(step=1, auto_approve=True)
+    started = await shop.deploy(step=0, auto_approve=True)
     deployment = started.json()["deployment"]["id"]
     await shop.computer.answers(
         "succeeded",
@@ -1001,7 +1003,7 @@ async def test_what_runs_is_changed_the_way_its_owner_wants(
     async with readiness_app.state.sessionmaker() as session:
         reason = await session.execute(
             text(
-                "SELECT delivery -> 0 -> 'settings' -> 'images' -> 0 ->> 'platform' FROM deployment_plans WHERE id = :p"
+                "SELECT delivery -> 1 -> 'settings' -> 'images' -> 0 ->> 'platform' FROM deployment_plans WHERE id = :p"
             ),
             {"p": shop.plan},
         )

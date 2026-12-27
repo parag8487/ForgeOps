@@ -103,6 +103,8 @@ class Ctx:
     began: str = ""
     job_id: str = ""
     step_id: str = ""
+    #: What the user said, word for word, without anything that looks like a secret.
+    said: str = ""
 
     # ── what was asked for ──
 

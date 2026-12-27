@@ -352,6 +352,9 @@ async def set_provider_credential(
     if resolver is not None:
         resolver.replace_snapshot({r: v for r, (v, _record) in stored.items()})
 
+    if (limits := getattr(request.app.state, "model_limits", None)) is not None:
+        await limits.forget()
+
     record = stored[ref][1]
     return ProviderCredentialResponse(key_ref=ref, length=record.value_length, hint=record.value_hint)
 
@@ -699,6 +702,36 @@ async def probe_arbitrary_endpoint(
         detail=result.detail,
         model_reported=result.model_reported,
         latency_ms=result.latency_ms,
+    )
+
+
+class ReachedLimit(BaseModel):
+    model: str
+    #: How many requests a day the key allows for this model. None when the provider does not say.
+    requests: int | None = None
+    back_at: str | None = None
+
+
+class LimitsResponse(BaseModel):
+    """What the page needs to say that the AI key's limit is reached, and whether anything can still think."""
+
+    reached: list[ReachedLimit]
+    #: How many models plans, files and repairs may use.
+    models: int
+    nothing_left: bool
+
+
+@read_router.get("/limits", response_model=LimitsResponse, summary="Which models have used up what their key allows")
+async def reached_limits(request: Request) -> LimitsResponse:
+    limits = getattr(request.app.state, "model_limits", None)
+    reached = await limits.reached() if limits is not None else []
+    said = str(request.app.state.settings.generation_default_endpoints or "")
+    used = [name.strip() for name in said.split(",") if name.strip()]
+    spent = {one["model"] for one in reached}
+    return LimitsResponse(
+        reached=[ReachedLimit(**one) for one in reached if one["model"] in used],
+        models=len(used),
+        nothing_left=bool(used) and spent >= set(used),
     )
 
 

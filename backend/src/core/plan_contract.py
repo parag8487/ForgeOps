@@ -274,7 +274,9 @@ class DeliverySettings(_Contract):
     namespace: str | None = Field(default=None, max_length=63)
     release: str | None = Field(default=None, max_length=53, description="helm: the release name.")
     directory: str | None = Field(
-        default=None, description="opentofu: the module directory. helm: the chart directory."
+        default=None,
+        description="opentofu: the module directory. helm: the chart directory. vercel: the folder of the project that holds the site, "
+        "with its own package.json or index.html; '.' for the whole project.",
     )
     environment: list[str] = Field(default_factory=list, description="Names of the variables the user has to provide.")
     secret: str | None = Field(

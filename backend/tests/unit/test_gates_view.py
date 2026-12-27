@@ -67,3 +67,14 @@ def test_one_that_was_stopped_shows_what_was_done() -> None:
     assert (
         _short(gates_of(_run("cancelled"), run_status="cancelled", lines=_at("pulling node"))) == "ok ok ok . . . . -"
     )
+
+
+def test_the_gates_follow_the_place_that_is_being_delivered_and_not_the_one_that_failed() -> None:
+    def places(first: str, second: str, seven: str = "pending") -> list[Any]:
+        run = _run(first, seven, phase="image build")
+        return [*run[:4], _stage("vercel_deploy", second), run[4]]
+
+    now = [("vercel_deploy", "Vercel cloud build progress: state is 'BUILDING'")]
+    assert _short(gates_of(places("failed", "running"), run_status="running", lines=now)) == "ok ok ok > - - - -"
+    assert _short(gates_of(places("failed", "succeeded", "running"), run_status="running")) == "ok ok ok ok ok ok > -"
+    assert _short(gates_of(places("failed", "succeeded", "succeeded"), run_status="failed")) == "ok ok ok x . . ok -"

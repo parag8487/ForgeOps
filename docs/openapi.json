@@ -893,6 +893,14 @@
             ],
             "title": "Parent Run Id"
           },
+          "places": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Places",
+            "type": "array"
+          },
           "post_generation_readiness": {
             "anyOf": [
               {
@@ -2019,6 +2027,14 @@
                 "type": "null"
               }
             ]
+          },
+          "without": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 6,
+            "title": "Without",
+            "type": "array"
           },
           "workspace_path": {
             "anyOf": [
@@ -4025,6 +4041,33 @@
         "title": "InterpretRequest",
         "type": "object"
       },
+      "LimitsResponse": {
+        "description": "What the page needs to say that the AI key's limit is reached, and whether anything can still think.",
+        "properties": {
+          "models": {
+            "title": "Models",
+            "type": "integer"
+          },
+          "nothing_left": {
+            "title": "Nothing Left",
+            "type": "boolean"
+          },
+          "reached": {
+            "items": {
+              "$ref": "#/components/schemas/ReachedLimit"
+            },
+            "title": "Reached",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reached",
+          "models",
+          "nothing_left"
+        ],
+        "title": "LimitsResponse",
+        "type": "object"
+      },
       "LogEntryPublicResponse": {
         "description": "Individual public log line entry.",
         "properties": {
@@ -5027,6 +5070,41 @@
           "hint"
         ],
         "title": "ProviderCredentialResponse",
+        "type": "object"
+      },
+      "ReachedLimit": {
+        "properties": {
+          "back_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Back At"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "requests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requests"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "title": "ReachedLimit",
         "type": "object"
       },
       "ReadinessCheckResponse": {
@@ -8434,6 +8512,27 @@
           }
         },
         "summary": "Test Endpoint Connection",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/v1/ai/limits": {
+      "get": {
+        "operationId": "reached_limits_api_v1_ai_limits_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LimitsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Which models have used up what their key allows",
         "tags": [
           "ai"
         ]

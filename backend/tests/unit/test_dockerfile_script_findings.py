@@ -149,3 +149,46 @@ def test_a_pattern_beside_a_file_that_exists_may_match_nothing() -> None:
     assert "client/*.lock" in alone
     [named] = dockerfile_missing_copy_sources("COPY client/package.json client/yarn.lock ./", there)
     assert "client/yarn.lock" in named
+
+
+def test_a_source_outside_the_build_context_is_told_with_the_right_path() -> None:
+    """Real Gemini wrote the same COPY line three times: it was only told that the file does not exist, and it does."""
+    from src.generation.artifact_checks import dockerfile_missing_copy_sources
+
+    [first, whole] = dockerfile_missing_copy_sources(
+        "COPY web/package.json ./\nCOPY web/ ./web/", ["package.json", "src/a.ts"], "./web"
+    )
+    assert "built from the folder 'web'" in first and first.endswith("'package.json'")
+    assert whole.endswith("'.' is the whole folder")
+    [other] = dockerfile_missing_copy_sources("COPY ../shared ./", ["package.json"], "web")
+    assert other.endswith("every source is written from there")
+
+
+#: An application in a folder of the project, the way the owner's is.
+BELOW = {
+    "shop/package.json": '{"scripts": {"build": "next build", "start": "next start"}, "devDependencies": {"next": "15"}}'
+}
+
+
+def test_copying_the_folder_of_the_application_brings_its_manifest() -> None:
+    """Three right Dockerfiles in a row were refused, because only `COPY . .` counted as copying the application."""
+    whole = "FROM node:22\nWORKDIR /app\nCOPY shop/ ./\nRUN npm ci\nRUN npm run build\n"
+    assert dockerfile_script_findings(whole, BELOW) == []
+    in_place = 'FROM node:22\nWORKDIR /app\nCOPY ["./shop", "./shop"]\nRUN cd shop && npm ci && npm run build\n'
+    assert dockerfile_script_findings(in_place, BELOW) == []
+    other = "FROM node:22\nWORKDIR /app\nCOPY docs/ ./\nRUN npm ci\nRUN npm run build\n"
+    assert any("never copies package.json" in f for f in dockerfile_script_findings(other, BELOW))
+
+
+def test_a_stage_that_begins_with_another_one_has_everything_of_it() -> None:
+    staged = (
+        "FROM node:22 AS deps\nWORKDIR /app\nCOPY shop/package.json ./\nRUN npm ci\n"
+        "FROM deps AS build\nCOPY shop/src ./src\nRUN npm run build\n"
+        'FROM node:22\nWORKDIR /srv\nCOPY --from=build /app ./\nCMD ["npm", "start"]\n'
+    )
+    assert dockerfile_script_findings(staged, BELOW) == []
+    copied = (
+        "FROM node:22 AS build\nWORKDIR /app\nCOPY . .\nRUN cd shop && npm ci && npm run build\n"
+        'FROM node:22\nWORKDIR /srv\nCOPY --from=build /app/shop ./\nCMD ["npm", "start"]\n'
+    )
+    assert dockerfile_script_findings(copied, BELOW) == []

@@ -63,6 +63,8 @@ THREE_WAYS = {
         },
     ],
 }
+#: The order they are delivered in: the user's own computer first, and what costs money last.
+COMPOSE, OPENTOFU = 1, 3
 VALUE, VAULTED = "postgres://shop:" + "a-real-looking-value" + "@db/shop", "kept-in-the-vault-1"
 
 
@@ -163,7 +165,7 @@ async def test_infrastructure_and_clusters_get_theirs_too(
     environment = await _environment(client, project_id, **values)
     plan = await _planned(client, project_id, provider)
 
-    infrastructure = (await _deploy(client, project_id, plan, environment, 1))["deployment"]
+    infrastructure = (await _deploy(client, project_id, plan, environment, OPENTOFU))["deployment"]
     assert infrastructure["status"] == "planning"
     await readiness_app.state.agent_hub._deps.results.record_read(  # noqa: SLF001 - the composed one
         command_id=wire.commands[0]["command_id"],
@@ -200,11 +202,11 @@ async def test_pressing_the_button_is_the_decision_unless_the_environment_asks_f
     guarded = await _environment(client, project_id, name="customers", confirm=True)
     plan = await _planned(client, project_id, provider)
 
-    by_a_script = await _deploy(client, project_id, plan, here, 3)
+    by_a_script = await _deploy(client, project_id, plan, here, COMPOSE)
     assert by_a_script["requires_approval"] is True, "nobody said yes, and three files are more than a routine change"
-    asked = await _deploy(client, project_id, plan, guarded, 3, auto_approve=True)
+    asked = await _deploy(client, project_id, plan, guarded, COMPOSE, auto_approve=True)
     assert asked["requires_approval"] is True and wire.commands == []
-    pressed = await _deploy(client, project_id, plan, here, 3, auto_approve=True)
+    pressed = await _deploy(client, project_id, plan, here, COMPOSE, auto_approve=True)
     assert pressed["requires_approval"] is False and len(wire.commands) == 1
 
 
@@ -216,7 +218,7 @@ async def test_the_user_has_the_last_word_on_what_it_needs(
     said = await client.put(f"/api/v1/plans/{plan}/values", json={"not_needed": ["DATABASE_URL"]})
     assert said.status_code == 200, said.text
     needed = [step["settings"]["environment"] for step in said.json()["delivery"]]
-    assert needed == [[], ["TF_VAR_db_password"], [], []] and said.json()["stage"] == "proposed", "nothing else changes"
+    assert needed == [[], [], [], ["TF_VAR_db_password"]] and said.json()["stage"] == "proposed", "nothing else changes"
 
 
 async def test_the_live_log_ends_when_the_deployment_does(

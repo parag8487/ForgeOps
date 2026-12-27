@@ -233,6 +233,8 @@ class CreateAutonomousRunRequest(BaseModel):
     plan_id: uuid.UUID | None = None
     #: Carry out only this step of the plan. This is the button beside a step in manual mode.
     step: int | None = Field(default=None, ge=0, le=31)
+    #: Places of the plan that are left out this time, by their ids in `core.places`. The others are done without them.
+    without: list[str] = Field(default_factory=list, max_length=6)
     #: Where the agent delivers to. The project's first environment when it is not given.
     environment_id: uuid.UUID | None = None
     #: The model for a plan the engineer makes alone.
@@ -387,6 +389,8 @@ class AutonomousRunPublicResponse(BaseModel):
     agent_connected: bool | None = None
     #: G1 to G8, with what each is doing. See `gates_view.gates_of`.
     gates: list[dict[str, Any]] = Field(default_factory=list)
+    #: Every place this run delivers to, with its state and its links. See `where_it_is.places_of`.
+    places: list[dict[str, Any]] = Field(default_factory=list)
     initial_readiness: ReadinessCheckpointPublicResponse | None = None
     post_generation_readiness: ReadinessCheckpointPublicResponse | None = None
     readiness_checkpoints: list[ReadinessCheckpointPublicResponse] = Field(default_factory=list)

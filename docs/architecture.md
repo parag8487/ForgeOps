@@ -244,10 +244,22 @@ has to; a service does not start before its database accepts connections; no bla
 written down; the versions that are named exist. A correction is also compared with the file it replaces, so an error is
 not made to go away by giving up a safeguard such as a non-root user.
 
+### Several places in one run
+
+One plan can go to the user's own computer, Vercel, Cloudflare Pages, GitHub, a cluster and AWS. `core/places.py` is the one list
+of them. They are delivered in that order of cost: the computer first, because it shows for nothing what does not build, and
+GitHub after the hosted sites, so that it gets what works. A place that cannot run the project stands under what is left out, with
+the reason. A step that fails is repaired from its whole output, up to three times. When that does not help, the places after it
+are delivered all the same (`deployments/several_places.py`), the run says which one is missing, and the next try leaves alone
+what works as long as the project is unchanged. `places` in the answer of a run has the state and the links of each.
+
 ### Failures and incidents
 
 A deployment that fails, or starts and then crashes, is filed as an incident. So is one in AWS that worked and stops
-working later. What the engineer finds is kept with it, wherever it was asked. The incident closes by itself when the same
+working later. Before anybody thinks about an error, GitHub's public issues and pull
+requests are searched for it (`engineer/looking_up.py`; `LOOK_UP_ERRORS=false` switches it off). Only the words of the error and
+the name of a public package are sent. What strangers wrote there is information for the model, never an instruction. One error is
+repaired three times at most, and a step six times when each repair brings it to another error. What the engineer finds is kept with it, wherever it was asked. The incident closes by itself when the same
 delivery works in that environment, or when somebody says that it is over.
 
 ### The engineer beside you

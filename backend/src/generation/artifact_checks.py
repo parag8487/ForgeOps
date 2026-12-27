@@ -43,7 +43,7 @@ import fnmatch
 import json
 import posixpath
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any, Final
 
 import yaml
@@ -1112,11 +1112,12 @@ def _tools_needed(command: str, dev: set[str]) -> list[str]:
     return sorted(needed)
 
 
-def _copy_brings(operands: list[str], source_root: str | None) -> tuple[bool, bool]:
+def _copy_brings(operands: list[str], source_root: str | None, applications: Collection[str] = ()) -> tuple[bool, bool]:
     """Whether a COPY's sources bring a package.json and/or a node_modules tree into the stage.
 
     `source_root` is the WORKDIR of the stage named by `--from`, or None for the build context. Copying that
-    directory (or `.` from the context) brings the whole application; copying `/app/dist` does not.
+    directory (or `.` from the context) brings the whole application; copying `/app/dist` does not. `applications` are the
+    names of the folders that have a package.json of their own, and copying one of those brings that application.
     """
     manifest = modules = False
     for source in operands:
@@ -1126,6 +1127,7 @@ def _copy_brings(operands: list[str], source_root: str | None) -> tuple[bool, bo
             whole_dir = norm == "."
         else:
             whole_dir = norm in (".", "/", posixpath.normpath(source_root))
+        whole_dir = whole_dir or base.lower() in applications
         if whole_dir or base == "package*.json" or (base.startswith("package") and base.endswith(".json")):
             manifest = True
         if (whole_dir and source_root is not None) or base == "node_modules":
@@ -1148,15 +1150,21 @@ def dockerfile_script_findings(dockerfile: str, existing: Mapping[str, str]) -> 
     findings: list[str] = []
     has_manifest, install, has_modules = False, "none", False
     workdirs: dict[str, str] = {}
+    applications = {
+        p.replace("\\", "/").lower().split("/")[-2] for p in existing if p.lower().endswith("/package.json")
+    }
+    #: What each finished stage holds. A stage that begins `FROM` another one starts with all of it.
+    held: dict[str, tuple[bool, str, bool, str]] = {}
     stage, workdir = "", "/"
     for line in dockerfile.splitlines():
         stripped = line.strip()
-        start = re.match(r"(?i)^FROM\s+\S+(?:\s+AS\s+(\S+))?", stripped)
+        start = re.match(r"(?i)^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?", stripped)
         if start:
             if stage:
                 workdirs[stage] = workdir
-            stage, workdir = (start.group(1) or "").lower(), "/"
-            has_manifest, install, has_modules = False, "none", False
+                held[stage] = (has_manifest, install, has_modules, workdir)
+            stage = (start.group(2) or "").lower()
+            has_manifest, install, has_modules, workdir = held.get(start.group(1).lower(), (False, "none", False, "/"))
             continue
         wd = re.match(r"(?i)^WORKDIR\s+(\S+)", stripped)
         if wd:
@@ -1167,7 +1175,9 @@ def dockerfile_script_findings(dockerfile: str, existing: Mapping[str, str]) -> 
             tokens = [t.strip('"[],') for t in copy.group(1).split()]
             origin = next((t.split("=", 1)[1].lower() for t in tokens if t.lower().startswith("--from=")), None)
             sources = [t for t in tokens if t and not t.startswith("--")][:-1]
-            manifest, modules = _copy_brings(sources, None if origin is None else workdirs.get(origin, "/"))
+            manifest, modules = _copy_brings(
+                sources, None if origin is None else workdirs.get(origin, "/"), applications
+            )
             has_manifest = has_manifest or manifest
             has_modules = has_modules or modules
             continue
@@ -1215,7 +1225,20 @@ def in_context(paths: Iterable[str], context: str) -> list[str]:
     return [p[len(base) + 1 :] if base else p for p in cleaned if not base or p.lower().startswith(base.lower() + "/")]
 
 
-def dockerfile_missing_copy_sources(dockerfile: str, existing: Iterable[str]) -> list[str]:
+def _why_absent(source: str, context: str) -> str:
+    """Said with the folder the image is built from. Without it a model wrote the same line three times, and was right that
+    the file exists."""
+    base = posixpath.normpath(context.replace("\\", "/")).strip("/") if context.strip("./") else ""
+    if not base:
+        return "which does not exist in the project"
+    said = f"which is not in the build context. This image is built from the folder '{base}', so every source is written from there"
+    inside = source.removeprefix("./")
+    if inside.rstrip("/").lower() == base.lower():
+        return f"{said}: '.' is the whole folder"
+    return f"{said}: '{inside[len(base) + 1 :]}'" if inside.lower().startswith(base.lower() + "/") else said
+
+
+def dockerfile_missing_copy_sources(dockerfile: str, existing: Iterable[str], context: str = ".") -> list[str]:
     """`COPY`/`ADD` sources that do not exist among `existing`, the paths of the build context.
 
     `COPY package.json yarn.lock ./` in a project that has package-lock.json fails the build on the missing
@@ -1254,7 +1277,7 @@ def dockerfile_missing_copy_sources(dockerfile: str, existing: Iterable[str]) ->
         # A pattern may match nothing as long as something else in the same line is copied.
         several = len(absent) < len(operands) - 1
         findings += [
-            f"'{stripped}' copies '{source}', which does not exist in the project"
+            f"'{stripped}' copies '{source}', {_why_absent(source, context)}"
             for source in absent
             if not (several and any(c in source for c in "*?["))
         ]
@@ -1342,7 +1365,7 @@ def validate_artifacts(
                 findings.append(f"{path}: {mismatch}")
             findings.extend(f"{path}: {f}" for f in dockerfile_script_findings(body, existing))
             per_context = [
-                dockerfile_missing_copy_sources(body, in_context(available, context))
+                dockerfile_missing_copy_sources(body, in_context(available, context), context)
                 for context in (contexts or {}).get(path) or default_contexts(path)
             ]
             fewest = min(per_context, key=len)

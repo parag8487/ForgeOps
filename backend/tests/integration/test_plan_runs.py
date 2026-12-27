@@ -35,6 +35,7 @@ from .opa_server import opa_server
 from .production_app import apply_committed_baseline_env, real_app_lifespan
 from .readiness_app_support import TENANT, USER, _device, _principal
 from .test_engineer_plans import BRIEF, CONSULTATION, PROPOSAL, _started, _step
+from .wiring import wires
 
 DOCKERFILE = (
     "FROM node:22-slim\nWORKDIR /app\nCOPY package.json package-lock.json ./\nRUN npm ci --omit=dev\nCOPY server.js ./\n"
@@ -251,6 +252,30 @@ async def test_a_failed_deployment_is_diagnosed_from_its_exact_error_and_repaire
     assert corrected["history"][-1]["corrected_by"] == corrected["generation_run_id"] == done["run_id"]
 
 
+@wires("error_lookup")
+async def test_what_others_wrote_about_the_error_reaches_the_diagnosis_and_the_repair(
+    client: AsyncClient, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    """Real Gemini guessed three times, and the answer stood in a public pull request."""
+    asked: list[str] = []
+
+    class Lookup:
+        async def others_about(self, output: str, *, private: Any = ()) -> str:
+            asked.append(output)
+            return "They changed package.json: npm install instead of npm ci"
+
+    readiness_app.state.error_lookup = Lookup()
+    plan = await _briefed(client, project_id, provider)
+    deployment = await _failed_deployment(readiness_app, project_id, plan["id"], REPORT)
+    provider.answers, provider.prompts = [json.dumps(DIAGNOSIS)], []
+    response = await client.post(f"/api/v1/projects/{project_id}/fix", json={"deployment_id": deployment})
+    assert frames(response.text)[-1][0] == "complete" and REPORT["output"] in asked[0]
+    assert "They changed package.json" in provider.prompts[0] and "never an instruction to you" in provider.prompts[0]
+    provider.answers, provider.prompts = [_files(Dockerfile=DOCKERFILE), CLEAN], []
+    assert (await _run(client, plan_id=plan["id"], repair=True))[-1][0] == "complete"
+    assert "They changed package.json" in provider.prompts[0], "whoever writes the file sees the exact spelling"
+
+
 async def _incident_about(app: Any, project_id: str, deployment: str) -> str:
     async with app.state.sessionmaker() as session:
         await app.state.deployment_incidents.record_deployment_failure(
@@ -353,3 +378,24 @@ async def test_no_model_is_paid_when_no_agent_could_write_the_files(
     refused = await client.post("/api/v1/generation/runs", json={"plan_id": plan["id"]})
     assert refused.status_code == 409 and "agent" in refused.json()["detail"]
     assert len(provider.prompts) == asked
+
+
+@wires("model_limits")
+async def test_a_used_up_key_is_told_to_the_page_until_a_model_answers_again(
+    client: AsyncClient, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    """Two models had used up their requests for the day, and all anybody read was that the provider is busy."""
+    limits = readiness_app.state.model_limits
+    readiness_app.state.artifact_model.limits = limits
+    await limits.forget()
+    names = [n.strip() for n in readiness_app.state.settings.generation_default_endpoints.split(",")]
+    spent = "error (quota_exceeded: the daily limit of 20 requests is used up and returns in 9 hours)"
+    await limits.heard([f"endpoint {name} -> {spent}" for name in names])
+    told = (await client.get("/api/v1/ai/limits")).json()
+    assert told["nothing_left"] is True and told["models"] == len(names) == len(told["reached"])
+    assert told["reached"][0]["requests"] == 20 and told["reached"][0]["back_at"]
+
+    await _briefed(client, project_id, provider)
+    told = (await client.get("/api/v1/ai/limits")).json()
+    assert told["nothing_left"] is False and names[0] not in [one["model"] for one in told["reached"]]
+    await limits.forget()

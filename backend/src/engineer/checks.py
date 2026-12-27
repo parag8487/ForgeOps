@@ -11,6 +11,16 @@ from typing import Final
 
 from ..core.feasibility import another_platform
 from ..core.needed_values import STORE_ADDRESS
+from ..core.places import (
+    BY_ID,
+    PLACES,
+    Place,
+    delivered_in_order,
+    in_words,
+    missing_places,
+    place_of_option,
+    places_said,
+)
 from ..core.plan_contract import (
     ALWAYS_ASKED,
     CONTAINER_FILE,
@@ -31,31 +41,6 @@ from ..core.project_dossier import ProjectDossier, looks_like_deployment_file
 
 #: Kinds with nothing running, for which copies and restarts are not a question.
 _NOTHING_RUNS: Final = frozenset({"cli", "library", "mobile", "desktop", "static_site"})
-#: What everybody is offered, with how to tell that it was offered already. ForgeOps can do the first at once and for
-#: nothing; the second is where many people have to go.
-_PLACES: Final = (
-    (
-        re.compile(
-            r"\b(?:your|my|own|this|the user's|local)\s+(?:own\s+)?(?:computer|machine|laptop|pc)\b|\blocal(?:ly|host)?\b",
-            re.I,
-        ),
-        Choice(
-            id="own_computer",
-            label="Your own computer, in Docker",
-            detail="ForgeOps builds the containers and starts them here by itself. It costs nothing, and it runs while this computer "
-            "and Docker do.",
-        ),
-    ),
-    (
-        re.compile(r"\b(?:AWS|Amazon|Google Cloud|GCP|Azure)\b"),
-        Choice(
-            id="large_cloud",
-            label="A large cloud: AWS, Google Cloud or Azure",
-            detail="I choose the service that fits this project and write what creates it. You need an account there, and it "
-            "costs money. Say below which one it is and what you have there already.",
-        ),
-    ),
-)
 #: What a model writes where only the user has the real value.
 _MADE_UP: Final = re.compile(
     r"\bexample\.(?:com|org|net)\b|\b(?:your|my)[-_. ]?(?:domain|company|org|app)\b|<[^>]+>", re.I
@@ -77,8 +62,11 @@ def _located(evidence: Sequence[Evidence], dossier: ProjectDossier) -> list[Evid
     return found
 
 
-def ground_consultation(consultation: Consultation, dossier: ProjectDossier) -> Consultation:
-    """Give every quote its line, and drop the ones that are not in the project."""
+def ground_consultation(
+    consultation: Consultation, dossier: ProjectDossier, *, wish: str = "", connected: Collection[str] = ()
+) -> Consultation:
+    """Give every quote its line, and drop the ones that are not in the project. `wish` is what the user said they want, and
+    `connected` are the accounts ForgeOps has."""
     grounded = consultation.model_copy(deep=True)
     for item in (*grounded.questions, *grounded.settled, *grounded.understanding.concerns):
         item.evidence = _located(item.evidence, dossier)
@@ -87,26 +75,75 @@ def ground_consultation(consultation: Consultation, dossier: ProjectDossier) -> 
             question.recommended = [r for r in question.recommended if not _MADE_UP.search(r)]
         elif len(question.options) == 1:
             question.recommended = [question.options[0].id]
-    _offer_every_place(grounded)
+    _offer_every_place(grounded, said=places_said(wish), connected=connected)
     return grounded
 
 
-def _offer_every_place(consultation: Consultation) -> None:
-    """Add the two places everybody is asked about where the engineer left them out."""
+#: How many options one question can have.
+_MOST_OPTIONS: Final = 10
+
+
+def _offer_every_place(consultation: Consultation, *, said: Sequence[str], connected: Collection[str]) -> None:
+    """The question where it goes always shows every place, and several can be chosen. What the user named is chosen already."""
     kinds = {s.kind for s in consultation.understanding.services}
     where = next(
         (q for q in consultation.questions if q.topic == "target" and q.kind != "text" and q.only_if is None), None
     )
     if where is None or (kinds and not kinds - (_NOTHING_RUNS - {"static_site"})):
         return
-    missing = [place for named, place in _PLACES if not any(named.search(option.label) for option in where.options)]
-    where.options = [*where.options, *(place.model_copy() for place in missing)]
+    where.kind = "many"
+    thought_of: dict[str, list[Choice]] = {}
+    others: list[Choice] = []
     for option in where.options:
+        place = place_of_option(option.label)
+        (thought_of.setdefault(place.id, []) if place is not None else others).append(option)
+    taken = {option.id for option in where.options}
+    offered: list[Choice] = []
+    for place in PLACES:
+        # A cluster is only offered to somebody who has one or speaks of one. The others anybody can have.
+        if place.id not in thought_of and (place.id != "kubernetes" or place.id in said):
+            own_id = place.id if place.id not in taken else f"to_{place.id}"
+            thought_of[place.id] = [Choice(id=own_id, label=place.label, detail=place.detail)]
+        for option in thought_of.get(place.id, []):
+            _say_what_it_takes(option, place, connected=connected, has_a_server=bool(kinds & _GOES_ON))
+            offered.append(option)
+    where.options = [*offered, *others][:_MOST_OPTIONS]
+    if said:
+        chosen = []
+        for one in said:
+            fits = thought_of[one]
+            chosen.append(next((o.id for o in fits if o.id in where.recommended), fits[0].id))
+        where.recommended, where.because = chosen, "That is what you said."
+
+
+def _say_what_it_takes(option: Choice, place: Place, *, connected: Collection[str], has_a_server: bool) -> None:
+    """What somebody has to know before they choose it: the account it needs, and whether it can run this project at all."""
+    if place.id == "computer" and not re.search(r"docker|contain|kubernetes|compose", option.label, re.I):
         # People look for the word Docker, and a plain "Your own computer" did not tell them that it runs in containers.
-        if _PLACES[0][0].search(option.label) and not re.search(
-            r"docker|contain|kubernetes|compose", option.label, re.I
-        ):
-            option.label = f"{option.label.rstrip('. ')}, in Docker"[:120]
+        option.label = f"{option.label.rstrip('. ')}, in Docker"[:120]
+    notes = []
+    if place.only_files and has_a_server:
+        notes.append("Part of this project is a server, and that part cannot run there.")
+    if place.account in {"github", "vercel", "cloudflare"}:
+        name = BY_ID[place.id].name.split(" ")[0]
+        notes.append(
+            f"{name} is connected." if place.account in connected else f"You connect {name} first, under Integrations."
+        )
+    said = " ".join(note for note in notes if note not in option.detail)
+    option.detail = f"{option.detail.rstrip()} {said}".strip()[:600]
+
+
+def chosen_places(questions: Sequence[Question], answers: Mapping[str, Answer]) -> list[str]:
+    """The places the project goes to, as they were decided."""
+    found: set[str] = set()
+    for question in questions:
+        answer = answers.get(question.id)
+        if question.topic != "target" or answer is None:
+            continue
+        labels = {option.id: option.label for option in question.options}
+        found |= {p.id for one in answer.choice if (p := place_of_option(labels.get(one, ""))) is not None}
+        found |= set(places_said(answer.text))
+    return [place.id for place in PLACES if place.id in found]
 
 
 #: An option that says itself that it cannot be had today.
@@ -386,7 +423,7 @@ def is_at_home(questions: Sequence[Question], answers: Mapping[str, Answer]) -> 
     for question in questions:
         if question.topic == "target" and (answer := answers.get(question.id)) is not None and answer.given:
             places = [f"{o.label}" for o in question.options if o.id in answer.choice] or [answer.text]
-            return all(_PLACES[0][0].search(place) for place in places)
+            return all(BY_ID["computer"].option.search(place) for place in places)
     return False
 
 
@@ -395,6 +432,11 @@ _RENTED: Final = re.compile(
     r"\bmanaged\b|\bhosted\b|\bexternal\b|\bSupabase\b|\bNeon\b|\bRender\b|\bRailway\b|\bHeroku\b|\bPlanetScale\b|\bUpstash\b|"
     r"\bRDS\b|\bAurora\b|\bElastiCache\b|\bCloud SQL\b|\bAtlas\b",
     re.I,
+)
+
+
+_A_STORE: Final = re.compile(
+    r"database|postgres|mysql|maria|mongo|redis|valkey|queue|broker|kafka|elastic|rabbit", re.I
 )
 
 
@@ -408,6 +450,13 @@ def _asked_for_their_own(step: DeliveryStep, name: str, decided: Mapping[str, De
             "have no such value. Leave it out of settings.environment and write the address in the Compose file, with the "
             "name of the service. Only a password in it comes from the user, under a name of its own"
         )
+    said_who_runs_it = any(_A_STORE.search(need) for need in step.needs)
+    if step.kind == "docker" and asked and not rented and not said_who_runs_it:
+        yield (
+            f"{name} starts one container and asks the user for {', '.join(asked)}, the address of something nobody runs here, so "
+            "the application cannot work. Start both together: a Compose file with the application and what it keeps its data in, "
+            "delivered by one step of the kind compose. Only when the user already has it somewhere else, say so in `needs`"
+        )
 
 
 def _about_cloudflare(step: DeliveryStep, name: str, parts: Sequence[Service]) -> Iterator[str]:
@@ -420,6 +469,70 @@ def _about_cloudflare(step: DeliveryStep, name: str, parts: Sequence[Service]) -
             f"{name} lists values the user supplies ({', '.join(step.settings.environment)}). Files in a browser can keep no secret. "
             "Leave settings.environment empty, and give what the build needs a default in its Dockerfile"
         )
+
+
+def _about_vercel(step: DeliveryStep, name: str, dossier: ProjectDossier) -> Iterator[str]:
+    """Vercel builds one folder. Guessing it from the files that lie around once sent an old image instead of the site."""
+    if step.kind != "vercel":
+        return
+    folder = _folder(step)
+    if folder is None:
+        yield f"{name} does not say in settings.directory which folder of the project holds the site; '.' is the whole project"
+    elif folder and not any(path.startswith(f"{folder}/") for path in dossier.paths):
+        yield f"{name} names the folder '{folder}' in settings.directory, and the project has no such folder"
+
+
+def _folder(step: DeliveryStep) -> str | None:
+    if step.settings.directory is None:
+        return None
+    folder = posixpath.normpath(step.settings.directory.replace("\\", "/")).strip("/")
+    return "" if folder == "." else folder
+
+
+def _forgotten_places(proposal: FileProposal, places: Sequence[str]) -> Iterator[str]:
+    """Everywhere it was to go, it goes, or it is said why not. The user would otherwise find out by looking for it."""
+    for place in missing_places(places, {step.kind for step in proposal.delivery}):
+        if any(place.option.search(f"{left.what} {left.because}") for left in proposal.left_out):
+            continue
+        kinds = " or ".join(sorted(place.kinds))
+        yield (
+            f"the user wants it on {place.name} as well, and no step goes there. Add a step of the kind {kinds} for it. Only when this "
+            f"project cannot run there at all, name {place.name} in `left_out` with the reason instead"
+        )
+
+
+def _only_some_places(proposal: FileProposal, places: Sequence[str]) -> str | None:
+    """One place that cannot run the project once kept it from three that can, because the whole wish was called impossible."""
+    said = " ".join(conflict.what for conflict in proposal.impossible)
+    named = [one for one in places if BY_ID[one].option.search(said)]
+    others = [one for one in places if one not in named]
+    if not named or not others:
+        return None
+    return (
+        f"`impossible` is about {in_words(named)}, and the user also chose {in_words(others)}. Plan those: name {in_words(named)} in "
+        "`left_out` with the reason, and leave `impossible` empty. Use it only for something that makes every place impossible, and "
+        "name no single place there"
+    )
+
+
+_COMPOSE: Final = re.compile(r"(?:^|/)(?:docker-)?compose[^/]*\.ya?ml$", re.I)
+
+
+def _unused_compose(proposal: FileProposal) -> Iterator[str]:
+    """A database that stands in a Compose file nobody starts does not run, and the application fails without it."""
+    used = {path for step in proposal.delivery if step.kind == "compose" for path in step.files}
+    for file in proposal.files:
+        if _COMPOSE.search(file.path) and file.path not in used:
+            yield (
+                f"'{file.path}' is written and no step starts it. When what it describes is needed, such as a database, deliver it with "
+                "a step of the kind compose that names this file, instead of the step that starts the container alone. Otherwise leave "
+                "the file out"
+            )
+
+
+def in_the_right_order(proposal: FileProposal) -> FileProposal:
+    """Their own computer first, because it shows for nothing what does not build."""
+    return proposal.model_copy(update={"delivery": delivered_in_order(proposal.delivery)})
 
 
 #: Parts that go on running, each as a program of its own.
@@ -445,12 +558,15 @@ def proposal_problems(
     decided: Mapping[str, Decision] | None = None,
     parts: Sequence[Service] = (),
     at_home: bool = False,
+    places: Sequence[str] = (),
 ) -> list[str]:
-    """`decided` is what the files have to carry out, `parts` what the project consists of, and `at_home` whether all of it
-    runs on the user's own computer."""
+    """`decided` is what the files have to carry out, `parts` what the project consists of, `at_home` whether all of it runs
+    on the user's own computer, and `places` everywhere it has to go."""
+    if (blocked := _only_some_places(proposal, places)) is not None:
+        return [blocked]
     if proposal.impossible:
         return []  # nothing is planned, and the user is told why
-    problems = list(_forgotten_parts(proposal, parts))
+    problems = [*_forgotten_parts(proposal, parts), *_forgotten_places(proposal, places), *_unused_compose(proposal)]
     if not proposal.delivery:
         problems.append(
             "the delivery is empty: say how the result gets to where it runs, or say in `impossible` why it cannot"
@@ -517,6 +633,7 @@ def proposal_problems(
                 "is one, and otherwise `github` or `manual`. The user has to get the place they chose"
             )
         problems += _about_cloudflare(step, name, parts)
+        problems += _about_vercel(step, name, dossier)
         problems += _asked_for_their_own(step, name, decided or {})
         problems += [
             f"{name} uses '{p}', which neither exists nor is one of your files"

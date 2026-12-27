@@ -9,40 +9,21 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
 from ...core.deployed import LEFT_SOMETHING
-from ...core.feasibility import check_plan
+from ...core.feasibility import Obstacle, check_plan
+from ...core.places import BY_ID, PLACES, in_words, missing_places, place_of, place_of_option, places_named
+from ...core.plan_contract import Answer, DeliveryStep
 from ...core.plan_store import PlanState, is_for_this_code, list_plans, load_plan
 from ...core.project_source import APPROVAL, HERE, project_source
+from ...core.where_it_is import in_words as said_of_places
+from ...core.where_it_is import places_of
+from ..checks import applicable_questions, fill_recommended
 from ..doing import PROJECT, VAULT, Ability, Call, Cannot, Ctx, Now, Show, Spot
 from .values import in_the_vault, missing_values, store_placeholders, stored_values
 
-#: Where people say it should go: the kinds of step that go there, and how an option of a question is recognised.
-WHERE: Final[Mapping[str, tuple[frozenset[str], re.Pattern[str]]]] = {
-    "this computer": (
-        frozenset({"docker", "compose"}),
-        re.compile(r"this computer|own computer|locally|\bdocker\b", re.I),
-    ),
-    "vercel": (frozenset({"vercel"}), re.compile(r"\bvercel\b", re.I)),
-    "cloudflare": (frozenset({"cloudflare"}), re.compile(r"\bcloudflare\b", re.I)),
-    "aws": (frozenset({"opentofu"}), re.compile(r"\baws\b|amazon", re.I)),
-    "kubernetes": (frozenset({"kubernetes", "helm"}), re.compile(r"kubernetes|\bcluster\b", re.I)),
-    "github": (frozenset({"github"}), re.compile(r"\bgithub\b", re.I)),
-}
-_SAME: Final = {
-    "local": "this computer",
-    "locally": "this computer",
-    "docker": "this computer",
-    "my pc": "this computer",
-    "my computer": "this computer",
-    "the user's computer": "this computer",
-    "cloudflare pages": "cloudflare",
-    "amazon": "aws",
-    "cluster": "kubernetes",
-}
-_LOGIN: Final = {"github": "github", "vercel": "vercel", "cloudflare": "cloudflare", "aws": "aws"}
 _DOING: Final = {
     "consulting": "I am reading the whole project.",
     "choosing_files": "I am working out which files it needs.",
@@ -53,15 +34,15 @@ _DOING: Final = {
 }
 
 
-def place(args: Mapping[str, str]) -> str:
-    said = (args.get("where") or "").strip().lower()
-    return _SAME.get(said, said)
+def places(args: Mapping[str, str]) -> list[str]:
+    return places_named(args.get("where") or "")[0]
 
 
 async def _deploy(ctx: Ctx) -> Now:
-    where = place(ctx.args)
-    if where and where not in WHERE:
-        raise Cannot("no-such-place", f"I cannot deploy to '{where}'. I can deploy to {', '.join(WHERE)}.")
+    wanted, unknown = places_named(ctx.arg("where"))
+    if unknown:
+        listed = ", ".join(place.name for place in PLACES)
+        raise Cannot("no-such-place", f"I cannot deploy to '{unknown[0]}'. I can deploy to {listed}.")
     if ctx.kept.get("run_id"):
         # It reads the project once more itself, and that is no reason to go back to the beginning.
         return await _follow(ctx, uuid.UUID(ctx.kept["run_id"]))
@@ -77,11 +58,13 @@ async def _deploy(ctx: Ctx) -> Now:
             choices=(("yes", "Go live"), ("stop", "Not now")),
             key="live",
         )
-    plan = await _the_plan(ctx, where)
+    plan = await _the_plan(ctx, wanted)
     if isinstance(plan, Now):
         return plan
-    if (step := _next_of_the_plan(ctx, plan, where)) is not None:
+    if (step := _next_of_the_plan(ctx, plan, wanted)) is not None:
         return step
+    if (asked := _what_cannot_go(ctx, plan, wanted)) is not None:
+        return asked
     return await _begin(ctx, plan, environment)
 
 
@@ -133,7 +116,7 @@ async def _environment(ctx: Ctx) -> Any:
     )
 
 
-async def _the_plan(ctx: Ctx, where: str) -> PlanState | Now:
+async def _the_plan(ctx: Ctx, wanted: Sequence[str]) -> PlanState | Now:
     if ctx.kept.get("plan_id"):
         plan = await load_plan(ctx.session, plan_id=uuid.UUID(ctx.kept["plan_id"]))
         if plan is not None and plan.project_id == ctx.project:
@@ -141,32 +124,41 @@ async def _the_plan(ctx: Ctx, where: str) -> PlanState | Now:
     wish = ctx.arg("wish")
     if not wish and ctx.arg("plan") != "new":
         latest = next(iter(await list_plans(ctx.session, project_id=ctx.project, limit=1)), None)
-        if latest is not None and await _still_good(ctx, latest, where):
+        if latest is not None and await _still_good(ctx, latest, wanted):
             ctx.kept["plan_id"] = str(latest.id)
             return latest
-    said = " ".join(one for one in (f"Deploy it to {_in_words(where)}." if where else "", wish) if one)
+    said = _in_their_words(ctx, wanted, wish)
     body = {"mode": "automatic", "wish": said}
     say = "Planning the deployment."
     show = _plan_page(ctx, "open:Automatic", "testid:start-plan")
     return Now("do", say, show, (Call("POST", f"{ctx.path}/plans", body, {"id": "plan_id"}),))
 
 
-def _in_words(where: str) -> str:
-    return {
-        "this computer": "this computer, with Docker",
-        "aws": "AWS",
-        "vercel": "Vercel",
-        "cloudflare": "Cloudflare Pages",
-        "github": "GitHub",
-        "kubernetes": "the Kubernetes cluster",
-    }.get(where, where)
+def _in_their_words(ctx: Ctx, wanted: Sequence[str], wish: str) -> str:
+    """What the plan is made from: their own sentence, and what was understood of it, so that neither gets lost."""
+    lines: list[str] = [f"Deploy it to {in_words(wanted)}."] if wanted else []
+    if "github" in wanted and ctx.arg("repository"):
+        lines.append(f"On GitHub it is the {_visibility(ctx)} repository '{ctx.arg('repository')}'.")
+    lines += [wish] if wish else []
+    if ctx.said and ctx.said.strip() not in wish:
+        lines.append(f"In my own words: {ctx.said.strip()[:3000]}")
+    return "\n".join(lines)
 
 
-async def _still_good(ctx: Ctx, plan: PlanState, where: str) -> bool:
-    """A finished plan that goes to the wished place is not made a second time. Each plan costs four questions to the model."""
+def _visibility(ctx: Ctx) -> str:
+    return "public" if ctx.arg("visibility").lower() == "public" else "private"
+
+
+async def _still_good(ctx: Ctx, plan: PlanState, wanted: Sequence[str]) -> bool:
+    """A finished plan for exactly the wished places is not made a second time. Each plan costs four questions to the model."""
     if not plan.reached("chosen") or not plan.delivery or not await is_for_this_code(ctx.session, plan):
         return False
-    return not where or bool({step.kind for step in plan.delivery} & WHERE[where][0])
+    goes_to = {place.id for step in plan.delivery if (place := place_of(step.kind)) is not None}
+    # A place that was left out for a good reason would be left out again.
+    said_why = {
+        one for one in wanted for left in plan.left_out if BY_ID[one].option.search(f"{left.what} {left.because}")
+    }
+    return not wanted or goes_to == set(wanted) - (said_why - goes_to)
 
 
 #: Where the page says what the engineer is thinking about.
@@ -177,7 +169,7 @@ def _plan_page(ctx: Ctx, *spots: str) -> Show:
     return Show(f"{ctx.path}/deploy", tuple(Spot(at) for at in spots))
 
 
-def _next_of_the_plan(ctx: Ctx, plan: PlanState, where: str) -> Now | None:
+def _next_of_the_plan(ctx: Ctx, plan: PlanState, wanted: Sequence[str]) -> Now | None:
     """What the plan needs before it can be carried out. None when it is ready."""
     path, show = f"/plans/{plan.id}", _plan_page(ctx, _THINKING)
     if plan.at_work:
@@ -185,10 +177,13 @@ def _next_of_the_plan(ctx: Ctx, plan: PlanState, where: str) -> Now | None:
     if plan.stage == "created":
         return Now("do", "Reading the whole project.", show, (Call("STREAM", f"{path}/consult"),))
     if plan.stage == "consulted":
-        answers = _answers(plan, where)
+        answers = _answers(plan, wanted)
+        # What is pressed is what was said, one answer after another, and not "take whatever is recommended".
         body = {"answers": answers, "decide_for_me": True}
-        decide = _plan_page(ctx, "testid:decide-for-me")
-        return Now("do", "Deciding what is open.", decide, (Call("PUT", f"{path}/answers", body),))
+        decide = Show(f"{ctx.path}/deploy", _pressed(plan, answers))
+        return Now(
+            "do", "Giving the answers that follow from what you said.", decide, (Call("PUT", f"{path}/answers", body),)
+        )
     if plan.stage == "answered":
         return Now("do", "Working out which files it needs.", show, (Call("STREAM", f"{path}/files"),))
     if plan.stage == "proposed":
@@ -200,31 +195,73 @@ def _next_of_the_plan(ctx: Ctx, plan: PlanState, where: str) -> Now | None:
     return None
 
 
-def _answers(plan: PlanState, where: str) -> dict[str, Any]:
-    """The user's own words count for the question of where it goes. The rest is left to the engineer."""
-    if not where:
-        return {}
+def _answers(plan: PlanState, wanted: Sequence[str]) -> dict[str, Any]:
+    """Where it goes is what the user said. The other answers were already chosen from their words when it was asked."""
     for question in plan.questions:
-        if question.topic != "target":
+        if question.topic != "target" or not wanted:
             continue
-        fits = [option for option in question.options if WHERE[where][1].search(option.label)]
-        if fits:
-            # An option that names only this place comes before one that names it among others.
-            best = min(fits, key=lambda o: sum(bool(words.search(o.label)) for _, words in WHERE.values()))
-            return {question.id: {"choice": [best.id]}}
-        if not question.options:
-            return {question.id: {"text": f"To {_in_words(where)}."}}
+        chosen: list[str] = []
+        left: list[str] = []
+        for one in wanted:
+            fits = [o for o in question.options if (place := place_of_option(o.label)) is not None and place.id == one]
+            best = next((o for o in fits if o.id in question.recommended), fits[0] if fits else None)
+            if best is not None:
+                chosen.append(best.id)
+            else:
+                left.append(one)
+        text = f"Also to {in_words(left)}." if left else ""
+        return {question.id: {"choice": chosen, **({"text": text} if text else {})}}
     return {}
+
+
+def _pressed(plan: PlanState, answers: Mapping[str, Any]) -> tuple[Spot, ...]:
+    given = fill_recommended(plan.questions, {key: Answer.model_validate(value) for key, value in answers.items()})
+    spots = [
+        Spot(f"testid:option-{question.id}-{choice}")
+        for question in applicable_questions(plan.questions, given)
+        if question.id in given
+        for choice in given[question.id].choice
+    ]
+    return (*spots, Spot("testid:answers-done"))
+
+
+def _what_cannot_go(ctx: Ctx, plan: PlanState, wanted: Sequence[str]) -> Now | None:
+    """A place the plan leaves out is told before anything is started, and nobody finds out by looking for it later."""
+    missing = missing_places(wanted, {step.kind for step in plan.delivery})
+    if not missing or ctx.word("without") == "yes":
+        return None
+    why = " ".join(
+        f"{place.name}: {next((left.because for left in plan.left_out if place.option.search(f'{left.what} {left.because}')), 'the plan has no step for it.')}"
+        for place in missing
+    )
+    rest = in_words([one for one in wanted if one not in {place.id for place in missing}])
+    if not rest:
+        raise Cannot("impossible", why)
+    return Now(
+        "ask",
+        f"This project cannot go to {in_words([place.id for place in missing])}. {why} The rest works: {rest}. Shall I go on without it?",
+        choices=(("yes", "Go on without it"), ("stop", "Stop")),
+        key="without",
+    )
 
 
 async def _begin(ctx: Ctx, plan: PlanState, environment: Any) -> Now:
     if plan.problem and plan.stage != "generated" and not plan.delivery:
         raise Cannot("plan-failed", plan.problem)
-    verdict = await check_plan(ctx.session, plan=plan, environment_id=environment.id, user_id=ctx.user_id)
-    for one in verdict.obstacles:
-        code = one.code if one.code.startswith("no-") or one.code in {"old-agent", "aws-sign-in"} else "impossible"
-        raise Cannot(code, one.text())
-    kinds = {step.kind for step in plan.delivery}
+    without = [one for one in str(ctx.kept.get("without") or "").split(",") if one]
+    if (
+        one := next((p for p in PLACES if ctx.word(f"place:{p.id}") == "without" and p.id not in without), None)
+    ) is not None:
+        without = [*without, one.id]
+        ctx.kept["without"] = ",".join(without)
+    steps = [s for s in plan.delivery if (place := place_of(s.kind)) is None or place.id not in without]
+    verdict = await check_plan(ctx.session, plan=plan, steps=steps, environment_id=environment.id, user_id=ctx.user_id)
+    for one_obstacle in verdict.obstacles:
+        if (choice := _on_with_the_others(ctx, steps, one_obstacle)) is not None:
+            return choice
+        known = one_obstacle.code.startswith("no-") or one_obstacle.code in {"old-agent", "aws-sign-in"}
+        raise Cannot(one_obstacle.code if known else "impossible", one_obstacle.text())
+    kinds = {step.kind for step in steps}
     if not kinds - {"manual"}:
         raise Cannot("impossible", "This plan has no step that ForgeOps can carry out. Plan it for another place.")
     if (values := await _values(ctx, plan, environment)) is not None:
@@ -237,12 +274,16 @@ async def _begin(ctx: Ctx, plan: PlanState, environment: Any) -> Now:
         # The same key for the same attempt, so a lost answer does not start it twice.
         "idempotency_key": f"job-{ctx.job_id}-{ctx.step_id}-{int(ctx.kept.get('attempt', 0))}",
     }
+    if without:
+        body["without"] = without
     if "github" in kinds:
-        body["github_config"] = _github(project)
+        body["github_config"] = _github(ctx, project)
     if "vercel" in kinds:
         body["vercel_config"] = {
             "project_name": _slug(project.name),
-            "production_deploy": environment.kind == "production",
+            # Vercel shows a trial version only to people who are signed in there. So it is the site itself, unless the
+            # project has a place for the real one and this is not it.
+            "production_deploy": environment.kind == "production" or not await _has_production(ctx),
         }
     runs = f"{ctx.path}/autonomous-deploy"
     calls = (Call("POST", runs, body, {"id": "run_id"}), Call("POST", f"{runs}/{{run_id}}/start"))
@@ -250,19 +291,58 @@ async def _begin(ctx: Ctx, plan: PlanState, environment: Any) -> Now:
     return Now("do", "Starting the deployment.", ready, calls)
 
 
+async def _has_production(ctx: Ctx) -> bool:
+    return (
+        await ctx.one("SELECT 1 FROM environments WHERE project_id = :p AND kind = 'production'", p=ctx.project)
+        is not None
+    )
+
+
 def _slug(name: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60] or "app"
 
 
-def _github(project: Any) -> dict[str, Any]:
+#: Which place an obstacle is about. The others can go on without it.
+_ABOUT: Final[Mapping[str, str]] = {
+    "old-agent": "cloudflare",
+    "no-cloudflare": "cloudflare",
+    "no-vercel": "vercel",
+    "no-github": "github",
+    "closed-in-aws": "aws",
+    "aws-sign-in": "aws",
+}
+
+
+def _on_with_the_others(ctx: Ctx, steps: Sequence[DeliveryStep], found: Obstacle) -> Now | None:
+    """When one of several places is not ready, the user can put that right, or have the others done now."""
+    about = _ABOUT.get(found.code, "")
+    others = [p.id for s in steps if (p := place_of(s.kind)) is not None and p.id != about]
+    if not about or not others or ctx.word(f"place:{about}") == "ready":
+        ctx.kept.setdefault("words", {}).pop(f"place:{about}", None)
+        return None
+    name = in_words([about])
+    return Now(
+        "ask",
+        f"{name} is not ready: {found.text()} {in_words(others)} can go on without it.",
+        Show(found.path) if found.path else None,
+        choices=(("without", f"Go on without {name}"), ("ready", "It is ready now"), ("stop", "Stop")),
+        key=f"place:{about}",
+    )
+
+
+def _github(ctx: Ctx, project: Any) -> dict[str, Any]:
+    """The repository they named, or the one the project came from."""
+    named = re.sub(r"^https?://github\.com/|\.git$|/$", "", ctx.arg("repository"))
     known = re.search(r"github\.com[/:]([^/\s]+/[^/\s]+?)(?:\.git)?/?$", project.repo_url or "")
+    own = named or (known.group(1) if known else _slug(project.name))
+    new = bool(named) or not known
     return {
-        "repository_mode": "existing" if known else "new",
-        "repository_visibility": "private",
+        "repository_mode": "new" if new else "existing",
+        "repository_visibility": _visibility(ctx),
         "branch_mode": "existing",
-        "repository_name": known.group(1) if known else _slug(project.name),
-        "target_branch": None if known else "main",
-        "publishing_mode": "pull_request" if known else "direct_push",
+        "repository_name": own,
+        "target_branch": "main" if new else None,
+        "publishing_mode": "direct_push" if new else "pull_request",
         "commit_message": "Add the deployment prepared with ForgeOps",
     }
 
@@ -328,18 +408,29 @@ async def _follow(ctx: Ctx, run_id: uuid.UUID) -> Now:
     line = await ctx.one(
         "SELECT message FROM autonomous_deployment_logs WHERE run_id = :r ORDER BY log_seq DESC LIMIT 1", r=run_id
     )
-    return Now("wait", str(line.message)[:160] if line else "It is starting.", show)
+    done = [one["place"] for one in await _places(ctx, run_id) if one["state"] in {"online", "sent"}]
+    so_far = f"Done: {', '.join(done)}. " if done else ""
+    return Now("wait", f"{so_far}{str(line.message)[:160] if line else 'It is starting.'}", show)
 
 
 async def _where_it_is(ctx: Ctx, run_id: uuid.UUID) -> str:
-    rows = await ctx.rows(
-        "SELECT DISTINCT d.report ->> 'address' AS address FROM deployments d JOIN autonomous_deployments r ON r.id = :r "
-        "WHERE d.project_id = r.project_id AND d.status = 'applied' AND d.created_at >= r.created_at "
-        "AND d.report ->> 'address' IS NOT NULL",
+    """Every place with its link, as the page of the run shows them."""
+    places = await _places(ctx, run_id)
+    links = [link for one in places for link in one["links"][:1]]
+    if len(places) < 2 or not links:
+        return f"It runs, and I have looked at it: [{links[0]['label']}]({links[0]['url']})." if links else "It runs."
+    return f"It runs everywhere you wanted it, and I have looked at each place:\n{said_of_places(places)}"
+
+
+async def _places(ctx: Ctx, run_id: uuid.UUID) -> list[Mapping[str, Any]]:
+    run = await ctx.one("SELECT configuration FROM autonomous_deployments WHERE id = :r", r=run_id)
+    stages = await ctx.rows(
+        "SELECT stage_name, status, metadata AS stage_metadata, error_message FROM autonomous_deployment_stages WHERE run_id = :r "
+        "ORDER BY position",
         r=run_id,
     )
-    addresses = [f"[{row.address}]({row.address})" for row in rows]
-    return f"It runs, and I have opened it: {', '.join(addresses)}." if addresses else "It runs."
+    steps = ((run.configuration if run is not None else None) or {}).get("plan_steps") or []
+    return places_of(steps, stages)
 
 
 async def _deploy_again(ctx: Ctx) -> Now:
@@ -518,13 +609,19 @@ async def _roll_back(ctx: Ctx) -> Now:
 
 
 def _needs(args: Mapping[str, str]) -> frozenset[str]:
-    where = place(args)
+    accounts = {BY_ID[one].account for one in places(args) if BY_ID[one].account}
     # Also for Vercel and GitHub: a run begins with the agent reading the project as it is at that moment.
-    return frozenset({"project", "agent"} | ({_LOGIN[where]} if where in _LOGIN else set()))
+    return frozenset({"project", "agent"} | accounts)
 
 
 def _which_label(verb: str) -> Any:
     return lambda a: f"{verb} {repr(a['deployment']) if a.get('deployment') else 'what runs'}"
+
+
+def _deploy_label(args: Mapping[str, str]) -> str:
+    where = places(args)
+    repository = f" (repository '{args['repository']}')" if "github" in where and args.get("repository") else ""
+    return f"Deploy it{' to ' + in_words(where) if where else ''}{repository}"
 
 
 _NAMED: Final = {
@@ -534,11 +631,15 @@ _NAMED: Final = {
 ABILITIES: Final = (
     Ability(
         "deploy",
-        "plan, build and deliver the project and wait until it answers. It reads the project first, makes the plan and the files, and "
+        "plan, build and deliver the project to one or several places at once and wait until it answers. It reads the project first, makes the plan and the files, and "
         "repairs what fails. This is the one step for 'deploy it'",
         _deploy,
         {
-            "where": "one of: " + ", ".join(WHERE) + "; or nothing when the user did not say",
+            "where": "every place they named, separated by commas: "
+            + ", ".join("this computer" if p.id == "computer" else p.id for p in PLACES)
+            + "; or nothing when they did not say. All of them in ONE step",
+            "repository": "for github: the name they want for the repository, exactly as they said it",
+            "visibility": "for github: private or public",
             "environment": "its name, or nothing for the first one",
             "wish": "what the user wants different, in their words, or nothing",
             "plan": "'new' to plan it anew; nothing uses a finished plan that fits",
@@ -546,7 +647,7 @@ ABILITIES: Final = (
         },
         care="yes",
         needs=_needs,
-        label=lambda a: f"Deploy it{' to ' + _in_words(place(a)) if place(a) else ''}",
+        label=_deploy_label,
     ),
     Ability(
         "deploy_again",

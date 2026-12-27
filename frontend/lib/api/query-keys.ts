@@ -16,6 +16,7 @@ export const queryKeys = {
   ai: {
     all: ["ai"] as const,
     tiers: () => [...queryKeys.ai.all, "tiers"] as const,
+    limits: () => [...queryKeys.ai.all, "limits"] as const,
   },
   projects: {
     all: ["projects"] as const,

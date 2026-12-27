@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from ..core.aws_module import HOW_IT_IS_DONE, goes_to_aws
 from ..core.hcl import OPENTOFU, one_setting_a_line
 from ..core.lessons import NOTHING, Taught
-from ..core.model_port import ArtifactModelPort, ModelCompletion, plain_reason
+from ..core.model_port import ArtifactModelPort, ModelCompletion, plain_reason, waiting_in_words
 from ..core.plan_contract import DeliveryStep, PlannedFile
 from ..core.project_dossier import ProjectDossier
 from ..core.readiness_findings import CHECK_EXPLANATIONS
@@ -73,7 +73,16 @@ class WritingOrder:
     @property
     def around(self) -> str:
         """What ForgeOps does with these files, where they have to be written for exactly that."""
-        return HOW_IT_IS_DONE if any(goes_to_aws(step) for step in self.delivery) else ""
+        told = [HOW_IT_IS_DONE] if any(goes_to_aws(step) for step in self.delivery) else []
+        built = [
+            f"- {path} is built from the folder '{step.settings.context}'. Every source of its COPY lines is written from there: "
+            f"`COPY package.json ./` and never `COPY {step.settings.context}/package.json ./`. Its .dockerignore belongs into that folder."
+            for step in self.delivery
+            if step.kind == "docker" and (step.settings.context or ".").strip("./")
+            for path in step.files
+            if path.rsplit("/", 1)[-1].lower().startswith("dockerfile") or path.lower().endswith(".dockerfile")
+        ]
+        return "\n\n".join([*told, *(["# WHERE THE IMAGES ARE BUILT\n\n" + "\n".join(built)] if built else [])])
 
 
 @dataclass(slots=True)
@@ -378,8 +387,9 @@ class GenerationService:
         async def on_thought(text: str) -> None:
             emit(SSEEventType.PROGRESS, {**run, "state": "thinking", "text": text})
 
-        async def on_wait(seconds: float, _reason: str) -> None:
-            emit(SSEEventType.PROGRESS, {**run, "state": "provider_busy_retrying", "wait_seconds": round(seconds)})
+        async def on_wait(seconds: float, reasons: str) -> None:
+            told = {"wait_seconds": round(seconds), "said": waiting_in_words(seconds, reasons)}
+            emit(SSEEventType.PROGRESS, {**run, "state": "provider_busy_retrying", **told})
 
         result = await complete_when_available(
             self._model,

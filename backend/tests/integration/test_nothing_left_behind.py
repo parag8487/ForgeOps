@@ -18,7 +18,7 @@ from src.deployments.plan_delivery import leave_nothing_behind
 from .aws_support import MADE, SEEN, planned
 from .readiness_app_support import USER
 from .test_cloud_accounts import computer  # noqa: F401 - the computer with the agent on it
-from .test_infrastructure_deployments import Shop, shop  # noqa: F401
+from .test_infrastructure_deployments import TO_AWS, Shop, shop  # noqa: F401
 from .test_plan_runs import provider, readiness_app  # noqa: F401 - the app with real policies and an agent
 from .wiring import wires
 
@@ -79,7 +79,7 @@ async def test_what_aws_refuses_is_said_before_anything_is_built(
     # The automatic run is refused in the same words, and the page can ask before anybody presses anything.
     run = await client.post(
         f"/api/v1/projects/{project_id}/autonomous-deploy",
-        json={"strategy": "plan", "plan_id": shop.plan, "environment_id": shop.environment, "step": 0},
+        json={"strategy": "plan", "plan_id": shop.plan, "environment_id": shop.environment, "step": TO_AWS},
     )
     assert run.status_code == 409 and run.json()["detail"] == said
     asked = (await client.get(f"/api/v1/plans/{shop.plan}/check?environment_id={shop.environment}")).json()

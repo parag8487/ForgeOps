@@ -89,7 +89,8 @@ PROPOSAL = {
 }
 #: The same when the user chose AWS, which was not recommended. What they left to the engineer is decided with the files then.
 ON_AWS = PROPOSAL | {
-    "decisions": [ACCOUNTS[0], *({"decision": t, "instead": f"For AWS: {t}."} for t in ASKED if t != "target")]
+    "decisions": [ACCOUNTS[0], *({"decision": t, "instead": f"For AWS: {t}."} for t in ASKED if t != "target")],
+    "left_out": [{"what": "AWS", "because": "Its account is not open yet, so it runs here first."}],
 }
 BRIEF = "## Goal\nRun the shop.\n\n## Files\n\n### Dockerfile\nNode 22.\n\n## Rules\nNothing else.\n"
 

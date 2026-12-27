@@ -11,7 +11,16 @@ from typing import Any
 
 import pytest
 from src.engineer.acting import AsItIsWritten, block_of, placeholder, visible_part
-from src.engineer.catalogue import CATALOGUE, NOT_DONE, draft_of, goes_further, how_to_act, step, with_what_it_needs
+from src.engineer.catalogue import (
+    CATALOGUE,
+    NOT_DONE,
+    draft_of,
+    goes_further,
+    held_against,
+    how_to_act,
+    step,
+    with_what_it_needs,
+)
 from src.engineer.solving import NewStep, Rescue, Word, known_remedy, rescue_problems
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -110,6 +119,63 @@ def test_dummy_values_for_a_deployment_are_filled_in_when_it_is_known_which() ->
     assert [s["do"] for s in named.steps] == ["store_placeholders", "deploy"], (
         "names that were said are filled in at once"
     )
+
+
+ASKED = r"""get the project code review platform from github and in this dir C:\Users\me\Downloads\New folder\fs as workspace
+and deploy it to vercel and docker container on my pc also push to github as a private repo named test-code-review-122
+also deploy to cloudflare"""
+BESIDE = [r"C:\Users\me\Downloads\New folder/Code_review_platform"]
+
+
+def test_every_place_that_was_said_is_in_the_one_step_that_deploys() -> None:
+    steps = [
+        step("add_project", {"repository": "me/crp", "folder": r"C:\Users\me\Downloads\New folder\fs"}),
+        step("deploy", {"where": "vercel", "repository": "test-code-review-122", "visibility": "private"}),
+        step("deploy", {"where": "cloudflare", "missing_values": "test values"}),
+    ]
+    assert held_against(ASKED, steps, BESIDE) == []
+    assert steps[0]["label"] == r"Get me/crp from GitHub into C:\Users\me\Downloads\New folder\fs"
+    [deploy] = steps[1:]
+    assert deploy["args"] == {
+        "where": "this computer, vercel, cloudflare, github",
+        "repository": "test-code-review-122",
+        "visibility": "private",
+        "missing_values": "test values",
+    }
+
+
+def test_the_names_and_values_that_were_said_are_in_the_step() -> None:
+    forgot = [step("deploy", {"where": "vercel"})]
+    held_against(ASKED + "\nadd the needed secrets as dummy secretts", forgot)
+    assert forgot[0]["args"] == {
+        "where": "this computer, vercel, cloudflare, github",
+        "repository": "test-code-review-122",
+        "missing_values": "test values",
+    }
+    assert "test-code-review-122" in forgot[0]["label"]
+    public = [step("deploy", {"where": "github", "repository": "mine"})]
+    held_against("push it to a public repo called other", public)
+    assert public[0]["args"]["repository"] == "mine" and public[0]["args"]["visibility"] == "public"
+    plain = [step("deploy", {"where": "vercel"})]
+    held_against("deploy my secret project to vercel", plain)
+    assert plain[0]["args"] == {"where": "vercel"}
+
+
+def test_a_folder_that_was_said_and_that_no_step_uses_goes_back() -> None:
+    old = [step("use_project", {"project": "Code_review_platform"}), step("deploy", {"where": "vercel"})]
+    assert "named the folder" in held_against(ASKED, old, BESIDE)[0], (
+        "a project beside that folder is not the one in it"
+    )
+    there = [step("use_project", {"project": "Code_review_platform"})]
+    assert (
+        held_against(r"deploy the one in C:\Users\me\Downloads\New folder\Code_review_platform please", there, BESIDE)
+        == []
+    )
+    inside = [step("add_project", {"folder": r"C:\work\shop"})]
+    assert held_against(r"it is in C:\work", inside) == [] and held_against("deploy it and/or restart it", old) == []
+    apart = [step("deploy", {"where": "vercel", "environment": "test"}), step("deploy", {"environment": "live"})]
+    held_against("to vercel, first test and then live", apart)
+    assert len(apart) == 2, "two environments are two deployments"
 
 
 def test_every_change_forgeops_can_make_is_in_the_catalogue_or_has_a_reason_not_to_be() -> None:

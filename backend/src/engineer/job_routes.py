@@ -24,7 +24,7 @@ from ..core.project_dossier import load_project_dossier
 from ..core.structured_output import ask_structured
 from ..core.tenancy import tenant_clause, tenant_params
 from .acting import block_of
-from .catalogue import Draft, draft_of, goes_further, how_to_act, with_what_it_needs
+from .catalogue import Draft, draft_of, goes_further, held_against, how_to_act, with_what_it_needs
 from .jobs import (
     Did,
     Job,
@@ -191,7 +191,9 @@ async def job_of_answer(
     wanted = block_of(answer)
     if wanted is None:
         return None
+    folders = await _folders(session, principal)
     draft = draft_of(wanted)
+    draft.wrong += held_against(question, draft.steps, folders)
     if draft.wrong:
         await session.commit()
         put_right = await ask_structured(
@@ -199,11 +201,13 @@ async def job_of_answer(
             instruction=f"{how_to_act()}\n\nThe user said: {question}\n\nThese were your steps: {wanted.get('steps')}\n"
             f"They cannot be used: {'; '.join(draft.wrong)}. Name all the steps again, the right ones.",
             schema=_Steps,
-            check=lambda value: draft_of(_wanted(value)).wrong,
+            check=lambda value: _still_wrong(value, question, folders),
             attempts=2,
         )
         if put_right.value is not None:
-            draft = Draft(draft.goal, draft.asked, draft_of(_wanted(put_right.value)).steps)
+            again = draft_of(_wanted(put_right.value))
+            held_against(question, again.steps, folders)
+            draft = Draft(draft.goal, draft.asked, again.steps)
         else:
             draft.steps = []
     if not draft.steps:
@@ -223,6 +227,20 @@ async def job_of_answer(
 
 def _wanted(value: _Steps) -> dict[str, Any]:
     return {"steps": [{"do": one.do, "with": one.named()} for one in value.steps]}
+
+
+def _still_wrong(value: _Steps, question: str, folders: list[str]) -> list[str]:
+    again = draft_of(_wanted(value))
+    return [*again.wrong, *held_against(question, again.steps, folders)]
+
+
+async def _folders(session: AsyncSession, principal: Principal) -> list[str]:
+    """Where their projects are. Somebody who names one of these folders means the project in it."""
+    rows = await session.execute(
+        text(f"SELECT path FROM projects WHERE archived_at IS NULL AND {tenant_clause(principal.tenant_id)}"),  # noqa: S608
+        tenant_params(principal.tenant_id),
+    )
+    return [str(path) for path in rows.scalars() if path]
 
 
 async def _only_project(session: AsyncSession, principal: Principal) -> uuid.UUID | None:

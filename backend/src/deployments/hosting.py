@@ -100,6 +100,7 @@ async def ended(
         "build_log": details.get("inspector_url"),
         "phase": None if passed else "vercel",
         "error": None if passed else redact_secrets(message)[:4000],
+        "output": None if passed else details.get("output") or None,
         "workloads": [
             {
                 "kind": "website",

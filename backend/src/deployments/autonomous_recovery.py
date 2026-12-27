@@ -26,6 +26,7 @@ from .autonomous_models import (
     AutonomousDeploymentOutbox,
     AutonomousDeploymentStage,
 )
+from .autonomous_service import next_event
 
 logger = logging.getLogger(__name__)
 _AUTH_BEARER = "Bear" + "er "
@@ -279,10 +280,10 @@ class CancellationSettlement:
             run.error_summary = reason
 
         # 4. Emit outbox event
-        run.outbox_sequence_counter += 1
+        event_seq = await next_event(session, run)
         outbox = AutonomousDeploymentOutbox(
             run_id=run.id,
-            event_seq=run.outbox_sequence_counter,
+            event_seq=event_seq,
             event_type="run_cancelled",
             payload={
                 "run_id": str(run.id),
@@ -402,12 +403,12 @@ class AutonomousRecoverySweeper:
                 continue
             resumed = int((run.configuration or {}).get("resumed") or 0)
             if resumed >= MAX_RESUMES:
-                self._give_up(session, run, resumed)
+                await self._give_up(session, run, resumed)
                 await session.commit()
                 continue
             run.configuration = {**(run.configuration or {}), "resumed": resumed + 1}
             flag_modified(run, "configuration")
-            self._tell(
+            await self._tell(
                 session,
                 run,
                 "run_recovered",
@@ -419,7 +420,7 @@ class AutonomousRecoverySweeper:
             )
         return handled
 
-    def _give_up(self, session: AsyncSession, run: AutonomousDeployment, resumed: int) -> None:
+    async def _give_up(self, session: AsyncSession, run: AutonomousDeployment, resumed: int) -> None:
         now = datetime.now(UTC)
         said = (
             f"The worker stopped {resumed + 1} times while it carried out '{run.current_stage or 'this run'}'. Look at the "
@@ -432,12 +433,12 @@ class AutonomousRecoverySweeper:
                 stage.status, stage.completed_at, stage.error_message = "failed", now, said
             elif stage.status == "pending":
                 stage.status, stage.completed_at = "skipped", now
-        self._tell(session, run, "run_failed", said, level="ERROR")
+        await self._tell(session, run, "run_failed", said, level="ERROR")
 
-    def _tell(
+    async def _tell(
         self, session: AsyncSession, run: AutonomousDeployment, event: str, said: str, *, level: str = "WARN"
     ) -> None:
-        run.outbox_sequence_counter += 1
+        event_seq = await next_event(session, run)
         run.log_sequence_counter = (run.log_sequence_counter or 0) + 1
         payload = {
             "run_id": str(run.id),
@@ -449,7 +450,7 @@ class AutonomousRecoverySweeper:
         session.add(
             AutonomousDeploymentOutbox(
                 run_id=run.id,
-                event_seq=run.outbox_sequence_counter,
+                event_seq=event_seq,
                 event_type=event,
                 payload=payload,
                 status="pending",
@@ -627,11 +628,11 @@ async def reconcile_and_verify_run(
     stage_vercel.completed_at = now
     session.add(stage_vercel)
 
-    run.outbox_sequence_counter += 1
+    event_seq = await next_event(session, run)
     session.add(
         AutonomousDeploymentOutbox(
             run_id=run.id,
-            event_seq=run.outbox_sequence_counter,
+            event_seq=event_seq,
             event_type="stage_succeeded",
             payload={
                 "run_id": str(run.id),
@@ -679,11 +680,11 @@ async def reconcile_and_verify_run(
             flag_modified(stage_g7, "stage_metadata")
             session.add(stage_g7)
 
-            run.outbox_sequence_counter += 1
+            event_seq = await next_event(session, run)
             session.add(
                 AutonomousDeploymentOutbox(
                     run_id=run.id,
-                    event_seq=run.outbox_sequence_counter,
+                    event_seq=event_seq,
                     event_type="stage_succeeded",
                     payload={
                         "run_id": str(run.id),
@@ -713,11 +714,11 @@ async def reconcile_and_verify_run(
             run.primary_error = None
             run.completed_at = datetime.now(UTC)
 
-            run.outbox_sequence_counter += 1
+            event_seq = await next_event(session, run)
             session.add(
                 AutonomousDeploymentOutbox(
                     run_id=run.id,
-                    event_seq=run.outbox_sequence_counter,
+                    event_seq=event_seq,
                     event_type="run_succeeded",
                     payload={
                         "run_id": str(run.id),

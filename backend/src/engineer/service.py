@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final, Protocol
 
-from ..core.model_port import ArtifactModelPort, plain_reason
+from ..core.model_port import ArtifactModelPort, plain_reason, waiting_in_words
 from ..core.plan_contract import (
     MAX_BRIEF_CHARS,
     Consultation,
@@ -27,8 +27,10 @@ from ..core.running_port import Running
 from ..core.structured_output import ask_structured, complete_when_available
 from .aws import speaks_of_aws
 from .checks import (
+    chosen_places,
     consultation_problems,
     ground_consultation,
+    in_the_right_order,
     is_at_home,
     normalise_proposal,
     proposal_problems,
@@ -111,7 +113,17 @@ class Engineer:
         )
         if answer.value is None:
             raise EngineerError(plain_reason(answer.failure))
-        return Outcome(ground_consultation(answer.value.consultation(), dossier), answer.usage, answer.endpoint_id)
+        connected = {
+            name
+            for name, there in (
+                ("github", abilities.github_connected),
+                ("vercel", abilities.vercel_connected),
+                ("cloudflare", abilities.cloudflare_connected),
+            )
+            if there
+        }
+        grounded = ground_consultation(answer.value.consultation(), dossier, wish=wish, connected=connected)
+        return Outcome(grounded, answer.usage, answer.endpoint_id)
 
     async def propose(
         self, *, dossier: ProjectDossier, plan: PlanState, abilities: Abilities, watcher: Watcher
@@ -126,7 +138,8 @@ class Engineer:
         decided = to_carry_out(plan.questions, plan.answers)
 
         def settle(value: FileProposal) -> FileProposal:
-            return normalise_proposal(value, dossier, finding_ids=findings, for_aws=speaks_of_aws(plan))
+            settled = normalise_proposal(value, dossier, finding_ids=findings, for_aws=speaks_of_aws(plan))
+            return in_the_right_order(settled)
 
         answer = await ask_structured(
             self._model,
@@ -138,6 +151,7 @@ class Engineer:
                 decided=decided,
                 parts=plan.understanding.services if plan.understanding else (),
                 at_home=is_at_home(plan.questions, plan.answers),
+                places=chosen_places(plan.questions, plan.answers),
             ),
             on_thought=watcher.thought,
             on_wait=self._waiting(watcher),
@@ -188,9 +202,17 @@ class Engineer:
         raise EngineerError("The prompt did not match the files you approved: " + "; ".join(problems))
 
     async def diagnose(
-        self, *, dossier: ProjectDossier, plan: PlanState, failure: Failure, abilities: Abilities, watcher: Watcher
+        self,
+        *,
+        dossier: ProjectDossier,
+        plan: PlanState,
+        failure: Failure,
+        abilities: Abilities,
+        watcher: Watcher,
+        others: str = "",
     ) -> Outcome[Diagnosis]:
-        """Why a deployment failed and which files have to change, or what only the user can do about it."""
+        """Why a deployment failed and which files have to change, or what only the user can do about it. `others` is what was
+        found about this error elsewhere."""
         if (known := known_cause(failure)) is not None:
             return Outcome(known)
         good_enough: list[Diagnosis] = []
@@ -202,7 +224,7 @@ class Engineer:
 
         answer = await ask_structured(
             self._model,
-            instruction=diagnose_instruction(dossier, plan, failure, abilities, budget=self._budget),
+            instruction=diagnose_instruction(dossier, plan, failure, abilities, budget=self._budget, others=others),
             schema=Diagnosis,
             check=check,
             on_thought=watcher.thought,
@@ -244,8 +266,8 @@ class Engineer:
 
     @staticmethod
     def _waiting(watcher: Watcher) -> Callable[[float, str], Awaitable[None]]:
-        async def say(seconds: float, _reason: str) -> None:
-            await watcher.note(f"The AI provider is busy. Trying again in {seconds:.0f} seconds.")
+        async def say(seconds: float, reasons: str) -> None:
+            await watcher.note(waiting_in_words(seconds, reasons))
 
         return say
 

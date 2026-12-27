@@ -18,8 +18,8 @@ from sqlalchemy import text
 
 from tests.support.consultation import as_answered
 
-from .engineer_support import Provider, frames, index_project
-from .readiness_app_support import USER
+from .engineer_support import Provider, frames, index_project, link_github
+from .readiness_app_support import TENANT, USER
 from .test_engineer_plans import BRIEF as ONE_FILE
 from .test_engineer_plans import CONSULTATION, PROPOSAL
 from .test_plan_runs import provider, readiness_app  # noqa: F401 - the app with real policies and an agent
@@ -235,12 +235,64 @@ async def test_from_one_sentence_to_a_running_deployment(
     [row] = await _sql(
         readiness_app, "SELECT wish, answers FROM deployment_plans WHERE project_id = :p", p=uuid.UUID(project_id)
     )
-    assert row.wish == "Deploy it to this computer, with Docker."
+    assert row.wish == "Deploy it to this computer, with Docker.\nIn my own words: deploy it on my pc"
 
     await _run_ends(readiness_app, project_id, "succeeded")
     done = await browser.run(job["id"])
     assert done["status"] == "done" and done["said"].startswith("It runs")
     assert done["steps"][1]["link"]["path"].startswith(f"/projects/{project_id}/autonomous-deploy/")
+
+
+async def _no_token(*_: Any, **__: Any) -> None:
+    return None
+
+
+TWO_PLACES = PROPOSAL | {
+    "delivery": [
+        {"kind": "github", "title": "Send it to GitHub", "files": []},
+        *PROPOSAL["delivery"],
+    ]
+}
+
+
+async def test_every_place_and_name_that_was_said_is_what_happens(
+    browser: Browser,
+    client: AsyncClient,
+    project_id: str,
+    provider: Provider,
+    readiness_app: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The owner named four places, and one was delivered, to a repository and a folder of the engineer's own choice."""
+    await index_project(client, project_id)
+    await link_github(readiness_app, user_id=USER, tenant_id=TENANT, login="me", token="t")
+    monkeypatch.setattr(readiness_app.state.github_link_service, "usable_token", _no_token)  # so GitHub is not asked
+    said = "deploy it to docker on my pc and push it to github as a private repo named test-shop-122"
+    # The model forgets the second place. What was said is held against its steps by the server.
+    named = {"where": "this computer", "repository": "test-shop-122"}
+    provider.answers = [
+        do({"do": "deploy", "with": named}), as_answered(CONSULTATION), json.dumps(TWO_PLACES), BRIEF,
+    ]  # fmt: skip
+    job = (await browser.ask(said, project_id))["job"]
+    assert [s["label"] for s in job["steps"]] == [
+        "Deploy it to this computer, with Docker and GitHub (repository 'test-shop-122')"
+    ]
+    view = await browser.run(job["id"], word="start")
+    assert view["now"] and view["now"]["kind"] == "wait", view
+    assert said in provider.prompts[1] and said in provider.prompts[2], "nothing of it gets lost on the way"
+    assert "The user chose: target here, on your own computer, in Docker" in provider.prompts[2], provider.prompts[2]
+    [run] = await _sql(
+        readiness_app,
+        "SELECT configuration FROM autonomous_deployments WHERE project_id = :p", p=uuid.UUID(project_id),
+    )  # fmt: skip
+    wanted = run.configuration["github_config"]
+    assert (wanted["repository_name"], wanted["repository_mode"], wanted["repository_visibility"]) == (
+        "me/test-shop-122",
+        "new",
+        "private",
+    )
+    kinds = [step["kind"] for step in run.configuration["plan_steps"]]
+    assert kinds == ["docker", "compose", "github"], "their own computer shows first whether it builds"
 
 
 async def _deploying(browser: Browser, client: AsyncClient, project_id: str, provider: Provider) -> str:
@@ -288,7 +340,9 @@ async def test_an_error_is_thought_about_and_solved(
         "SELECT wish FROM deployment_plans WHERE project_id = :p ORDER BY created_at DESC",
         p=uuid.UUID(project_id),
     )
-    assert wishes[0].wish == "Deploy it to this computer, with Docker. Use npm install instead of npm ci."
+    assert wishes[0].wish == (
+        "Deploy it to this computer, with Docker.\nUse npm install instead of npm ci.\nIn my own words: deploy it on my pc"
+    )
     await _run_ends(readiness_app, project_id, "succeeded")
     assert (await browser.run(job))["status"] == "done"
 

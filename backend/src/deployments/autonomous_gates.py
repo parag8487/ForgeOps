@@ -52,9 +52,12 @@ from .autonomous_service import (
     STAGE_GITHUB_RELEASE,
     STAGE_VERCEL_DEPLOY,
     AutonomousDeploymentService,
+    made_for,
+    next_event,
     plan_steps,
     runs_by_itself,
 )
+from .build_log import reason_in, vercel_output
 from .github_publish import Destination, GitHubRepository, PublishError
 from .outgoing_files import files_for_github, project_folder
 from .permission import permission_to_publish, published
@@ -65,6 +68,7 @@ from .workspace_files import (
     WorkspacePackagingError,
     compute_file_sha1,
     detect_vercel_framework,
+    has_workspaces,
     resolve_application_root,
     scan_workspace_manifest,
 )
@@ -284,11 +288,11 @@ async def capture_authoritative_readiness_checkpoint(
     # 3. Persist checkpoint and emit outbox event
     try:
         saved_cp = await save_readiness_checkpoint(session, run.id, result)
-        run.outbox_sequence_counter += 1
+        event_seq = await next_event(session, run)
         session.add(
             AutonomousDeploymentOutbox(
                 run_id=run.id,
-                event_seq=run.outbox_sequence_counter,
+                event_seq=event_seq,
                 event_type="readiness_checkpoint_persisted",
                 payload={
                     "run_id": str(run.id),
@@ -401,6 +405,25 @@ def _active_targets(run: AutonomousDeployment) -> set[str]:
             step["kind"] if step["kind"] in {"github", "vercel"} else "agent" for step in steps if runs_by_itself(step)
         }
     return _active_targets_for_strategy(run.strategy.value if hasattr(run.strategy, "value") else str(run.strategy))
+
+
+_DID_NOT_WORK = frozenset({"failed", "skipped"})
+
+
+def _targets_that_failed(run: AutonomousDeployment) -> set[str]:
+    """The places of a plan where nothing arrived in this run, although others may have."""
+    if not plan_steps(run):
+        return set()
+    ended: dict[str, list[str]] = {}
+    for stage in run.stages or []:
+        if target := _TARGET_OF_STAGE.get(stage.stage_name) or (
+            "agent" if stage.stage_name.startswith(DELIVERY_STAGE_PREFIX) else None
+        ):
+            ended.setdefault(target, []).append(str(stage.status))
+    return {target for target, states in ended.items() if "failed" in states and set(states) <= _DID_NOT_WORK}
+
+
+_TARGET_OF_STAGE = {STAGE_GITHUB_RELEASE: "github", STAGE_VERCEL_DEPLOY: "vercel"}
 
 
 def _is_simulation_mode(session: AsyncSession, run: AutonomousDeployment, context: Any = None) -> bool:
@@ -844,7 +867,8 @@ async def evaluate_g7_verification(
         return override
 
     strategy_str = run.strategy.value if hasattr(run.strategy, "value") else str(run.strategy)
-    active_targets = _active_targets(run)
+    # What did not work was said already. Here the places that did are looked at.
+    active_targets = _active_targets(run) - _targets_that_failed(run)
 
     fail_g7 = _get_ctx(context, "fail_g7", False)
     fail_targets = _get_ctx(context, "fail_targets", set())
@@ -872,7 +896,11 @@ async def evaluate_g7_verification(
     if "agent" in active_targets:
         # Each of these steps was watched by the agent until it worked. What is checked here is that every one of them
         # was really carried out in this run.
-        delivered = [s for s in (run.stages or []) if s.stage_name.startswith(DELIVERY_STAGE_PREFIX)]
+        delivered = [
+            s
+            for s in (run.stages or [])
+            if s.stage_name.startswith(DELIVERY_STAGE_PREFIX) and not (plan_steps(run) and s.status in _DID_NOT_WORK)
+        ]
         done = is_sim or (
             bool(delivered)
             and all(s.status == "succeeded" and (s.stage_metadata or {}).get("deployment_id") for s in delivered)
@@ -1008,6 +1036,7 @@ async def evaluate_g7_verification(
 
                     verified = False
                     verified_url = None
+                    behind_login = None
                     for cand_url in candidate_urls:
                         try:
                             try:
@@ -1018,6 +1047,7 @@ async def evaluate_g7_verification(
                             if probe_resp.status_code in (301, 302, 303, 307, 308):
                                 loc = probe_resp.headers.get("Location") or probe_resp.headers.get("location") or ""
                                 if "vercel.com/sso-api" in loc or "vercel.com/login" in loc:
+                                    behind_login = behind_login or cand_url
                                     logger.info(
                                         "Vercel candidate URL %s redirected to Vercel SSO (%s); trying next candidate",
                                         cand_url,
@@ -1034,9 +1064,16 @@ async def evaluate_g7_verification(
                                         logger.warning("Failed probing redirect target %s: %s", redir_url, sub_err)
                                         continue
 
+                            if probe_resp.status_code == 401 and "_vercel_sso_nonce" in str(
+                                probe_resp.headers.get("set-cookie") or ""
+                            ):
+                                behind_login = behind_login or cand_url
+                                continue
+
                             if probe_resp.status_code == 200:
                                 resp_url_str = str(probe_resp.url)
                                 if "vercel.com/sso-api" in resp_url_str or "vercel.com/login" in resp_url_str:
+                                    behind_login = behind_login or cand_url
                                     logger.info(
                                         "Vercel candidate URL %s resolved to Vercel SSO (%s); trying next candidate",
                                         cand_url,
@@ -1056,6 +1093,10 @@ async def evaluate_g7_verification(
                         except Exception as probe_err:
                             logger.warning("Vercel candidate probe failed for %s: %s", cand_url, probe_err)
                             continue
+
+                    if not verified and behind_login and not vercel_cfg.get("production_deploy", True):
+                        # A trial version is only for people signed in to the account. Vercel says that it is ready.
+                        verified, verified_url = True, behind_login
 
                     if verified:
                         target_results["vercel"] = "verified"
@@ -1204,7 +1245,8 @@ async def execute_github_release(
                     new_branch=str(wanted.get("branch_mode") or "").startswith("new"),
                     pull_request=pull_request,
                     create=str(wanted.get("repository_mode") or "").startswith("new"),
-                    created=bool(known.get("repository_created")),
+                    created=bool(known.get("repository_created"))
+                    or await made_for(session, project_id=run.project_id, repository=repository),
                     private=str(wanted.get("repository_visibility") or "private") != "public",
                     message=wanted.get("commit_message") or outgoing.message,
                     title=wanted.get("pr_title") or outgoing.title,
@@ -1262,11 +1304,26 @@ async def execute_vercel_deploy(
             )
         if result.passed:
             await published(session, agreed)
+        if isinstance(result.details, dict):
+            result.details.pop("output", None)  # it stands in the log and in the deployment, and is long
         return result
     except PublishError as error:
         return GateResult(
             gate_id="", passed=False, message=str(error), details={"error": str(error), "user_must": error.user_must}
         )
+
+
+#: What only a container is made from.
+_FOR_CONTAINERS = re.compile(
+    r"(?:^|/)(?:Dockerfile[^/]*|[^/]*\.dockerfile|\.dockerignore|(?:docker-)?compose[^/]*\.ya?ml)$", re.I
+)
+
+
+def _planned_folder(run: AutonomousDeployment) -> str | None:
+    """The folder the plan names for Vercel. The plan has read the project, and a guess from file names has not."""
+    step = next((one for one in plan_steps(run) if one.get("kind") == "vercel"), None)
+    folder = str(((step or {}).get("settings") or {}).get("directory") or "").replace("\\", "/").strip("/ ")
+    return None if step is None or not folder else folder
 
 
 def vercel_name(project: str) -> str:
@@ -1374,7 +1431,8 @@ async def _deploy_to_vercel(
 
     if live_token and not v_dry_run and workspace_path is not None:
         v_app_root = (
-            v_cfg.get("root_directory")
+            _planned_folder(run)
+            or v_cfg.get("root_directory")
             or v_cfg.get("application_root")
             or config.get("application_root")
             or config.get("root_directory")
@@ -1382,11 +1440,15 @@ async def _deploy_to_vercel(
         )
         v_max_file = _get_ctx(context, "max_workspace_file_size") or config.get("max_workspace_file_size")
         v_max_total = _get_ctx(context, "max_workspace_total_size") or config.get("max_workspace_total_size")
+        app_root_dir = resolve_application_root(workspace_path, v_app_root, target="vercel")
+        # An application that shares packages with its neighbours needs them too, so everything is sent then.
+        root_folder = app_root_dir.resolve().relative_to(workspace_path.resolve()).as_posix()
+        shared = root_folder != "." and has_workspaces(workspace_path)
         try:
             manifest = scan_workspace_manifest(
                 workspace_path=workspace_path,
                 target="vercel",
-                application_root=v_app_root,
+                application_root="." if shared else root_folder,
                 max_single_file_size=v_max_file,
                 max_total_size=v_max_total,
                 compute_sha1=True,
@@ -1411,8 +1473,10 @@ async def _deploy_to_vercel(
                 details={"error": "empty_workspace", "provider": "vercel"},
             )
 
-        app_root_dir = resolve_application_root(workspace_path, v_app_root, target="vercel")
         detected_framework = v_cfg.get("framework") or detect_vercel_framework(app_root_dir)
+        if detected_framework:
+            # Vercel builds this framework itself. With a Dockerfile in sight it would build that one instead.
+            manifest = [item for item in manifest if not _FOR_CONTAINERS.search(item.rel_path)]
         safe_proj_name = vercel_name(proj)
         file_manifest: list[dict[str, Any]] = [
             {
@@ -1558,8 +1622,11 @@ async def _deploy_to_vercel(
                 "files": file_manifest,
             }
             if detected_framework:
+                dep_payload["projectSettings"] = {"framework": detected_framework}
+            if shared:
                 dep_payload["projectSettings"] = {
-                    "framework": detected_framework,
+                    **dep_payload.get("projectSettings", {}),
+                    "rootDirectory": root_folder,
                 }
             if v_cfg.get("production_deploy", True):
                 dep_payload["target"] = "production"
@@ -1636,6 +1703,7 @@ async def _deploy_to_vercel(
                     session,
                     run_id=run.id,
                     stage_name=STAGE_VERCEL_DEPLOY,
+                    fence_token=run.fence_token,
                     entries=[
                         (
                             f"Vercel deployment created: ID {dep_id} ({deployment_url}). "
@@ -1701,26 +1769,40 @@ async def _deploy_to_vercel(
                 # 3. Check for terminal failure
                 if ready_state in ("ERROR", "FAILED", "CANCELED"):
                     err_msg = final_data.get("errorMessage") or final_data.get("error") or ready_state
+                    printed = await vercel_output(client, {_AUTH_HEADER: f"{_BEARER_PREFIX}{live_token}"}, str(dep_id))
+                    printed = redact_secrets(printed)
+                    reason = reason_in(printed) or str(err_msg)
+                    if printed:
+                        # The repair reads the log of the stage, and so does whoever looks at the page.
+                        with contextlib.suppress(Exception):
+                            await service.append_logs(
+                                session,
+                                run_id=run.id,
+                                stage_name=STAGE_VERCEL_DEPLOY,
+                                fence_token=run.fence_token,
+                                entries=[
+                                    ("What Vercel printed:", "INFO"),
+                                    *((line, "INFO") for line in printed.splitlines()),
+                                ],
+                            )
+                            await session.commit()
+                    known = {
+                        "project_name": safe_proj_name,
+                        "deployment_id": dep_id,
+                        "deployment_url": deployment_url,
+                        "inspector_url": inspector_url,
+                        "ready_state": ready_state,
+                        "terminal_error": reason,
+                        "provider_build_error": True,
+                    }
                     if stage_vercel:
-                        stage_vercel.stage_metadata = {
-                            **(stage_vercel.stage_metadata or {}),
-                            "ready_state": ready_state,
-                            "terminal_error": str(err_msg),
-                            "provider_build_error": True,
-                        }
+                        stage_vercel.stage_metadata = {**(stage_vercel.stage_metadata or {}), **known}
                     return GateResult(
                         gate_id="",
                         passed=False,
                         status="failed",
-                        message=f"Vercel cloud deployment reached terminal failure state '{ready_state}': {err_msg}",
-                        details={
-                            "project_name": safe_proj_name,
-                            "deployment_id": dep_id,
-                            "deployment_url": deployment_url,
-                            "ready_state": ready_state,
-                            "error": str(err_msg),
-                            "provider_build_error": True,
-                        },
+                        message=f"Vercel could not build it ({ready_state}): {reason}",
+                        details={**known, "error": reason, "output": printed},
                     )
 
                 # 4. Check polling deadline expiry
@@ -1834,6 +1916,7 @@ async def _deploy_to_vercel(
                                     session,
                                     run_id=run.id,
                                     stage_name=STAGE_VERCEL_DEPLOY,
+                                    fence_token=run.fence_token,
                                     entries=[
                                         (
                                             f"Vercel cloud build progress: state is '{ready_state}' "
@@ -1893,6 +1976,7 @@ async def _deploy_to_vercel(
                     session,
                     run_id=run.id,
                     stage_name=STAGE_VERCEL_DEPLOY,
+                    fence_token=run.fence_token,
                     entries=[
                         (
                             f"Vercel cloud deployment verified as READY: {deployment_url} "

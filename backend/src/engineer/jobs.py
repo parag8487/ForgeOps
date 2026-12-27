@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.logging import redact_secrets
+from ..core.places import places_named
 from .catalogue import CATALOGUE, Draft, with_what_it_needs
 from .catalogue import step as new_step
 from .doing import Cannot, Ctx, Now, Show
@@ -294,6 +295,7 @@ async def _next(session: AsyncSession, job: Job) -> Now | None:
             step["began"],
             str(job.id),
             step["id"],
+            said=job.question,
         )
         try:
             now = await ability.run(ctx)
@@ -394,13 +396,29 @@ def _proposed(proposal: Mapping[str, Any]) -> Now:
     )
 
 
+def _the_same_work(new: Mapping[str, Any], failed: Mapping[str, Any]) -> bool:
+    """Whether a step does what the failed one did. Only a plan that is asked for anew is thrown away: to plan a project a
+    second time because its build failed costs minutes, and arrives at the same build."""
+    if new["do"] != failed["do"]:
+        return False
+    if new["do"] != "deploy":
+        return bool(new["args"] == failed["args"])
+    one, other = new["args"], failed["args"]
+    return (
+        one.get("plan") != "new"
+        and not one.get("wish")
+        and one.get("environment", "") == other.get("environment", "")
+        and places_named(one.get("where", ""))[0] == places_named(other.get("where", ""))[0]
+    )
+
+
 def change_steps(job: Job, steps: Sequence[dict[str, Any]], say: str) -> None:
     """The steps from here on are replaced. What failed stays in the list, with what became of it."""
     failed = job.step
     if failed is None:
         return
     rest = [dict(one) for one in steps]
-    if rest and rest[0]["do"] == failed["do"] and rest[0]["args"] == failed["args"]:
+    if rest and _the_same_work(rest[0], failed):
         # The same thing once more, after something about it was put right: it keeps its plan and what the user answered.
         kept = {k: v for k, v in failed["kept"].items() if k in {"plan_id", "words", "row", "filled"}}
         rest[0]["kept"] = kept | {"attempt": int(failed["kept"].get("attempt", 0)) + 1}

@@ -69,6 +69,7 @@ from .diagnosis import (
     Diagnosis,
     Failure,
     as_conclusion,
+    known_cause,
     lesson_to_keep,
     load_automatic_failure,
     load_deployment_failure,
@@ -77,6 +78,7 @@ from .diagnosis import (
 from .improving import changes_of
 from .job_routes import job_of_answer
 from .jobs import job_lines
+from .looking_up import ErrorLookup, as_told_by_others
 from .right_now import right_now
 from .ruling import RuleFacts, write_rule
 from .runner import Stream, run_and_stream
@@ -715,6 +717,18 @@ async def _failed_step(request: Request, failure: Failure) -> str | None:
         )
 
 
+async def _what_others_wrote(request: Request, failure: Failure, dossier: ProjectDossier, stream: Stream) -> str:
+    """What is known about this error elsewhere. Asked before thinking, because a model that has not seen an error guesses."""
+    lookup: ErrorLookup | None = getattr(request.app.state, "error_lookup", None)
+    if lookup is None or known_cause(failure) is not None:
+        return ""
+    owner = (dossier.repo_url or "").rstrip("/").split("/")[-2:]
+    found = await lookup.others_about(failure.text, private=[dossier.name, *owner])
+    if found:
+        await stream.note("Others have had this error. Reading what solved it for them")
+    return found
+
+
 def _diagnosis_job(request: Request, principal: Principal, engineer: Engineer, reported: Failure) -> Any:
     async def job(plan: PlanState, stream: Stream) -> dict[str, Any]:
         failure = reported
@@ -729,8 +743,14 @@ def _diagnosis_job(request: Request, principal: Principal, engineer: Engineer, r
             failure = replace(failure, text=f"{failure.text}\n\n{said}".strip())
         dossier, abilities = await _read_project(request, plan, principal, stream)
         evidence += [EvidenceRecord("project", True, f"The project itself, {len(dossier.files)} files.")]
+        others = await _what_others_wrote(request, failure, dossier, stream)
         outcome = await engineer.diagnose(
-            dossier=dossier, plan=plan, failure=failure, abilities=abilities, watcher=stream
+            dossier=dossier,
+            plan=plan,
+            failure=failure,
+            abilities=abilities,
+            watcher=stream,
+            others=as_told_by_others(others),
         )
         await _keep_with_the_incident(request, plan, failure, outcome, evidence)
         value = outcome.value
@@ -760,6 +780,7 @@ def _diagnosis_job(request: Request, principal: Principal, engineer: Engineer, r
             "step": await _failed_step(request, failure),
             "phase": failure.phase,
             "failure": failure.text,
+            "others": others,
             "source": failure.source,
             "at": datetime.now(UTC).isoformat(),
         }
@@ -1045,19 +1066,24 @@ async def write_a_rule(
 
 
 async def _around(session: AsyncSession, principal: Principal, project_id: uuid.UUID | None) -> str:
-    """The names a step can use: the projects, and which of them is open."""
+    """The names a step can use: the projects, where each of them is, and which of them is open."""
     rows = await session.execute(
         text(
-            f"SELECT id, name, archived_at FROM projects WHERE {tenant_clause(principal.tenant_id)} "  # noqa: S608
-            "ORDER BY updated_at DESC LIMIT 40"
+            f"SELECT id, name, path, settings ->> 'repo_full_name' AS repository, archived_at FROM projects WHERE "  # noqa: S608
+            f"{tenant_clause(principal.tenant_id)} ORDER BY updated_at DESC LIMIT 40"
         ),
         tenant_params(principal.tenant_id),
     )
     listed = [
-        f"'{row.name}'{' (this one is open)' if row.id == project_id else ''}{' (archived)' if row.archived_at else ''}"
+        f"- '{row.name}' in the folder {row.path}{f', from {row.repository} on GitHub' if row.repository else ''}"
+        f"{' (this one is open)' if row.id == project_id else ''}{' (archived)' if row.archived_at else ''}"
         for row in rows.all()
     ]
-    return f"\nTheir projects: {', '.join(listed) or 'none yet'}. The steps are about the one that is open until a step chooses or adds another.\n"
+    return (
+        f"\nTheir projects:\n{chr(10).join(listed) or '- none yet'}\nThe steps are about the one that is open until a step chooses or adds "
+        "another. Two of them can have one name and be in different folders: when they name a folder, the project in that folder is meant, "
+        "and when none is there, it is a new one for `add_project`.\n"
+    )
 
 
 @router.post("/engineer/ask", summary="Ask the engineer about this project", response_class=StreamingResponse)

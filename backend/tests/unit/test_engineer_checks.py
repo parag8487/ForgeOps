@@ -13,6 +13,7 @@ from src.engineer.checks import (
     Decision,
     answer_problems,
     applicable_questions,
+    chosen_places,
     consultation_problems,
     decided_anew,
     fill_recommended,
@@ -82,28 +83,58 @@ def test_where_to_run_scaling_and_recovery_are_asked_and_not_decided_for_the_use
     assert any("scaling" in p and "ask" in p for p in consultation_problems(c, dossier))
 
 
-def test_their_own_computer_and_a_large_cloud_are_always_on_offer(dossier: ProjectDossier) -> None:
+def test_every_place_is_always_on_offer_and_several_can_be_chosen(dossier: ProjectDossier) -> None:
     """Models leave them out, and asking again for that alone would cost one of the few requests a free key has a day."""
     c = _consultation()
     where = c.questions[0]
     where.options[0].label, where.options[1].label = "A platform such as Render", "A rented server"
     where.options[1].detail = "For example at AWS."
     assert consultation_problems(c, dossier) == []
-    offered = ground_consultation(c, dossier).questions[0]
-    assert [o.label for o in offered.options[2:]] == [
+    offered = ground_consultation(c, dossier, connected={"vercel"}).questions[0]
+    assert offered.kind == "many"
+    assert [o.label for o in offered.options] == [
         "Your own computer, in Docker",
+        "Vercel",
+        "Cloudflare Pages",
+        "A GitHub repository",
         "A large cloud: AWS, Google Cloud or Azure",
+        "A platform such as Render",
+        "A rented server",
     ]
-    assert offered.recommended == where.recommended and len({o.id for o in offered.options}) == 4
+    details = {o.label: o.detail for o in offered.options}
+    assert "Vercel is connected." in details["Vercel"]
+    assert "You connect Cloudflare first" in details["Cloudflare Pages"]
+    assert "that part cannot run there" in details["Cloudflare Pages"], "this project has a server"
+    assert offered.recommended == where.recommended and len({o.id for o in offered.options}) == 7
 
     where.options[0].label, where.options[1].label = "This machine, with Docker", "Google Cloud Run"
-    assert len(ground_consultation(c, dossier).questions[0].options) == 2, "it was thought of already"
+    again = ground_consultation(c, dossier).questions[0].options
+    assert [o.label for o in again][:1] == ["This machine, with Docker"] and len(again) == 5, (
+        "it was thought of already"
+    )
     where.options[0].label = "Your computer"
     named = ground_consultation(c, dossier).questions[0].options[0].label
     assert named == "Your computer, in Docker", "people look for the word"
     c.understanding.services[0].kind = "library"
     where.options[0].label = "npm"
     assert len(ground_consultation(c, dossier).questions[0].options) == 2, "a library runs nowhere"
+
+
+def test_the_places_the_user_named_are_chosen_already(dossier: ProjectDossier) -> None:
+    c = _consultation()
+    c.questions[0].options[0].label = "Vercel, with its own build"
+    c.questions[0].options[0].id = "vercel_own"
+    where = ground_consultation(
+        c, dossier, wish="to vercel and docker on my pc, push to github as shop, also cloudflare"
+    ).questions[0]
+    assert (
+        where.recommended == ["computer", "vercel_own", "cloudflare", "github"]
+        and where.because == "That is what you said."
+    )
+    answers = fill_recommended([where], {})
+    assert chosen_places([where], answers) == ["computer", "vercel", "cloudflare", "github"]
+    said = {where.id: Answer(choice=["vercel_own"], text="and on my own pc")}
+    assert chosen_places([where], said) == ["computer", "vercel"]
 
 
 def test_a_library_is_not_asked_about_autoscaling(dossier: ProjectDossier) -> None:
@@ -515,18 +546,45 @@ def test_another_place_than_the_recommended_one_leaves_the_rest_open(dossier: Pr
 
 def test_nobody_is_asked_for_the_address_of_what_is_started_for_them(dossier: ProjectDossier) -> None:
     """Seen live: ForgeOps starts the MongoDB, and asked its owner for MONGO_URI, a value nobody had."""
-    file = {"path": "compose.yaml", "purpose": "Starts every part"}
 
     def problems(*names: str, kind: str = "compose", **decided: Decision) -> list[str]:
+        path = "compose.yaml" if kind == "compose" else "Dockerfile"
+        file = {"path": path, "purpose": "Starts every part"}
         settings = {"environment": list(names), "container_port": 80 if kind == "docker" else None}
-        step = {"kind": kind, "title": "Start it", "files": ["compose.yaml"], "settings": settings}
-        done = [{"decision": one, "files": ["compose.yaml"]} for one in decided]
+        step = {"kind": kind, "title": "Start it", "files": [path], "settings": settings}
+        done = [{"decision": one, "files": [path]} for one in decided]
         proposal = _proposal(files=[file], delivery=[step], decisions=done)
         return proposal_problems(proposal, dossier, decided=decided)
 
     [said] = problems("MONGO_URI", "JWT_SECRET", "REDIS_URL", "DATABASE_URL")
     assert "MONGO_URI, REDIS_URL, DATABASE_URL" in said and "JWT_SECRET" not in said
     assert problems("JWT_SECRET", "POSTGRES_PASSWORD", "WEBHOOK_URL", "S3_ENDPOINT_URL") == []
-    assert problems("MONGO_URI", kind="docker") == [], "one container has no database beside it"
+    [alone] = problems("MONGO_URI", kind="docker")
+    assert "the address of something nobody runs here" in alone and "kind compose" in alone
     theirs = Decision("Where is the database?", "MongoDB Atlas, managed", left=False)
     assert problems("MONGO_URI", data=theirs) == [], "they have one with somebody else"
+
+
+def test_one_place_that_cannot_run_it_does_not_keep_it_from_the_others(dossier: ProjectDossier) -> None:
+    """Real Gemini planned nothing at all for four places, because Cloudflare Pages cannot run a server."""
+    conflict = {"what": "Cloudflare Pages cannot run the route handlers.", "instead": "Choose Vercel."}
+    refused = _proposal(impossible=[conflict], files=[], delivery=[])
+    [problem] = proposal_problems(refused, dossier, places=["computer", "cloudflare"])
+    assert "name Cloudflare Pages in `left_out`" in problem and "chose this computer, with Docker" in problem
+    assert proposal_problems(refused, dossier, places=["cloudflare"]) == [], "there is no other place"
+
+    left = [{"what": "Cloudflare Pages", "because": "It runs no server, and this project needs one."}]
+    assert proposal_problems(_proposal(left_out=left), dossier, places=["computer", "cloudflare"]) == []
+    [forgotten] = proposal_problems(_proposal(), dossier, places=["computer", "vercel"])
+    assert "the user wants it on Vercel as well" in forgotten
+
+
+def test_a_compose_file_that_no_step_starts_is_a_mistake(dossier: ProjectDossier) -> None:
+    files = [
+        {"path": "deploy/api.Dockerfile", "purpose": "Builds it"},
+        {"path": "compose.yaml", "purpose": "The API and its database"},
+    ]
+    [problem] = proposal_problems(_proposal(files=files), dossier)
+    assert "'compose.yaml' is written and no step starts it" in problem
+    steps = [{"kind": "compose", "title": "Start both", "files": ["compose.yaml", "deploy/api.Dockerfile"]}]
+    assert proposal_problems(_proposal(files=files, delivery=steps), dossier) == []

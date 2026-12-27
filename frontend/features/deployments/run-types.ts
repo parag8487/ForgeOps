@@ -70,6 +70,16 @@ export interface Gate {
   note: string;
 }
 
+export interface DeliveredPlace {
+  stage: string;
+  kind: string;
+  place: string;
+  title: string;
+  state: "waiting" | "working" | "online" | "sent" | "failed" | "stopped" | "skipped";
+  links: { label: string; url: string }[];
+  error: string;
+}
+
 export interface AutonomousRunPublicResponse {
   id: string;
   project_id: string;
@@ -87,6 +97,8 @@ export interface AutonomousRunPublicResponse {
   completed_at?: string | null;
   stages: StagePublicResponse[];
   agent_connected?: boolean | null;
+  /** Every place it goes to, with how far it is there and its links. */
+  places?: DeliveredPlace[];
   /** G1 to G8 with what each is doing. */
   gates?: Gate[];
   initial_readiness?: ReadinessCheckpoint | null;

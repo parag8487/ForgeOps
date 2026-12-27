@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 from src.core.logging import redact_secrets
 
+from .autonomous_service import next_event
 from .readiness import resolve_workspace_path
 
 if TYPE_CHECKING:
@@ -158,10 +159,10 @@ async def _fail_source_prep(
     }
     run.completed_at = fail_now
 
-    run.outbox_sequence_counter += 1
+    event_seq = await next_event(session, run)
     outbox = AutonomousDeploymentOutbox(
         run_id=run.id,
-        event_seq=run.outbox_sequence_counter,
+        event_seq=event_seq,
         event_type="run_failed",
         payload={
             "run_id": str(run.id),

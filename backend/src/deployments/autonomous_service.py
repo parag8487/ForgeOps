@@ -26,11 +26,20 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlalchemy.orm.attributes import set_committed_value
 
 from ..core.errors import problem
 from ..core.logging import redact_secrets
+from ..core.places import place_of
 from ..core.plan_contract import included_files, missing_files
 from ..core.plan_store import load_plan
+from ..core.where_it_is import (
+    DELIVERY_STAGE_PREFIX,
+    STAGE_GITHUB_RELEASE,
+    STAGE_VERCEL_DEPLOY,
+    is_a_delivery,
+    runs_by_itself,
+)
 from ..integrations.service import (
     GitHubAppError,
     GitHubLinkError,
@@ -106,8 +115,6 @@ LOG_TRUNCATION_WARNING: str = "[SYSTEM WARNING] Log line limit reached (5,000 li
 STAGE_G1_BLUEPRINT: str = "G1_blueprint"
 STAGE_G2_ARTIFACT: str = "G2_artifact"
 STAGE_G3_CONSISTENCY: str = "G3_consistency"
-STAGE_GITHUB_RELEASE: str = "github_release"
-STAGE_VERCEL_DEPLOY: str = "vercel_deploy"
 STAGE_G7_VERIFICATION: str = "G7_verification"
 
 _WHAT_HAPPENS: dict[str, str] = {
@@ -126,10 +133,6 @@ def what_happens(stage_name: str, plan_steps: Any = None) -> str:
     if stage_name not in _WHAT_HAPPENS and number.isdigit() and int(number) <= len(plan_steps or []):
         return str(plan_steps[int(number) - 1].get("title") or stage_name)
     return _WHAT_HAPPENS.get(stage_name, stage_name)
-
-
-#: `deliver_1`, `deliver_2`, ...: one stage for each step of a plan that the paired agent carries out.
-DELIVERY_STAGE_PREFIX: str = "deliver_"
 
 
 async def _has_a_place(
@@ -154,16 +157,59 @@ async def _has_a_place(
         )
 
 
+def already_there(run: Any) -> dict[str, Any]:
+    """What a run has delivered before another place failed. The next try leaves it alone when nothing has changed."""
+    deliveries = [one for one in run.stages or [] if is_a_delivery(str(one.stage_name))]
+    files = (run.configuration or {}).get("delivered")
+    if not files or not any(one.status == "failed" for one in deliveries):
+        return {}
+    worked = {str(one.stage_name): dict(one.stage_metadata or {}) for one in deliveries if one.status == "succeeded"}
+    return {"already": {"files": files, "stages": worked}} if worked else {}
+
+
+async def made_for(session: AsyncSession, *, project_id: uuid.UUID, repository: str) -> bool:
+    """Whether ForgeOps has created this repository for this project before. Then it is no stranger's, and is used again."""
+    if not isinstance(session, AsyncSession):
+        return False
+    found = await session.execute(
+        text(
+            "SELECT 1 FROM autonomous_deployment_stages s JOIN autonomous_deployments r ON r.id = s.run_id "
+            "WHERE r.project_id = :p AND s.stage_name = 'github_release' AND (s.metadata ->> 'repository_created')::boolean "
+            "AND lower(r.configuration -> 'github_config' ->> 'repository_name') = lower(:n) LIMIT 1"
+        ),
+        {"p": project_id, "n": repository},
+    )
+    return found.first() is not None
+
+
+async def next_event(session: AsyncSession, run: Any) -> int:
+    """The number of a run's next event, counted by the database.
+
+    The worker and the page that stops a run write events at the same time. Two that count in memory give one number twice,
+    and then neither of them can say how the run ended.
+    """
+    if not isinstance(session, AsyncSession):  # a test's own session
+        run.outbox_sequence_counter = (run.outbox_sequence_counter or 0) + 1
+        return int(run.outbox_sequence_counter)
+    await session.flush()
+    number = (
+        await session.execute(
+            text(
+                "UPDATE autonomous_deployments SET outbox_sequence_counter = greatest(outbox_sequence_counter, "
+                "(SELECT coalesce(max(event_seq), 0) FROM autonomous_deployment_outbox WHERE run_id = :r)) + 1 "
+                "WHERE id = :r RETURNING outbox_sequence_counter"
+            ),
+            {"r": run.id},
+        )
+    ).scalar_one()
+    set_committed_value(run, "outbox_sequence_counter", number)
+    return int(number)
+
+
 def plan_steps(run: Any) -> list[dict[str, Any]]:
     """The delivery steps of the plan this run carries out, in the plan's own numbering. Empty when it has no plan."""
     steps = (getattr(run, "configuration", None) or {}).get("plan_steps")
     return [step for step in steps if isinstance(step, dict)] if isinstance(steps, list) else []
-
-
-def runs_by_itself(step: dict[str, Any]) -> bool:
-    """Whether a run carries this step out: not one for the user's hands, none of its files is switched off, and it is not
-    another step than the one that was asked for."""
-    return step.get("kind") != "manual" and not step.get("missing") and not step.get("not_asked")
 
 
 def _normalize_dict_for_canonical_json(data: dict[str, Any]) -> dict[str, Any]:
@@ -365,7 +411,9 @@ class AutonomousDeploymentService:
                                 f"https://api.github.com/repos/{quote(owner, safe='')}/{quote(repo_name, safe='')}",
                                 headers=headers,
                             )
-                            if check_resp.status_code == 200:
+                            if check_resp.status_code == 200 and not await made_for(
+                                session, project_id=project_id, repository=request.github_config.repository_name
+                            ):
                                 raise problem(
                                     "github-repository-conflict",
                                     detail=(
@@ -578,6 +626,9 @@ class AutonomousDeploymentService:
                 raise problem("plan-invalid", detail=f"The plan has {len(steps)} step(s).")
             for index, step in enumerate(steps):
                 step["not_asked"] = index != request.step
+        for step in steps:
+            if (place := place_of(str(step["kind"]))) is not None and place.id in request.without:
+                step["not_asked"] = True
         kinds = {step["kind"] for step in steps if runs_by_itself(step)}
         if not kinds:
             raise problem(
@@ -666,8 +717,9 @@ class AutonomousDeploymentService:
             configuration={
                 k: v
                 for k, v in copy.deepcopy(source_run.configuration or {}).items()
-                if k not in ("recovery_attempts", "source_preparation")
-            },
+                if k not in ("recovery_attempts", "source_preparation", "already")
+            }
+            | already_there(source_run),
             progress_pct=0,
             payload_hash=source_run.payload_hash,
             idempotency_key=None,
@@ -832,23 +884,10 @@ class AutonomousDeploymentService:
 
         run.log_sequence_counter = current_counter + len(persisted)
         if persisted:
-            next_outbox_seq = (run.outbox_sequence_counter or 0) + 1
-            try:
-                if not hasattr(session, "runs"):
-                    max_outbox_res = await session.execute(
-                        select(func.max(AutonomousDeploymentOutbox.event_seq)).where(
-                            AutonomousDeploymentOutbox.run_id == run_id
-                        )
-                    )
-                    if hasattr(max_outbox_res, "scalar"):
-                        highest_db_outbox_seq = max_outbox_res.scalar() or 0
-                        next_outbox_seq = max(next_outbox_seq, highest_db_outbox_seq + 1)
-            except Exception:
-                pass
-            run.outbox_sequence_counter = next_outbox_seq
+            event_seq = await next_event(session, run)
             outbox_entry = AutonomousDeploymentOutbox(
                 run_id=run_id,
-                event_seq=run.outbox_sequence_counter,
+                event_seq=event_seq,
                 event_type="log_emitted",
                 payload={
                     "run_id": str(run_id),

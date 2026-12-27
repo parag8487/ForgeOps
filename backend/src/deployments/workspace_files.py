@@ -147,7 +147,9 @@ def resolve_application_root(
         return workspace_path
 
     # Autodetection for monorepo setups
-    root_markers = ("package.json", "Dockerfile", "requirements.txt", "pyproject.toml", "index.html", "compose.yaml")
+    root_markers = ["package.json", "requirements.txt", "pyproject.toml", "index.html"]
+    # Vercel builds the application itself. A Dockerfile says nothing about where that is.
+    root_markers += ["vercel.json"] if target == "vercel" else ["Dockerfile", "compose.yaml"]
     if any((workspace_path / m).is_file() for m in root_markers):
         return workspace_path
 
@@ -694,6 +696,17 @@ def collect_workspace_files(
             raise WorkspacePackagingError(f"Failed to read workspace file '{item.rel_path}': {exc}") from exc
         collected.append((item.rel_path, data))
     return collected
+
+
+def has_workspaces(folder: Path) -> bool:
+    """Whether the packages of this folder are installed together, so that one of them alone cannot be built."""
+    if (folder / "pnpm-workspace.yaml").is_file():
+        return True
+    try:
+        package = json.loads((folder / "package.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(package, dict) and bool(package.get("workspaces"))
 
 
 def detect_vercel_framework(workspace_path: Path) -> str | None:

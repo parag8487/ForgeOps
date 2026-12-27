@@ -35,10 +35,13 @@ def _proposal(*steps: dict[str, Any], **more: Any) -> str:
 
 
 async def _asked(client: AsyncClient, project_id: str, provider: Provider, *answers: str) -> tuple[str, Any]:
-    plan = await _started(client, project_id)
+    plan = await _started(client, project_id, wish="Deploy it to Cloudflare Pages.")
     provider.answers = [as_answered(CONSULTATION), *answers]
     await _step(client, plan["id"], "consult")
-    await client.put(f"/api/v1/plans/{plan['id']}/answers", json={"decide_for_me": True})
+    await client.put(
+        f"/api/v1/plans/{plan['id']}/answers",
+        json={"decide_for_me": True},
+    )
     return str(plan["id"]), (await _step(client, plan["id"], "files"))[-1]
 
 

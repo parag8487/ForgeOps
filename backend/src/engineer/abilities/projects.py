@@ -6,7 +6,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Final
+from typing import Any, Final
 
 from ...core.project_source import APPROVAL, HERE, project_source
 from ...core.tenancy import tenant_clause, tenant_params
@@ -66,8 +66,12 @@ async def _use_project(ctx: Ctx) -> Now:
     return Now("done", f"We are working on {project.name} now.", Show(f"/projects/{project.id}"))
 
 
+def same_folder(one: str, other: str) -> bool:
+    return one.replace("\\", "/").rstrip("/").casefold() == other.replace("\\", "/").rstrip("/").casefold()
+
+
 async def _add_project(ctx: Ctx) -> Now:
-    repository, folder, name = ctx.arg("repository"), ctx.arg("folder"), ctx.arg("name")
+    repository, folder, name = ctx.arg("repository"), ctx.arg("folder").rstrip("\\/ "), ctx.arg("name")
     repository = re.sub(r"^https?://github\.com/|\.git$|/$", "", repository)
     if repository and not _REPOSITORY.fullmatch(repository):
         login = await ctx.one("SELECT github_login FROM github_account_links WHERE user_id = :u", u=ctx.user_id)
@@ -76,34 +80,56 @@ async def _add_project(ctx: Ctx) -> Now:
         repository = f"{login.github_login}/{repository}"
     if not repository and not folder:
         raise Cannot("incomplete", "Say which repository on GitHub, or which folder on this computer.")
-    # One that is there already is used. That is also how an interrupted step finds what it had made.
-    clause = tenant_clause(ctx.tenant_id)
-    there = await ctx.one(
-        f"SELECT id, name FROM projects WHERE {clause} AND archived_at IS NULL AND "  # noqa: S608
-        + ("lower(settings ->> 'repo_full_name') = lower(:w)" if repository else "lower(path) = lower(:w)")
-        + " ORDER BY created_at DESC LIMIT 1",
-        w=repository or folder,
-        **tenant_params(ctx.tenant_id),
-    )
+    there = await _is_there(ctx, repository, folder)
     made = ctx.kept.get("project_id") or (str(there.id) if there else "")
     if made:
         ctx.kept["project"] = made
-        said = "is added" if ctx.kept.get("did") else "was here already, so I use that one"
+        said = "is added" if ctx.kept.get("did") else f"was here already, in {there.path}, so I use that one"
         return Now("done", f"{there.name if there else repository or name} {said}.", Show(f"/projects/{made}"))
     if repository:
-        call = Call("POST", "/projects/from-github", {"repo_full_name": repository}, {"id": "project_id"})
-        spots = (Spot("testid:repo-picker-search", repository.split("/")[1]), Spot("text:Create project"))
-    else:
-        title = name or _last(folder)
-        body = {"name": title, "path": folder, "repo_url": None, "settings": {}}
-        call = Call("POST", "/projects", body, {"id": "project_id"})
+        own = repository.split("/")[1]
+        # "In this folder" means a place for the repository, unless the folder is already called like it.
+        parent = (
+            re.sub(r"[\\/][^\\/]+$", "", folder) if folder and _last(folder).casefold() == own.casefold() else folder
+        )
+        body: dict[str, Any] = {"repo_full_name": repository, "parent_directory": parent}
+        call = Call("POST", "/projects/from-github", body, {"id": "project_id"})
+        into = (Spot("testid:project-parent-directory", parent),) if parent else ()
         spots = (
-            Spot("open:In a folder on my computer"),
-            Spot("id:project-name", title),
-            Spot("id:project-path", folder),
+            Spot("testid:repo-picker-search", own),
+            Spot(f"testid:repo-option-{repository}"),
+            *into,
             Spot("text:Create project"),
         )
-    return Now("do", f"Adding {repository or _last(folder)}.", Show("/projects", spots), (call,))
+        where = f" into {parent}" if parent else ""
+        return Now("do", f"Adding {repository}{where}.", Show("/projects", spots), (call,))
+    title = name or _last(folder)
+    call = Call(
+        "POST", "/projects", {"name": title, "path": folder, "repo_url": None, "settings": {}}, {"id": "project_id"}
+    )
+    spots = (
+        Spot("open:In a folder on my computer"),
+        Spot("id:project-name", title),
+        Spot("id:project-path", folder),
+        Spot("text:Create project"),
+    )
+    return Now("do", f"Adding {_last(folder)}.", Show("/projects", spots), (call,))
+
+
+async def _is_there(ctx: Ctx, repository: str, folder: str) -> Any:
+    """The project that is meant, when it is here already. The same repository in another folder is another project."""
+    clause = tenant_clause(ctx.tenant_id)
+    rows = await ctx.rows(
+        f"SELECT id, name, path FROM projects WHERE {clause} AND archived_at IS NULL "  # noqa: S608
+        + ("AND lower(settings ->> 'repo_full_name') = lower(:r) " if repository else "")
+        + "ORDER BY created_at DESC",
+        **({"r": repository} if repository else {}),
+        **tenant_params(ctx.tenant_id),
+    )
+    if not folder:
+        return rows[0] if rows else None
+    places = {folder, f"{folder}/{repository.split('/')[1]}"} if repository else {folder}
+    return next((row for row in rows if any(same_folder(str(row.path or ""), one) for one in places)), None)
 
 
 async def _read_project(ctx: Ctx) -> Now:
@@ -283,11 +309,21 @@ ABILITIES: Final = (
     ),
     Ability(
         "add_project",
-        "make a project from a repository on GitHub or from a folder on the user's computer; the steps after it are about it",
+        "make a project from a repository on GitHub or from a folder on the user's computer; the steps after it are about it. The same "
+        "repository in another folder is another project, so when they name a folder this is the step, also when a project of that "
+        "repository is here already",
         _add_project,
-        {"repository": "owner/name on GitHub", "folder": "or the full path of a folder", "name": "for a folder"},
+        {
+            "repository": "owner/name on GitHub",
+            "folder": "the full path of a folder: with a repository the folder it is to be put into, otherwise the folder the project is in",
+            "name": "only for a folder without a repository",
+        },
         needs=_maybe_github,
-        label=lambda a: f"Add the project {a.get('repository') or _last(a.get('folder', ''))}".strip(),
+        label=lambda a: (
+            f"Get {a['repository']} from GitHub{' into ' + a['folder'] if a.get('folder') else ''}"
+            if a.get("repository")
+            else f"Add the project {_last(a.get('folder', ''))}"
+        ),
     ),
     Ability(
         "connect_agent",

@@ -207,7 +207,9 @@ def _line(name: str, data: dict[str, Any]) -> str | None:
         if state == "reviewing":
             return "A second engineer is reviewing the files"
         if state == "provider_busy_retrying":
-            return f"The AI provider is busy. Trying again in {data.get('wait_seconds')} seconds."
+            return str(
+                data.get("said") or f"The AI provider is busy. Trying again in {data.get('wait_seconds')} seconds."
+            )
     if name == SSEEventType.VALIDATION:
         found = [*(data.get("findings") or []), *(data.get("advice") or [])]
         return "The files passed every check" if not found else "To correct: " + "; ".join(str(f) for f in found)

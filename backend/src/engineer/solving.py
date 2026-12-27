@@ -205,6 +205,7 @@ Step {at + 1}, `{failed["do"]}`, failed. Everything it said, oldest first:
 Find out why, the way somebody does who has done this a hundred times: read the exact words of the error, compare them with the files of the project and with how things stand, and decide. "Something was guessed wrong" is no cause: name the file, the line, the folder or the setting. Then name every step that is still needed from here to the goal, with the ones that put it right first. The steps after the failed one are not kept unless you name them.
 
 - `{failed["do"]}` with the same words is right when the steps before it change what it stumbled over, or when it was only bad luck. A `deploy` keeps its plan then. When the plan itself is wrong, use `deploy` with a `wish` that says exactly what has to be different.
+- A build that failed is no reason to plan the project anew. The run has read the whole output of the build and has repaired what a file can repair, so go on from there: `deploy_again` keeps what works, and delivers only to the places that did not. Name a step before it only when something outside the project's files stands in the way.
 - When the place the user chose cannot be used, the next best place is a new step, and ForgeOps asks them before it goes there.
 - What was tried and failed is not tried again in the same way.
 - Nothing is deleted, no protection is switched off and no rule is changed to get rid of an error.

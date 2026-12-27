@@ -23,6 +23,7 @@ from typing import Any
 
 from ..core.model_port import ModelCompletion, TokenSink
 from ..secrets.redaction import RedactedPrompt
+from .limits import ModelLimits
 from .routing.endpoints import CompletionRequest
 from .routing.router import ModelRouter, RoutingOutcome
 from .routing.tiers import ModelTier, TierConfig
@@ -54,6 +55,8 @@ class RoutedArtifactModel:
     ) -> None:
         self._router = router
         self._think_briefly = think_briefly
+        #: Set by whoever composes the application. It tells people about a limit that is reached.
+        self.limits: ModelLimits | None = None
         #: Until when a model that could not answer is asked after the others: for whole tasks, and for questions.
         self._resting: dict[bool, dict[str, float]] = {True: {}, False: {}}
         self._tier = tier
@@ -108,7 +111,7 @@ class RoutedArtifactModel:
         """
         descriptor = self._router._tier_config.endpoints[endpoint_id]
         max_tokens = 65_536 if descriptor.protocol.value == "google_native" else self._max_tokens
-        return RoutedArtifactModel(
+        port = RoutedArtifactModel(
             router=self._router,
             tier=self._tier,
             model=descriptor.model,
@@ -118,6 +121,8 @@ class RoutedArtifactModel:
             pinned_provider=descriptor.provider,
             think_briefly=think_briefly,
         )
+        port.limits = self.limits
+        return port
 
     def first_available(self, endpoint_ids: Sequence[str], *, for_a_question: bool = False) -> FirstAvailableModel:
         """These endpoints in order, the next asked only when the one before it could not answer.
@@ -250,11 +255,15 @@ class RoutedArtifactModel:
                 + (f" ({attempt.reason})" if attempt.reason else "")
                 for attempt in result.attempts
             )
+            if self.limits is not None and any("quota_exceeded" in reason for reason in reasons):
+                await self.limits.heard(reasons)
             return ModelCompletion(
                 ok=False,
                 failure_reasons=reasons or ("every endpoint in the tier chain was skipped or unavailable",),
             )
 
+        if self.limits is not None and result.endpoint_id:
+            await self.limits.answered(result.endpoint_id)
         return ModelCompletion(
             ok=True,
             # `provider` is the default rather than an error for an unrecognised routing value: a

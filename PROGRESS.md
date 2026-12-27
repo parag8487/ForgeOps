@@ -8,6 +8,45 @@ commit as the work it describes, so a fresh clone answers "where are we?" withou
 history. Task statuses are exactly `done`, `in-progress` or `pending`; phase statuses are
 exactly `completed`, `in-progress`, `not-started` or `blocked`.
 
+### 2026-12-27: several places at once, exactly as it was said
+
+Not released yet. "Get the project from GitHub into this folder, deploy it to Vercel, Docker on my PC and Cloudflare, push it to
+GitHub as a private repository named X": the engineer had taken an older copy, planned Vercel alone, failed there and started
+over three times. The causes and the decisions stand in the
+[design](docs/superpowers/specs/2026-12-28-several-places-at-once-design.md).
+
+- **One list of places** (`core/places.py`), read by the chat, the question, the checks, the order of delivery and the page of a
+  run. The question "where" always shows all of them, several can be chosen, and what the user said is chosen already.
+- **What was said is held against what is planned, by code** (`engineer/catalogue.py`, `engineer/checks.py`): a place, a folder or
+  the name of a repository that no step uses is added or goes back to the model. The user's own words go along to the plan. The
+  same repository in another folder is another project.
+- **A place that cannot run the project is left out and said**, and the others are delivered. Real Gemini had planned nothing at
+  all, because Cloudflare Pages cannot run a server.
+- **Their own computer comes first, GitHub next to last.** What does not compile is found for nothing, and GitHub gets what works.
+- **A failed build on Vercel is repaired from its whole output** (`deployments/build_log.py`). No build that failed there had ever
+  been repaired: the request held Vercel's number for the deployment where ours belongs, and was refused.
+- **One place that fails does not stop the others**, and "Try the rest again" delivers only what is missing while nothing has
+  changed (`deployments/several_places.py`). The engineer does not plan a project anew because its build failed.
+- **The page of a run shows every place with its links** from the first second (`core/where_it_is.py`, `WhereItIs.tsx`), and so does
+  the engineer's last sentence.
+- **Vercel gets the folder the plan names**, without Dockerfiles, and the neighbours of a package when they are installed together.
+- **Found by trying it with that project and real Gemini**: a Compose file with a database that no step started, one container
+  that was given the address of a database nobody runs, and a `COPY` line written three times for the wrong folder, because the
+  message did not name the folder. All three are caught before anything is built.
+- **An error is looked up before anybody thinks about it** (`engineer/looking_up.py`), among GitHub's public issues and pull
+  requests, without an account. Only the words of the error and the name of a public package are sent. The project of the owner
+  failed in its build with a library its bundler refuses: without this, real Gemini guessed wrong three times; with it, the first
+  repair was right, 16 seconds after the error, and the application ran with its database. `LOOK_UP_ERRORS=false` switches it off.
+- **Three repairs for one error, six for a step** when each of them brings it to another error, because that is progress.
+- **Right Dockerfiles of applications in a subfolder are no longer refused**: copying the folder brings its `package.json`, and a
+  stage that begins with another one has everything of it.
+- **The limit of an AI key is said** (`ai/limits.py`, `GET /ai/limits`, `AiLimitNotice.tsx`): which models have used up their
+  requests, how many there are, when they come back, and whether anything can still think. It had said that the provider is busy.
+- **A trial version on Vercel is not called broken** because Vercel shows it only to people who are signed in there. From the chat,
+  the site itself is delivered unless the project has a place for the real one.
+- **Events are numbered by the database.** Pressing Stop while the worker wrote one had left a run in "stopping".
+- Not done: applications with a server on Cloudflare; a trial build where the user's own computer is not among the places.
+
 ### 2026-12-27: the engineer does the work
 
 Not released yet. Told in the chat what is wanted, the engineer does it in ForgeOps while the user watches

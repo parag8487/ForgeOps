@@ -41,7 +41,7 @@ _STOPPED: Final[Mapping[str, str]] = {
 }
 _REPAIRING: Final = re.compile(
     r"^(?:Reading the exact error|Reading the whole project|Read \d+ files and found|Keeping in mind|Thinking|Cause:|Repairing|"
-    r"Writing |The files passed|To correct:|A second engineer|The AI provider is busy)"
+    r"Writing |The files passed|To correct:|A second engineer|The AI provider is busy|The limit of your AI key|The key's limit)"
 )
 _DELIVERS: Final = re.compile(r"^(?:deliver_\d+|vercel_deploy|github_release|G4_|G5_|G6_)")
 
@@ -53,7 +53,10 @@ def gates_of(
     by_gate = {str(s.gate_id): s for s in stages if s.gate_id}
     deliveries = [s for s in stages if _DELIVERS.match(str(s.stage_name))]
     state = {g: _state(by_gate[g].status) if g in by_gate else "pending" for g in ("G1", "G2", "G3", "G7")}
-    at_work = next((s for s in stages if s.status in ("running", "failed", "cancelling", "cancelled")), None)
+    # A place that failed is history while the next one is being delivered.
+    at_work = next((s for s in stages if s.status in ("running", "cancelling")), None) or next(
+        (s for s in stages if s.status in ("failed", "cancelled")), None
+    )
     now = next((line for stage, line in lines if at_work is not None and stage == at_work.stage_name), "")
     repairing = run_status == "running" and bool(_REPAIRING.match(now))
 
@@ -89,6 +92,8 @@ def _delivery(deliveries: Sequence[Any], at_work: Any, lines: Sequence[tuple[str
         return dict.fromkeys(order, "pending")
     if all(s.status == "succeeded" for s in deliveries):
         return dict.fromkeys(order, "succeeded")
+    if at_work not in deliveries and any(s.status == "succeeded" for s in deliveries):
+        return dict.fromkeys(order, "succeeded")  # some places have it, and those are looked at now
     if at_work is None or at_work not in deliveries:
         stopped = any(s.status in ("skipped", "cancelled") for s in deliveries)
         return dict.fromkeys(order, "skipped" if stopped else "pending")

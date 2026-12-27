@@ -40,10 +40,12 @@ from .autonomous_recovery import CancellationSettlement
 from .autonomous_service import (
     STAGE_G7_VERIFICATION,
     AutonomousDeploymentService,
+    next_event,
     plan_steps,
     what_happens,
 )
-from .plan_delivery import MAX_REPAIRS, continue_from, leave_nothing_behind, repair_failure, stored_variables
+from .plan_delivery import continue_from, leave_nothing_behind, may_repair, repair_failure, same_error, stored_variables
+from .several_places import did_not_work, how_it_ended, remember_the_files, same_place_after, still_there, the_others
 
 logger = logging.getLogger(__name__)
 
@@ -59,6 +61,15 @@ NON_CLAIMABLE_STATUSES: tuple[str, ...] = (
 )
 
 CLAIMABLE_STATUSES: tuple[str, ...] = ("pending", "running")
+
+
+def _primary_error(stage: AutonomousDeploymentStage, message: str, details: Any) -> dict[str, Any]:
+    return {
+        "stage_name": stage.stage_name,
+        "gate_id": stage.gate_id,
+        "message": (redact_secrets(message) if isinstance(message, str) else message) or "",
+        "details": details,
+    }
 
 
 class WorkerFencingLostError(Exception):
@@ -591,6 +602,7 @@ class AutonomousWorker:
         progress_pct: int = 0,
         metadata: dict[str, Any] | None = None,
         error_message: str | None = None,
+        ends_run: bool = True,
         **kwargs: Any,
     ) -> AutonomousDeploymentStage:
         """Updates stage state, monotonic run progress, and emits transactional outbox event.
@@ -704,20 +716,20 @@ class AutonomousWorker:
         if status == "running" and run.status == "pending":
             run.status = "running"
             run.started_at = run.started_at or now
-        elif status == "failed":
+        elif status == "failed" and ends_run:
             run.status = "failed"
             run.error_summary = stage.error_message or f"Stage '{stage_name}' failed."
             run.completed_at = now
-        elif stage_name == STAGE_G7_VERIFICATION and status == "succeeded":
+        elif stage_name == STAGE_G7_VERIFICATION and status == "succeeded" and not did_not_work(run.stages):
             run.status = "succeeded"
             run.progress_pct = 100
             run.completed_at = now
 
         # 6. Emit outbox event in the same transaction
-        run.outbox_sequence_counter += 1
+        event_seq = await next_event(session, run)
         outbox = AutonomousDeploymentOutbox(
             run_id=run.id,
-            event_seq=run.outbox_sequence_counter,
+            event_seq=event_seq,
             event_type=f"stage_{status}",
             payload={
                 "run_id": str(run.id),
@@ -1094,12 +1106,13 @@ async def run_pipeline(
 
         # 6. Execute stages sequentially
         stage_idx = 0
-        stage_recovery_attempts: dict[str, int] = {}
+        stage_errors: dict[str, list[str]] = {}
+        first_error: dict[str, Any] | None = None
         while stage_idx < len(stages):
             heartbeat_mgr.assert_ownership()
             stage = stages[stage_idx]
-            # Skip stages already succeeded or skipped
-            if stage.status in ("succeeded", "skipped"):
+            # Skip stages already succeeded or skipped, and a place that did not work while others are still to come
+            if stage.status in ("succeeded", "skipped") or stage in did_not_work(stages):
                 stage_idx += 1
                 continue
 
@@ -1126,6 +1139,29 @@ async def run_pipeline(
                 progress_pct=10,
             )
             await _drain_outbox()
+
+            if (there := await still_there(session, run, stage)) is not None:
+                await service.append_logs(
+                    session,
+                    run_id=target_run_id,
+                    stage_name=stage.stage_name,
+                    entries=["Nothing has changed since the last try, and this worked then. It stays as it is."],
+                    fence_token=fence_token,
+                )
+                await worker.transition_stage(
+                    session,
+                    run_id=target_run_id,
+                    stage_name=stage.stage_name,
+                    fence_token=fence_token,
+                    status="succeeded",
+                    progress_pct=100,
+                    metadata=there,
+                )
+                await _drain_outbox()
+                with contextlib.suppress(Exception):
+                    await session.commit()
+                stage_idx += 1
+                continue
 
             # Append stage start log
             await service.append_logs(
@@ -1245,17 +1281,18 @@ async def run_pipeline(
                 cancelled = bool(details.get("cancelled") or details.get("cancelled_by_operator")) or getattr(
                     run, "status", None
                 ) in ("cancelling", "cancelled")
-                attempts = stage_recovery_attempts.get(stage.stage_name, 0)
+                errors: list[str] = stage_errors.setdefault(stage.stage_name, [])
+                error = same_error(message, details)
                 repairable = (
                     bool(cfg.get("enable_ai_recovery", True))
                     and stage.stage_name not in ("G1_blueprint", "G2_artifact")
                     and not still_building
                     and not cancelled
                     and not _is_simulation_mode(session, run, context)
-                    and attempts < MAX_REPAIRS
+                    and may_repair(errors, error)
                 )
                 if repairable:
-                    stage_recovery_attempts[stage.stage_name] = attempts + 1
+                    errors.append(error)
                     heartbeat_mgr.assert_ownership()
                     repair = await repair_failure(
                         session,
@@ -1267,16 +1304,16 @@ async def run_pipeline(
                         context=context,
                     )
                     heartbeat_mgr.assert_ownership()
-                    run.outbox_sequence_counter += 1
+                    event_seq = await next_event(session, run)
                     session.add(
                         AutonomousDeploymentOutbox(
                             run_id=run.id,
-                            event_seq=run.outbox_sequence_counter,
+                            event_seq=event_seq,
                             event_type="recovery_attempted",
                             payload={
                                 "run_id": str(run.id),
                                 "stage_name": stage.stage_name,
-                                "iteration": attempts + 1,
+                                "iteration": len(errors),
                                 "status": "repaired" if repair.retry else "stopped",
                                 "root_cause": repair.diagnosis.get("cause"),
                                 "operator_message": repair.message,
@@ -1291,7 +1328,7 @@ async def run_pipeline(
                             session=session,
                             run=run,
                             checkpoint_type="recovery_recheck",
-                            assessment_version=sum(stage_recovery_attempts.values()),
+                            assessment_version=sum(len(one) for one in stage_errors.values()),
                             workspace_path=resolve_workspace_path(workspace_dir_val),
                             context=context,
                         )
@@ -1304,7 +1341,7 @@ async def run_pipeline(
                                 (
                                     "Repaired. Trying again: "
                                     f"{what_happens(stage.stage_name, (run.configuration or {}).get('plan_steps'))} "
-                                    f"(repair {attempts + 1} of {MAX_REPAIRS})",
+                                    f"(repair {len(errors)})",
                                     "INFO",
                                 )
                             ],
@@ -1335,6 +1372,47 @@ async def run_pipeline(
                     entries=[(message, "ERROR")],
                     fence_token=fence_token,
                 )
+                if not cancelled and (others := the_others(run, stages, stage)):
+                    # One place that does not work is no reason to keep the project from the others.
+                    if first_error is None:
+                        first_error = _primary_error(stage, message, details)
+                    await worker.transition_stage(
+                        session,
+                        run_id=target_run_id,
+                        stage_name=stage.stage_name,
+                        fence_token=fence_token,
+                        status="failed",
+                        progress_pct=stage.progress_pct,
+                        metadata=details,
+                        error_message=message,
+                        ends_run=False,
+                    )
+                    for later in same_place_after(run, stages, stage):
+                        await worker.transition_stage(
+                            session,
+                            run_id=target_run_id,
+                            stage_name=later.stage_name,
+                            fence_token=fence_token,
+                            status="skipped",
+                            progress_pct=0,
+                            metadata={"prerequisite_failed": stage.stage_name},
+                            error_message=f"Skipped: prerequisite '{stage.stage_name}' failed",
+                        )
+                    run.primary_error = None
+                    if any(one.status in ("pending", "waiting") for one in others):
+                        await service.append_logs(
+                            session,
+                            run_id=target_run_id,
+                            stage_name=stage.stage_name,
+                            entries=[("This place did not work. The others go on.", "WARN")],
+                            fence_token=fence_token,
+                        )
+                    await _drain_outbox()
+                    with contextlib.suppress(Exception):
+                        await session.commit()
+                    stage_idx += 1
+                    continue
+
                 # Transition stage to failed
                 await worker.transition_stage(
                     session,
@@ -1349,14 +1427,12 @@ async def run_pipeline(
                 # Mark run failed and record primary error
                 fail_now = datetime.now(UTC)
                 run.status = "failed"
+                run.primary_error = first_error or _primary_error(stage, message, details)
                 redacted_msg = redact_secrets(message) if isinstance(message, str) else message
                 run.error_summary = redacted_msg or f"Stage '{stage.stage_name}' failed."
-                run.primary_error = {
-                    "stage_name": stage.stage_name,
-                    "gate_id": stage.gate_id,
-                    "message": redacted_msg or "",
-                    "details": details,
-                }
+                if first_error is not None:
+                    run.error_summary = how_it_ended(run, stages)
+                await remember_the_files(session, run)
                 run.completed_at = fail_now
 
                 # Settle all subsequent unexecuted stages as skipped
@@ -1382,10 +1458,10 @@ async def run_pipeline(
                             error_message=downstream.error_message,
                         )
 
-                run.outbox_sequence_counter += 1
+                event_seq = await next_event(session, run)
                 outbox = AutonomousDeploymentOutbox(
                     run_id=run.id,
-                    event_seq=run.outbox_sequence_counter,
+                    event_seq=event_seq,
                     event_type="run_failed",
                     payload={
                         "run_id": str(run.id),
@@ -1410,20 +1486,25 @@ async def run_pipeline(
 
         # 7. Full completion: mark run succeeded, progress_pct=100, completed_at=now()
         finish_now = datetime.now(UTC)
-        run.status = "succeeded"
+        partly = bool(did_not_work(stages))
+        run.status = "failed" if partly else "succeeded"
         run.progress_pct = 100
         if run.completed_at is None:
             run.completed_at = finish_now
+        if partly:
+            run.error_summary = how_it_ended(run, stages)
+            run.primary_error = first_error
+            await remember_the_files(session, run)
 
-        run.outbox_sequence_counter += 1
+        event_seq = await next_event(session, run)
         outbox = AutonomousDeploymentOutbox(
             run_id=run.id,
-            event_seq=run.outbox_sequence_counter,
-            event_type="run_succeeded",
+            event_seq=event_seq,
+            event_type="run_failed" if partly else "run_succeeded",
             payload={
                 "run_id": str(run.id),
                 "project_id": str(run.project_id),
-                "status": "succeeded",
+                "status": str(run.status),
                 "progress_pct": 100,
                 "completed_at": finish_now.isoformat(),
             },

@@ -290,7 +290,17 @@ def consult_instruction(
     earlier: PlanState | None = None,
 ) -> str:
     topics = "\n".join(f"- {name}: {about}" for name, about in TOPICS.items())
-    said = f'\nThe user already told you: "{wish.strip()}"\n' if wish.strip() else ""
+    said = (
+        f"""
+## WHAT THE USER ALREADY SAID, WORD FOR WORD
+
+"{wish.strip()}"
+
+This decides. Go through it sentence by sentence before you write anything. `recommended` of each question is what follows from these words, and `because` says which of them. Recommend something of your own only where they said nothing about it, and choose there what fits what they did say. When they name several places, all of them are recommended together. What differs from place to place, such as how it is packaged, is settled then and not asked: each place gets what it needs, a container for their own computer and the platform's own build for a platform.
+"""
+        if wish.strip()
+        else ""
+    )
     if last_time := last_time_text(earlier):
         said += f"\n{last_time}\n"
     head = f"""{PERSONA}
@@ -312,7 +322,7 @@ Work out what has to be decided before this project is deployed, and ask the per
    Settle a topic when the project already answers it, or when it does not apply here, and give the reason.
 
 3. Ask 4 to 10 questions in all. Offer the options that make sense for THIS project, 2 to 7 of them, and say what each would mean here, including roughly what it costs to run, what ForgeOps does by itself and what the user has to have or do first. Name real platforms and services. Recommend one and say why.
-   For where to run it, show the real spread: the user's own computer, a server they rent or own, a Kubernetes cluster, the large clouds (AWS, Google Cloud, Azure) by the service that fits, and the platform that suits this kind of project. Leave out only what cannot work here. Let them pick several when that is sensible.
+   For where to run it, show the real spread: the user's own computer, a server they rent or own, a Kubernetes cluster, the large clouds (AWS, Google Cloud, Azure) by the service that fits, and the platform that suits this kind of project. Leave out only what cannot work here. This question is of the kind "many": one project can go to several places at once, and people want that.
    The user's own computer is always one of them. Its label says that it runs in Docker there, and its detail that ForgeOps builds the containers and starts them by itself, for nothing.
    For scaling, automatic scaling is one of the options whenever something runs that could have copies. Use `only_if` for a question that matters only after a certain answer to a question of an earlier topic, for example cluster details only when a cluster was chosen. Use kind "many" when several can be true and "text" when only the user knows, such as a domain name. A text question may stay empty, and a value for it is never made up, so recommend one only when the project shows it.
 
@@ -341,14 +351,24 @@ def context_of(plan: PlanState, abilities: Abilities, *, ids: bool = False) -> s
 
 
 def propose_instruction(dossier: ProjectDossier, plan: PlanState, abilities: Abilities, *, budget: int) -> str:
+    said = f'\n## WHAT THE USER SAID, WORD FOR WORD\n\n"{plan.wish.strip()}"\n' if plan.wish.strip() else ""
     head = f"""{context_of(plan, abilities, ids=True)}
-
+{said}
 ## YOUR TASK
 
 Decide exactly which files have to be written or changed to do what was decided, and how the result is delivered.
 
+Several places
+- The user may have chosen several places. The same project goes to EACH of them, in one delivery: plan a step for every one, and let them share files where that is right. Read the user's own words below again when you are done, and see that nothing they asked for is missing.
+- A place that cannot run this project, such as Cloudflare Pages for one that needs a server, goes into `left_out`: `what` names the place, `because` says why in a sentence for them. The other places are planned all the same. Never leave a place out silently, and never leave one out that could work with a change you can make.
+
+The build
+- Think the build through before you answer, step by step, as the tools would do it: which command installs, whether the lock file fits, which files the build reads that are not there, which variables it needs while it builds, and which packages are known not to go through this framework's bundler in the versions that are locked, for example ones made for Node that a page imports. Plan the change that makes it build. A deployment that fails in its build is your mistake.
+- Every place builds the same source. What one needs different, such as an output made for a container, must not break the others.
+
 `impossible`
-- Look at everything the user chose together before you plan anything. When it cannot work, say so here and leave the rest empty: a website without a server that is to run background jobs, a project with a server or a database on a platform that only serves files, a service this login is refused, several copies with a database in a file. Say which answer to change, and to what. ForgeOps shows it to the user, who then chooses again.
+- This is only for when nothing of what they chose can work. One of several places that cannot run the project is not that: it goes into `left_out`, and the others are planned.
+- Look at everything the user chose together before you plan anything. When it cannot work, say so here and leave the rest empty: a website without a server that is to run background jobs, a project with a server or a database whose only place is a platform that only serves files, a service this login is refused, several copies with a database in a file. Say which answer to change, and to what. ForgeOps shows it to the user, who then chooses again.
 - What can be made to work with a file or a change to the application is not impossible: plan that.
 
 `decisions`
@@ -373,6 +393,8 @@ Decide exactly which files have to be written or changed to do what was decided,
 - {_NOBODY_HELPS}
 - `files` are the ones the step hands to the tool, in the order they are applied. Leave out files that only sit beside them.
 - docker: `settings.context` is the build context directory and `settings.container_port` the port the application really listens on, if it listens. Whatever the application writes and needs again later is lost with the next deployment unless its directory is in `settings.volumes`; ForgeOps keeps each of them in a volume. compose: name the Compose file. kubernetes: name the manifests in the order they must be applied; a kustomization is named itself and applied as one. helm and opentofu: `settings.directory` is the chart or module directory.
+- vercel: `settings.directory` is the folder of the project that holds the site, with its own package.json. Vercel builds it by itself, in its own way, and gets no Dockerfile. A `vercel.json` is only needed for something its own detection does not do. ForgeOps makes no database there: when the project keeps data, `needs` says that it wants the address of one the internet can reach, and what does not work until then.
+- github: ForgeOps commits the whole project with your files to the repository the user chose. Leave out everything about creating or pushing it.
 - cloudflare: one entry in `settings.sites` says where the finished files are: `directory` when nothing has to be built, otherwise the `dockerfile` that builds them, its `context`, and the `path` of the finished files in that image, such as /app/dist. The last stage of that Dockerfile keeps those files at that path and needs no server. The address asks for an index.html at the top of them.
 - kubernetes and helm: `settings.images` lists every image that is built from this project, with the exact name and tag the manifests use. ForgeOps builds each one and gives it to the cluster: directly when the cluster runs on the user's computer, and with `docker push` for any other cluster, so there the name has to include the user's registry and `needs` has to say that they must be logged in to it.
 - `settings.environment` lists the NAMES of the variables the user has to supply for it to start. Leave out what the code has a default for, such as a port or a directory, and what follows from the files themselves, such as the address of a database or a queue that is one of the services in them. The user types the values into ForgeOps or keeps them in the project's own .env file, and ForgeOps hands them over with the step. Never plan a file or a manual step for them.
@@ -428,7 +450,7 @@ Be specific. The writer is given HOW FORGEOPS CARRIES OUT A MODULE FOR AWS as we
 
 
 def diagnose_instruction(
-    dossier: ProjectDossier, plan: PlanState, failure: Failure, abilities: Abilities, *, budget: int
+    dossier: ProjectDossier, plan: PlanState, failure: Failure, abilities: Abilities, *, budget: int, others: str = ""
 ) -> str:
     parts = [
         context_of(plan, abilities),
@@ -436,6 +458,7 @@ def diagnose_instruction(
         attempts_text(plan.history),
         f"# THE FAILURE\n\nIt happened during: {failure.phase}\nFiles in use: {', '.join(failure.files) or 'not stated'}\n\n"
         f"The exact output:\n\n{failure.text}",
+        others,
         """## YOUR TASK
 
 Find out why this failed and what fixes it.
@@ -448,7 +471,8 @@ Find out why this failed and what fixes it.
 - Repair the cause, and keep what protects the deployment. An error never goes away by giving up a user without privileges, a health check, a limit, a pinned version or a password. An image that expects to start as root has a variant made to run without it, or gets the directories it writes to; a check that is too early gets more time.
 - `user_must` is for what no file can fix: Docker that is not running, a missing credential, a network that is down. Write it as steps. Cleaning up after the failure and starting it again are not among them: ForgeOps replaces what the failed attempt left behind and runs the step itself.
 - When only a wait for somebody else helps, such as a provider that has to verify an account, say so, and end `user_must` with where this project could run today instead, by planning it again with another answer.
-- If something was already tried and the same failure came back, the cause was not that. Look further.
+- If something was already tried and the same failure came back, the cause was not that. Look further, take back what did not help when it stands in the way, and see that the parts of a configuration do not contradict each other.
+- Read which program wrote the error and which ones had the file before it: a compiler, a bundler and a runtime each fail in their own way and have settings of their own.
 - Say honestly how sure you are.
 - `lesson` is for the engineers of other projects: what they should do so that this never happens to them. Write it only when it is true for every project with the technologies in `for_projects_with`, and never name anything of this one. A safeguard is never given up in it.
 - What earlier deployments taught can be wrong here. If following it caused this, say so in `misled_by`.
