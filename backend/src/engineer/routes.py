@@ -1146,6 +1146,7 @@ async def ask(body: AskRequest, request: Request, principal: PrincipalDep, sessi
                         question=body.question,
                         principal=principal,
                         project_id=body.project_id,
+                        state=request.app.state,
                     )
                     await own.commit()
                 answer = visible_part(result.content) or "I am on it."

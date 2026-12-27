@@ -24,6 +24,10 @@ exactly `completed`, `in-progress`, `not-started` or `blocked`.
   been planned with a commit to that repository.
 - **The engineer really ticks the options it chooses** (`job/hand.ts`). It had only drawn its clicks there: what was ticked was
   pressed again without effect, and the others got no tick before the next step.
+- **A repository is chosen from the user's own list on GitHub** (`core/repository_names.py`, `find_repositories`), also when its name
+  is misspelled or written together. "The project code review platform" had been taken for its name. When it is not certain, the
+  engineer asks with buttons, because a wrong one is worse than a question.
+- **A deployment begins with a fresh look at the folder.** One that was emptied is fetched again before anything is planned.
 - **Agent `v0.2.3`**, built from `ba8673d`, delivers to Cloudflare Pages.
 
 ### 2026-12-27: several places at once, exactly as it was said

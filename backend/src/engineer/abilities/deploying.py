@@ -68,10 +68,20 @@ async def _deploy(ctx: Ctx) -> Now:
     return await _begin(ctx, plan, environment, wanted)
 
 
+def _begun(ctx: Ctx) -> bool:
+    return bool(ctx.kept.get("fresh") or ctx.kept.get("plan_id") or ctx.kept.get("run_id"))
+
+
 async def _files_are_here(ctx: Ctx) -> Now | None:
     source = await project_source(ctx.session, ctx.project)
     if source is None:
         raise Cannot("no-project", "The project is gone.")
+    if source.state == HERE and source.agent_connected and not source.elsewhere and not _begun(ctx):
+        # A folder can be changed or deleted at any time, and a plan is made from what is in it now.
+        ctx.kept["fresh"] = True
+        return Now(
+            "do", "Reading the project as it is now.", Show(f"{ctx.path}/deploy"), (Call("POST", f"{ctx.path}/source"),)
+        )
     if source.state == HERE:
         if source.elsewhere and ctx.word("after") == "yes":
             # Somebody has started it in the right folder. It has to read that one before anything is planned.

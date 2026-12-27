@@ -73,6 +73,17 @@ def same_folder(one: str, other: str) -> bool:
 async def _add_project(ctx: Ctx) -> Now:
     repository, folder, name = ctx.arg("repository"), ctx.arg("folder").rstrip("\\/ "), ctx.arg("name")
     repository = re.sub(r"^https?://github\.com/|\.git$|/$", "", repository)
+    if several := ctx.kept.get("repositories"):
+        chosen = ctx.word("repository")
+        if not chosen:
+            first = (
+                "More than one repository could be meant, or I am not certain. Which one is it?"
+                if ctx.kept.get("some_fit")
+                else f"None of your repositories on GitHub is called '{repository}'. Which one do you mean?"
+            )
+            offered = tuple((f"r{n}", name) for n, name in enumerate(several))
+            return Now("ask", first, choices=(*offered, ("stop", "Stop")), key="repository")
+        repository = str(several[int(chosen.removeprefix("r"))])
     if repository and not _REPOSITORY.fullmatch(repository):
         login = await ctx.one("SELECT github_login FROM github_account_links WHERE user_id = :u", u=ctx.user_id)
         if login is None or "/" in repository:

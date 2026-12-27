@@ -9,6 +9,7 @@ import json
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -95,6 +96,18 @@ class Browser:
 @pytest.fixture
 def browser(client: AsyncClient) -> Browser:
     return Browser(client)
+
+
+@pytest.fixture(autouse=True)
+def looks_again(readiness_app: Any, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The agent that is asked to read a folder once more, and finds it as it was."""
+    asked: list[str] = []
+
+    async def ask_to_read(_: Any, *, project_id: uuid.UUID, principal: Any) -> None:
+        asked.append(str(project_id))
+
+    monkeypatch.setattr(readiness_app.state.project_keeper, "ask_to_read", ask_to_read)
+    return asked
 
 
 async def _sql(app: Any, query: str, **values: Any) -> list[Any]:
@@ -185,6 +198,44 @@ async def test_deleting_needs_its_own_press_whatever_was_agreed(
     assert not await _sql(readiness_app, "SELECT 1 FROM projects WHERE id = :p", p=uuid.UUID(project_id))
 
 
+async def test_a_folder_that_is_gone_is_fetched_again_before_anything_is_planned(
+    browser: Browser,
+    client: AsyncClient,
+    project_id: str,
+    provider: Provider,
+    readiness_app: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The owner had emptied the folder, and ForgeOps still knew its 165 files."""
+    await index_project(client, project_id)
+    done: list[str] = []
+    settings = "UPDATE projects SET settings = settings || CAST(:s AS jsonb) WHERE id = :p"
+
+    async def ask_to_read(_: Any, *, project_id: uuid.UUID, principal: Any) -> None:
+        done.append("read")
+        await _sql(readiness_app, settings, p=project_id, s=json.dumps({"last_read": {"gone": True, "problem": "x"}}))
+
+    async def fetch(_: Any, *, project: Any, principal: Any) -> None:
+        done.append("fetch")
+        await _sql(readiness_app, settings, p=project["id"], s=json.dumps({"last_read": {}}))
+
+    await _sql(
+        readiness_app, settings, p=uuid.UUID(project_id), s=json.dumps({"repo_full_name": "me/shop", "clone_url": "x"})
+    )
+    monkeypatch.setattr(readiness_app.state.project_keeper, "ask_to_read", ask_to_read)
+    monkeypatch.setattr(readiness_app.state.project_keeper, "fetch", fetch)
+    provider.answers = [
+        do({"do": "deploy", "with": {"where": "this computer"}}),
+        as_answered(CONSULTATION),
+        json.dumps(PROPOSAL),
+        BRIEF,
+    ]
+    job = (await browser.ask("deploy it on my pc", project_id))["job"]
+    view = await browser.run(job["id"], word="start")
+    assert done == ["read", "fetch"], "it is looked at once, fetched once, and then planned"
+    assert view["now"]["kind"] == "wait" and "/autonomous-deploy/" in view["now"]["path"], view["steps"]
+
+
 async def _run_ends(app: Any, project_id: str, status: str, error: str = "") -> None:
     await _sql(
         app,
@@ -222,8 +273,9 @@ async def test_from_one_sentence_to_a_running_deployment(
     # The model chose, the page did it, and the run is on its way.
     assert view["now"]["kind"] == "wait" and "/autonomous-deploy/" in view["now"]["path"], view
     made = [path for _, path in browser.calls]
-    assert made[0].endswith("/environments") and made[1].endswith("/plans")
-    assert [p.rsplit("/", 1)[-1] for p in made[2:]] == [
+    assert made[0].endswith("/source"), "what is planned is what is in the folder now"
+    assert made[1].endswith("/environments") and made[2].endswith("/plans")
+    assert [p.rsplit("/", 1)[-1] for p in made[3:]] == [
         "consult",
         "answers",
         "files",
@@ -245,6 +297,41 @@ async def test_from_one_sentence_to_a_running_deployment(
 
 async def _no_token(*_: Any, **__: Any) -> None:
     return None
+
+
+def _on_github(app: Any, monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    async def repositories(*_: Any, **__: Any) -> Any:
+        return tuple(SimpleNamespace(full_name=name) for name in names), False
+
+    monkeypatch.setattr(app.state.github_link_service, "repositories", repositories)
+
+
+async def test_the_repository_is_the_one_on_github_that_the_words_describe(
+    browser: Browser, provider: Provider, readiness_app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The step had said "project code review platform", which is what the owner calls it and no name on GitHub."""
+    await link_github(readiness_app, user_id=USER, tenant_id=TENANT, login="me", token="t")
+    _on_github(readiness_app, monkeypatch, "me/portfolio", "me/Code_review_platform", "me/code-review-old")
+    folder = f"C:/tmp/{uuid.uuid4().hex[:8]}"
+    provider.answers = [
+        do({"do": "add_project", "with": {"repository": "project code review platform", "folder": folder}})
+    ]
+    job = (await browser.ask("get the project code review platform from github", None))["job"]
+    assert [one["label"] for one in job["steps"]] == [f"Get me/Code_review_platform from GitHub into {folder}"]
+
+    # Two could be meant, so they choose, and nothing is guessed.
+    provider.answers = [do({"do": "add_project", "with": {"repository": "the review project"}})]
+    job = (await browser.ask("get the review project from github", None))["job"]
+    view = await browser.go(job["id"], word="start")
+    assert view["now"]["kind"] == "ask" and "I am not certain" in view["now"]["say"]
+    assert [one["label"] for one in view["now"]["choices"]] == ["me/Code_review_platform", "me/code-review-old", "Stop"]
+    chosen = await browser.go(job["id"], word="r1")
+    assert chosen["now"]["calls"][0]["body"]["repo_full_name"] == "me/code-review-old"
+
+    provider.answers = [do({"do": "add_project", "with": {"repository": "weather station"}})]
+    job = (await browser.ask("get my weather station", None))["job"]
+    view = await browser.go(job["id"], word="start")
+    assert "None of your repositories on GitHub is called 'weather station'" in view["now"]["say"]
 
 
 TWO_PLACES = PROPOSAL | {

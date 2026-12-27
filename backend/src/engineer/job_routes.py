@@ -21,10 +21,11 @@ from ..core.model_choice import question_model
 from ..core.model_port import ArtifactModelPort, plain_reason
 from ..core.plan_store import list_plans
 from ..core.project_dossier import load_project_dossier
+from ..core.repository_names import repository_meant
 from ..core.structured_output import ask_structured
 from ..core.tenancy import tenant_clause, tenant_params
 from .acting import block_of
-from .catalogue import Draft, draft_of, goes_further, held_against, how_to_act, with_what_it_needs
+from .catalogue import CATALOGUE, Draft, draft_of, goes_further, held_against, how_to_act, with_what_it_needs
 from .jobs import (
     Did,
     Job,
@@ -87,8 +88,13 @@ async def read_jobs(
 
 
 @router.post("/{job_id}/go", summary="Say what was done, and hear what comes next")
-async def go(job_id: uuid.UUID, body: GoRequest, principal: PrincipalDep, session: SessionDep) -> dict[str, Any]:
+async def go(
+    job_id: uuid.UUID, body: GoRequest, request: Request, principal: PrincipalDep, session: SessionDep
+) -> dict[str, Any]:
     job = await _mine(session, principal, job_id)
+    if job.status in {"proposed", "running"} and job.step is not None:
+        # GitHub may have been connected only a moment ago, by an earlier step of this job.
+        await find_repositories(request.app.state, session, principal, [job.step], job.question)
     did = Did(**body.did.model_dump()) if body.did else None
     answer = await go_on(session, job, by=body.by, word=body.word, did=did)
     await save_job(session, job)
@@ -186,6 +192,7 @@ async def job_of_answer(
     question: str,
     principal: Principal,
     project_id: uuid.UUID | None,
+    state: Any = None,
 ) -> dict[str, Any] | None:
     """The job an answer asks for. Words that are not in the catalogue go back to the model once, with what is wrong."""
     wanted = block_of(answer)
@@ -212,6 +219,7 @@ async def job_of_answer(
             draft.steps = []
     if not draft.steps:
         return None
+    await find_repositories(state, session, principal, draft.steps, question)
     if project_id is None:
         project_id = await _only_project(session, principal)
     job = await make_job(
@@ -223,6 +231,41 @@ async def job_of_answer(
         project_id=project_id,
     )
     return shown(job)
+
+
+async def find_repositories(
+    state: Any, session: AsyncSession, principal: Principal, steps: list[dict[str, Any]], question: str
+) -> None:
+    """Put the real name of a repository where a step only has the words for it, from the user's own list on GitHub.
+
+    When several fit, or none, the step keeps what there is to choose from, and asks when its turn comes.
+    """
+    open_ones = [
+        one
+        for one in steps
+        if one["do"] == "add_project" and one["args"].get("repository") and not one["kept"].get("looked")
+    ]
+    links = getattr(state, "github_link_service", None)
+    if not open_ones or links is None or principal.user_id is None:
+        return
+    try:
+        listing, _ = await links.repositories(session, user_id=principal.user_id, tenant_id=principal.tenant_id)
+    except Exception as error:  # noqa: BLE001 - not connected yet, or GitHub is away: the step itself says so
+        logger.info("the repositories on GitHub could not be listed: %s", type(error).__name__)
+        return
+    names = [str(one.full_name) for one in listing]
+    for one in open_ones:
+        said = one["args"]["repository"]
+        one["kept"]["looked"] = True
+        if "/" in said and said.lower() in question.lower() and said not in names:
+            continue  # somebody else's, and they wrote its whole name themselves
+        meant = repository_meant(said, names)
+        if meant.one:
+            one["args"] = one["args"] | {"repository": meant.one}
+            one["label"] = CATALOGUE["add_project"].called(one["args"])
+        elif names:
+            one["kept"]["repositories"] = list(meant.possible) or names[:6]
+            one["kept"]["some_fit"] = bool(meant.possible)
 
 
 def _wanted(value: _Steps) -> dict[str, Any]:
