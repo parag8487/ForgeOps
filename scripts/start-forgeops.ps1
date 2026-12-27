@@ -434,6 +434,150 @@ function Get-ForgeOpsInstallationMode {
     }
 }
 
+# --- 1. Docker -----------------------------------------------------------------------------------
+
+Write-Head 'Prerequisites'
+Write-Step 'Checking Docker'
+
+if (-not (Test-CommandExists -Name 'docker')) {
+    if ($SkipInstall) {
+        Stop-WithAdvice -Problem 'Docker is not installed, and -SkipInstall was given.' -Advice @(
+            'Install Docker Desktop from https://www.docker.com/products/docker-desktop/ and retry.'
+        )
+    }
+    Write-Warn2 'Docker is not installed. Installing Docker Desktop.'
+    if (-not (Test-CommandExists -Name 'winget')) {
+        Stop-WithAdvice -Problem 'Docker is missing and winget is not available to install it.' -Advice @(
+            'Install Docker Desktop by hand, then run this script again:',
+            '    https://www.docker.com/products/docker-desktop/',
+            '',
+            'winget ships with App Installer from the Microsoft Store on Windows 10 1809 and later.'
+        )
+    }
+    Write-Info 'winget install Docker.DockerDesktop  (this takes several minutes)'
+    $install = Invoke-Native -Command 'winget install --id Docker.DockerDesktop --exact --accept-source-agreements --accept-package-agreements --disable-interactivity'
+    if (-not $install.Ok) {
+        Stop-WithAdvice -Problem 'the Docker Desktop installation did not succeed.' -Advice @(
+            'winget output:', $install.Output, '',
+            'Docker Desktop usually needs an elevated prompt and, on a first install, a REBOOT to',
+            'enable the WSL 2 backend. Install it manually, reboot, then run this script again.'
+        )
+    }
+    Write-Ok 'Docker Desktop installed'
+    Write-Warn2 'A REBOOT is usually required before Docker can run. Reboot, then run this script again.'
+    $env:Path = [System.Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' +
+                [System.Environment]::GetEnvironmentVariable('Path', 'User')
+    if (-not (Test-CommandExists -Name 'docker')) {
+        Stop-WithAdvice -Problem 'Docker was installed but is not yet on PATH.' -Advice @(
+            'Reboot and run this script again. This is expected on a first install.'
+        )
+    }
+} else {
+    $v = Invoke-Native -Command 'docker --version' -Quiet
+    Write-Ok $v.Lines[0]
+}
+
+Write-Step 'Checking the Docker engine is running'
+
+$engine = Invoke-Native -Command 'docker info --format "{{.ServerVersion}}"' -Quiet
+if (-not $engine.Ok) {
+    Write-Warn2 'the Docker engine is not responding. Trying to start Docker Desktop.'
+    # THE PATH IS DERIVED FROM THE CLI, not just guessed from Program Files. Docker Desktop 4.x
+    # installs per-user by default, at %LOCALAPPDATA%\Programs\DockerDesktop, and the machine-wide
+    # path does not exist at all -- so a hardcoded Program Files list reports "Docker Desktop was not
+    # found" on a machine where Docker is installed and working, which is worse than useless advice.
+    # `docker` on PATH points at <root>\resources\bin\docker.exe, so <root>\Docker Desktop.exe is the
+    # app whatever the install scope. The fixed paths stay as fallbacks for older installs.
+    $dockerCli = (Get-Command docker -ErrorAction SilentlyContinue)
+    $derived = $null
+    if ($dockerCli) {
+        $binDir = Split-Path -Parent $dockerCli.Source                 # ...\resources\bin
+        $root = Split-Path -Parent (Split-Path -Parent $binDir)        # ...\DockerDesktop
+        if ($root) { $derived = Join-Path $root 'Docker Desktop.exe' }
+    }
+    $regPaths = @(
+        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Docker Desktop.exe',
+        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Docker Desktop.exe'
+    )
+    $regDesktop = $null
+    foreach ($rp in $regPaths) {
+        if (Test-Path $rp) {
+            $val = (Get-ItemProperty -Path $rp -ErrorAction SilentlyContinue).'(default)'
+            if ($val -and (Test-Path -LiteralPath $val)) { $regDesktop = $val; break }
+        }
+    }
+    $desktop = @(
+        $regDesktop,
+        $derived,
+        (Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\Docker Desktop.exe'),
+        (Join-Path $env:ProgramFiles 'Docker\Docker\Docker Desktop.exe'),
+        (Join-Path ${env:ProgramFiles(x86)} 'Docker\Docker\Docker Desktop.exe'),
+        $(if ($env:ProgramW6432) { Join-Path $env:ProgramW6432 'Docker\Docker\Docker Desktop.exe' })
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+
+    $ddProcess = Get-Process -Name 'Docker Desktop' -ErrorAction SilentlyContinue
+    if ($ddProcess) {
+        Write-Info 'Docker Desktop process is already active; waiting for the container engine to respond...'
+    } elseif ($desktop) {
+        Write-Info ("launching Docker Desktop from {0}..." -f $desktop)
+        Start-Process -FilePath $desktop | Out-Null
+    } else {
+        Stop-WithAdvice -Problem 'the Docker engine is not running and Docker Desktop was not found.' -Advice @(
+            'Start Docker Desktop manually, wait for the whale icon to stop animating, and retry.',
+            'If Docker Desktop is not installed, install it with: winget install Docker.DockerDesktop'
+        )
+    }
+
+    Write-Info 'waiting for the engine (up to 4 minutes; a cold start is slow)'
+    $engineUp = $false
+    for ($i = 1; $i -le 48; $i++) {
+        Start-Sleep -Seconds 5
+        $probe = Invoke-Native -Command 'docker info --format "{{.ServerVersion}}"' -Quiet
+        if ($probe.Ok) { $engineUp = $true; $engine = $probe; break }
+        if ($i % 6 -eq 0) { Write-Info ("still waiting ({0}s)" -f ($i * 5)) }
+    }
+    if (-not $engineUp) {
+        Stop-WithAdvice -Problem 'the Docker engine did not become ready.' -Advice @(
+            'Open Docker Desktop and look at its own error message. Common causes:',
+            '  - WSL 2 is not installed or needs updating:  wsl --update',
+            '  - virtualisation is disabled in the BIOS/UEFI',
+            '  - the machine needs a reboot after installing Docker Desktop'
+        )
+    }
+}
+Write-Ok ("Docker engine " + $engine.Lines[0].Trim())
+
+$composeProbe = Invoke-Native -Command 'docker compose version --short' -Quiet
+if (-not $composeProbe.Ok) {
+    Stop-WithAdvice -Problem 'Docker Compose v2 is not available (`docker compose` failed).' -Advice @(
+        'This project uses the Compose V2 plugin, not the old `docker-compose` binary.',
+        'Update Docker Desktop, which bundles it.'
+    )
+}
+Write-Ok ("Docker Compose v" + $composeProbe.Lines[0].Trim())
+
+# --- 2. Python, used for two host-side steps only ------------------------------------------------
+
+Write-Step 'Checking Python'
+
+<#
+    Python is needed for exactly two things that cannot run in a container:
+
+      * scripts/init_ca.py         generates the development internal CA into .env
+      * scripts/ci/provision-authentik.py   creates the OIDC application, groups and users
+
+    The provisioner imports its API client from backend/tests/integration/test_authentik_real_idp.py
+    -- deliberately, so there is one implementation rather than two -- and that module imports pytest
+    at the top level. The backend RUNTIME image has httpx but no pytest, so the provisioner cannot
+    run inside it. Rather than duplicate the client or stub out pytest, the launcher creates its own
+    virtual environment from the repository's hash-pinned dev lock.
+#>
+
+$VenvDir = Join-Path $RepoRoot '.forgeops-launcher\venv'
+$VenvPython = Join-Path $VenvDir 'Scripts\python.exe'
+$BackendVenvPython = Join-Path $RepoRoot 'backend\.venv\Scripts\python.exe'
+$LauncherPython = $null
+
 function Test-PythonHasProvisioningDeps {
     param([Parameter(Mandatory)][string]$PythonExe)
     if (-not (Test-Path -LiteralPath $PythonExe)) { return $false }

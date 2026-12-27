@@ -405,6 +405,36 @@ Check 'Get-ForgeOpsInstallationMode returns ExistingNeedsRepair when Rebuild is 
     $plan.Mode -eq 'ExistingNeedsRepair'
 }
 
+Check 'every variable the launcher uses is set somewhere in it' {
+    # A rewrite once took the section with Docker and Python out. Every function here still worked, and the launcher
+    # stopped at its first line after them, on every computer, for three releases.
+    $errors = $null; $tokens = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($Target, [ref]$tokens, [ref]$errors)
+    $L = 'System.Management.Automation.Language.'
+    $plain = { param($v) ($v.VariablePath.UserPath.ToLower() -replace '^(script|global|local):', '') }
+    $set = @{}
+    foreach ($a in $ast.FindAll({ param($n) $n.GetType().FullName -eq ($L + 'AssignmentStatementAst') }, $true)) {
+        foreach ($v in $a.Left.FindAll({ param($n) $n.GetType().FullName -eq ($L + 'VariableExpressionAst') }, $true)) { $set[(& $plain $v)] = $true }
+    }
+    foreach ($p in $ast.FindAll({ param($n) $n.GetType().FullName -eq ($L + 'ParameterAst') }, $true)) { $set[(& $plain $p.Name)] = $true }
+    foreach ($e in $ast.FindAll({ param($n) $n.GetType().FullName -eq ($L + 'ForEachStatementAst') }, $true)) { $set[(& $plain $e.Variable)] = $true }
+    $given = '_ null true false args psscriptroot lastexitcode matches error home pid input myinvocation psboundparameters psversiontable erroractionpreference progresspreference'.Split(' ')
+    $missing = @($ast.FindAll({ param($n) $n.GetType().FullName -eq ($L + 'VariableExpressionAst') }, $true) |
+        Where-Object { $name = & $plain $_; (-not $set.ContainsKey($name)) -and ($given -notcontains $name) -and ($name -notmatch '^env:') } |
+        ForEach-Object { $_.VariablePath.UserPath } | Sort-Object -Unique)
+    if ($missing.Count -gt 0) { return ('never set: ' + ($missing -join ', ')) }
+    $true
+}
+
+Check 'it looks for Docker and Python before it does anything with them' {
+    $text = [System.IO.File]::ReadAllText($Target)
+    foreach ($step in "Write-Step 'Checking Docker'", "Write-Step 'Checking the Docker engine is running'", "Write-Step 'Checking Python'") {
+        if (-not $text.Contains($step)) { return "missing: $step" }
+        if ($text.IndexOf($step) -gt $text.IndexOf('$composePsProbe')) { return "too late: $step" }
+    }
+    $true
+}
+
 Check 'start.cmd points at the launcher that exists' {
     $cmdText = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'start.cmd'))
     if ($cmdText -notmatch 'scripts\\start-forgeops\.ps1') { return 'start.cmd does not reference the ps1' }
