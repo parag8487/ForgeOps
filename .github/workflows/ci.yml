@@ -255,6 +255,14 @@ jobs:
           security list-keychains -d user -s forgeops-ci.keychain
           security default-keychain -s forgeops-ci.keychain
 
+      # What a new user on Windows runs first. For three releases it stopped at once, because these tests existed and
+      # nothing here ran them.
+      - name: The setup for Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        working-directory: .
+        run: ./scripts/test-start-forgeops.ps1
+
       # THE TEST THAT WOULD HAVE CAUGHT THE DEFECT. First, because if the real store cannot hold a
       # real credential then nothing else about this platform matters.
       - name: The real OS credential store must hold a full-size credential
@@ -1446,6 +1454,8 @@ jobs:
       # baked into docker-compose.yml (design §13.3).
       - name: Assert no committed .env exists (fresh-clone path)
         run: test ! -e .env
+      - name: The setup for Linux and macOS
+        run: bash scripts/test-start-forgeops.sh
       - name: Assert the unprofiled service set is exactly the committed set
         run: |
           expected="$(grep -v '^#' scripts/compose-default-services.txt | grep -v '^$' | sort | tr '\n' ' ')"
