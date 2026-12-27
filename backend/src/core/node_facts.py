@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import posixpath
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any, Final
 
 _NEXT_CONFIG: Final = re.compile(r"(?:^|/)next\.config\.(?:[cm]?js|[cm]?ts)$")
@@ -51,6 +51,37 @@ def lock_beside(package_path: str) -> str:
 def next_configs(bodies: Mapping[str, str]) -> dict[str, bool]:
     """Every Next.js configuration, with whether it makes a standalone server."""
     return {path: bool(_STANDALONE.search(body)) for path, body in bodies.items() if _NEXT_CONFIG.search(path)}
+
+
+def above_every_prompt(
+    bodies: Mapping[str, str], locks: Mapping[str, frozenset[str]], *, written: Collection[str] = ()
+) -> str:
+    """What is true of this project whatever anybody plans, for those who write a prompt or a file. Empty when nothing is.
+
+    A prompt once asked for `npm ci` and `.next/standalone`, and the check of the files then refused both. A strong model
+    sees which of the two is right. A small one did what the prompt said, three times. `written` are the files being
+    written now, which may change what a fact is about.
+    """
+    said = []
+    for path in sorted(p for p in bodies if posixpath.basename(p) == "package.json" and p not in written):
+        lock = lock_beside(path)
+        if lock not in written and (absent := not_in_the_lock(bodies[path], locks.get(lock, frozenset()))):
+            named = f"{', '.join(absent[:6])}{' and others' if len(absent) > 6 else ''}"
+            said.append(
+                f"- `{lock}` is out of date: it does not have {named}. `npm ci` stops there every time. Install with `npm install`."
+            )
+    for path, standalone in sorted(next_configs(bodies).items()):
+        if not standalone and path not in written:
+            said.append(
+                f"- `{path}` does not say `output: 'standalone'`, so there is no `.next/standalone` and no `server.js`. The last stage "
+                "gets `.next`, `node_modules`, `package.json` and, when the project has one, `public`, and it starts with `npm start`."
+            )
+    if not said:
+        return ""
+    return (
+        "# WHAT IS TRUE OF THIS PROJECT\n\nRead from its files. It counts more than anything a prompt or a plan says, and a file that "
+        "goes against it is refused:\n" + "\n".join(said)
+    )
 
 
 def _document(body: str) -> Mapping[str, Any]:

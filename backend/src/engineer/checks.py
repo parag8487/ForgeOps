@@ -18,6 +18,7 @@ from ..core.places import (
     delivered_in_order,
     in_words,
     missing_places,
+    place_of,
     place_of_option,
     places_said,
 )
@@ -459,9 +460,29 @@ def _asked_for_their_own(step: DeliveryStep, name: str, decided: Mapping[str, De
         )
 
 
-def _about_cloudflare(step: DeliveryStep, name: str, parts: Sequence[Service]) -> Iterator[str]:
+#: What to do with a project that has no finished files at all.
+_NO_FILES: Final = (
+    "When this project cannot be made into finished files because it needs its server, name Cloudflare Pages in `left_out` with "
+    "that reason, and plan the other places"
+)
+
+
+def _about_cloudflare(step: DeliveryStep, name: str, dossier: ProjectDossier) -> Iterator[str]:
     if step.kind != "cloudflare":
         return
+    for site in step.settings.sites:
+        folder = posixpath.normpath((site.directory or ".").replace("\\", "/")).strip("/")
+        page = "index.html" if folder == "." else f"{folder}/index.html"
+        if not site.dockerfile and page not in dossier.paths:
+            yield (
+                f"{name} sends the folder '{folder}' as it is, and there is no index.html in it. Name the `dockerfile` that builds the "
+                f"site and the `path` of the finished files in it. {_NO_FILES}"
+            )
+        elif ".next" in (site.path or "").replace("\\", "/").split("/"):
+            yield (
+                f"{name} sends `.next`, which is what the server of Next.js runs from and no website. Finished files are only made with "
+                f"`output: 'export'`, in the folder `out`. {_NO_FILES}"
+            )
     if len(step.settings.sites) != 1:
         yield f"{name} needs exactly one entry in settings.sites, which says where the finished files of the website are"
     if step.settings.environment:
@@ -513,6 +534,23 @@ def _only_some_places(proposal: FileProposal, places: Sequence[str]) -> str | No
         "`left_out` with the reason, and leave `impossible` empty. Use it only for something that makes every place impossible, and "
         "name no single place there"
     )
+
+
+#: Where something becomes visible to others or changes what belongs to the user somewhere else.
+_PUBLISHES: Final = frozenset({"github", "vercel", "cloudflare"})
+
+
+def _nobody_asked(proposal: FileProposal, places: Sequence[str], decided: Mapping[str, Decision]) -> Iterator[str]:
+    """A commit to somebody's repository is not a free extra."""
+    for index, step in enumerate(proposal.delivery, start=1):
+        place = place_of(step.kind)
+        if not places or place is None or place.id not in _PUBLISHES or place.id in places:
+            continue
+        if any(place.option.search(what.answer) and not what.left for what in decided.values()):
+            continue
+        yield (
+            f"delivery step {index} goes to {place.name}, which nobody chose. The user chose {in_words(places)}. Leave the step out"
+        )
 
 
 _COMPOSE: Final = re.compile(r"(?:^|/)(?:docker-)?compose[^/]*\.ya?ml$", re.I)
@@ -567,6 +605,7 @@ def proposal_problems(
     if proposal.impossible:
         return []  # nothing is planned, and the user is told why
     problems = [*_forgotten_parts(proposal, parts), *_forgotten_places(proposal, places), *_unused_compose(proposal)]
+    problems += _nobody_asked(proposal, places, decided or {})
     if not proposal.delivery:
         problems.append(
             "the delivery is empty: say how the result gets to where it runs, or say in `impossible` why it cannot"
@@ -632,7 +671,7 @@ def proposal_problems(
                 f"{name} is called '{step.title}' and its kind goes somewhere else than {named}. Use the kind for {named} when there "
                 "is one, and otherwise `github` or `manual`. The user has to get the place they chose"
             )
-        problems += _about_cloudflare(step, name, parts)
+        problems += _about_cloudflare(step, name, dossier)
         problems += _about_vercel(step, name, dossier)
         problems += _asked_for_their_own(step, name, decided or {})
         problems += [

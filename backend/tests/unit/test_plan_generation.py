@@ -264,3 +264,15 @@ async def test_an_accepted_file_that_no_longer_fits_the_project_is_written_again
     model = ScriptedModel(_answer(Dockerfile=DOCKERFILE), CLEAN)
     outcome, _ = await _run(model, _order(dossier, "Dockerfile", drafts={"Dockerfile": stale}))
     assert outcome.files[0].content == DOCKERFILE and "removed.js" in model.prompts[0]
+
+
+async def test_what_was_wrong_before_is_not_forgotten_with_the_next_mistake(dossier: ProjectDossier) -> None:
+    """A correction once brought back the mistake of the version before the last, because nobody had told it."""
+    first = DOCKERFILE.replace("COPY server.js ./", "COPY missing.js ./")
+    second = DOCKERFILE.replace('CMD ["node", "server.js"]', 'CMD ["npm", "run", "nowhere"]')
+    model = ScriptedModel(_answer(Dockerfile=first), _answer(Dockerfile=second), _answer(Dockerfile=DOCKERFILE), CLEAN)
+    outcome, _ = await _run(model, _order(dossier, "Dockerfile"))
+    assert outcome.status == "accepted"
+    assert "EARLIER VERSIONS" not in model.prompts[1]
+    again = model.prompts[2]
+    assert "nowhere" in again and "EARLIER VERSIONS" in again and "missing.js" in again.split("EARLIER VERSIONS")[1]

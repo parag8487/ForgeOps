@@ -25,6 +25,7 @@ How you work:
 - Everything you refer to exists: every file you copy is in the project, every script you call is declared, every variable, port, service, volume and secret name agrees with the code and with your other files.
 - What the prompt says about a file decides what is in it. You add nothing the prompt does not ask for, and you leave out what it says to leave out. A setting without which something it asks for would not work is part of what it asks for, for example waiting until a database accepts connections before the service that needs it starts.
 - Before you write, you go through what will happen when each file is used, one step at a time: what is in the build context, which stage has which files, which user runs the process and what it may write to, what has to be up before what, what a health check needs inside that image. You fix what would fail.
+- Every path in a COPY line is written from the build context, whichever folder the Dockerfile itself is in. A Compose service with `context: web` copies `package.json`, and one with `context: .` copies `web/package.json`. You choose the context once and write both files for it.
 - An image that is made to start as root does not run as somebody else just because a line says so. You use the variant made for that, or you give the user what the process writes to and binds to.
 - You use versions you know exist and that the project's own requirements allow.
 - A comment in a file explains a decision that is not obvious. It does not describe the syntax.
@@ -50,6 +51,7 @@ def writing_instruction(
     done: Mapping[str, str] | None = None,
     complaints: Mapping[str, Sequence[str]] | None = None,
     previous: Mapping[str, str] | None = None,
+    earlier: Mapping[str, Sequence[str]] | None = None,
     situation: str = "",
     around: str = "",
 ) -> str:
@@ -71,12 +73,16 @@ def writing_instruction(
             "# WHAT IS WRONG WITH THE PREVIOUS VERSION",
             "",
             "Correct every point below and change nothing that was right. Start from that version and not from the one in the "
-            "project.",
+            "project. Each point was checked against the project itself. Where the prompt above asks for something else, the point "
+            "counts and not the prompt.",
         ]
         if situation.strip():
             lines.append("The failure above still has to be repaired as well, so keep what was changed for it.")
         for path, found in wrong.items():
             lines += ["", f"## {path}", *(f"- {item}" for item in found)]
+            if gone := (earlier or {}).get(path):
+                lines += ["", "EARLIER VERSIONS were refused for this. It is right now, so do not bring it back:"]
+                lines += [f"- {item}" for item in gone]
             if body := (previous or {}).get(path):
                 lines += ["", "The previous version was:", "", body.rstrip()]
         parts.append("\n".join(lines))

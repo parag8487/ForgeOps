@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from ..core.aws_module import GIVEN_IN_AWS, HOW_IT_IS_DONE, goes_to_aws, image_variable
+from ..core.node_facts import above_every_prompt
 from ..core.plan_contract import (
     TOPICS,
     Answer,
@@ -354,6 +355,8 @@ def propose_instruction(dossier: ProjectDossier, plan: PlanState, abilities: Abi
     said = f'\n## WHAT THE USER SAID, WORD FOR WORD\n\n"{plan.wish.strip()}"\n' if plan.wish.strip() else ""
     head = f"""{context_of(plan, abilities, ids=True)}
 {said}
+{above_every_prompt(dossier.bodies, dossier.locks)}
+
 ## YOUR TASK
 
 Decide exactly which files have to be written or changed to do what was decided, and how the result is delivered.
@@ -416,6 +419,8 @@ def brief_instruction(dossier: ProjectDossier, plan: PlanState, abilities: Abili
 {files_text(plan.files)}
 
 {delivery_text(steps_that_can_run(plan.delivery, plan.files), plan.left_out)}
+
+{above_every_prompt(dossier.bodies, dossier.locks, written=paths)}
 
 ## YOUR TASK
 

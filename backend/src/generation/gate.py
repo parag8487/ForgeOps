@@ -8,11 +8,12 @@ advice, so advice never stops a file; it is given to the writer once and then sh
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import posixpath
 import re
 import tomllib
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -131,6 +132,113 @@ def check_files(
     for finding in found:
         unique.setdefault((finding.path, finding.message), finding)
     return list(unique.values())
+
+
+_AFTER_A_COPY: Final = re.compile(r"\s+(?:\d?>|\|\||&&).*$")
+
+
+def put_right(
+    files: Mapping[str, str], *, dossier: ProjectDossier, delivery: Sequence[DeliveryStep] = ()
+) -> tuple[dict[str, str], list[dict[str, str]]]:
+    """The same files without the slips that have only one right answer, and what was changed.
+
+    A path with the build folder's name in front, shell words behind a COPY, and `npm ci` with a lock file that is out of
+    date. Each of them once cost an attempt and a request, and a smaller model did not get them right in three.
+    """
+    right = dict(files)
+    told: list[dict[str, str]] = []
+    kinds = {path: artifact_kind(path, content) for path, content in files.items()}
+    everything = {*dossier.paths, *files}
+    for path in [p for p, kind in kinds.items() if kind == "compose"]:
+        right[path] = _from_the_compose_file(path, right[path], everything)
+        if right[path] != files[path]:
+            told.append({"path": path, "message": "Its build paths are now written from the folder this file is in."})
+    contexts = _contexts(right, kinds, dossier, delivery)
+    for path in [p for p, kind in kinds.items() if kind == "dockerfile"]:
+        built_from = {posixpath.normpath(one.replace("\\", "/")).strip("/") for one in contexts.get(path, ())}
+        if len(built_from) != 1:
+            continue  # nobody knows which folder is meant, or there are several
+        base = built_from.pop()
+        there = [one.lower() for one in in_context(everything, "" if base == "." else base)]
+        lines: list[str] = []
+        whole = True
+        for line in right[path].split("\n"):
+            single = whole and not line.rstrip().endswith("\\")
+            whole = not line.rstrip().endswith("\\")
+            lines.append(_from_the_folder(line, base, there) if single else line)
+        body = "\n".join(lines)
+        if body != right[path]:
+            told.append(
+                {"path": path, "message": f"Its paths are now written from '{base}', the folder it is built from."}
+            )
+        for reason in _lock_out_of_date(logical_dockerfile(body), base, {**dossier.bodies, **files}, dossier.locks)[:1]:
+            body = re.sub(r"\bnpm\s+(?:ci|clean-install)\b", "npm install", body)
+            told.append({"path": path, "message": f"It installs with `npm install`: {reason.split(', so that')[0]}."})
+        right[path] = body
+    return right, told
+
+
+def _from_the_compose_file(path: str, content: str, everything: Collection[str]) -> str:
+    """A Compose file whose build paths were written from the project, although they count from the file and from the context."""
+    home = path.rpartition("/")[0]
+    folders = {"."} | {one.rpartition("/")[0] or "." for one in everything}
+    folders |= {"/".join(f.split("/")[:n]) for f in list(folders) for n in range(1, f.count("/") + 1)}
+    changes: dict[tuple[str, str], set[str]] = {}
+    for service in _services(content).values():
+        build = service.get("build")
+        said = {"context": build} if isinstance(build, str) else dict(build or {}) if isinstance(build, Mapping) else {}
+        if not said:
+            continue
+        written, file = str(said.get("context") or "."), str(said.get("dockerfile") or "Dockerfile")
+        context = posixpath.normpath(posixpath.join(home, written))
+        if context not in folders and posixpath.normpath(written) in folders:
+            context = posixpath.normpath(written)
+            changes.setdefault(("context", written), set()).add(posixpath.relpath(context, home or "."))
+        meant = posixpath.normpath(file)
+        if posixpath.normpath(posixpath.join(context, file)) not in everything and meant in everything:
+            changes.setdefault(("dockerfile", file), set()).add(posixpath.relpath(meant, context))
+        elif "dockerfile" in said:
+            changes.setdefault(("dockerfile", file), set()).add(file)
+    for (key, before), after in changes.items():
+        if len(after) == 1 and (new := next(iter(after))) != before:  # the same words may be right in another service
+            quoted = re.escape(before)
+            names = r"context|build" if key == "context" else key
+            content = re.sub(rf"(?m)^(\s*(?:{names}):\s*)([\"']?){quoted}\2(\s*(?:#.*)?)$", rf"\g<1>{new}\3", content)
+    return content
+
+
+def _from_the_folder(line: str, base: str, there: Sequence[str]) -> str:
+    """One COPY line with its sources written from the build folder, as far as that is what makes them exist."""
+    if not re.match(r"(?i)^\s*(?:COPY|ADD)\s", line) or "--from=" in line or "<<" in line:
+        return line
+    line = _AFTER_A_COPY.sub("", line)
+
+    def exists(source: str) -> bool:
+        clean = source.removeprefix("./").rstrip("/").lower()
+        return (
+            clean in ("", ".")
+            or any(one == clean or one.startswith(f"{clean}/") for one in there)
+            or (any(c in clean for c in "*?[") and any(fnmatch.fnmatch(one, clean) for one in there))
+        )
+
+    def shorter(match: re.Match[str]) -> str:
+        source = match.group(0)
+        inside = source.removeprefix("./")
+        if exists(source) or not (inside + "/").lower().startswith(f"{base.lower()}/"):
+            return source
+        rest = inside[len(base) + 1 :] or "."
+        return rest if exists(rest) else source
+
+    if base == ".":
+        return line
+    head, _, rest = line.partition("[") if "[" in line and line.rstrip().endswith("]") else (line, "", "")
+    if rest:
+        names = re.findall(r'"((?:[^"\\]|\\.)*)"', rest)
+        fixed = [re.sub(r"^.*$", shorter, one) for one in names[:-1]] + names[-1:]
+        return f"{head}[{', '.join(json.dumps(one) for one in fixed)}]"
+    words = re.split(r"(\s+)", line.rstrip())
+    at = [i for i, word in enumerate(words) if word.strip() and not word.startswith("--")][1:-1]
+    return "".join(re.sub(r"^.*$", shorter, word) if i in at else word for i, word in enumerate(words))
 
 
 def _attached(message: str, files: Mapping[str, str]) -> list[Finding]:

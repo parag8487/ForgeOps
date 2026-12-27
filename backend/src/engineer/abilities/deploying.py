@@ -65,7 +65,7 @@ async def _deploy(ctx: Ctx) -> Now:
         return step
     if (asked := _what_cannot_go(ctx, plan, wanted)) is not None:
         return asked
-    return await _begin(ctx, plan, environment)
+    return await _begin(ctx, plan, environment, wanted)
 
 
 async def _files_are_here(ctx: Ctx) -> Now | None:
@@ -217,7 +217,7 @@ def _answers(plan: PlanState, wanted: Sequence[str]) -> dict[str, Any]:
 def _pressed(plan: PlanState, answers: Mapping[str, Any]) -> tuple[Spot, ...]:
     given = fill_recommended(plan.questions, {key: Answer.model_validate(value) for key, value in answers.items()})
     spots = [
-        Spot(f"testid:option-{question.id}-{choice}")
+        Spot(f"pick:option-{question.id}-{choice}")
         for question in applicable_questions(plan.questions, given)
         if question.id in given
         for choice in given[question.id].choice
@@ -245,7 +245,7 @@ def _what_cannot_go(ctx: Ctx, plan: PlanState, wanted: Sequence[str]) -> Now | N
     )
 
 
-async def _begin(ctx: Ctx, plan: PlanState, environment: Any) -> Now:
+async def _begin(ctx: Ctx, plan: PlanState, environment: Any, wanted: Sequence[str] = ()) -> Now:
     if plan.problem and plan.stage != "generated" and not plan.delivery:
         raise Cannot("plan-failed", plan.problem)
     without = [one for one in str(ctx.kept.get("without") or "").split(",") if one]
@@ -254,6 +254,9 @@ async def _begin(ctx: Ctx, plan: PlanState, environment: Any) -> Now:
     ) is not None:
         without = [*without, one.id]
         ctx.kept["without"] = ",".join(without)
+    # A place that is in the plan and that nobody named is not delivered to, whoever planned it.
+    extra = {p.id for s in plan.delivery if (p := place_of(s.kind)) is not None and wanted and p.id not in wanted}
+    without = [*without, *sorted(extra - set(without))]
     steps = [s for s in plan.delivery if (place := place_of(s.kind)) is None or place.id not in without]
     verdict = await check_plan(ctx.session, plan=plan, steps=steps, environment_id=environment.id, user_id=ctx.user_id)
     for one_obstacle in verdict.obstacles:

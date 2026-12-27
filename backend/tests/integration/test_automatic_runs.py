@@ -353,10 +353,10 @@ async def test_an_agent_that_answers_at_once_is_heard(execute: Execute, agent: A
 
 
 async def _planned(
-    client: AsyncClient, project_id: str, provider: Provider, proposal: dict[str, Any], **choice: Any
+    client: AsyncClient, project_id: str, provider: Provider, proposal: dict[str, Any], *, wish: str = "", **choice: Any
 ) -> str:
     """The user goes through the plan on the page, up to the prompt."""
-    plan = await _started(client, project_id, mode="automatic")
+    plan = await _started(client, project_id, mode="automatic", wish=wish)
     paths = "".join(f"### {file['path']}\nWhat it has to contain.\n" for file in proposal["files"])
     brief = BRIEF if proposal is PROPOSAL else f"## Goal\nGet it running.\n\n## Files\n{paths}"
     provider.answers = [as_answered(CONSULTATION), json.dumps(proposal), brief]
@@ -593,7 +593,8 @@ async def test_a_plan_can_end_in_a_pull_request_with_its_files_and_no_others(
             },
         ],
     }
-    plan = await _planned(client, project_id, provider, proposal, files=[{"path": "Dockerfile"}])
+    said = "Run it on my own computer and push it to GitHub."
+    plan = await _planned(client, project_id, provider, proposal, wish=said, files=[{"path": "Dockerfile"}])
     provider.answers = [_files(Dockerfile=DOCKERFILE), CLEAN]
     async with httpx.AsyncClient(transport=httpx.MockTransport(github)) as http:
         where = {"repository_name": "me/shop", "target_branch": "main", "publishing_mode": "pull_request"}

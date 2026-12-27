@@ -79,13 +79,13 @@ const seen = (element: Element | null | undefined) =>
 
 /**
  * The place a spot means: `testid:…`, `id:…`, `label:…` for the field with that label, `text:…` for a button, `menu:…` for
- * the entry of a page in the menu, `now:…` for what is being worked on in a list, and `open:…` for a choice that shows other
- * fields.
+ * the entry of a page in the menu, `now:…` for what is being worked on in a list, `open:…` for a choice that shows other
+ * fields, and `pick:…` for an option to choose, by its test id.
  */
 export function find(at: string): HTMLElement | null {
   const kind = at.slice(0, at.indexOf(":"));
   const name = at.slice(at.indexOf(":") + 1);
-  if (kind === "testid")
+  if (kind === "testid" || kind === "pick")
     return seen(document.querySelector(`[data-testid=${JSON.stringify(name)}]`));
   if (kind === "id") return seen(document.getElementById(name));
   if (kind === "now") {
@@ -231,6 +231,18 @@ export async function pressMenu(path: string): Promise<void> {
   await press(pace);
 }
 
+const isChosen = (option: HTMLElement | null) => option?.querySelector("input")?.checked ?? false;
+
+/** The options of the same question that are ticked and do not belong to the answers. A radio button gives way by itself. */
+function chosenBeside(option: HTMLElement, picks: Set<string>): HTMLElement[] {
+  const all = option.closest("fieldset")?.querySelectorAll<HTMLElement>("label[data-testid]") ?? [];
+  return [...all].filter(
+    (one) =>
+      !picks.has(`pick:${one.dataset.testid}`) &&
+      one.querySelector<HTMLInputElement>("input[type=checkbox]")?.checked,
+  );
+}
+
 /**
  * Goes from spot to spot. One that is not on the page is passed over: the work is done either way. With `only looking`, it
  * goes there and presses nothing.
@@ -244,6 +256,15 @@ export async function point(
   // Many of them go by faster, so that twenty values do not take a minute to show.
   const pace = still() ? 0 : Math.max(0.35, Math.min(1, 7 / spots.length));
   let first = true;
+  const picks = new Set(spots.filter((one) => one.at.startsWith("pick:")).map((one) => one.at));
+  /** Goes to one option and really presses it. */
+  const choose = async (option: () => HTMLElement | null) => {
+    present("Choosing");
+    await travel(option, pace);
+    if (stop()) return;
+    await press(pace);
+    option()?.click();
+  };
   for (const spot of spots) {
     const found = await appears(spot.at, first ? FIRST_MS : NEXT_MS);
     if (stop()) return;
@@ -251,12 +272,22 @@ export async function point(
     let last: HTMLElement | null = found;
     const place = () => (last?.isConnected ? last : (last = find(spot.at)));
     first = false;
+    if (spot.at.startsWith("pick:") && !onlyLooking) {
+      // What is chosen in the same question and is not among the answers goes first.
+      for (const other of chosenBeside(found, picks)) {
+        await choose(() => other);
+        if (stop()) return;
+      }
+      if (!isChosen(place())) await choose(place);
+      if (stop()) return;
+      continue;
+    }
     present(onlyLooking ? "Watching" : spot.text ? "Typing" : "Pressing");
     await travel(place, pace);
     if (stop()) return;
     if (onlyLooking) continue;
     await press(pace);
-    // The one thing it really presses. Nothing is stored by it, and without it the fields it goes to next are not there.
+    // Like an option, this is really pressed. Nothing is stored by it, and without it the next fields are not there.
     if (spot.at.startsWith("open:")) place()?.click();
     else if (spot.text) await type(place, spot.text, pace);
     if (stop()) return;

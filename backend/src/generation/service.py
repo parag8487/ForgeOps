@@ -23,6 +23,7 @@ from ..core.aws_module import HOW_IT_IS_DONE, goes_to_aws
 from ..core.hcl import OPENTOFU, one_setting_a_line
 from ..core.lessons import NOTHING, Taught
 from ..core.model_port import ArtifactModelPort, ModelCompletion, plain_reason, waiting_in_words
+from ..core.node_facts import above_every_prompt
 from ..core.plan_contract import DeliveryStep, PlannedFile
 from ..core.project_dossier import ProjectDossier
 from ..core.readiness_findings import CHECK_EXPLANATIONS
@@ -30,7 +31,7 @@ from ..core.score_change import score_change
 from ..core.sse import SSEEventType, format_event
 from ..core.structured_output import ask_structured, complete_when_available
 from ..secrets.redaction import create_redacted_prompt
-from .gate import Finding, check_files
+from .gate import Finding, check_files, put_right
 from .models import MAX_GENERATION_ITERATIONS
 from .writing import split_files, writing_instruction
 
@@ -74,6 +75,10 @@ class WritingOrder:
     def around(self) -> str:
         """What ForgeOps does with these files, where they have to be written for exactly that."""
         told = [HOW_IT_IS_DONE] if any(goes_to_aws(step) for step in self.delivery) else []
+        written = [file.path for file in self.files]
+        told += (
+            [facts] if (facts := above_every_prompt(self.dossier.bodies, self.dossier.locks, written=written)) else []
+        )
         built = [
             f"- {path} is built from the folder '{step.settings.context}'. Every source of its COPY lines is written from there: "
             f"`COPY package.json ./` and never `COPY {step.settings.context}/package.json ./`. Its .dockerignore belongs into that folder."
@@ -194,6 +199,8 @@ class GenerationService:
         previous = {**order.previous, **{p: b for p, b in order.drafts.items() if p in order.complaints}}
         complaints: dict[str, list[str]] = {p: list(c) for p, c in order.complaints.items() if p in paths}
         raised: set[tuple[str, str]] = set()
+        #: Everything that was wrong with a file so far. The next correction must not bring back an earlier mistake.
+        refused: dict[str, list[str]] = {}
         blocking: dict[str, list[str]] = {}
         if all(p in current for p in paths):
             # Everything was written and accepted before, and only what came after it failed. The project may have
@@ -224,10 +231,13 @@ class GenerationService:
                     budget=self._budget,
                     done=current,
                     complaints=complaints,
+                    earlier={p: [m for m in found if m not in complaints.get(p, ())] for p, found in refused.items()},
                     previous={**previous, **{p: current[p] for p in wanted if p in current}},
                     situation=order.situation,
                     around=order.around,
                 )
+                for p, found in complaints.items():
+                    refused[p] = list(dict.fromkeys([*refused.get(p, ()), *found]))
                 if outcome.sent_prompt is None:
                     outcome.sent_prompt = str(create_redacted_prompt(instruction))
                 started = time.monotonic()
@@ -252,6 +262,8 @@ class GenerationService:
                 written = await self._at_real_versions(written)
                 outcome.dropped = sorted({*outcome.dropped, *(set(written) - set(paths))})
                 candidate = {**current, **{p: written[p] for p in wanted if p in written}}
+                candidate, slips = put_right(candidate, dossier=order.dossier, delivery=order.delivery)
+                outcome.notes += slips
                 missing = {
                     p: [
                         "your answer was cut off by the output limit before this file ended; write it shorter"

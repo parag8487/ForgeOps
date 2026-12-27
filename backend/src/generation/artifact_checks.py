@@ -1325,6 +1325,53 @@ def compose_missing_dockerfiles(files: Sequence[Any], existing: Mapping[str, str
     return findings
 
 
+_INSTALLS: Final = re.compile(r"(?i)^RUN\s.*\b(?:npm\s+(?:ci|install|clean-install)|yarn\s+install|pnpm\s+install)\b")
+
+
+def _workspaces_not_copied(dockerfile: str, workspaces: Sequence[str], context: str) -> list[str]:
+    """The packages whose manifests are missing where the packages of the whole repository are installed together.
+
+    That happens only in a stage that has the manifest of the root. An image built from one package's own folder never sees
+    the root, and one that copies a single package installs that one alone. Asking those for the others as well once made
+    every possible Dockerfile wrong, because the folder's name in front of a path is wrong there.
+    """
+    if context.strip("./"):
+        return []
+    held: dict[str, tuple[bool, set[str]]] = {}
+    stage, root, there = "", False, set[str]()
+    for line in dockerfile.splitlines():
+        stripped = line.strip()
+        if start := re.match(r"(?i)^FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?", stripped):
+            if stage:
+                held[stage] = (root, set(there))
+            stage = (start.group(2) or "").lower()
+            root, there = held.get(start.group(1).lower(), (False, set()))
+            there = set(there)
+        elif re.match(r"(?i)^(?:COPY|ADD)\s", stripped) and "--from=" not in stripped:
+            for source in _operands(stripped)[:-1]:
+                clean = posixpath.normpath(source.replace("\\", "/")).strip("/")
+                if clean == ".":
+                    return []
+                folder, _, name = clean.rpartition("/")
+                root = root or (not folder and name.startswith("package") and name.endswith(".json"))
+                there |= {w for w in workspaces if clean == w.strip("./") or folder == w.strip("./")}
+        elif root and _INSTALLS.match(stripped):
+            if absent := [w for w in workspaces if w not in there]:
+                return absent
+    return []
+
+
+def _operands(instruction: str) -> list[str]:
+    """What a COPY or ADD names, the destination last, in either of its two forms."""
+    rest = " ".join(t for t in instruction.split()[1:] if not t.startswith("--"))
+    if rest.startswith("["):
+        try:
+            return [str(one) for one in json.loads(rest)]
+        except ValueError:
+            return []
+    return rest.split()
+
+
 def default_contexts(path: str) -> tuple[str, ...]:
     """Where a Dockerfile nobody builds explicitly may be built from: the project, or its own directory."""
     directory = path.replace("\\", "/").rpartition("/")[0]
@@ -1407,37 +1454,14 @@ def validate_artifacts(
             except Exception:
                 pass
 
-        if ws_dirs:
-            for artifact in files:
-                if artifact.path in images:
-                    df_lines = images[artifact.path].splitlines()
-                    install_idx = -1
-                    copied_workspaces: set[str] = set()
-                    copied_all = False
-                    for idx, line in enumerate(df_lines):
-                        s = line.strip()
-                        if s.startswith("RUN ") and any(
-                            cmd in s for cmd in ["npm ci", "npm install", "yarn install", "pnpm install"]
-                        ):
-                            if install_idx == -1:
-                                install_idx = idx
-                        if s.startswith("COPY ") and not s.startswith("COPY --from="):
-                            if s.startswith("COPY . .") or s.startswith("COPY . /"):
-                                if install_idx == -1:
-                                    copied_all = True
-                            for w in ws_dirs:
-                                if (
-                                    (w in s or f'"{w}' in s)
-                                    and "package" in s.lower()
-                                    and (install_idx == -1 or idx < install_idx)
-                                ):
-                                    copied_workspaces.add(w)
-
-                    if install_idx != -1 and not copied_all and len(copied_workspaces) < len(ws_dirs):
-                        missing_ws = [w for w in ws_dirs if w not in copied_workspaces]
-                        findings.append(
-                            f"{artifact.path}: Workspace repository runs dependency installation before copying workspace package manifests. "
-                            f"Workspace manifests ({', '.join(missing_ws)}) must be copied before RUN install to prevent missing executables (exit code 127)."
-                        )
+        for path, body in images.items() if ws_dirs else ():
+            built_from = (contexts or {}).get(path) or default_contexts(path)
+            missing = [_workspaces_not_copied(body, ws_dirs, context) for context in built_from]
+            if missing and all(missing):
+                findings.append(
+                    f"{path}: Workspace repository runs dependency installation before copying workspace package manifests. "
+                    f"Workspace manifests ({', '.join(min(missing, key=len))}) must be copied before RUN install to prevent "
+                    "missing executables (exit code 127)."
+                )
 
     return findings

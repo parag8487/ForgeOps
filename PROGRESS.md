@@ -1,12 +1,30 @@
 # PROGRESS
 
 **Current phase:** Phase 2 — Deploy, Manage, Observe & Self-Heal
-**Last updated:** 2026-12-27
+**Last updated:** 2026-12-28
 
 This file is the project's durable progress record (design §18). It is updated in the same
 commit as the work it describes, so a fresh clone answers "where are we?" without reading
 history. Task statuses are exactly `done`, `in-progress` or `pending`; phase statuses are
 exactly `completed`, `in-progress`, `not-started` or `blocked`.
+
+### 2026-12-28: two rules that contradicted each other, and an agent that can deliver to Cloudflare
+
+- **No Dockerfile could pass for an application whose folder the root lists as a workspace.** One check asked for the folder's
+  name in front of every path and another one forbade it. The first now only counts where the packages of the whole repository are
+  installed together. Found by the owner: nine versions in a row had been refused at G2.
+- **The facts of a project stand above the prompt** (`core/node_facts.above_every_prompt`). The engineer's own prompt had asked for
+  `npm ci` and `.next/standalone`, which the check of the files refuses for that project. A small model did what the prompt said.
+- **What is only a slip is put right without asking again** (`generation/gate.put_right`): the folder's name twice in a path, shell
+  words behind a COPY, `npm ci` with a lock file that is out of date. What was changed is said.
+- **A correction is told what earlier versions were refused for**, so an old mistake does not come back with the next one.
+- Both plans of that evening, replayed with the owner's folder and `gemini-2.5-flash`, the smallest of the models: accepted at the
+  first attempt. Before, each had failed after three.
+- **`.next` is no website for Cloudflare Pages**, and nothing is published where nobody asked for it: "clone it from GitHub" had
+  been planned with a commit to that repository.
+- **The engineer really ticks the options it chooses** (`job/hand.ts`). It had only drawn its clicks there: what was ticked was
+  pressed again without effect, and the others got no tick before the next step.
+- **Agent `v0.2.3`**, built from `ba8673d`, delivers to Cloudflare Pages.
 
 ### 2026-12-27: several places at once, exactly as it was said
 

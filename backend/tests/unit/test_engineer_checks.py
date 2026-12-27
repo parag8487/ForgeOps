@@ -588,3 +588,28 @@ def test_a_compose_file_that_no_step_starts_is_a_mistake(dossier: ProjectDossier
     assert "'compose.yaml' is written and no step starts it" in problem
     steps = [{"kind": "compose", "title": "Start both", "files": ["compose.yaml", "deploy/api.Dockerfile"]}]
     assert proposal_problems(_proposal(files=files, delivery=steps), dossier) == []
+
+
+def test_a_build_folder_of_a_server_is_no_website_for_cloudflare(dossier: ProjectDossier) -> None:
+    """Seen live: the folder `.next` of an application with a server was planned for Cloudflare Pages."""
+
+    def problems(**site: str) -> list[str]:
+        step = {"kind": "cloudflare", "title": "Publish it", "files": [], "settings": {"sites": [site]}}
+        files = [{"path": "deploy/api.Dockerfile", "purpose": "Builds it"}]
+        return proposal_problems(_proposal(files=files, delivery=[step]), dossier)
+
+    [source] = problems(directory="web")
+    assert "no index.html" in source and "`left_out`" in source
+    [server] = problems(dockerfile="deploy/api.Dockerfile", path="/app/.next")
+    assert ".next" in server and "`left_out`" in server
+    assert problems(dockerfile="deploy/api.Dockerfile", path="/app/out") == []
+
+
+def test_nothing_is_published_where_nobody_asked_for_it(dossier: ProjectDossier) -> None:
+    """Seen live: "clone it from GitHub, deploy it here" was planned with a commit to that repository."""
+    github = {"kind": "github", "title": "Commit the files", "files": []}
+    proposal = _proposal(delivery=[*_proposal().model_dump()["delivery"], github])
+    [said] = proposal_problems(proposal, dossier, places=["computer"])
+    assert "goes to GitHub" in said and "nobody chose" in said
+    assert proposal_problems(proposal, dossier, places=["computer", "github"]) == []
+    assert proposal_problems(proposal, dossier) == [], "without an answer there is nothing to hold it against"

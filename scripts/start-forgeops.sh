@@ -566,7 +566,7 @@ fi
 
 head_ 'Installation & Self-Repair Audit'
 
-INTENDED_VERSION="v0.2.2"
+INTENDED_VERSION="v0.2.3"
 INSTALLED_VERSION=""
 VERSION_FILE="$REPO_ROOT/.forgeops_version"
 if [ -f "$VERSION_FILE" ]; then

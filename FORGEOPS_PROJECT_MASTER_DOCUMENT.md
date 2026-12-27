@@ -43,7 +43,7 @@ There are no templates and no predefined file names. `scripts/check-nothing-is-c
 | GitHub, Vercel                                  | Built, through their APIs                                                                                                                                                                                    |
 | Rules of one's own                              | Built                                                                                                                                                                                                        |
 | Command Center, release pipeline, rollouts      | An API and no page yet                                                                                                                                                                                       |
-| The published agent (`v0.2.2`)                  | Built, signed and published by the release workflow from this code                                                                                                                                           |
+| The published agent (`v0.2.3`)                  | Built, signed and published by the release workflow from this code                                                                                                                                           |
 
 ---
 

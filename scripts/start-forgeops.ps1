@@ -688,7 +688,7 @@ if ($PrerequisitesOnly) {
 
 Write-Head 'Installation & Self-Repair Audit'
 
-$IntendedVersion = 'v0.2.2'
+$IntendedVersion = 'v0.2.3'
 $InstalledVersion = $null
 $VersionFile = Join-Path $RepoRoot '.forgeops_version'
 $existing = Read-EnvFile -Path $EnvPath
