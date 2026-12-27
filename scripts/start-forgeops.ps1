@@ -60,6 +60,10 @@
 .PARAMETER Rebuild
     Force a rebuild of the backend, backend-agent, worker, frontend and agent images even if they already exist.
 
+.PARAMETER PrerequisitesOnly
+    Look for Docker and Python, prepare the launcher's own Python environment, and stop. Nothing is built or started
+    and .env is not touched. GitHub runs this on a new Windows machine.
+
 .EXAMPLE
     .\scripts\start-forgeops.ps1
     Start everything, installing anything missing. Replaces the previous containers, keeps the data.
@@ -79,6 +83,7 @@ param(
     [switch]$SkipInstall,
     [switch]$NoBrowser,
     [switch]$Rebuild,
+    [switch]$PrerequisitesOnly,
     [switch]$NoReset,
     [switch]$PurgeImages,
     [int]$ReadyTimeoutSeconds = 900
@@ -672,6 +677,11 @@ if (Test-PythonHasProvisioningDeps -PythonExe $BackendVenvPython) {
     }
     $LauncherPython = $VenvPython
     Write-Ok 'launcher virtual environment ready'
+}
+
+if ($PrerequisitesOnly) {
+    Write-Ok 'everything this computer needs is there'
+    exit 0
 }
 
 # --- 3. Mode Detection and Installation Audit ----------------------------------------------------

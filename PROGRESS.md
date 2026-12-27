@@ -14,7 +14,9 @@ exactly `completed`, `in-progress`, `not-started` or `blocked`.
   Docker and Python, and the launcher stopped at the first line after it, on every computer. It was found by updating a real
   installation with it. `v0.2.2` has the section again.
 - **Its tests had been green all the time.** They ran single functions, and nothing on GitHub ran the tests. They now look for
-  every variable that is used and never set, and GitHub runs them on Windows and on Linux.
+  every variable that is used and never set, and GitHub runs them on Windows and on Linux. A new Windows machine there also
+  goes through the beginning of the setup itself (`-PrerequisitesOnly`). On its first day this found `setup.sh` without its
+  right to be executed.
 - **An update reaches every line of a key in `.env`.** On Windows only the first one was rewritten, and the last one counts.
 - **A real installation was updated** from `v0.1.3`, schema `0040` to `0044`, with its 16 projects, keys and audit log complete.
 

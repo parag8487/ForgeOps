@@ -292,28 +292,28 @@ Check 'every service the launcher starts by name exists in the compose files' {
     $true
 }
 
+# The one the launcher uses: the backend's own, or the one it makes for itself on a computer that has none.
+$LauncherPy = @(
+    (Join-Path $RepoRoot 'backend\.venv\Scripts\python.exe'),
+    (Join-Path $RepoRoot '.forgeops-launcher\venv\Scripts\python.exe')
+) | Where-Object { Test-PythonHasProvisioningDeps -PythonExe $_ } | Select-Object -First 1
+
 Check 'the python the launcher would use can import what provisioning needs' {
-    $candidates = @(
-        (Join-Path $RepoRoot 'backend\.venv\Scripts\python.exe'),
-        (Join-Path $RepoRoot '.forgeops-launcher\venv\Scripts\python.exe')
-    )
-    foreach ($py in $candidates) {
-        if (Test-PythonHasProvisioningDeps -PythonExe $py) { return $true }
-    }
-    'no interpreter has httpx, pytest, pytest_asyncio and cryptography'
+    if ($LauncherPy) { return $true }
+    'no interpreter has httpx and cryptography. Run start-forgeops.ps1 -PrerequisitesOnly first'
 }
 
 Check 'provision-authentik.py at least parses under that interpreter' {
-    $py = Join-Path $RepoRoot 'backend\.venv\Scripts\python.exe'
+    if (-not $LauncherPy) { return 'there is no interpreter' }
     $script = Join-Path $RepoRoot 'scripts\ci\provision-authentik.py'
-    $r = Invoke-Native -Command ('"{0}" -m py_compile "{1}"' -f $py, $script) -Quiet
+    $r = Invoke-Native -Command ('"{0}" -m py_compile "{1}"' -f $LauncherPy, $script) -Quiet
     if (-not $r.Ok) { return $r.Output }
     $true
 }
 
 Check 'init_ca.py at least parses under that interpreter' {
-    $py = Join-Path $RepoRoot 'backend\.venv\Scripts\python.exe'
-    $r = Invoke-Native -Command ('"{0}" -m py_compile "{1}"' -f $py, (Join-Path $RepoRoot 'scripts\init_ca.py')) -Quiet
+    if (-not $LauncherPy) { return 'there is no interpreter' }
+    $r = Invoke-Native -Command ('"{0}" -m py_compile "{1}"' -f $LauncherPy, (Join-Path $RepoRoot 'scripts\init_ca.py')) -Quiet
     if (-not $r.Ok) { return $r.Output }
     $true
 }

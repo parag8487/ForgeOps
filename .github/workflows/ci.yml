@@ -255,9 +255,14 @@ jobs:
           security list-keychains -d user -s forgeops-ci.keychain
           security default-keychain -s forgeops-ci.keychain
 
-      # What a new user on Windows runs first. For three releases it stopped at once, because these tests existed and
-      # nothing here ran them.
-      - name: The setup for Windows
+      # What a new user on Windows runs first, on a machine that has never seen ForgeOps. For three releases it stopped at
+      # once, because its tests existed and nothing here ran them.
+      - name: The setup for Windows finds what it needs
+        if: runner.os == 'Windows'
+        shell: powershell
+        working-directory: .
+        run: ./scripts/start-forgeops.ps1 -SkipInstall -PrerequisitesOnly
+      - name: The tests of the setup for Windows
         if: runner.os == 'Windows'
         shell: powershell
         working-directory: .
