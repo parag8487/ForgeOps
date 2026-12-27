@@ -316,6 +316,8 @@ def main() -> int:
             client_credential = hmac.new(dev_secret.encode(), b"forgeops oidc client", hashlib.sha256).hexdigest()
             api.use_client_credential(client_credential)
             signs_in = (dev_user, dev_secret)
+            callback = os.environ.get("E2E_OIDC_REDIRECT_URL", "")
+            leads_here = bool(callback) and api.lead_to_forgeops(callback)
             for role, group in ROLE_GROUPS.items():
                 # The bare name is the admin, because that is the one a demo signs in as most.
                 account = dev_user if role == "admin" else f"{dev_user}-{role}"
@@ -326,6 +328,8 @@ def main() -> int:
                         "group_pks": [groups[group]],
                     }
                 )
+                if leads_here:
+                    api.only_for_forgeops(account)
                 print(f"provision-authentik: interactive account '{account}' ({role}) is ready", file=sys.stderr)
     finally:
         api.close()

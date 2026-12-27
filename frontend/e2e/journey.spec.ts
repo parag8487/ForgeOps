@@ -142,6 +142,11 @@ test.describe("Criterion 10: the end-to-end journey", () => {
 
     await signIn(page);
 
+    // Whoever ends up at the IdP itself comes to ForgeOps too. After five wrong passwords Authentik forgets where a person
+    // came from, and until v0.2.1 the right one then led to its own dashboard, with a tile to `http://testserver`.
+    await page.goto(`${process.env.E2E_OIDC_PUBLIC_BASE_URL}/`);
+    await page.waitForURL(`${process.env.E2E_FRONTEND_URL ?? "http://localhost:3000"}/`);
+
     // ASSERTION: a session row exists in the database. Not "the dashboard rendered" — a login that
     // renders a dashboard without opening a session is exactly the failure this must catch.
     //

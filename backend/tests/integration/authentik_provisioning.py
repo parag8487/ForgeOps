@@ -253,6 +253,50 @@ class AuthentikApi:
                     f"closing {username}",
                 )
 
+    def lead_to_forgeops(self, callback: str) -> bool:
+        """Tell Authentik where ForgeOps is, and send there whoever signs in without having asked for anything.
+
+        Without an address of its own the tile leads to the provider's first redirect URI, and that was the one of a test.
+        Says whether ForgeOps is where Authentik sends people. It is not when somebody has chosen another application.
+        """
+        for provider in self._results(
+            self._http.get("/api/v3/providers/oauth2/", params={"search": "forgeops"}), "provider list"
+        ):
+            kept = [one for one in provider.get("redirect_uris") or [] if one["url"] != REDIRECT_URL]
+            self._ok(
+                self._http.patch(f"/api/v3/providers/oauth2/{provider['pk']}/", json={"redirect_uris": kept}),
+                "redirect URIs",
+            )
+        [app] = self._results(self._http.get("/api/v3/core/applications/", params={"slug": APP_SLUG}), "app list")
+        self._ok(
+            self._http.patch(
+                f"/api/v3/core/applications/{APP_SLUG}/",
+                json={"meta_launch_url": callback.removesuffix("/callback") + "/login"},
+            ),
+            "address of ForgeOps",
+        )
+        brands = self._results(self._http.get("/api/v3/core/brands/"), "brand list")
+        ours = [one for one in brands if one["default"] and one["default_application"] in (None, app["pk"])]
+        for brand in ours:
+            self._ok(
+                self._http.patch(
+                    f"/api/v3/core/brands/{brand['brand_uuid']}/", json={"default_application": app["pk"]}
+                ),
+                "default application",
+            )
+        return bool(ours)
+
+    def only_for_forgeops(self, username: str) -> None:
+        """Authentik sends an account from outside to ForgeOps, not to its own dashboard. An administrator of Authentik
+        needs that dashboard and keeps it."""
+        found = self._results(self._http.get("/api/v3/core/users/", params={"username": username}), "user list")
+        for row in found:
+            if row["username"] == username and not row.get("is_superuser"):
+                self._ok(
+                    self._http.patch(f"/api/v3/core/users/{row['pk']}/", json={"type": "external"}),
+                    f"kind of {username}",
+                )
+
     def use_client_credential(self, value: str) -> None:
         """Give the provider a client credential of the installation's own. What was made with the constant is changed too."""
         found = self._results(

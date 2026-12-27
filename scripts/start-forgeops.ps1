@@ -1404,10 +1404,13 @@ Write-Step 'Provisioning the application, groups and user accounts'
 $devUser = 'parag'
 # The dev accounts get a random password per install, kept in .env so re-runs sign in the same way.
 # Nothing here is a shared default: a published password would be the same on every lab machine.
+$loginReplaced = $false
 $devPass = (Read-EnvFile -Path $EnvPath)['FORGEOPS_DEV_LOGIN_SECRET']
 if (-not $devPass) {
     $devPass = New-RandomSecret -Bytes 12
     Set-EnvValues -Path $EnvPath -Values @{ FORGEOPS_DEV_LOGIN_SECRET = $devPass }
+    # Up to v0.1.3 every installation had the same password, and anybody could read it in the repository.
+    $loginReplaced = $installPlan.Mode -ne 'Fresh'
 }
 $provEnv = @{
     FORGEOPS_TEST_OIDC_BASE_URL = "http://localhost:$authentikPort"
@@ -1687,6 +1690,10 @@ Write-Host ("      Application      {0}" -f $frontendUrl) -ForegroundColor Cyan
 Write-Host ''
 Write-Host '  Sign in with:' -ForegroundColor White
 Write-Host ("      {0} / {1}      (admin)" -f $devUser, $devPass) -ForegroundColor Cyan
+if ($loginReplaced) {
+    Write-Host '      This password is new. The one you used until now was the same for everybody and no longer works.' -ForegroundColor Yellow
+}
+Write-Host '      It is kept in the file .env as FORGEOPS_DEV_LOGIN_SECRET.' -ForegroundColor DarkGray
 Write-Host '      The three role accounts are parag, parag-developer and parag-viewer.' -ForegroundColor DarkGray
 Write-Host ''
 Write-Host '  Also available:' -ForegroundColor White

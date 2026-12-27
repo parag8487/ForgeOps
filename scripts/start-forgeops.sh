@@ -1219,10 +1219,13 @@ step_ 'Provisioning the application, groups and user accounts'
 DEV_USER='parag'
 # The dev accounts get a random password per install, kept in .env so re-runs sign in the same way.
 # Nothing here is a shared default: a published password would be the same on every lab machine.
+LOGIN_REPLACED=""
 DEV_PASS="$(env_get_ FORGEOPS_DEV_LOGIN_SECRET)"
 if [ -z "$DEV_PASS" ]; then
   DEV_PASS="$("$LAUNCHER_PY" -c 'import secrets;print(secrets.token_urlsafe(12))')"
   env_set_ FORGEOPS_DEV_LOGIN_SECRET "$DEV_PASS"
+  # Up to v0.1.3 every installation had the same password, and anybody could read it in the repository.
+  [ "$INSTALL_MODE" = Fresh ] || LOGIN_REPLACED=1
 fi
 PROV_OUT="$(
   FORGEOPS_TEST_OIDC_BASE_URL="http://localhost:${AUTHENTIK_PORT_V}" \
@@ -1402,6 +1405,10 @@ printf '%s  Open this:%s\n' "$C_WHITE" "$C_RESET"
 printf '      Application      %s\n\n' "$FRONTEND_URL"
 printf '%s  Sign in with:%s\n' "$C_WHITE" "$C_RESET"
 printf '      %s / %s      (admin)\n' "$DEV_USER" "$DEV_PASS"
+if [ -n "$LOGIN_REPLACED" ]; then
+  printf '%s      This password is new. The one you used until now was the same for everybody and no longer works.%s\n' "$C_WARN" "$C_RESET"
+fi
+printf '%s      It is kept in the file .env as FORGEOPS_DEV_LOGIN_SECRET.%s\n' "$C_DIM" "$C_RESET"
 printf '%s      The three role accounts are parag, parag-developer and parag-viewer.%s\n\n' "$C_DIM" "$C_RESET"
 printf '%s  Also available:%s\n' "$C_WHITE" "$C_RESET"
 printf '      API docs         http://localhost:%s/api/v1/docs\n' "$BACKEND_PORT_V"

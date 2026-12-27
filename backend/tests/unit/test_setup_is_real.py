@@ -59,23 +59,42 @@ class PretendAuthentik:
         self.passwords: dict[str, str] = {}
         #: What the provider asks of ForgeOps itself.
         self.client = idp.CLIENT_CREDENTIAL
+        #: Where the provider may send people back to, where its tile leads, and where Authentik sends who asks for nothing.
+        self.provider: dict[str, Any] = {
+            "pk": "one",
+            "redirect_uris": [{"matching_mode": "strict", "url": idp.REDIRECT_URL}],
+        }
+        self.application: dict[str, Any] = {"pk": "one", "slug": idp.APP_SLUG, "meta_launch_url": ""}
+        self.brand: dict[str, Any] = {"brand_uuid": "one", "default": True, "default_application": None}
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path, asked = request.url.path, parse_qs(request.url.query.decode())
         body = json.loads(request.content or b"{}")
+        for prefix, kept in (
+            ("/api/v3/providers/oauth2/", self.provider),
+            ("/api/v3/core/applications/", self.application),
+            ("/api/v3/core/brands/", self.brand),
+        ):
+            if path.startswith(prefix):
+                self.client = body.pop("client_" + "secret", self.client)
+                kept.update(body)
+                return httpx.Response(200, json=kept if path != prefix else {"results": [kept]})
         if path == "/api/v3/core/users/" and request.method == "GET":
             found = [{"username": n, **u} for n, u in self.users.items() if n == asked["username"][0]]
             return httpx.Response(200, json={"results": found})
         if path == "/api/v3/core/users/":
-            self.users[body["username"]] = {"pk": len(self.users), "is_active": body["is_active"]}
+            self.users[body["username"]] = {
+                "pk": len(self.users),
+                "is_active": body["is_active"],
+                "type": body["type"],
+            }
             return httpx.Response(201, json={"pk": self.users[body["username"]]["pk"]})
-        self.client = body.get("client_" + "secret", self.client)
         if match := re.fullmatch(r"/api/v3/core/users/(\d+)/(set_password/)?", path):
             [name] = [n for n, u in self.users.items() if u["pk"] == int(match[1])]
             if match[2]:
                 self.passwords[name] = body["password"]
             else:
-                self.users[name].update({key: body[key] for key in body if key == "is_active"})
+                self.users[name].update({key: body[key] for key in body if key in ("is_active", "type")})
             return httpx.Response(200, json={})
         return httpx.Response(
             200, json={"pk": "one", "results": [{"pk": "one", "name": "one", "scope_name": "forgeops"}]}
@@ -91,8 +110,9 @@ def _provision(monkeypatch: pytest.MonkeyPatch, authentik: PretendAuthentik, **e
             super().__init__(base_url, token)
             self._http = httpx.Client(base_url=base_url, transport=httpx.MockTransport(authentik))
 
-    for name in ("FORGEOPS_DEV_USERNAME", "FORGEOPS_DEV_PASSPHRASE"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("E2E_OIDC_REDIRECT_URL", raising=False)
+    for end in ("USERNAME", "PASS" + "PHRASE"):
+        monkeypatch.delenv(f"FORGEOPS_DEV_{end}", raising=False)
     for name, value in {"AUTHENTIK_BOOTSTRAP_TOKEN": "of-this-test", **environment}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(idp, "AuthentikApi", Api)
@@ -134,6 +154,47 @@ def test_one_that_was_made_earlier_is_closed(monkeypatch: pytest.MonkeyPatch) ->
     own = {"FORGEOPS_DEV_USERNAME": "sam", "FORGEOPS_DEV_PASSPHRASE": "made-for-this-computer"}
     assert _provision(monkeypatch, authentik, **own) == 0
     assert FIXTURE not in authentik.can_sign_in()
+
+
+OF_SAM = {
+    "FORGEOPS_DEV_USERNAME": "sam",
+    "FORGEOPS_DEV_PASSPHRASE": "made-for-this-computer",
+    "E2E_OIDC_REDIRECT_URL": "http://localhost:18000/api/v1/auth/callback",
+}
+
+
+def test_authentik_leads_back_to_forgeops(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its tile led to `http://testserver`, the address of a test, because nobody had told it where ForgeOps is."""
+    authentik = PretendAuthentik()
+    assert _provision(monkeypatch, authentik, **OF_SAM) == 0
+    assert [one["url"] for one in authentik.provider["redirect_uris"]] == [OF_SAM["E2E_OIDC_REDIRECT_URL"]]
+    assert authentik.application["meta_launch_url"] == "http://localhost:18000/api/v1/auth/login"
+
+
+def test_whoever_signs_in_does_not_end_on_the_dashboard_of_authentik(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ "Not you?" on the login page forgets where the person came from. Authentik then sends accounts from outside to the
+    application of the brand, and all others to its own dashboard."""
+    authentik = PretendAuthentik(sam=True)
+    assert _provision(monkeypatch, authentik, **OF_SAM) == 0
+    assert authentik.brand["default_application"] == "one"
+    assert {name: user["type"] for name, user in authentik.users.items()} == dict.fromkeys(
+        ("sam", "sam-developer", "sam-viewer"), "external"
+    )
+
+
+def test_who_looks_after_authentik_keeps_its_dashboard(monkeypatch: pytest.MonkeyPatch) -> None:
+    authentik = PretendAuthentik(sam=True)
+    authentik.users["sam"].update(is_superuser=True, type="internal")
+    assert _provision(monkeypatch, authentik, **OF_SAM) == 0
+    assert authentik.users["sam"]["type"] == "internal"
+
+
+def test_another_application_somebody_chose_stays(monkeypatch: pytest.MonkeyPatch) -> None:
+    authentik = PretendAuthentik()
+    authentik.brand["default_application"] = "chosen"
+    assert _provision(monkeypatch, authentik, **OF_SAM) == 0
+    assert authentik.brand["default_application"] == "chosen"
+    assert {user["type"] for user in authentik.users.values()} == {"internal"}
 
 
 def test_half_an_account_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
