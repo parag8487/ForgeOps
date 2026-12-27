@@ -282,12 +282,12 @@ decision, an approval and a backup.
 
 ### Delivers
 
-| Where               | How                                                                                                                                                                                         |
-| :------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Docker, Compose     | built and started on the agent's computer, and watched until it answers                                                                                                                     |
-| Kubernetes, Helm    | applied to the cluster you choose, followed until the rollout is finished                                                                                                                   |
-| AWS                 | an OpenTofu module written for this project: containers, functions, virtual machines, databases, queues, buckets, websites, whatever it needs. Planned, priced, agreed to, applied, watched |
-| Google Cloud, Azure | through OpenTofu                                                                                                                                                                            |
+| Where                      | How                                                                                                                                                                                         |
+| :------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Docker, Compose            | built and started on the agent's computer, and watched until it answers                                                                                                                     |
+| Kubernetes, Helm           | applied to the cluster you choose, followed until the rollout is finished                                                                                                                   |
+| AWS                        | an OpenTofu module written for this project: containers, functions, virtual machines, databases, queues, buckets, websites, whatever it needs. Planned, priced, agreed to, applied, watched |
+| Google Cloud, Azure        | through OpenTofu                                                                                                                                                                            |
 | GitHub, Vercel, Cloudflare | through their APIs                                                                                                                                                                          |
 
 ### Looks after it

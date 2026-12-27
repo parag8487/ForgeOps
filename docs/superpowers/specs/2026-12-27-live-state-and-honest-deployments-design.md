@@ -5,19 +5,19 @@
 
 ## What was found, and why
 
-| What the user saw | Cause |
-| --- | --- |
-| "Try again" on Readiness after deleting a project | The picker chose the first entry of a list that still held the deleted project |
-| The project just added is not the one shown next | Nothing made it the current one |
-| The repository search takes one letter | The panel, search box included, is replaced by "Reading…" for every letter |
-| "Deploy to Cloudflare Pages" went to Vercel | No step can reach Cloudflare. The model used the kind `vercel` for it and nothing compared the two |
-| Deployments is empty after a successful deployment to Vercel | Only what the agent delivers has a row in `deployments` |
-| Eleven minutes of building for an AWS account that refuses containers and databases | The refusal was known since the account was connected, and only read while planning, which had happened before that |
-| The repair gave up | Three right diagnoses were refused because the quoted log line was too long or not copied exactly |
-| "Your deployment is not running" while it ran | A running deployment was one line among two hundred, without its step, its age or its log |
-| "Go to the vault and add dummy values" only got a link | The engineer could only talk |
-| 0 files in the terminal, `--replace` needed and not said | The agent reads before the copy arrives, reports no count of a scan, and wants a flag for what the code already says |
-| No G1 to G8 | The run page shows only the steps of the plan |
+| What the user saw                                                                   | Cause                                                                                                                |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| "Try again" on Readiness after deleting a project                                   | The picker chose the first entry of a list that still held the deleted project                                       |
+| The project just added is not the one shown next                                    | Nothing made it the current one                                                                                      |
+| The repository search takes one letter                                              | The panel, search box included, is replaced by "Reading…" for every letter                                           |
+| "Deploy to Cloudflare Pages" went to Vercel                                         | No step can reach Cloudflare. The model used the kind `vercel` for it and nothing compared the two                   |
+| Deployments is empty after a successful deployment to Vercel                        | Only what the agent delivers has a row in `deployments`                                                              |
+| Eleven minutes of building for an AWS account that refuses containers and databases | The refusal was known since the account was connected, and only read while planning, which had happened before that  |
+| The repair gave up                                                                  | Three right diagnoses were refused because the quoted log line was too long or not copied exactly                    |
+| "Your deployment is not running" while it ran                                       | A running deployment was one line among two hundred, without its step, its age or its log                            |
+| "Go to the vault and add dummy values" only got a link                              | The engineer could only talk                                                                                         |
+| 0 files in the terminal, `--replace` needed and not said                            | The agent reads before the copy arrives, reports no count of a scan, and wants a flag for what the code already says |
+| No G1 to G8                                                                         | The run page shows only the steps of the plan                                                                        |
 
 ## What is built
 

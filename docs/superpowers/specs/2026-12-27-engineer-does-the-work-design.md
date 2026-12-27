@@ -15,7 +15,7 @@ button. So the model only chooses. What a choice does is written here, in code.
 ## Decisions
 
 1. **A closed catalogue** (`engineer/catalogue.py`, `engineer/abilities/`). Each entry has a name, what it is for, the words it
-   takes, what it needs (a project, the agent, an account), how careful one has to be, and a function that says what to do *now*.
+   takes, what it needs (a project, the agent, an account), how careful one has to be, and a function that says what to do _now_.
 2. **The function looks before it speaks.** It reads how things stand and answers with one of: call this, wait, the user has to
    do this, ask this, done, cannot. It is asked again after every call. So a job survives a reload, a lost answer and a restart,
    and a thing that is already so is not done twice.
@@ -23,11 +23,11 @@ button. So the model only chooses. What a choice does is written here, in code.
    audit trail are the same. The engineer can do nothing the user could not. The server never acts in the user's name by itself.
 4. **A job is a row** (`engineer_jobs`, schema 0046): goal, steps, where it is, what was tried. One tab drives it; the others watch.
 5. **Three degrees of care.**
-   - *free*: goes at once when the user asked for it. Opens, reads, adds; overwrites and costs nothing.
-   - *yes*: one press on Start for the whole job, which lists its steps.
-   - *alone*: its own press when its turn comes, whatever was agreed before: deleting for good, going live in production,
+   - _free_: goes at once when the user asked for it. Opens, reads, adds; overwrites and costs nothing.
+   - _yes_: one press on Start for the whole job, which lists its steps.
+   - _alone_: its own press when its turn comes, whatever was agreed before: deleting for good, going live in production,
      switching a protection off. Costs in AWS and approvals stay on their own pages, and the job waits for the user there.
-   A model can be fooled by text inside a project, so what is more than free is never done on the model's word alone.
+     A model can be fooled by text inside a project, so what is more than free is never done on the model's word alone.
 6. **Real secrets are typed by the user.** The engineer opens the field and waits until the value is there. What looks like a
    secret in the chat is taken out before the model sees it.
 7. **Errors** (`engineer/solving.py`). First what is known, without a model: an agent that is not connected, an account that is
@@ -42,14 +42,14 @@ button. So the model only chooses. What a choice does is written here, in code.
    when their button is pressed; what takes long is begun at once. When the user clicks or types on the page, the job holds
    still for a moment. Switched off, everything goes at full speed.
 10. **Connecting the computer is one command to copy.** The card shows it whole: the code, the address, the project and the
-   folder. The browser makes the code and renews it before it runs out (`features/agent/pairing-code.ts`), and it is never
-   stored or given to the model. `forgeops-agent run` is not offered: it goes on with the project it served last.
+    folder. The browser makes the code and renews it before it runs out (`features/agent/pairing-code.ts`), and it is never
+    stored or given to the model. `forgeops-agent run` is not offered: it goes on with the project it served last.
 
 ## Kept honest by tests
 
 - Every endpoint that changes something is either reached by the catalogue or stands in a list with the reason why not.
 - Every place the hand points at exists in the website's source.
-- Everything irreversible is *alone*.
+- Everything irreversible is _alone_.
 
 ## Not in this step
 

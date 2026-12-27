@@ -76,6 +76,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   clearSession();
 });
@@ -218,34 +219,55 @@ it("asks before what cannot be undone, with the words the server chose", async (
   await waitFor(() => expect(said().at(-1)).toMatchObject({ word: "yes" }));
 });
 
-it("gives the whole command to connect the computer, with a code that is made for it", async () => {
-  server
-    .on("GET /agents/connection-info", { backend_ws_url: "ws://localhost:18000/api/v1/ws/agent" })
-    .on("POST /agents/pairing-codes", {
-      code: "ABC234",
-      device_id: "d1",
-      expires_at: new Date(Date.now() + 300_000).toISOString(),
-    });
-  const pair = {
-    project_id: PROJECT,
-    folder: "C:\\Users\\me\\New folder/Portfolio",
-    installed: true,
-  };
-  answers(job({ now: now({ kind: "user", say: "Copy this command.", path: "/pairing", pair }) }));
-  const user = show();
-  await tell(user, "connect my computer", job());
-  const command = await screen.findByTestId("job-connect-command", {}, { timeout: 8000 });
-  expect(command).toHaveTextContent(
-    `connect --code ABC234 --backend ws://localhost:18000/api/v1/ws/agent --project ${PROJECT} ` +
-      `--workspace "C:\\Users\\me\\New folder\\Portfolio" --replace`,
-  );
-  expect(screen.getByTestId("copy-job-connect-command")).toBeEnabled();
-  // One code, however often the page is drawn: a second one would make the first worthless.
-  expect(server.made("POST", "/agents/pairing-codes")).toHaveLength(1);
-  // Nothing about the code goes back to the engineer.
-  expect(JSON.stringify(said())).not.toContain("ABC234");
-  expect(screen.getByTestId("engineer-glow")).toHaveAttribute("data-mood", "yours");
-});
+/** The command is written for the computer the page is open on, so a test has to say which one that is. */
+function on(platform: string, userAgent: string) {
+  vi.spyOn(window.navigator, "platform", "get").mockReturnValue(platform);
+  vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(userAgent);
+}
+
+it.each([
+  [
+    "Windows",
+    "Win32",
+    "C:\\Users\\me\\New folder/Portfolio",
+    "forgeops-agent.exe",
+    '"C:\\Users\\me\\New folder\\Portfolio"',
+  ],
+  [
+    "Linux",
+    "Linux x86_64",
+    "/home/me/new folder/shop",
+    "forgeops-agent",
+    "'/home/me/new folder/shop'",
+  ],
+])(
+  "gives the whole command to connect a computer with %s, with a code made for it",
+  async (_name, platform, folder, program, quoted) => {
+    on(platform, platform);
+    server
+      .on("GET /agents/connection-info", { backend_ws_url: "ws://localhost:18000/api/v1/ws/agent" })
+      .on("POST /agents/pairing-codes", {
+        code: "ABC234",
+        device_id: "d1",
+        expires_at: new Date(Date.now() + 300_000).toISOString(),
+      });
+    const pair = { project_id: PROJECT, folder, installed: true };
+    answers(job({ now: now({ kind: "user", say: "Copy this command.", path: "/pairing", pair }) }));
+    const user = show();
+    await tell(user, "connect my computer", job());
+    const command = await screen.findByTestId("job-connect-command", {}, { timeout: 8000 });
+    expect(command).toHaveTextContent(
+      `${program} connect --code ABC234 --backend ws://localhost:18000/api/v1/ws/agent --project ${PROJECT} ` +
+        `--workspace ${quoted} --replace`,
+    );
+    expect(screen.getByTestId("copy-job-connect-command")).toBeEnabled();
+    // One code, however often the page is drawn: a second one would make the first worthless.
+    expect(server.made("POST", "/agents/pairing-codes")).toHaveLength(1);
+    // Nothing about the code goes back to the engineer.
+    expect(JSON.stringify(said())).not.toContain("ABC234");
+    expect(screen.getByTestId("engineer-glow")).toHaveAttribute("data-mood", "yours");
+  },
+);
 
 it("drops a job that only waits for the user when they ask for something else", async () => {
   const waits = job({ now: now({ kind: "user", say: "Paste it here.", path: "/pairing" }) });
