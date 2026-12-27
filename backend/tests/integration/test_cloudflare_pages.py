@@ -103,7 +103,9 @@ async def test_from_the_token_to_the_website_and_back(
     assert linked.status_code == 200 and linked.json()["account"] == "Parag's account", linked.text
 
     old = await client.post(at, json=body)
-    assert old.status_code == 409 and "`forgeops-agent update`" in old.json()["detail"], "this agent cannot do it yet"
+    assert old.status_code == 409 and "The page Pairing has the newer one" in old.json()["detail"], (
+        "this agent cannot do it yet"
+    )
     async with readiness_app.state.sessionmaker() as session:
         await session.execute(text("UPDATE agent_devices SET agent_version = '0.2.3'"))
         await session.commit()

@@ -138,7 +138,7 @@ async def check_plan(
             Obstacle(
                 "old-agent",
                 f"The agent on your computer is version {old}, and it cannot publish on Cloudflare Pages yet.",
-                "Update it with `forgeops-agent update`, start it again, and go on.",
+                "The page Pairing has the newer one: download it there, run the install command beside it, start the agent again, and go on.",
                 f"/pairing?project={plan.project_id}",
                 "Pairing",
             )
