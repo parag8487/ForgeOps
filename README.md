@@ -64,7 +64,7 @@ On 26 December 2026:
   a worker, and a static website. A Django application with a database, a queue and a worker, and a React page with an
   Express API and MongoDB, ran on one computer. Most of them needed a repair or two, which the engineer worked out from
   the log or from the page itself.
-- **The published agent is `v0.2.1`**, built and signed by the release workflow. One before `v0.2.0` pairs and scans, and cannot
+- **The published agent is `v0.2.2`**, built and signed by the release workflow. One before `v0.2.0` pairs and scans, and cannot
   deliver a plan.
 - **It is made for one computer or a small team**, not for a server on the internet.
   [What is missing for that](docs/deployment.md#before-any-non-local-deployment).
@@ -343,7 +343,7 @@ What the release pipeline builds is signed keyless with Cosign (OIDC → Fulcio 
 CycloneDX SBOM and an in-toto SLSA v1 provenance attestation. Nothing needs a shared secret
 to check.
 
-**`v0.1.0`, `v0.1.2`, `v0.2.0` and `v0.2.1` have these. `v0.1.1` and `v0.1.3` do not**: files uploaded by hand stood in the way of the pipeline,
+**`v0.1.0`, `v0.1.2`, `v0.2.0`, `v0.2.1` and `v0.2.2` have these. `v0.1.1` and `v0.1.3` do not**: files uploaded by hand stood in the way of the pipeline,
 so they came out with a `checksums.txt` only.
 
 ```sh

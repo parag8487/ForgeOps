@@ -40,7 +40,7 @@ ForgeOps is a DevOps engineer that people run themselves. It reads the project, 
 - Containers, databases and CloudFront in a real AWS account. A Lambda function ran in one and was taken down again; the rest was run against a simulated account, with the real OpenTofu, provider, Docker and registry.
 - Google Cloud and Azure go through OpenTofu without connecting an account, prices or watching.
 - ForgeOps has not been run on a server for several people.
-- The published agent is `v0.2.1`. One before `v0.2.0` cannot deliver a plan.
+- The published agent is `v0.2.2`. One before `v0.2.0` cannot deliver a plan.
 
 ---
 

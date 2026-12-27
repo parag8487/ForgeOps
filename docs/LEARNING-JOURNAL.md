@@ -5977,6 +5977,17 @@ An agent that is started again in the middle of a deployment is connected, and h
 it was working on. The server saw a living connection and waited 55 minutes. The uptime had been in every heartbeat from the
 beginning. Nobody had compared it with the time the command was sent.
 
+### A tested part is not a tested beginning
+
+**What changed**: the setup for Windows starts again, and its tests look at the whole script.
+**What had happened**: the launcher cannot be run in a test, because it would start containers. So its tests cut single functions
+out of it and ran those. When a rewrite took out the section between the functions, every function still worked. For two months
+and three releases the first thing a new user on Windows did was to see it stop. I had read "43 passed" on the day of a release
+and told somebody to run it.
+**Why this approach**: a script that cannot be run can still be read. Every variable that is used has to be set somewhere, and the
+steps have to stand before what needs them. That takes a second and would have found it on the first day.
+**What it says about the rest**: tests that nothing runs are worse than none, because somebody counts them.
+
 ### Learning without believing the model
 
 **What changed**: a repair that made a deployment run becomes a lesson for the next project (`core/lessons.py`,
