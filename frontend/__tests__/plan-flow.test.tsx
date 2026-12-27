@@ -20,6 +20,17 @@ import { PlanFlow } from "@/features/engineer/PlanFlow";
 const PROJECT = { id: "p-1", name: "Shop", repo_url: null };
 const BRIEF =
   "## Goal\nRun the shop.\n\n## Files\n\n### Dockerfile\nNode 22.\n\n## Rules\nNothing else.\n";
+const SOURCE = {
+  state: "unread",
+  folder: "/srv/shop",
+  repository: "",
+  agent_connected: true,
+  agent_folder: "",
+  files: 0,
+  problem: "",
+  can_fetch: false,
+  busy: false,
+};
 const EVIDENCE = [{ path: "server.js", quote: "listen(PORT)", line: 3 }];
 
 const QUESTIONS: Plan["questions"] = [
@@ -435,11 +446,13 @@ describe("before anything is asked", () => {
         checks: [],
         recommendations: [],
       })
-      .on("POST /projects/:p/scan", {});
+      .on("GET /projects/:p/source", SOURCE)
+      .on("POST /projects/:p/source", { ...SOURCE, state: "reading", busy: true });
     const user = open();
     await user.click(await screen.findByTestId("scan-first"));
     expect(screen.queryByTestId("start-plan")).toBeNull();
-    expect(server.made("POST", "/scan")).toHaveLength(1);
+    expect(await screen.findByText(/reading the project/i)).toBeInTheDocument();
+    expect(server.made("POST", "/source")).toHaveLength(1);
   });
 
   it("says what refused the first step, although a plan was made", async () => {

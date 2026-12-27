@@ -51,6 +51,7 @@ export const queryKeys = {
     detail: (id: string) => [...queryKeys.projects.all, "detail", id] as const,
     activity: (id: string) => [...queryKeys.projects.all, "activity", id] as const,
     readiness: (id: string) => [...queryKeys.projects.all, "readiness", id] as const,
+    source: (id: string) => [...queryKeys.projects.all, "source", id] as const,
   },
   /** The deployment plan: one per project is current, and both modes read the same one. */
   plans: {

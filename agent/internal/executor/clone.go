@@ -137,6 +137,8 @@ type CloneReport struct {
 	Shallow   bool  `json:"shallow"`
 	// Reported so a reader of the result knows the assertion ran rather than assuming it.
 	CredentialAbsent bool `json:"credential_absent"`
+	// The repository was there before, and nothing was fetched or changed.
+	Reused bool `json:"reused,omitempty"`
 }
 
 // reservedWindowsNames are refused on every platform, not only Windows.
@@ -247,6 +249,37 @@ func normaliseDeepestExisting(path string) string {
 		remainder = filepath.Join(filepath.Base(current), remainder)
 		current = parent
 	}
+}
+
+// isCopyOf reports whether the folder is a checkout of that very repository, by the address it was cloned from.
+func isCopyOf(folder, url string) bool {
+	repository, err := gogit.PlainOpen(folder)
+	if err != nil {
+		return false
+	}
+	origin, err := repository.Remote("origin")
+	if err != nil {
+		return false
+	}
+	for _, from := range origin.Config().URLs {
+		if repositoryAddress(from) == repositoryAddress(url) {
+			return true
+		}
+	}
+	return false
+}
+
+// repositoryAddress is `host/owner/name`, however the address was written: https, ssh, with a login or without `.git`.
+func repositoryAddress(url string) string {
+	address := strings.ToLower(strings.TrimSpace(url))
+	if _, rest, found := strings.Cut(address, "://"); found {
+		address = rest
+	}
+	if _, rest, found := strings.Cut(address, "@"); found {
+		address = rest
+	}
+	address = strings.Replace(address, ":", "/", 1)
+	return strings.TrimSuffix(strings.TrimRight(address, "/"), ".git")
 }
 
 // ensureEmptyTarget refuses a non-empty directory by name, and refuses a case-only collision.
@@ -396,6 +429,17 @@ func repositoryClone(ctx context.Context, d *dispatcher, v *envelope.Verified, s
 		return Result{}, err
 	}
 	if err := ensureEmptyTarget(target); err != nil {
+		if errors.Is(err, ErrCloneTargetExists) && isCopyOf(target, url) {
+			// It is here already: the user cloned it themselves, or an answer got lost. Nothing in it is touched.
+			encoded, merr := json.Marshal(CloneReport{
+				ProjectID: args.ProjectID, Repository: args.RepoFullName, Path: target, Reused: true,
+			})
+			if merr != nil {
+				return Result{}, fmt.Errorf("executor: unencodable clone report: %w", merr)
+			}
+			sink.Progress(100, "repository.clone", fmt.Sprintf("%s is already in %s", args.RepoFullName, target))
+			return Result{Status: "cloned", Output: string(encoded)}, nil
+		}
 		return Result{}, err
 	}
 

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/url"
@@ -159,8 +160,16 @@ type codebaseIndexer struct {
 	configuredURL string
 }
 
+// errFolderMissing is recognised by its words on the other side (`FOLDER_MISSING` in backend/src/core/project_source.py).
+var errFolderMissing = errors.New("does not exist on this computer")
+
 // IndexFull scans the whole workspace and replaces the project's index.
 func (c *codebaseIndexer) IndexFull(ctx context.Context, projectID string) (executor.IndexSummary, error) {
+	// A walk over a folder that is not there finds nothing and complains about nothing. The backend then emptied the
+	// project's index and called it a success.
+	if info, err := os.Stat(c.root); errors.Is(err, fs.ErrNotExist) || (err == nil && !info.IsDir()) {
+		return executor.IndexSummary{}, fmt.Errorf("the folder %s %w", c.root, errFolderMissing)
+	}
 	report, err := c.scanner.BuildReport(ctx, c.root)
 	if err != nil {
 		return executor.IndexSummary{}, fmt.Errorf("building the scan report: %w", err)
@@ -227,6 +236,7 @@ func (c *codebaseIndexer) submit(
 		return executor.IndexSummary{}, fmt.Errorf("submitting the scan report: %w", err)
 	}
 	return executor.IndexSummary{
+		Folder: c.root,
 		// The counts come from the BACKEND's answer, not from the report the agent sent. What was
 		// persisted is the fact worth reporting: a file the backend rejected would otherwise be
 		// counted as indexed, and the operator would go looking for a row that does not exist.

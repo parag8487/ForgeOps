@@ -41,7 +41,10 @@ vi.mock("@/lib/api", async () => {
   };
 });
 
-vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/",
+  useSearchParams: () => new URLSearchParams(),
+}));
 
 vi.mock("next/link", () => ({
   default: ({

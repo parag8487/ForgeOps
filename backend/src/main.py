@@ -72,6 +72,7 @@ from .mcp.upstream import McpUpstream
 from .policies.bundle import ensure_own_rules
 from .policies.opa import OpaGovernancePolicy
 from .policies.rules import RuleBook
+from .projects.keeper import ProjectKeeper
 from .websocket.hub import AgentHub, HubDeps, RedisProgressSink, TlsPeerCertificate
 
 
@@ -699,6 +700,15 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
             healer=app.state.incident_healer,
         ).run()
     )
+    app.state.project_keeper = ProjectKeeper(
+        sessionmaker=sessionmaker,
+        redis=redis_client,
+        chokepoint=lambda: app.state.governance_chokepoint,
+        links=lambda: app.state.github_link_service,
+        live=agent_hub.has_live_session,
+    )
+    # A project from GitHub is copied and read as soon as its agent is there.
+    keeper_task = asyncio.create_task(app.state.project_keeper.run())
     app.state.governance_chokepoint = GovernanceChokepoint(
         policy=app.state.governance_policy,
         approval_gate=ThresholdApprovalGate(),
@@ -727,7 +737,9 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         # 2.2 and 2.6. Without this, `DeploymentService.complete` had no production caller at all: a real
         # deployment stayed `applying` for ever and `rollback_target` never found anything. Composed here
         # because `governance/` may not import `deployments/` and must not learn what a deployment is.
-        change_set_settler=_Settlers(deployment_settler, CloudSettler(app.state.cloud_accounts)),
+        change_set_settler=_Settlers(
+            deployment_settler, CloudSettler(app.state.cloud_accounts), app.state.project_keeper
+        ),
         # THE APPROVAL-TIME HALF, beside the result-time half it mirrors. A deployment's row is written
         # `pending_approval` from this chokepoint's verdict at request time, and nothing advanced it when
         # the verdict changed -- the same missing listener as `DeploymentService.complete` having no
@@ -999,6 +1011,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         # tearing the pool down under it produces a shutdown traceback that hides real failures.
         unanswered_task.cancel()
         watch_task.cancel()
+        keeper_task.cancel()
         resume_task.cancel()
         bundle_task.cancel()
         revocation_task.cancel()

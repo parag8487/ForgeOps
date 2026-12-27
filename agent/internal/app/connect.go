@@ -230,13 +230,20 @@ func newConnectCmd(a *App) *cobra.Command {
 				return fmt.Errorf("connect: stage 2 (scan): %w", err)
 			}
 			summary, err := indexer.IndexFull(ctx, resolvedProject)
-			if err != nil {
+			switch {
+			case errors.Is(err, errFolderMissing):
+				// A project from GitHub that has not been copied yet. ForgeOps does that over the session opened next,
+				// so stopping here would keep it from ever happening.
+				_, _ = fmt.Fprintf(out,
+					"[2/3] scan   %v. A project from GitHub is copied there and read as soon as this is connected.\n", err)
+			case err != nil:
 				return fmt.Errorf("connect: stage 2 (scan): %w", err)
+			default:
+				_, _ = fmt.Fprintf(out,
+					"[2/3] scan   indexed %d file(s), %d chunk(s), %d dependency edge(s), %d redaction(s)\n",
+					summary.FilesIndexed, summary.ChunksIndexed, summary.Dependencies,
+					summary.RedactionCount)
 			}
-			_, _ = fmt.Fprintf(out,
-				"[2/3] scan   indexed %d file(s), %d chunk(s), %d dependency edge(s), %d redaction(s)\n",
-				summary.FilesIndexed, summary.ChunksIndexed, summary.Dependencies,
-				summary.RedactionCount)
 			if summary.VectorsAbsentReason != "" {
 				_, _ = fmt.Fprintf(out, "             no vectors were written: %s\n",
 					summary.VectorsAbsentReason)

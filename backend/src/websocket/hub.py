@@ -254,6 +254,8 @@ class _LocalSession:
     send: Callable[[Mapping[str, Any]], Any]
     pending: dict[str, asyncio.Future[Mapping[str, Any]]] = field(default_factory=dict)
     closing: bool = False
+    #: Where the command stream ended when the device came. What is written from then on is for this session.
+    cursor: str = "$"
 
 
 @runtime_checkable
@@ -432,11 +434,13 @@ class AgentHub:
         device_id: uuid.UUID = device.device_id
         session_id = str(uuid.uuid4())
 
+        # Before the handshake, because that is what tells everybody else that this device can be reached.
+        cursor = await self._end_of_stream(device_id)
         connected = await self._handshake(ws, device=device, session_id=session_id)
         if not connected:
             return
 
-        local = _LocalSession(device_id=device_id, session_id=session_id, send=ws.send_json)
+        local = _LocalSession(device_id=device_id, session_id=session_id, send=ws.send_json, cursor=cursor)
         self._sessions[device_id] = local
         delivery = asyncio.create_task(self._deliver_from_stream(local))
         try:
@@ -873,7 +877,7 @@ class AgentHub:
         # hub existed: a transit that cannot deliver leaves the change set `approved` and retryable
         # instead of `applying` with nothing in flight. The session key's TTL is the heartbeat
         # timeout, so "connected" means "beat inside the window" rather than "once connected".
-        if not await self._has_live_session(device_id):
+        if not await self.has_live_session(device_id):
             raise problem(
                 "device-not-connected",
                 detail=(
@@ -956,7 +960,7 @@ class AgentHub:
                 gone = (
                     bool(sent)
                     and float(age) >= DISCONNECTED_GRACE_SECONDS
-                    and not await self._has_live_session(uuid.UUID(sent.split()[0]))
+                    and not await self.has_live_session(uuid.UUID(sent.split()[0]))
                 )
                 if gone or await self._forgot(sent):
                     reason = AGENT_WENT_AWAY
@@ -993,7 +997,7 @@ class AgentHub:
                 await self.settle_unanswered_commands()
             await asyncio.sleep(interval_seconds)
 
-    async def _has_live_session(self, device_id: uuid.UUID) -> bool:
+    async def has_live_session(self, device_id: uuid.UUID) -> bool:
         """Whether any replica holds a heartbeating session for this device.
 
         Read from Redis rather than from `self._sessions`, because the socket may belong to another
@@ -1037,16 +1041,28 @@ class AgentHub:
                 await pubsub.unsubscribe(channel)
             await _close_pubsub(pubsub)
 
+    async def _end_of_stream(self, device_id: uuid.UUID) -> str:
+        try:
+            newest = await self._deps.redis.xrevrange(_COMMAND_STREAM.format(device_id=device_id), count=1)
+            if not newest:
+                return "0-0"
+            last = newest[0][0]
+            return last.decode() if isinstance(last, bytes) else str(last)
+        except Exception:  # noqa: BLE001 - then from the first read on, as good as it gets
+            logger.warning("the command stream could not be read", exc_info=True)
+            return "$"
+
     async def _deliver_from_stream(self, local: _LocalSession) -> None:
         """Consume this device's command stream and write each frame to its socket.
 
-        Reads from `$` — new entries only. A backlog written while the device was offline is
+        Reads what was written since the session began, and nothing older. `$` alone means "from the moment of this very
+        read", so a command that was sent between two reads, or right after the handshake, was never delivered. A backlog written while the device was offline is
         deliberately not delivered on reconnect: every envelope carries `not_after` (§7.6), so a
         queued command is expired by the time a disconnected agent returns, and delivering it
         would produce a `envelope-expired` rejection that looks like an attack.
         """
         stream = _COMMAND_STREAM.format(device_id=local.device_id)
-        last_id = "$"
+        last_id = local.cursor
         logger.info(
             "agent command delivery started",
             extra={"device_id": str(local.device_id), "stream": stream},

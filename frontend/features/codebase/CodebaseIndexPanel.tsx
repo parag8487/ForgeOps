@@ -3,16 +3,12 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { api, queryKeys } from "@/lib/api";
 import { AsyncState } from "@/components/ui/async-state";
 import { Button } from "@/components/ui/button";
-import type {
-  ChunkDetail,
-  CloneDispatchResponse,
-  CodebaseStatus,
-  SymbolResult,
-} from "@/features/projects/types";
+import { ProjectSource } from "@/features/projects/ProjectSource";
+import type { ChunkDetail, CodebaseStatus, SymbolResult } from "@/features/projects/types";
 
 /**
  * Has this project ever been scanned, and what is in the index?
@@ -46,17 +42,15 @@ const STATUS_MEANING: Record<string, { headline: string; detail: string }> = {
   awaiting_clone: {
     headline: "Awaiting repository clone",
     detail:
-      "This project was created from GitHub and is awaiting its repository to be cloned onto the paired agent's machine.",
+      "This project was created from GitHub, and its files are not on your computer yet. ForgeOps copies them there once the agent is connected.",
   },
   cloning: {
     headline: "Cloning repository...",
-    detail:
-      "A clone command has been dispatched through governance to the paired agent and is currently running.",
+    detail: "The agent is copying the repository to your computer. It is read right afterwards.",
   },
   clone_failed: {
     headline: "Clone failed",
-    detail:
-      "The repository clone failed on the paired agent. Check your agent terminal and try again.",
+    detail: "The agent could not copy the repository to your computer. The reason is below.",
   },
   indexed_without_vectors: {
     headline: "Indexed, without vectors",
@@ -81,27 +75,11 @@ export function CodebaseIndexPanel({
   /** Shown in the scan command, so the operator can copy the exact invocation. */
   projectPath: string;
 }) {
-  const queryClient = useQueryClient();
-  const [cloneError, setCloneError] = useState<string | null>(null);
-
   const status = useQuery({
     queryKey: queryKeys.codebase.status(projectId),
     queryFn: () => api.get<CodebaseStatus>(`/analysis/codebase/${projectId}/status`),
     enabled: projectId !== "",
     retry: false,
-  });
-
-  const cloneMutation = useMutation({
-    mutationFn: () => api.post<CloneDispatchResponse>(`/projects/${projectId}/clone`),
-    onSuccess: () => {
-      setCloneError(null);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.codebase.status(projectId) });
-      void queryClient.invalidateQueries({ queryKey: queryKeys.projects.detail(projectId) });
-    },
-    onError: (err: unknown) => {
-      const msg = err instanceof Error ? err.message : "Failed to trigger repository clone";
-      setCloneError(msg);
-    },
   });
 
   const statusMeaning = STATUS_MEANING[status.data?.status ?? ""] ?? {
@@ -119,46 +97,9 @@ export function CodebaseIndexPanel({
             </p>
             <p className="mt-1 text-muted-foreground">{statusMeaning.detail}</p>
 
-            {status.data.status === "awaiting_clone" ||
-            status.data.status === "cloning" ||
-            status.data.status === "clone_failed" ? (
-              <div className="mt-4 pt-3 border-t border-border/60">
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button
-                    type="button"
-                    onClick={() => cloneMutation.mutate()}
-                    disabled={cloneMutation.isPending || status.data.status === "cloning"}
-                    className="font-medium text-xs"
-                    data-testid="trigger-clone-btn"
-                  >
-                    {cloneMutation.isPending || status.data.status === "cloning"
-                      ? "Cloning on agent..."
-                      : "Start repository clone on agent"}
-                  </Button>
-                  <span className="text-xs text-muted-foreground">
-                    Requires your agent to be paired and connected.
-                  </span>
-                </div>
-                {cloneError ? (
-                  <p className="mt-2 text-xs text-destructive" role="alert">
-                    {cloneError}
-                  </p>
-                ) : null}
-                {cloneMutation.isSuccess ? (
-                  cloneMutation.data?.status === "pending_approval" ? (
-                    <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
-                      Clone change set created and requires approval. Go to{" "}
-                      <Link href="/approvals" className="underline font-semibold">
-                        Approvals
-                      </Link>{" "}
-                      to approve and deliver it to your agent.
-                    </p>
-                  ) : (
-                    <p className="mt-2 text-xs text-emerald-600 dark:text-emerald-400">
-                      Clone command dispatched to agent! Check agent terminal.
-                    </p>
-                  )
-                ) : null}
+            {status.data.indexed_files === 0 ? (
+              <div className="mt-4 border-t border-border/60 pt-3">
+                <ProjectSource projectId={projectId} />
               </div>
             ) : null}
 

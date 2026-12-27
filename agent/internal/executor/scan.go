@@ -37,6 +37,9 @@ type CodebaseIndexer interface {
 // zero here on a repository that does contain credentials is the signal that something is wrong
 // with the scanner rather than with the repository.
 type IndexSummary struct {
+	// Folder is the one that was read. An agent reads the folder it was started for and no other, so when that is not
+	// where the project is, this is what says so.
+	Folder         string `json:"folder,omitempty"`
 	FilesIndexed   int    `json:"files_indexed"`
 	ChunksIndexed  int    `json:"chunks_indexed"`
 	Dependencies   int    `json:"dependencies"`

@@ -85,6 +85,11 @@ class TestTheSettingsValidator:
             "clone_state": "awaiting_clone",
             "repo_full_name": "octo-org/deploy-me",
             "clone_url": "https://github.com/octo-org/deploy-me.git",
+            # Kept by `ProjectKeeper`: why a copy did not work, and what is known of reading the project.
+            "clone_problem": "the clone target exists and is not empty",
+            "read_due": "0b0b0000-0000-4000-8000-00000000000a",
+            "reading_since": "2026-12-27T06:12:04+00:00",
+            "last_read": {"files": 0, "problem": "", "gone": False, "folder": "", "at": "2026-12-27T06:12:05+00:00"},
         }
         assert set(settings) == set(PROJECT_SETTINGS_KEYS)
         assert validate_project_settings(settings) == settings

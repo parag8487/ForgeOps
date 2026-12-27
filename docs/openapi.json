@@ -6363,6 +6363,71 @@
         "title": "SignIn",
         "type": "object"
       },
+      "SourceResponse": {
+        "description": "Where the project's files are, and what can be done about it. See `core.project_source`.",
+        "properties": {
+          "agent_connected": {
+            "title": "Agent Connected",
+            "type": "boolean"
+          },
+          "agent_folder": {
+            "title": "Agent Folder",
+            "type": "string"
+          },
+          "busy": {
+            "title": "Busy",
+            "type": "boolean"
+          },
+          "can_fetch": {
+            "title": "Can Fetch",
+            "type": "boolean"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "problem": {
+            "title": "Problem",
+            "type": "string"
+          },
+          "repository": {
+            "title": "Repository",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "waiting",
+              "approval",
+              "copying",
+              "failed",
+              "reading",
+              "gone",
+              "unread",
+              "empty",
+              "here"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "folder",
+          "repository",
+          "agent_connected",
+          "agent_folder",
+          "files",
+          "problem",
+          "can_fetch",
+          "busy"
+        ],
+        "title": "SourceResponse",
+        "type": "object"
+      },
       "StagePublicResponse": {
         "description": "Public representation of an operational stage or canonical gate.",
         "properties": {
@@ -16874,6 +16939,91 @@
           }
         },
         "summary": "Trigger an agent codebase scan for this project",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/source": {
+      "get": {
+        "operationId": "get_project_source_api_v1_projects__project_id__source_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Where the project's files are",
+        "tags": [
+          "projects"
+        ]
+      },
+      "post": {
+        "description": "One button for all of it. What happens then goes on without the page, and `GET` tells how far it is.",
+        "operationId": "bring_project_api_v1_projects__project_id__source_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get the project if need be, and read it",
         "tags": [
           "projects"
         ]

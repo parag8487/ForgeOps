@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, queryKeys } from "@/lib/api";
 import { AsyncState } from "@/components/ui/async-state";
@@ -95,7 +96,9 @@ export default function PairingPage() {
         </p>
       </div>
 
-      <MintPairingCode />
+      <Suspense fallback={null}>
+        <MintPairingCode />
+      </Suspense>
 
       <AsyncState
         isPending={devices.isPending}
@@ -270,7 +273,9 @@ export default function PairingPage() {
  */
 function MintPairingCode() {
   const queryClient = useQueryClient();
-  const [projectId, setProjectId] = useState("");
+  // Whoever is sent here to start the agent of one project does not have to look for it again.
+  const asked = useSearchParams()?.get("project") ?? "";
+  const [projectId, setProjectId] = useState(asked);
 
   // The chosen project's recorded working-tree path, so the printed `connect` command can carry
   // `--workspace`. Unset, the agent falls back to its current working directory — which is what every

@@ -24,7 +24,7 @@ import base64
 import json
 import uuid
 from datetime import datetime
-from typing import Annotated, Any, Final
+from typing import Annotated, Any, Final, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, Query, Request
@@ -39,6 +39,7 @@ from ..auth.principal import Principal
 from ..core.db import get_session
 from ..core.deployed import in_aws
 from ..core.errors import forbidden_problem, problem
+from ..core.project_source import ProjectSource, project_source
 from ..integrations.github_link import GitHubLinkError, GitHubLinkNotFoundError, GitHubUserClient
 from .github_import import (
     GitHubAppError,
@@ -642,17 +643,8 @@ async def scan_project_codebase(
 ) -> dict[str, Any]:
     """Trigger an agent codebase scan for this project and wait for the result."""
     await load_visible_project(session, project_id=project_id, tenant_id=principal.tenant_id)
-    chokepoint = getattr(request.app.state, "governance_chokepoint", None)
-    if chokepoint is None:
-        raise RuntimeError("app.state.governance_chokepoint is not composed")
-
-    result = await chokepoint.read_inventory(
-        session,
-        project_id=project_id,
-        principal=principal,
-        operation="scan.full",
-        args={"project_id": str(project_id)},
-        timeout_seconds=timeout_seconds,
+    result = await request.app.state.project_keeper.read(
+        session, project_id=project_id, principal=principal, timeout_seconds=timeout_seconds
     )
     return {"status": "succeeded", "result": result}
 
@@ -1234,80 +1226,79 @@ async def clone_project_repository(
     would fail for every user who has not paired yet — which is every user, the first time.
     """
     project = await load_visible_project(session, project_id=project_id, tenant_id=principal.tenant_id)
-    settings = project.get("settings") or {}
-    if not isinstance(settings, dict) or not settings.get("repo_full_name"):
-        raise problem(
-            "repository-import-failed",
-            detail=(
-                "This project was not created from a GitHub repository, so there is nothing to clone. "
-                "A project created with a local path is already pointing at a directory."
-            ),
-        )
-
-    chokepoint = getattr(request.app.state, "governance_chokepoint", None)
-    if chokepoint is None:  # pragma: no cover - composition failure
-        raise RuntimeError("app.state.governance_chokepoint is not composed")
-    link_service = getattr(request.app.state, "github_link_service", None)
-    if link_service is None:  # pragma: no cover - composition failure
-        raise RuntimeError("app.state.github_link_service is not composed")
-
-    stored_path = str(project.get("path") or "")
-    directory = stored_path.replace("\\", "/").rstrip("/").rsplit("/", 1)[-1]
-    parent = stored_path[: len(stored_path) - len(directory)].rstrip("/\\")
-
-    async with httpx.AsyncClient(timeout=httpx.Timeout(20.0)) as client:
-        try:
-            token = await link_service.usable_token(
-                session, user_id=principal.user_id, tenant_id=principal.tenant_id, client=client
-            )
-        except GitHubLinkNotFoundError as exc:
-            raise problem(
-                "github-link-absent",
-                detail="No GitHub account is linked to this user, so the clone cannot authenticate.",
-            ) from exc
-        except GitHubLinkError as exc:
-            raise problem("github-link-failed", detail=str(exc)) from exc
-
-    submission = await chokepoint.clone_repository(
-        session,
-        project_id=project_id,
-        principal=principal,
-        repo_full_name=str(settings["repo_full_name"]),
-        clone_url=str(settings.get("clone_url") or ""),
-        parent_directory=parent,
-        directory_name=directory,
-        branch=str(settings.get("repo_default_branch") or ""),
-        credential=token,
-        reason=f"requested by {principal.email or principal.user_id}",
-        environment="dev",
-    )
-
-    # `cloning` while the command is in flight, so a second click does not look like a first one and a
-    # screen can say what is happening. The terminal transition — removing the key — happens when the
-    # agent's result arrives, not here: claiming success at dispatch is the defect this vocabulary
-    # exists to prevent.
-    next_state = "cloning" if submission.outcome == "applying" else "awaiting_clone"
-    await session.execute(
-        text(
-            # `CAST(:state AS text)` rather than `:state::text`: SQLAlchemy reads the `::` as the start
-            # of another bind parameter, so the statement reached Postgres with a literal colon and a
-            # syntax error. Caught by running the route against the real database — no unit test on this
-            # path would have, because the SQL is only parsed when it is sent.
-            "UPDATE projects SET settings = jsonb_set(settings, '{clone_state}', "
-            "to_jsonb(CAST(:state AS text))) WHERE id = :id"
-        ),
-        {"state": next_state, "id": project_id},
-    )
-    await session.commit()
-
+    submission = await request.app.state.project_keeper.fetch(session, project=project, principal=principal)
     return CloneDispatchResponse(
         project_id=project_id,
         change_set_id=submission.change_set_id,
         status=submission.status,
         outcome=submission.outcome,
         audit_seq=submission.audit_seq,
-        clone_state=next_state,
+        clone_state="cloning" if submission.outcome == "applying" else "awaiting_clone",
     )
+
+
+class SourceResponse(BaseModel):
+    """Where the project's files are, and what can be done about it. See `core.project_source`."""
+
+    state: Literal["waiting", "approval", "copying", "failed", "reading", "gone", "unread", "empty", "here"]
+    folder: str
+    #: `owner/name` on GitHub, or empty for a project that was made from a folder.
+    repository: str
+    agent_connected: bool
+    #: Only when it is another folder than the project's: the one the agent was started for.
+    agent_folder: str
+    files: int
+    problem: str
+    can_fetch: bool
+    busy: bool
+
+
+async def _source_of(session: AsyncSession, project_id: uuid.UUID) -> ProjectSource:
+    source = await project_source(session, project_id)
+    if source is None:
+        raise forbidden_problem()
+    return source
+
+
+@router.get("/{project_id}/source", response_model=SourceResponse, summary="Where the project's files are")
+async def get_project_source(
+    project_id: uuid.UUID,
+    principal: Annotated[Principal, Depends(require_principal)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict[str, Any]:
+    await load_visible_project(session, project_id=project_id, tenant_id=principal.tenant_id)
+    return (await _source_of(session, project_id)).as_json()
+
+
+@router.post(
+    "/{project_id}/source",
+    response_model=SourceResponse,
+    status_code=202,
+    summary="Get the project if need be, and read it",
+)
+async def bring_project(
+    project_id: uuid.UUID,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_principal)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> dict[str, Any]:
+    """One button for all of it. What happens then goes on without the page, and `GET` tells how far it is."""
+    project = await load_visible_project(session, project_id=project_id, tenant_id=principal.tenant_id)
+    source = await _source_of(session, project_id)
+    if source.busy or source.state == "approval":
+        return source.as_json()
+    if not source.agent_connected:
+        raise problem(
+            "device-not-connected",
+            detail="The ForgeOps agent of this project is not connected. Start it on your computer, and the project is "
+            + ("copied and read by itself." if source.can_fetch else "read when you press this again."),
+        )
+    keeper = request.app.state.project_keeper
+    if source.can_fetch:
+        await keeper.fetch(session, project=project, principal=principal)
+    else:
+        await keeper.ask_to_read(session, project_id=project_id, principal=principal)
+    return (await _source_of(session, project_id)).as_json()
 
 
 class GitHubImportRequest(BaseModel):

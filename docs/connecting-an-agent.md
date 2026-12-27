@@ -274,6 +274,10 @@ If both fail, the error says that the device may still be active and names it, s
 
 ## Keeping the index fresh
 
+**A project from GitHub needs nothing more.** Once the agent is connected, ForgeOps copies the repository to the folder that was
+chosen when the project was added, reads it and shows the score. The Deploy, Readiness and project pages say how far that is, and
+why when it does not work. A copy that is there already is used as it is, and a folder with something else in it is not touched.
+
 `connect` indexes once at the start. After that, press **Read the project again** on the Readiness page or in the first
 step of a deployment, and the connected agent reads everything anew. To index while you edit:
 

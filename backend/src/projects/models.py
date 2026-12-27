@@ -100,6 +100,12 @@ PROJECT_SETTINGS_KEYS: frozenset[str] = frozenset(
         "clone_state",
         "repo_full_name",
         "clone_url",
+        # Kept by `ProjectKeeper` and read by `core.project_source`: why a copy did not work, for whom the project has to be
+        # read, since when it is being read, and what came of that.
+        "clone_problem",
+        "read_due",
+        "reading_since",
+        "last_read",
     }
 )
 

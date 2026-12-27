@@ -25,6 +25,7 @@ from ..core.model_port import ArtifactModelPort
 from ..core.plan_contract import steps_that_can_run
 from ..core.plan_store import list_plans
 from ..core.project_dossier import ProjectDossier
+from ..core.project_source import project_source
 from ..core.readiness_snapshot import readiness_snapshot
 from ..core.structured_output import ask_structured
 from .thinking import PERSONA, Abilities, decisions_text, delivery_text, readiness_text
@@ -194,8 +195,18 @@ async def _all_projects(session: AsyncSession, user_id: uuid.UUID | None, both: 
 async def _one_project(
     session: AsyncSession, project_id: uuid.UUID, settings: Mapping[str, Any] | None, both: Any
 ) -> None:
+    source = await project_source(session, project_id)
+    if source is not None:
+        both("\n" + source.text())
     readiness = await readiness_snapshot(session, project_id=project_id, settings=settings)
-    both("\n" + (readiness_text(readiness) if readiness else "This project has not been scanned, so it has no score."))
+    both(
+        "\n"
+        + (
+            readiness_text(readiness)
+            if readiness
+            else "It has no readiness score, because its files have not been read."
+        )
+    )
 
     environments = await session.execute(
         text(

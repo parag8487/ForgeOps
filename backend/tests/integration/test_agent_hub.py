@@ -620,6 +620,33 @@ class TestCrossReplicaDelivery:
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(serving, timeout=10)
 
+    async def test_a_command_sent_the_moment_the_session_opens_is_delivered(
+        self, redis_client: Any, device: StubDevice
+    ) -> None:
+        """A project from GitHub is copied as soon as its agent is there. The reader began at "now" and missed the command."""
+        owner = build_hub(redis_client, StubDirectory(redis_client), CollectingProgress())
+        minter = build_hub(redis_client, StubDirectory(redis_client), CollectingProgress())
+        command = {"command_id": str(uuid.uuid4()), "device_id": str(device.device_id), "operation": "repository.clone"}
+
+        class Prompt(FakeSocket):
+            async def send_json(self, payload: dict[str, Any]) -> None:
+                await super().send_json(payload)
+                if "result" in payload:  # the answer to `session.connect`
+                    await minter.send_command(device_id=device.device_id, command=command)
+
+        socket = Prompt([connect_frame(device), _HOLD])
+        serving = asyncio.create_task(owner.serve(socket, device=device))
+        try:
+            for _ in range(300):
+                if socket.commands():
+                    break
+                await asyncio.sleep(0.01)
+            assert [c["params"]["command_id"] for c in socket.commands()] == [command["command_id"]]
+        finally:
+            socket.release.set()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(serving, timeout=10)
+
     async def test_delivery_to_a_device_with_no_live_session_is_refused(
         self,
         redis_client: Any,

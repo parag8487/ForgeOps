@@ -85,11 +85,18 @@ function status(overrides: Partial<CodebaseStatus> = {}): CodebaseStatus {
 }
 
 beforeEach(() => mockGet.mockReset());
+
+/** The status for its own address, and where the project is for the other one. */
+function serve(index: unknown, source: Record<string, unknown> = { state: "here", files: 1 }) {
+  mockGet.mockImplementation((path: unknown) =>
+    Promise.resolve(String(path).endsWith("/source") ? source : index),
+  );
+}
 afterEach(() => cleanup());
 
 describe("the index panel says whether a project has ever been scanned", () => {
   it("reports an empty index as never scanned, and names the consequences", async () => {
-    mockGet.mockResolvedValue(status());
+    serve(status());
     renderIt(<CodebaseIndexPanel projectId="p-1" projectPath="/srv/x" />);
 
     expect(await screen.findByTestId("index-headline")).toHaveTextContent("Never scanned");
@@ -100,15 +107,21 @@ describe("the index panel says whether a project has ever been scanned", () => {
   });
 
   it("reports awaiting_clone when project is waiting for agent clone", async () => {
-    mockGet.mockResolvedValue(
-      status({ indexed_files: 0, total_chunks: 0, status: "awaiting_clone" }),
-    );
+    serve(status({ indexed_files: 0, total_chunks: 0, status: "awaiting_clone" }), {
+      state: "waiting",
+      folder: "/srv/x",
+      repository: "octo/x",
+      agent_connected: true,
+      can_fetch: true,
+    });
     renderIt(<CodebaseIndexPanel projectId="p-1" projectPath="/srv/x" />);
 
     expect(await screen.findByTestId("index-headline")).toHaveTextContent(
       "Awaiting repository clone",
     );
-    expect(screen.getByTestId("trigger-clone-btn")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: "Get and read the project" }),
+    ).toBeInTheDocument();
   });
 
   it("distinguishes indexed-without-vectors from both other states", async () => {
@@ -168,7 +181,7 @@ describe("the index panel says whether a project has ever been scanned", () => {
 
 describe("the scan trigger", () => {
   it("offers the exact command instead of a button, and says why", async () => {
-    mockGet.mockResolvedValue(status());
+    serve(status());
     renderIt(<CodebaseIndexPanel projectId="p-1" projectPath="/srv/checkout" />);
 
     // No trigger. §2.2.1 confines command dispatch to the chokepoint, and a scan is not a mutation of
@@ -186,7 +199,7 @@ describe("the scan trigger", () => {
   });
 
   it("explains that the directory belongs to the agent, not to the command", async () => {
-    mockGet.mockResolvedValue(status());
+    serve(status());
     renderIt(<CodebaseIndexPanel projectId="p-1" projectPath="/srv/checkout" />);
     // A missing argument with no explanation reads as a bug. And the consequence is worth naming: an
     // agent whose workspace differs from the project's recorded path scans SUCCESSFULLY and indexes
@@ -197,7 +210,7 @@ describe("the scan trigger", () => {
   });
 
   it("mentions watch mode, because it makes scanning continuous", async () => {
-    mockGet.mockResolvedValue(status());
+    serve(status());
     renderIt(<CodebaseIndexPanel projectId="p-1" projectPath="/srv/x" />);
     expect(await screen.findByText("forgeops-agent watch --project p-1")).toBeInTheDocument();
     expect(
@@ -206,7 +219,7 @@ describe("the scan trigger", () => {
   });
 
   it("survives a clipboard that is not available", async () => {
-    mockGet.mockResolvedValue(status());
+    serve(status());
     // Absent in a non-secure context and in jsdom. A copy button that throws is worse than one that
     // quietly fails to confirm.
     const original = navigator.clipboard;
@@ -218,7 +231,7 @@ describe("the scan trigger", () => {
   });
 
   it("confirms a successful copy", async () => {
-    mockGet.mockResolvedValue(status());
+    serve(status());
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     renderIt(<CodebaseIndexPanel projectId="p-1" projectPath="/srv/x" />);

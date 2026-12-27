@@ -4,6 +4,7 @@ package app
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -258,5 +259,29 @@ func TestResolveSubmitOrigin_ReconcilesPortsAndSchemes(t *testing.T) {
 				t.Errorf("resolveSubmitOrigin(%q, %q) = %q, want %q", tt.stored, tt.configured, got, tt.want)
 			}
 		})
+	}
+}
+
+// The backend emptied the index of a project whose folder was not there and called it a success.
+func TestScan_AFolderThatIsNotThereIsSaidAndNotSent(t *testing.T) {
+	sent := false
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { sent = true }))
+	defer server.Close()
+	store := storeWithToken(t, tokenBytes)
+	folder := filepath.Join(t.TempDir(), "still-on-github")
+	indexer, err := newCodebaseIndexer(
+		folder, server.URL, "", 1024, plaintextProvider{}, deviceTokenSource(store), 10*time.Second, store,
+	)
+	if err != nil {
+		t.Fatalf("newCodebaseIndexer: %v", err)
+	}
+
+	_, err = indexer.IndexFull(context.Background(), "22222222-2222-2222-2222-222222222222")
+
+	if !errors.Is(err, errFolderMissing) || !strings.Contains(err.Error(), folder+" does not exist on this computer") {
+		t.Fatalf("the folder and what is wrong with it have to be said, got %v", err)
+	}
+	if sent {
+		t.Error("an empty report was sent, and the index of the project would be gone")
 	}
 }

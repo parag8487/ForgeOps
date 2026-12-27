@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { ProjectPicker } from "@/components/ui/project-picker";
 import { ReadinessRadarChart } from "@/features/readiness/RadarChart";
 import { ReadinessBreakdown } from "@/features/readiness/ReadinessBreakdown";
+import { ProjectSource, useProjectSource } from "@/features/projects/ProjectSource";
 import { categoryLabel, type ReadinessReport } from "@/features/projects/types";
 import { useProjectSelection } from "@/lib/current-project";
 
@@ -37,6 +38,9 @@ function Readiness() {
     retry: false,
     refetchInterval: (query) => (query.state.data?.indexed ? 15_000 : 2_500),
   });
+
+  const where = useProjectSource(projectId).data?.state;
+  const missing = where !== undefined && where !== "here" && where !== "reading";
 
   const scan = useMutation({
     mutationFn: () =>
@@ -75,12 +79,8 @@ function Readiness() {
             starts from here.
           </p>
         </div>
-        {projectId ? (
-          <Button
-            disabled={scan.isPending}
-            onClick={() => scan.mutate()}
-            variant={readiness.data?.indexed ? "outline" : "default"}
-          >
+        {projectId && readiness.data?.indexed ? (
+          <Button disabled={scan.isPending} onClick={() => scan.mutate()} variant="outline">
             {scan.isPending ? "Reading the project…" : "Read the project again"}
           </Button>
         ) : null}
@@ -111,6 +111,12 @@ function Readiness() {
           className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
         >
           {scanError}
+        </div>
+      ) : null}
+
+      {projectId && readiness.data && (!readiness.data.indexed || missing) ? (
+        <div className="rounded-xl border border-border bg-card p-5">
+          <ProjectSource projectId={projectId} />
         </div>
       ) : null}
 
@@ -151,16 +157,6 @@ function Readiness() {
                       }`
                     : "Nothing — never scanned"}
                 </p>
-                {!readiness.data.indexed ? (
-                  <Button
-                    size="sm"
-                    className="mt-2 text-xs"
-                    disabled={scan.isPending}
-                    onClick={() => scan.mutate()}
-                  >
-                    {scan.isPending ? "Scanning…" : "Scan now"}
-                  </Button>
-                ) : null}
               </div>
             </div>
 

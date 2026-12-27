@@ -118,7 +118,7 @@ async def test_a_plan_cannot_start_before_there_is_a_readiness_score(
 ) -> None:
     response = await client.post(f"/api/v1/projects/{project_id}/plans", json={})
     assert response.status_code == 409
-    assert "Scan it first" in response.json()["detail"]
+    assert "has not been read yet" in response.json()["detail"]
     assert provider.prompts == []
 
 

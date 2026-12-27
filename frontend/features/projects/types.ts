@@ -138,16 +138,6 @@ export interface CodebaseStatus {
   last_indexed_at: string | null;
 }
 
-/** Mirrors `CloneDispatchResponse` in `backend/src/projects/routes.py`. */
-export interface CloneDispatchResponse {
-  project_id: string;
-  change_set_id: string;
-  status: string;
-  outcome: string;
-  audit_seq: number;
-  clone_state: string;
-}
-
 /** Mirrors `SymbolQueryResponse`. */
 export interface SymbolResult {
   name: string;

@@ -16,6 +16,7 @@ package executor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -521,5 +522,45 @@ func TestResolveCloneTarget_RelativeParentResolvesUnderWorkspaceRoot(t *testing.
 	wantAbs := filepath.Join(normaliseDeepestExisting(absParent), "myrepo")
 	if gotAbs != wantAbs {
 		t.Errorf("got %q, want %q", gotAbs, wantAbs)
+	}
+}
+
+func TestClone_UsesTheCopyThatIsThereAlready(t *testing.T) {
+	url, _ := newPrivateRepository(t)
+	root := t.TempDir()
+	args := cloneArgs{
+		ProjectID: "p", RepoFullName: "octo/private", CloneURL: url, DirectoryName: "private", Token: testCloneToken,
+	}
+	if _, err := runClone(t, root, args); err != nil {
+		t.Fatalf("the first clone failed: %v", err)
+	}
+	mine := filepath.Join(root, "private", "mine.txt")
+	if err := os.WriteFile(mine, []byte("not committed\n"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	result, err := runClone(t, root, args)
+
+	if err != nil || result.Status != "cloned" || !strings.Contains(result.Output, `"reused":true`) {
+		t.Fatalf("a checkout of the same repository has to be used as it is, got %+v, %v", result, err)
+	}
+	if _, statErr := os.Stat(mine); statErr != nil {
+		t.Errorf("work that was not committed is gone: %v", statErr)
+	}
+
+	args.CloneURL = strings.Replace(url, "private.git", "another.git", 1)
+	if _, err := runClone(t, root, args); !errors.Is(err, ErrCloneTargetExists) {
+		t.Errorf("a checkout of another repository must not be taken for this one, got %v", err)
+	}
+}
+
+func TestRepositoryAddress_IsTheSameHoweverItIsWritten(t *testing.T) {
+	for _, written := range []string{
+		"https://github.com/Octo/Shop.git", "https://github.com/octo/shop/", "git@github.com:octo/shop.git",
+		"ssh://git@github.com/octo/shop.git", "https://someone@github.com/octo/shop",
+	} {
+		if got := repositoryAddress(written); got != "github.com/octo/shop" {
+			t.Errorf("%s was read as %s", written, got)
+		}
 	}
 }

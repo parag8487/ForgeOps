@@ -54,6 +54,7 @@ from ..core.plan_contract import (
 )
 from ..core.plan_store import PlanState, create_plan, is_for_this_code, list_plans, load_plan, update_plan
 from ..core.project_dossier import ProjectDossier, load_project_dossier, project_fingerprint
+from ..core.project_source import project_source
 from ..core.readiness_snapshot import readiness_snapshot
 from ..core.rule_port import RulesUnavailableError
 from ..core.running_port import RunningPort
@@ -236,6 +237,12 @@ async def _earlier_plan(request: Request, plan: PlanState) -> PlanState | None:
     return next((p for p in plans if p.id != plan.id and p.answers), None)
 
 
+async def _not_read(session: AsyncSession, project_id: uuid.UUID) -> ProblemException:
+    """Why there is nothing to plan from. What to do differs: start the agent, wait, or get the files from GitHub."""
+    source = await project_source(session, project_id)
+    return problem("plan-not-ready", detail=source.for_people() if source else "There is no such project.")
+
+
 async def _read_project(
     request: Request, plan: PlanState, principal: Principal, stream: Stream
 ) -> tuple[ProjectDossier, Abilities]:
@@ -244,6 +251,8 @@ async def _read_project(
     async with request.app.state.sessionmaker() as session:
         await apply_tenant_context(session)
         dossier = await load_project_dossier(session, project_id=plan.project_id)
+        if dossier is None:
+            raise await _not_read(session, plan.project_id)
         abilities = await load_abilities(
             session,
             project_id=plan.project_id,
@@ -252,10 +261,8 @@ async def _read_project(
             accounts=request.app.state.cloud_accounts,
         )
         lessons: LessonPort | None = getattr(request.app.state, "lessons", None)
-        taught = await lessons.for_plan(session, plan=plan, dossier=dossier) if lessons and dossier else NOTHING
+        taught = await lessons.for_plan(session, plan=plan, dossier=dossier) if lessons else NOTHING
         abilities = replace(abilities, taught=taught.text)
-    if dossier is None:
-        raise problem("plan-not-ready", detail="This project has not been scanned yet. Scan it, then ask again.")
     await stream.note(
         f"Read {len(dossier.files)} files and found {len(dossier.facts)} facts that matter for a deployment"
     )
@@ -283,10 +290,7 @@ async def start_plan(
     readiness = await readiness_snapshot(session, project_id=project_id, settings=project.get("settings"))
     fingerprint = await project_fingerprint(session, project_id=project_id)
     if readiness is None or fingerprint is None:
-        raise problem(
-            "plan-not-ready",
-            detail="This project has no readiness score yet. Scan it first; the plan is made from that score.",
-        )
+        raise await _not_read(session, project_id)
     plan = await create_plan(
         session,
         PlanState(
@@ -629,9 +633,7 @@ async def _repair_plan(
     readiness = await readiness_snapshot(session, project_id=project_id, settings=project.get("settings"))
     fingerprint = await project_fingerprint(session, project_id=project_id)
     if readiness is None or fingerprint is None:
-        raise problem(
-            "plan-not-ready", detail="This project has not been scanned, so the engineer cannot read it. Scan it first."
-        )
+        raise await _not_read(session, project_id)
     plan = await create_plan(
         session,
         PlanState(

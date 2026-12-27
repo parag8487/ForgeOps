@@ -7,6 +7,7 @@ import Link from "next/link";
 import { api, queryKeys } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { ProjectSource, useProjectSource } from "@/features/projects/ProjectSource";
 import type { ReadinessReport } from "@/features/projects/types";
 import { EngineerSays, ModelSelect, Problem, Section, Thinking } from "./parts";
 import { problemText, type StreamState } from "./useEngineerStream";
@@ -50,6 +51,9 @@ export function ScoreStep({
   });
 
   const report = readiness.data;
+  // An old score can outlive the files: the folder was deleted, or it is just being fetched again.
+  const where = useProjectSource(projectId).data?.state;
+  const missing = where !== undefined && where !== "here" && where !== "reading";
   const failing = (report?.checks ?? []).filter((c) => !c.passed && c.needed !== false);
   const score = plan?.readiness.score ?? report?.score;
 
@@ -74,15 +78,9 @@ export function ScoreStep({
         </p>
       ) : null}
       {readiness.error ? <Problem text={problemText(readiness.error)} /> : null}
-      {report && !report.indexed ? (
+      {report && (!report.indexed || missing) ? (
         <EngineerSays>
-          <p>
-            I have not read this project yet, so I cannot say anything about it. Let me go through
-            its files first. That happens on your computer, through the ForgeOps agent.
-          </p>
-          <Button onClick={() => scan.mutate()} disabled={scan.isPending} data-testid="scan-first">
-            {scan.isPending ? "Reading the project…" : "Read the project"}
-          </Button>
+          <ProjectSource projectId={projectId} />
         </EngineerSays>
       ) : null}
       {scan.error ? <Problem text={problemText(scan.error)} /> : null}

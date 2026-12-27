@@ -8,6 +8,22 @@ commit as the work it describes, so a fresh clone answers "where are we?" withou
 history. Task statuses are exactly `done`, `in-progress` or `pending`; phase statuses are
 exactly `completed`, `in-progress`, `not-started` or `blocked`.
 
+### 2026-12-27: a project from GitHub comes to the computer by itself
+
+Not released yet. A project had been added from GitHub, and its folder did not exist. "Read the project" was pressed a dozen times,
+each time the agent read nothing and ForgeOps called it a success, and the engineer said the scan was complete.
+
+- **It is copied and read without a click**, as soon as the agent is connected (`projects/keeper.py`). A copy that did not work is
+  not tried again by itself; the page says why and offers it. Rules that ask for an approval still get one.
+- **One place knows where a project is** (`core/project_source.py`), for the pages, for both modes and for the engineer, who is
+  told not to call a project scanned or copied when it is not.
+- **Reading nothing is no success any more.** A folder that is not there is said to be missing, and the index of a project is
+  not emptied because of it.
+- **The agent uses a copy that is there already**, when it is the same repository, and touches no other folder.
+- **A command sent the moment an agent connects is delivered.** The reader began at "now" and missed what came just before it.
+- Tried with a real agent, a real repository and the real model: 5 seconds from connecting to the score, a deleted folder, an
+  occupied one, one that was cloned by hand, and the agent of `v0.2.2`.
+
 ### 2026-12-27: the way in, and an engineer who answers
 
 Both were found by the first person who used `v0.2.1` on a real installation.

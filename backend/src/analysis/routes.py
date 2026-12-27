@@ -366,8 +366,7 @@ async def get_codebase_status(
             {"project_id": project_id},
         )
         stored = settings.scalar() or {}
-        pending = isinstance(stored, dict) and str(stored.get("clone_state") or "") == "awaiting_clone"
-        status = "awaiting_clone" if pending else "empty"
+        status = str((stored.get("clone_state") if isinstance(stored, dict) else None) or "empty")
     elif total_chunks == 0:
         status = "indexed_without_vectors"
     else:
