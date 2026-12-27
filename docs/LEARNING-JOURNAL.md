@@ -5965,7 +5965,7 @@ request outlives the page now, and the next page waits for its cookie. **Both we
 repaired: an agent that answers at once, and a reload at the worst moment.**
 
 The reload came back a day later, on one run and not on the ones before. The new page looks for a note that the old one leaves
-when it begins to renew the session, and the note was not there. Four experiments with a real browser, more than two hundred
+when it begins to renew the session, and the note was not there. Three experiments with a real browser, almost three hundred
 reloads, under load and while the page was still loading, never lost it. **What could not be reproduced was not explained, so
 the repair does not rest on an explanation.** The page no longer needs anything that is written or removed in the moment of a
 reload: that somebody is signed in is noted when they sign in, and stays until the server says no. The walk loads the page again

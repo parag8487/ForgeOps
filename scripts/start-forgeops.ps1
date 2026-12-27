@@ -276,6 +276,7 @@ function Set-EnvValues {
         foreach ($l in [System.IO.File]::ReadAllLines($Path)) { $lines.Add($l) }
     }
 
+    # A key can stand there twice, and the last one counts. So every line of it is rewritten, not only the first.
     $remaining = @{}
     foreach ($k in $Values.Keys) { $remaining[$k] = $Values[$k] }
 
@@ -286,8 +287,8 @@ function Set-EnvValues {
         $eq = $line.IndexOf('=')
         if ($eq -lt 1) { continue }
         $key = $line.Substring(0, $eq).Trim()
-        if ($remaining.ContainsKey($key)) {
-            $lines[$i] = ($key + '=' + $remaining[$key])
+        if ($Values.ContainsKey($key)) {
+            $lines[$i] = ($key + '=' + $Values[$key])
             $remaining.Remove($key)
         }
     }

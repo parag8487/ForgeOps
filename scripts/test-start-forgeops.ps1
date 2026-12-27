@@ -195,6 +195,17 @@ Check 'Set-EnvValues rewrites an existing key in place and preserves comments' {
     $true
 }
 
+Check 'Set-EnvValues rewrites a key that stands there twice in both places' {
+    # Seen in an installation: the first line was raised to the new version, and the last one, which counts, was not.
+    $tmp = Join-Path $env:TEMP 'fo-env-twice.txt'
+    [System.IO.File]::WriteAllLines($tmp, [string[]]@('TAG=v1', 'OTHER=a', '# TAG=v0', 'TAG=v1'))
+    Set-EnvValues -Path $tmp -Values @{ TAG = 'v2' }
+    if ((Read-EnvFile -Path $tmp)['TAG'] -ne 'v2') { return 'the old value still counts' }
+    $lines = [System.IO.File]::ReadAllLines($tmp)
+    if (($lines -join '|') -ne 'TAG=v2|OTHER=a|# TAG=v0|TAG=v2') { return ($lines -join '|') }
+    $true
+}
+
 Check 'Set-EnvValues appends a key that does not exist yet' {
     $tmp = Join-Path $env:TEMP 'fo-env-write2.txt'
     Copy-Item -LiteralPath $sample -Destination $tmp -Force
