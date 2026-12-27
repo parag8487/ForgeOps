@@ -21,6 +21,8 @@ each time the agent read nothing and ForgeOps called it a success, and the engin
   not emptied because of it.
 - **The agent uses a copy that is there already**, when it is the same repository, and touches no other folder.
 - **A command sent the moment an agent connects is delivered.** The reader began at "now" and missed what came just before it.
+- **The agent's tests stay off the computer they run on.** Some of them uninstall the agent through the real command, and removed
+  the installed one of the person who ran them, with its pairing. They have an empty home and a credential store in memory now.
 - Tried with a real agent, a real repository and the real model: 5 seconds from connecting to the score, a deleted folder, an
   occupied one, one that was cloned by hand, and the agent of `v0.2.2`.
 
