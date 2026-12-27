@@ -460,10 +460,12 @@ describe.each(LIVE_PAGES)(
       renderPage(<Page />);
       // A page that fans out to several endpoints raises one alert per failed query, so assert
       // that at least one carries the server's words rather than that exactly one exists.
-      const alerts = await screen.findAllByRole("alert");
-      expect(alerts.length).toBeGreaterThan(0);
-      const alert = alerts[0];
-      expect(alert).toHaveTextContent(/could not load/i);
+      const alert = await waitFor(() => {
+        const alerts = screen.getAllByRole("alert");
+        const mine = alerts.find((one) => /could not load/i.test(one.textContent ?? ""));
+        expect(mine).toBeDefined();
+        return mine;
+      });
       expect(alert).toHaveTextContent("Internal Server Error");
       expect(alert).toHaveTextContent("the database is on fire");
       expect(alert).toHaveTextContent("500");

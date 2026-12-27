@@ -10,6 +10,7 @@ import { ProjectList } from "@/features/projects/ProjectList";
 import { ProjectCreateForm } from "@/features/projects/ProjectCreateForm";
 import type { DeletionReport, ProjectPage, ProjectResponse } from "@/features/projects/types";
 import { useCapability } from "@/hooks/use-role";
+import { useCurrentProjectStore } from "@/lib/current-project";
 
 const PAGE_LIMIT = 25;
 
@@ -333,6 +334,7 @@ function DeleteDialog({
   const [reason, setReason] = useState("");
   const [confirmName, setConfirmName] = useState("");
   const [report, setReport] = useState<DeletionReport | null>(null);
+  const forget = useCurrentProjectStore((state) => state.forget);
 
   const submit = useMutation({
     mutationFn: () =>
@@ -340,7 +342,11 @@ function DeleteDialog({
         reason: reason.trim(),
         confirm_name: confirmName,
       }),
-    onSuccess: setReport,
+    onSuccess: (deleted) => {
+      setReport(deleted);
+      // No page may go on asking for it, and the user need not close this report first.
+      forget(project.id);
+    },
   });
 
   if (report) {

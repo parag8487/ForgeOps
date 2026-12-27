@@ -27,6 +27,8 @@ import {
   type GitHubLinkStatus,
 } from "@/features/integrations/GitHubConnection";
 
+import { ProjectCreateForm } from "@/features/projects/ProjectCreateForm";
+
 const get = vi.fn();
 const post = vi.fn();
 const put = vi.fn();
@@ -245,5 +247,19 @@ describe("describeLastUse", () => {
         last_use_detail: "GitHub refused to list the repositories (HTTP 401)",
       }),
     ).toContain("failed at");
+  });
+});
+
+describe("the form for a new project", () => {
+  it("asks once when the connection cannot be read, and not again and again", async () => {
+    // The form took the panel away while it asked, and the panel asked again as soon as it was back: hundreds of
+    // requests a second, for as long as the page was open.
+    get.mockRejectedValue(new Error("network down"));
+    renderWithQuery(<ProjectCreateForm />);
+    expect(await screen.findByTestId("github-link-error")).toHaveTextContent("network down");
+    const asked = get.mock.calls.length;
+    await new Promise((done) => setTimeout(done, 150));
+    expect(get.mock.calls.length).toBe(asked);
+    expect(screen.getByTestId("github-link-error")).toBeInTheDocument();
   });
 });

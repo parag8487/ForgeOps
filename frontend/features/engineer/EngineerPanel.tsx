@@ -9,7 +9,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { api } from "@/lib/api";
 import { onActivity, type Activity } from "@/lib/activity";
-import { useCurrentProjectStore } from "@/lib/current-project";
+import { projectIn, useCurrentProjectStore } from "@/lib/current-project";
 import { getAccessToken } from "@/lib/session";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -55,10 +55,6 @@ const SHOWN_MS = 20_000;
 /** How long to wait for a pause in what the user does. A form that saves five values is one thing done, not five. */
 const PAUSE_MS = 2500;
 
-function projectIn(pathname: string): string | null {
-  return /^\/projects\/([0-9a-f-]{36})(?:\/|$)/i.exec(pathname)?.[1] ?? null;
-}
-
 /**
  * The engineer beside the user, on every page. It hears which pages are opened and which changes are made, never what
  * was typed. It speaks when something deserves a word, and answers whenever it is asked.
@@ -66,7 +62,9 @@ function projectIn(pathname: string): string | null {
 export function EngineerPanel() {
   const pathname = usePathname() ?? "/";
   const chosen = useCurrentProjectStore((state) => state.projectId);
-  const projectId = projectIn(pathname) ?? (chosen || null);
+  const gone = useCurrentProjectStore((state) => state.gone);
+  const here = projectIn(pathname) ?? chosen;
+  const projectId = here && !gone.includes(here) ? here : null;
   const watching = useWatching((state) => state.on);
   const setWatching = useWatching((state) => state.set);
   const [open, setOpen] = useState(false);

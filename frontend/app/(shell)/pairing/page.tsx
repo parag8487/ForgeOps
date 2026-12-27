@@ -2,13 +2,13 @@
 "use client";
 
 import { Suspense, useState } from "react";
-import { useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, queryKeys } from "@/lib/api";
 import { AsyncState } from "@/components/ui/async-state";
 import { GovernanceRefusal } from "@/components/ui/governance-refusal";
 import { ProjectPicker } from "@/components/ui/project-picker";
 import { useCapability } from "@/hooks/use-role";
+import { useProjectSelection } from "@/lib/current-project";
 import { AgentConnectPanel } from "@/features/agent/AgentConnectPanel";
 import type { ProjectPage } from "@/features/projects/types";
 import { CodeCountdown } from "@/features/agent/CodeCountdown";
@@ -274,8 +274,7 @@ export default function PairingPage() {
 function MintPairingCode() {
   const queryClient = useQueryClient();
   // Whoever is sent here to start the agent of one project does not have to look for it again.
-  const asked = useSearchParams()?.get("project") ?? "";
-  const [projectId, setProjectId] = useState(asked);
+  const [projectId, setProjectId] = useProjectSelection();
 
   // The chosen project's recorded working-tree path, so the printed `connect` command can carry
   // `--workspace`. Unset, the agent falls back to its current working directory — which is what every

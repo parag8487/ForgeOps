@@ -8,6 +8,19 @@ commit as the work it describes, so a fresh clone answers "where are we?" withou
 history. Task statuses are exactly `done`, `in-progress` or `pending`; phase statuses are
 exactly `completed`, `in-progress`, `not-started` or `blocked`.
 
+### 2026-12-27: a deleted project is forgotten
+
+Not released yet. An administrator deleted a project, added it again, and was told "Not authorised" on every page.
+
+- **The browser kept working on the deleted project.** It remembers the last one, and nothing checked that it still exists. The
+  server rightly gives the same 403 for a project that is gone and for somebody else's. `ProjectGuard` now looks once for every
+  page, and the choice is forgotten when the project is deleted, when it turns out to be gone, and when an old link names it.
+- **The page of a deleted project says so**, and the general message for a 403 names the everyday reason first.
+- **The picker names an archived project** that is being worked on. It used to show the name of the first one in the list.
+- **A GitHub status that cannot be read is asked for once.** The form for a new project and the panel in it took turns, about a
+  thousand requests a second for as long as the page was open. Two tests had only passed because of it.
+- Tried in a real browser: a project deleted and added again, then every page, old links, and a browser that still remembered it.
+
 ### 2026-12-27: a project from GitHub comes to the computer by itself
 
 Not released yet. A project had been added from GitHub, and its folder did not exist. "Read the project" was pressed a dozen times,

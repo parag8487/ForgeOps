@@ -2,6 +2,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { ApiProblemError } from "@/lib/api";
 
 /**
@@ -71,8 +72,8 @@ export function AsyncState({
  * Which changes what a 401 here MEANS, and the panel says so. It is no longer "you never signed
  * in" — the client retries once through `POST /auth/refresh` before surfacing anything, so a 401
  * that survives to this component is a session that ended and could not be renewed. A 403 is
- * different again and always was: authenticated, and refused by policy. Those two are no longer
- * collapsed into one message.
+ * different: signed in, and the thing is either not there or not theirs. The server does not say
+ * which, so the message names both, with the everyday reason first.
  */
 function ProblemPanel({ error, label }: { error: unknown; label: string }) {
   // `ApiTransportError extends ApiProblemError`, so this one check covers both and every
@@ -120,12 +121,17 @@ function ProblemPanel({ error, label }: { error: unknown; label: string }) {
   if (status === 403) {
     return (
       <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-6 text-sm">
-        <p className="font-semibold">Not authorised to read {label}.</p>
+        <p className="font-semibold">There is no {label} to show you here.</p>
         <p className="mt-2 text-muted-foreground">
-          The backend answered <code>403</code>. You are signed in; this identity is refused by
-          policy. §4.2 makes the response for a resource you may not read identical to the response
-          for one that does not exist, so this does not tell you which — deliberately, because the
-          person who benefits from being able to tell them apart is the one enumerating.
+          Either it does not exist any more, for example because the project was deleted, or your
+          account may not see it. ForgeOps gives the same answer (<code>403</code>) for both, so
+          that nobody can find out what other people have. You are signed in, and signing in again
+          does not change it.
+        </p>
+        <p className="mt-2">
+          <Link href="/projects" className="font-medium underline underline-offset-4">
+            Go to your projects
+          </Link>
         </p>
       </div>
     );

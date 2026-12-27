@@ -185,15 +185,15 @@ export function ProjectCreateForm({
 
           {source === "github" ? (
             <div className="space-y-4">
-              {link.isPending ? (
-                <div className="rounded-lg border border-border p-4 text-sm text-muted-foreground">
-                  <p data-testid="project-github-checking">Checking your GitHub connection…</p>
-                </div>
-              ) : link.data?.connected !== true ? (
+              {/* The panel shows for itself that it is still asking. Taking it away meanwhile made it ask again as soon as
+                  it was back, without an end when the answer was an error. */}
+              {link.data?.connected !== true ? (
                 <div data-testid="project-github-connect" className="space-y-4">
-                  <div className="rounded-md border border-border/80 bg-muted/30 p-3 text-sm text-muted-foreground">
-                    Connect a GitHub account to choose a repository.
-                  </div>
+                  {link.data ? (
+                    <div className="rounded-md border border-border/80 bg-muted/30 p-3 text-sm text-muted-foreground">
+                      Connect a GitHub account to choose a repository.
+                    </div>
+                  ) : null}
                   <GitHubConnection />
                 </div>
               ) : (

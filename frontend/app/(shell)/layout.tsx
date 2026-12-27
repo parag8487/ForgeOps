@@ -1,6 +1,7 @@
 import { AppSidebar } from "@/components/layout/app-sidebar";
 import { AuthBoundary } from "@/components/layout/auth-boundary";
 import { AppHeader } from "@/components/layout/app-header";
+import { ProjectGuard } from "@/components/layout/project-guard";
 import { RoleNotice } from "@/components/layout/role-notice";
 import { EngineerPanel } from "@/features/engineer/EngineerPanel";
 
@@ -22,7 +23,7 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
               guarding, the panels that fetch are. */}
           <AuthBoundary>
             <RoleNotice />
-            {children}
+            <ProjectGuard>{children}</ProjectGuard>
           </AuthBoundary>
         </main>
       </div>

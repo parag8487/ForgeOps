@@ -159,12 +159,12 @@ export const GOVERNANCE_EXPLANATIONS: Readonly<Record<string, Explanation>> = {
     next: "Wait for the running scan to finish. The project's index status shows when it last completed.",
   },
   forbidden: {
-    headline: "Refused",
+    headline: "This was refused",
     why:
-      "This response is byte-identical whether you lack permission or the resource does not exist. " +
-      "That is deliberate — a distinguishable answer would let anyone map which ids exist by " +
-      "reading the difference.",
-    next: "If you expected access, the id or the project scope is the thing to check.",
+      "Either what this is about does not exist any more, for example because the project was deleted, " +
+      "or your role does not allow it. ForgeOps gives the same answer for both, so that nobody can " +
+      "find out what other people have.",
+    next: "Choose the project again on the Projects page. If it is there, ask an administrator about your role.",
   },
 };
 

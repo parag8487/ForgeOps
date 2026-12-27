@@ -11,6 +11,7 @@ import { api, queryKeys } from "@/lib/api";
 interface ProjectSummary {
   id: string;
   name: string;
+  archived_at?: string | null;
 }
 
 interface ProjectPage {
@@ -48,6 +49,16 @@ export function ProjectPicker({
     if (value === "" && rows.length > 0) onChange(rows[0].id);
   }, [value, rows, onChange]);
 
+  // An archived project is not in the list, and can still be the one that is worked on. Without its own entry the browser
+  // would show the first project's name while the page is about this one.
+  const outside = value !== "" && projects.isSuccess && !rows.some((row) => row.id === value);
+  const other = useQuery({
+    queryKey: queryKeys.projects.detail(value),
+    queryFn: () => api.get<ProjectSummary>(`/projects/${value}`),
+    enabled: outside,
+    retry: false,
+  });
+
   if (projects.isPending) {
     return (
       <p role="status" aria-live="polite" className="text-sm text-muted-foreground">
@@ -67,7 +78,7 @@ export function ProjectPicker({
     );
   }
 
-  if (rows.length === 0) {
+  if (rows.length === 0 && !outside) {
     return (
       <p role="status" className="text-sm text-muted-foreground">
         There are no projects yet. Add one on the{" "}
@@ -91,6 +102,13 @@ export function ProjectPicker({
           onChange={(event) => onChange(event.target.value)}
           className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
+          {outside ? (
+            <option value={value}>
+              {other.data
+                ? `${other.data.name}${other.data.archived_at ? " (archived)" : ""}`
+                : "Looking for the project…"}
+            </option>
+          ) : null}
           {rows.map((project) => (
             <option key={project.id} value={project.id}>
               {project.name}

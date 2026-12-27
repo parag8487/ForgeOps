@@ -129,9 +129,11 @@ export function GitHubConnection() {
     );
   }
   if (status.isError || !status.data) {
+    // A session that ended is ordinary, and nothing a screen reader has to interrupt anybody for.
+    const ended = status.error instanceof ApiProblemError && status.error.problem.status === 401;
     return (
       <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">
-        <p data-testid="github-link-error" role="alert">
+        <p data-testid="github-link-error" role={ended ? undefined : "alert"}>
           The GitHub connection status could not be read: {describe(status.error)}
         </p>
       </div>

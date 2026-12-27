@@ -651,7 +651,7 @@ describe("AsyncState", () => {
     expect(screen.getByText(/OIDC_APP_AUDIENCE/)).toBeInTheDocument();
   });
 
-  it("reports 403 as a policy refusal, distinctly from 401", () => {
+  it("says of a 403 that it may simply be gone, distinctly from 401", () => {
     render(
       <AsyncState
         isPending={false}
@@ -662,11 +662,16 @@ describe("AsyncState", () => {
       </AsyncState>,
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByText(/not authorised to read secrets/i)).toBeInTheDocument();
+    expect(screen.getByText(/no secrets to show you/i)).toBeInTheDocument();
     // The two were collapsed into one "sign-in required" message before, which was wrong for 403:
     // the caller IS authenticated and signing in again changes nothing.
     expect(screen.queryByText(/not authenticated/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/refused by policy/i)).toBeInTheDocument();
+    // An administrator who had deleted their own project was told "not authorised" here.
+    expect(screen.getByText(/the project was deleted/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /your projects/i })).toHaveAttribute(
+      "href",
+      "/projects",
+    );
   });
 });
 
