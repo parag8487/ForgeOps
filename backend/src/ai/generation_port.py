@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Sequence
 from typing import Any
 
@@ -49,8 +50,12 @@ class RoutedArtifactModel:
         max_tokens: int = 4096,
         pinned_endpoint_id: str | None = None,
         pinned_provider: str | None = None,
+        think_briefly: bool = False,
     ) -> None:
         self._router = router
+        self._think_briefly = think_briefly
+        #: Until when a model that could not answer is asked after the others: for whole tasks, and for questions.
+        self._resting: dict[bool, dict[str, float]] = {True: {}, False: {}}
         self._tier = tier
         self._model = model
         self._pinned_endpoint_id = pinned_endpoint_id
@@ -88,7 +93,7 @@ class RoutedArtifactModel:
     def pinned_endpoint_id(self) -> str | None:
         return self._pinned_endpoint_id
 
-    def pinned_to(self, endpoint_id: str) -> RoutedArtifactModel:
+    def pinned_to(self, endpoint_id: str, *, think_briefly: bool = False) -> RoutedArtifactModel:
         """A port that calls `endpoint_id` and nothing else -- no cascade, no cache.
 
         Raises `KeyError` for an endpoint the tier configuration does not declare, so the route can answer
@@ -111,11 +116,22 @@ class RoutedArtifactModel:
             max_tokens=max_tokens,
             pinned_endpoint_id=endpoint_id,
             pinned_provider=descriptor.provider,
+            think_briefly=think_briefly,
         )
 
-    def first_available(self, endpoint_ids: Sequence[str]) -> FirstAvailableModel:
-        """These endpoints in order, the next asked only when the one before it could not answer."""
-        return FirstAvailableModel([self.pinned_to(endpoint_id) for endpoint_id in endpoint_ids])
+    def first_available(self, endpoint_ids: Sequence[str], *, for_a_question: bool = False) -> FirstAvailableModel:
+        """These endpoints in order, the next asked only when the one before it could not answer.
+
+        `for_a_question`: somebody looks at the screen until the first word appears. Measured on 27 December 2026 with a
+        whole project in the prompt, a model that was free began after 4 seconds, and the overloaded ones not within 75.
+        """
+        ports = [self.pinned_to(endpoint_id, think_briefly=for_a_question) for endpoint_id in endpoint_ids]
+        resting = self._resting[for_a_question]
+        if not for_a_question:
+            return FirstAvailableModel(ports, resting=resting)
+        return FirstAvailableModel(
+            ports, resting=resting, patience_seconds=4.0, stall_seconds=15.0, think_seconds=45.0, grace_seconds=3.0
+        )
 
     def endpoint_choices(self, extra_endpoint_ids: list[str]) -> list[dict[str, Any]]:
         """What the Manual Generation page may offer: this tier's own chain, then each listed endpoint.
@@ -205,6 +221,7 @@ class RoutedArtifactModel:
             max_tokens=self._max_tokens,
             json_output=json_output,
             json_schema=json_schema,
+            think_briefly=self._think_briefly,
         )
         try:
             result = await self._router.complete(
@@ -278,7 +295,8 @@ class FirstAvailableModel:
     begins first answers, and the others are stopped. One that begins and then falls silent, or that thinks on and on, goes
     on in the background. When it ends first after all, its answer counts, and when another one is quicker, one that was
     silent gets a moment more: it was asked first because it is the better one, and its work is paid for. A model that
-    answered is asked first from then on. A model the user picked never goes through here.
+    answered is asked first from then on. One that could not, or was silent until another one answered, is asked after the
+    others for some minutes, also by the requests that follow. A model the user picked never goes through here.
     """
 
     def __init__(
@@ -289,10 +307,15 @@ class FirstAvailableModel:
         stall_seconds: float = 60.0,
         think_seconds: float = 120.0,
         grace_seconds: float = 30.0,
+        resting: dict[str, float] | None = None,
+        rest_seconds: float = 300.0,
     ) -> None:
         if not ports:
             raise ValueError("at least one model is needed")
-        self._ports = list(ports)
+        self._resting = {} if resting is None else resting
+        self._rest = rest_seconds
+        now = time.monotonic()
+        self._ports = sorted(ports, key=lambda port: self._resting.get(port.pinned_endpoint_id or "", 0.0) > now)
         #: How long a model may say nothing at all, not even a thought, before another one is asked as well.
         self._patience = patience_seconds
         #: How long one that writes its answer may pause.
@@ -319,6 +342,9 @@ class FirstAvailableModel:
 
     def endpoint_choices(self, extra_endpoint_ids: list[str]) -> list[dict[str, Any]]:
         return self._ports[0].endpoint_choices(extra_endpoint_ids)
+
+    def _let_rest(self, port: RoutedArtifactModel) -> None:
+        self._resting[port.pinned_endpoint_id or ""] = time.monotonic() + self._rest
 
     async def complete(self, **request: Any) -> ModelCompletion:
         waiting, reasons = list(self._ports), []
@@ -381,7 +407,9 @@ class FirstAvailableModel:
                     begun.clear()
                 for call in [c for c, port in asked.items() if speaker not in (None, port) and port not in has_begun]:
                     call.cancel()
-                    del asked[call]
+                    overtaken = asked.pop(call)
+                    if speaker is not None and rank[overtaken] < rank[speaker]:
+                        self._let_rest(overtaken)
                 ended = [call for call in done if call in asked]
                 for call in ended:
                     port, result = asked.pop(call), call.result()
@@ -396,7 +424,9 @@ class FirstAvailableModel:
                                     break
                         self._ports.remove(port)
                         self._ports.insert(0, port)
+                        self._resting.pop(port.pinned_endpoint_id or "", None)
                         return result
+                    self._let_rest(port)
                     reasons += result.failure_reasons
                     logger.info(
                         "%s did not answer: %s", port.pinned_endpoint_id, "; ".join(result.failure_reasons)[:300]

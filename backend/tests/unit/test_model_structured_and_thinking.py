@@ -39,12 +39,16 @@ class _Keys:
 
 
 def _port(
-    handler: Callable[[httpx.Request], httpx.Response], protocol: EndpointProtocol, *, thinking: str | None = None
+    handler: Callable[[httpx.Request], httpx.Response],
+    protocol: EndpointProtocol,
+    *,
+    thinking: str | None = None,
+    model: str = "model-x",
 ) -> RoutedArtifactModel:
     descriptor = EndpointDescriptor(
         id="under-test",
         provider="google" if protocol is EndpointProtocol.GOOGLE_NATIVE else "self_hosted",
-        model="model-x",
+        model=model,
         protocol=protocol,
         base_url="https://provider.test",
         key_ref="google" if protocol is EndpointProtocol.GOOGLE_NATIVE else None,
@@ -215,6 +219,35 @@ async def test_an_operator_decides_how_hard_a_model_thinks() -> None:
     await port.complete(prompt=create_redacted_prompt("q"))
     await port.complete(prompt=create_redacted_prompt("q"), on_token=ignore, on_thought=ignore)
     assert seen == [{"thinkingLevel": "medium"}, {"thinkingLevel": "medium", "includeThoughts": True}]
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("gemini-3.8-flash", {"thinkingLevel": "low"}),
+        ("gemini-3.5-flash-lite", None),
+        ("gemini-2.5-flash", None),
+    ],
+)
+async def test_nobody_waits_long_for_the_thoughts_about_a_question(model: str, expected: object) -> None:
+    """The lite ones think even less by themselves, and Gemini 2.5 refuses a request with a thinking level."""
+    seen: list[object] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content)["generationConfig"].get("thinkingConfig"))
+        return httpx.Response(200, json=_gemini({"text": "hello"}))
+
+    port = _port(handler, EndpointProtocol.GOOGLE_NATIVE, model=model)
+    await port.first_available(["under-test"], for_a_question=True).complete(prompt=create_redacted_prompt("q"))
+    await port.first_available(["under-test"]).complete(prompt=create_redacted_prompt("q"))
+    assert seen == [expected, None]
+
+
+async def test_what_a_question_learned_about_a_model_does_not_change_a_plan() -> None:
+    port = _port(lambda _: httpx.Response(503, json={}), EndpointProtocol.GOOGLE_NATIVE)
+    question = port.first_available(["under-test"], for_a_question=True)
+    assert not (await question.complete(prompt=create_redacted_prompt("q"))).ok
+    assert port._resting[True] and not port._resting[False]
 
 
 async def test_thoughts_reach_their_own_sink_and_never_the_answer() -> None:

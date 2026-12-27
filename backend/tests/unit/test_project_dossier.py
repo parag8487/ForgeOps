@@ -159,6 +159,23 @@ def test_garbled_binary_text_is_not_searched_for_facts() -> None:
     assert scan_facts({"data.bin": "\ufffd\ufffd\x00 PORT=8000 " * 50}) == ()
 
 
+def test_a_picture_that_was_stored_as_text_does_not_take_the_place_of_the_code() -> None:
+    """In a real project one picture was 134,000 of the 196,000 characters the engineer got, and most code did not fit."""
+    picture = "\ufffdPNG\n" + "\ufffd\ufffdx7" * 5_000
+    dossier = _dossier({"public/logo.png": picture, "src/main.py": "print('hi')\n"})
+    rendered = dossier.render(budget_chars=60_000)
+    assert "### public/logo.png" not in rendered and "public/logo.png (" in rendered, "it is named, and not quoted"
+    assert "print('hi')" in rendered
+    old = _dossier(
+        {
+            "src/gr\u00fc\u00dfe.py": "# "
+            + "Gr\ufffd\ufffde aus K\ufffdln, wie geht es dir heute? " * 9
+            + "\nPORT = 8080\n"
+        }
+    )
+    assert "PORT = 8080" in old.render(), "a source file in an old encoding is still text"
+
+
 def test_reading_a_large_project_for_facts_takes_seconds() -> None:
     import time
 

@@ -239,6 +239,7 @@ PROJECT_CONFIG_KEYS: frozenset[str] = frozenset(
         # had no tier at all: `generation_runs.tier` was the SQL literal `'deterministic'`, a
         # value that is not a `ModelTier`, because nothing routed.
         "GENERATION_DEFAULT_ENDPOINTS",
+        "QUESTION_ENDPOINTS",
         "EVERYDAY_ENDPOINTS",
         "GENERATION_TIER",
         # Governance, policy, audit (§1.7 §1.9 §1.10)
@@ -631,6 +632,9 @@ class Settings(BaseSettings):
     #: from the whole project and a small local model cannot hold it. Empty means "use GENERATION_TIER's own chain",
     #: which is how an installation without internet access runs entirely on its own model server.
     generation_default_endpoints: str = "gemini-3.8-flash,gemini-3.6-flash,gemini-2.5-flash,gemini-3.5-flash-lite"
+    #: The models for a question to the engineer, where somebody waits for the first word. The quick ones come early here.
+    #: Empty means the models above.
+    question_endpoints: str = "gemini-3.8-flash,gemini-2.5-flash,gemini-3.5-flash-lite,gemini-3.6-flash"
     #: The models for small things nobody asked for by name: the engineer's remarks, explaining an incident, answering
     #: from the documents. Small ones of their own, because a free Google key allows 20 requests a day for each model,
     #: and a remark must never use up what a plan needs. Empty means the models above.

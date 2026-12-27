@@ -264,7 +264,10 @@ deploy page. Drawing conclusions from feedback by itself has an API and no page 
 | Setting                        | Default                                                                             | Used for                                                                                                                                                                               |
 | :----------------------------- | :---------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `GENERATION_DEFAULT_ENDPOINTS` | `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-2.5-flash`, `gemini-3.5-flash-lite` | Plans, files, reviews and repairs. The next one answers when one is busy or used up. When one is slow to begin, the next is asked as well, and work that was begun is not thrown away. |
+| `QUESTION_ENDPOINTS`           | `gemini-3.8-flash`, `gemini-2.5-flash`, `gemini-3.5-flash-lite`, `gemini-3.6-flash` | A question to the engineer. The next one is asked after 4 seconds of silence instead of 40, and Gemini 3 thinks briefly.                                                               |
 | `EVERYDAY_ENDPOINTS`           | `gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`                                    | Remarks and summaries, so that they never use up what a plan needs.                                                                                                                    |
+
+One that is overloaded, or silent until another one answered, is asked after the others for five minutes.
 
 The key is added once on the **AI models** page and sealed there. Endpoints of other providers are in
 `backend/config/model-tiers.yaml` and work the same way.

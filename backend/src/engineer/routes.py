@@ -41,7 +41,7 @@ from ..core.errors import ProblemException, problem
 from ..core.incident_port import ConclusionRecorder, EvidenceRecord, MetricsEvidencePort
 from ..core.lessons import NOTHING, LessonPort
 from ..core.memory_port import MemoryPort
-from ..core.model_choice import choose_model, everyday_model
+from ..core.model_choice import choose_model, everyday_model, question_model
 from ..core.model_port import plain_reason
 from ..core.plan_contract import (
     MAX_BRIEF_CHARS,
@@ -1004,7 +1004,7 @@ async def write_a_rule(
 @router.post("/engineer/ask", summary="Ask the engineer about this project", response_class=StreamingResponse)
 async def ask(body: AskRequest, request: Request, principal: PrincipalDep, session: SessionDep) -> StreamingResponse:
     settings = await _settings_of(session, principal, body.project_id)
-    model = choose_model(request.app.state, None)
+    model = question_model(request.app.state)
     situation = await look_around(
         session, user_id=principal.user_id, project_id=body.project_id, settings=settings, page=body.page
     )

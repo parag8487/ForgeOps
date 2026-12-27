@@ -856,6 +856,7 @@ if need_secret_ "$KEY_TOKEN";    then env_set_ "$KEY_TOKEN"    "$(new_secret_ 32
 # model server is started or downloaded, unless COMPOSE_PROFILES contains `local-models`. Written only when absent.
 default_() { [ -n "$(env_get_ "$1" || true)" ] || env_set_ "$1" "$2"; }
 default_ GENERATION_DEFAULT_ENDPOINTS   'gemini-3.8-flash,gemini-3.6-flash,gemini-2.5-flash,gemini-3.5-flash-lite'
+default_ QUESTION_ENDPOINTS             'gemini-3.8-flash,gemini-2.5-flash,gemini-3.5-flash-lite,gemini-3.6-flash'
 default_ EVERYDAY_ENDPOINTS             'gemini-3.1-flash-lite,gemini-3.5-flash-lite'
 default_ GENERATION_TIER                'self_hosted'
 default_ EMBEDDING_BACKEND              'none'

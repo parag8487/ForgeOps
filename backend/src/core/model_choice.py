@@ -86,6 +86,18 @@ def everyday_model(state: Any) -> ArtifactModelPort | None:
         return None
 
 
+def question_model(state: Any) -> ArtifactModelPort:
+    """The model for a question somebody waits for. The same models in an order of their own, and with less patience."""
+    base = getattr(state, "artifact_model", None)
+    usual = _ids(state.settings, "generation_default_endpoints") if base is not None else []
+    if usual and hasattr(base, "endpoint_choices"):
+        wanted = _ids(state.settings, "question_endpoints") or usual
+        choices = {c["endpoint_id"]: c for c in base.endpoint_choices(wanted)}
+        if ready := [e for e in wanted if e in choices and choices[e]["available"]]:
+            return cast("ArtifactModelPort", base.first_available(ready, for_a_question=True))
+    return choose_model(state, None)
+
+
 def model_choices(state: Any) -> list[dict[str, Any]]:
     """What the selector offers. An unconfigured model is listed with its reason rather than left out."""
     base = getattr(state, "artifact_model", None)

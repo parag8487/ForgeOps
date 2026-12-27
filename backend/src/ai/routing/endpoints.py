@@ -69,6 +69,8 @@ class CompletionRequest:
     json_output: bool = False
     #: The exact shape of that document, for a provider that can be held to one. Always stated in the prompt as well.
     json_schema: dict[str, Any] | None = None
+    #: Somebody waits for this answer, so the model should not think about it for long.
+    think_briefly: bool = False
 
 
 @dataclass(frozen=True)
@@ -543,6 +545,9 @@ class GoogleNativeEndpoint:
                 config["responseJsonSchema"] = _schema_for_gemini(request.json_schema)
         if self._descriptor.thinking_level:
             config["thinkingConfig"] = {"thinkingLevel": self._descriptor.thinking_level}
+        elif request.think_briefly and request.model.startswith("gemini-3") and "lite" not in request.model:
+            # The lite ones think less than this by themselves, and Gemini 2.5 does not know the setting.
+            config["thinkingConfig"] = {"thinkingLevel": "low"}
         payload: dict[str, Any] = {"contents": contents, "generationConfig": config}
         if system_parts:
             payload["systemInstruction"] = {"parts": system_parts}

@@ -16,7 +16,7 @@ import re
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import Any, Final
 
@@ -641,6 +641,11 @@ async def project_fingerprint(
     return _fingerprint((path, content) for path, content in known if path not in without) if rows else None
 
 
+def _is_garbled(body: str) -> bool:
+    """A picture or a PDF that was decoded as text. A source file in an old encoding has a few such signs, not a sixth."""
+    return "\x00" in body or body.count("\ufffd") > max(8, len(body) // 6)
+
+
 def build_dossier(
     *,
     name: str,
@@ -652,7 +657,10 @@ def build_dossier(
 ) -> ProjectDossier:
     return ProjectDossier(
         name=name,
-        files=tuple(sorted(files, key=lambda f: f.path)),
+        # Projects that were scanned by an early version have their pictures stored as text.
+        files=tuple(
+            replace(f, body=None) if f.body and _is_garbled(f.body) else f for f in sorted(files, key=lambda f: f.path)
+        ),
         skipped=tuple(skipped),
         repo_url=repo_url,
         workspace=workspace,

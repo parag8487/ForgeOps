@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from src.ai.generation_port import FirstAvailableModel
 from src.core.errors import ProblemException
-from src.core.model_choice import choose_model, everyday_model, model_choices
+from src.core.model_choice import choose_model, everyday_model, model_choices, question_model
 from src.core.model_port import ModelCompletion
 from src.secrets.redaction import create_redacted_prompt
 
@@ -86,8 +86,8 @@ class _Base:
     def pinned_to(self, endpoint_id: str) -> str:
         return f"pinned:{endpoint_id}"
 
-    def first_available(self, ids: list[str]) -> str:
-        return f"first of:{','.join(ids)}"
+    def first_available(self, ids: list[str], *, for_a_question: bool = False) -> str:
+        return f"{'quickest' if for_a_question else 'first'} of:{','.join(ids)}"
 
 
 def _state(available: set[str], defaults: str = "g1,g2") -> SimpleNamespace:
@@ -172,6 +172,50 @@ async def test_the_last_model_is_waited_for() -> None:
     assert (await model.complete(prompt=create_redacted_prompt("x"))).content == "hi"
 
 
+def test_a_question_goes_to_the_models_for_questions() -> None:
+    state = _state({"g1", "g2", "g3"})
+    state.settings.question_endpoints = "g1,g3,g2"
+    assert question_model(state) == "quickest of:g1,g3,g2"
+    assert question_model(_state({"g2"})) == "quickest of:g2", "without a list of its own, the usual models"
+    state = _state({"g1"}, defaults="")
+    state.settings.question_endpoints = "g1"
+    assert question_model(state) is state.artifact_model, "an installation without hosted models stays without them"
+    with pytest.raises(ProblemException):
+        question_model(_state(set()))
+
+
+async def test_one_that_was_overloaded_is_not_asked_first_again_for_a_while() -> None:
+    """On 27 December 2026 three questions in a row each waited for the same overloaded model."""
+    resting: dict[str, float] = {}
+    first, second = _Port("a", BUSY), _Port("b", OK)
+    for _ in range(3):  # every question is a request of its own
+        model = FirstAvailableModel([first, second], resting=resting)  # type: ignore[list-item]
+        assert (await model.complete(prompt=create_redacted_prompt("x"))).content == "hi"
+    assert (first.calls, second.calls) == (1, 3)
+    resting["a"] = 0.0
+    model = FirstAvailableModel([first, second], resting=resting)  # type: ignore[list-item]
+    await model.complete(prompt=create_redacted_prompt("x"))
+    assert first.calls == 2, "after a while it gets another chance"
+
+
+async def test_one_that_was_silent_while_another_answered_rests_too() -> None:
+    resting: dict[str, float] = {}
+    silent, quick = _Speaker("a", 5.0), _Speaker("b", 0.0)
+    for _ in range(2):
+        result, _said = await _heard(silent, quick, resting=resting)
+        assert result.content == "from b"
+    assert (silent.calls, quick.calls) == (1, 2)
+
+
+async def test_when_all_of_them_rest_they_are_still_asked() -> None:
+    port = _Port("a", BUSY, OK)
+    resting: dict[str, float] = {}
+    for expected in (False, True):
+        model = FirstAvailableModel([port], resting=resting)  # type: ignore[list-item]
+        assert (await model.complete(prompt=create_redacted_prompt("x"))).ok is expected
+    assert resting == {}, "one that answers has rested enough"
+
+
 class _Speaker(_Port):
     """Is quiet for a while, says one word, and ends."""
 
@@ -194,7 +238,7 @@ class _Speaker(_Port):
         return self._results[0]
 
 
-async def _heard(*ports: _Port, **options: float) -> tuple[ModelCompletion, list[str]]:
+async def _heard(*ports: _Port, **options: Any) -> tuple[ModelCompletion, list[str]]:
     said: list[str] = []
 
     async def listen(text: str) -> None:

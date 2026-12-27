@@ -494,7 +494,8 @@ erDiagram
 ### The models that think
 
 Plans, files, reviews and repairs go to the models of `GENERATION_DEFAULT_ENDPOINTS`, in that order: `gemini-3.8-flash`,
-`gemini-3.6-flash`, `gemini-2.5-flash`, `gemini-3.5-flash-lite`. Remarks and summaries go to `EVERYDAY_ENDPOINTS`:
+`gemini-3.6-flash`, `gemini-2.5-flash`, `gemini-3.5-flash-lite`. A question to the engineer goes to `QUESTION_ENDPOINTS`, where the
+quick ones come early and the next one is asked after 4 seconds of silence. Remarks and summaries go to `EVERYDAY_ENDPOINTS`:
 `gemini-3.1-flash-lite`, `gemini-3.5-flash-lite`. There is no template to fall back to: when no model answers, that is what the
 user is told.
 

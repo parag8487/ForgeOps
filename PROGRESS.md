@@ -8,6 +8,21 @@ commit as the work it describes, so a fresh clone answers "where are we?" withou
 history. Task statuses are exactly `done`, `in-progress` or `pending`; phase statuses are
 exactly `completed`, `in-progress`, `not-started` or `blocked`.
 
+### 2026-12-27: the way in, and an engineer who answers
+
+Both were found by the first person who used `v0.2.1` on a real installation.
+
+- **Whoever signs in comes to ForgeOps.** After five wrong passwords Authentik forgets where a person came from, and showed its
+  own dashboard. The ForgeOps tile there led to `http://testserver`, the address of a test, because nobody had told Authentik
+  where ForgeOps is. The browser walk now goes this way too.
+- **The setup says when it has replaced the password.** Up to `v0.1.3` it was the same for everybody. The new one was made
+  without a word, so the old one was refused without a reason.
+- **A question is answered in 2 to 7 seconds**, measured on a real project. It had taken 18 to 78, because an overloaded model
+  was waited for up to 40 seconds, again with every question. Now the next one is asked after 4 seconds, and one that was
+  overloaded is asked last for five minutes. Plans keep their patience and use the same memory.
+- **Pictures no longer take the place of the code.** Projects scanned by an early version have them stored as text. In one
+  project a single picture was 134,000 of the 196,000 characters the engineer got, and most of the code did not fit, in plans too.
+
 ### 2026-12-27: the setup for Windows starts again
 
 - **It had not started since 23 October**, in `v0.1.3`, `v0.2.0` and `v0.2.1`. A rewrite took out the section that looks for
