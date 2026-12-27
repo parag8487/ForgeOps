@@ -11,7 +11,7 @@ import { useCurrentProjectStore } from "@/lib/current-project";
 import { getAccessToken } from "@/lib/session";
 import { readSSEResponse } from "@/lib/sse-reader";
 import { problemText } from "../useEngineerStream";
-import { point, putAway } from "./hand";
+import { forgetTyped, point, present, pressMenu, putAway } from "./hand";
 import { over, type Call, type Did, type Job, type Now } from "./types";
 
 /** How often is asked whether something that takes time has happened. */
@@ -59,6 +59,20 @@ export async function sayToJob(word: string): Promise<void> {
   } catch (error) {
     useJobStore.setState({ note: problemText(error) });
   }
+}
+
+/**
+ * A new job of the user's. One that is working is finished first, and this one comes after it. One that only waits for the
+ * user is dropped: somebody who asks for something else has moved on.
+ */
+export async function takeUp(next: Job): Promise<void> {
+  const { job, set } = useJobStore.getState();
+  if (job && !over(job)) {
+    const working = job.status === "running" && job.now?.kind !== "user" && job.now?.kind !== "ask";
+    if (working) return;
+    await go(job.id, { word: "stop" }).catch(() => undefined);
+  }
+  set(next);
 }
 
 /** What went wrong, by the last part of its type. That is what a remedy is looked up by. */
@@ -187,10 +201,19 @@ export function useJob(onEnd: (job: Job) => void): Job | null {
       }
       useJobStore.setState({ holding: false });
     };
-    const visit = (path: string, always = false) => {
-      if (!path || path === shown || (!always && !useShowMe.getState().on)) return;
+    const showing = () => useShowMe.getState().on;
+    const visit = async (path: string, always = false) => {
+      if (!path || path === shown || (!always && !showing())) return;
       shown = path;
-      if (path !== window.location.pathname + window.location.search) goTo.current(path);
+      if (path === window.location.pathname + window.location.search) return;
+      if (showing()) await pressMenu(path);
+      if (!stopped) goTo.current(path);
+    };
+    /** Everything of a step that can be seen: the way to its page, and what is pressed and typed there. */
+    const show = async (now: Now) => {
+      forgetTyped();
+      await visit(now.path);
+      if (showing()) await point(now.spots, () => stopped);
     };
 
     const drive = async () => {
@@ -218,31 +241,49 @@ export function useJob(onEnd: (job: Job) => void): Job | null {
         const now = view.now;
         if (over(view)) {
           putAway();
-          if (view.status === "done") visit(view.show);
+          if (view.status === "done") await visit(view.show);
           void queryClient.invalidateQueries();
           ended.current(view);
+          // Whatever was asked for in the meantime is next.
+          const more = await api
+            .get<{ jobs: Job[] }>("/engineer/jobs?active=true")
+            .catch(() => null);
+          const next = more?.jobs?.find((one) => one.id !== view.id);
+          if (next && !stopped) useJobStore.getState().set(next);
           return;
         }
         if (!now || view.status !== "running") return;
         if (now.kind === "do") {
           await quiet();
           if (stopped) return;
-          visit(now.path);
-          const showing = useShowMe.getState().on ? point(now.spots, () => stopped) : undefined;
-          [did] = await Promise.all([makeAll(now), showing]);
+          // What takes long is begun at once, and seen meanwhile. The rest happens when its button is pressed.
+          if (now.calls.some((call) => call.method === "STREAM")) {
+            const watched = show(now).then(
+              () => void (showing() && !stopped && present("Thinking")),
+            );
+            [did] = await Promise.all([makeAll(now), watched]);
+          } else {
+            await show(now);
+            if (stopped) return;
+            did = await makeAll(now);
+          }
           void queryClient.invalidateQueries();
         } else if (now.kind === "solve") {
-          putAway();
+          forgetTyped();
+          if (showing()) present("Finding the cause");
           await api
             .post(`/engineer/jobs/${id}/solve`, undefined, { timeoutMs: 300_000 })
             .catch(() => pause(LOOK_AGAIN_MS));
         } else {
           const theirs = now.kind !== "wait";
           const fresh = shown !== now.path;
-          visit(now.path, theirs);
-          if (theirs && fresh && now.spots.length > 0)
-            await point(now.spots.slice(-1), () => stopped);
-          else if (!theirs) putAway();
+          if (theirs && fresh) await quiet();
+          if (fresh) forgetTyped();
+          await visit(now.path, theirs);
+          if (showing() && (fresh || !theirs)) {
+            if (now.spots.length > 0) await point(now.spots, () => stopped, !theirs);
+            if (!stopped) present(theirs ? "Your turn" : "Watching");
+          }
           if (now.kind === "ask") return;
           await pause(LOOK_AGAIN_MS);
         }

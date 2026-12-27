@@ -24,6 +24,8 @@ export interface Now {
   calls: Call[];
   choices: { word: string; label: string }[];
   token: string;
+  /** The computer has to be connected: what the complete command for it needs. */
+  pair?: { project_id: string; folder: string; installed: boolean } | null;
 }
 
 export type StepState = "todo" | "doing" | "done" | "failed" | "skipped" | "changed";

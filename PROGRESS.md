@@ -24,8 +24,12 @@ Not released yet. Told in the chat what is wanted, the engineer does it in Forge
 - **Done means done.** What the agent carries out is followed until the agent has done it. The first version said "done" about a
   container that did not exist, because the request had been accepted.
 - **One press for the whole job, and its own press for what cannot be undone.** Secrets are typed by the user.
-- **It is shown on the pages** (`frontend/features/engineer/job/`): a pointer goes to each field and button. It is drawn over the
-  page and changes nothing in a form. The job waits while the user works on the page, and can be paused and stopped.
+- **It is shown on the pages** (`frontend/features/engineer/job/`): the screen glows blue, and one mouse goes through the menu,
+  presses buttons and types letter by letter. It is drawn over the page and changes nothing in a form. The job waits while the
+  user works on the page, and can be paused and stopped.
+- **Connecting the computer is one command to copy**, complete with its code. The engineer had told a user to run
+  `forgeops-agent run`, which goes on with the project served last, so nothing ever happened for the other one. The agent now
+  says which project it serves (from the next release of it).
 - Tried with real Gemini, a real agent and Docker: a folder to a running application in 112 seconds, about 45 of them waiting for
   a yes; 14 changes on 6 pages in 7 seconds; a container that does not exist found out and put right.
 - Not done: going on while no page is open, undo, saved jobs, a page with the history.

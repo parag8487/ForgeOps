@@ -52,8 +52,17 @@ def store_placeholders(project_id: uuid.UUID, vault: str, names: Collection[str]
     )
 
 
+#: What a value looks like while it is typed. The value itself is shown nowhere.
+_DOTS: Final = "\u2022" * 12
+
+
 def in_the_vault(ctx: Ctx, vault: str, names: Collection[str], *, press: bool = True) -> Show:
-    spots = [Spot("id:secret-environment", vault), *(Spot("id:secret-key", name) for name in names)]
+    spots: list[Spot] = [Spot("id:secret-environment", vault)]
+    for at, name in enumerate(names):
+        spots.append(Spot("id:secret-key", name))
+        # With many of them the values are only shown for the first ones, or it would take longer than it does.
+        if press and at < 3:
+            spots.append(Spot("id:secret-value", _DOTS))
     return Show(f"/vault?project={ctx.project}", (*spots, *((Spot("testid:create-secret"),) if press else ())))
 
 

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Check, CircleDashed, Loader2, Minus, Pause, Play, Square, Wrench, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { ConnectCommand } from "@/features/agent/ConnectCommand";
 import { Switch } from "../parts";
 import { Said } from "../Said";
 import { over, type Job, type JobStep } from "./types";
@@ -129,6 +130,14 @@ export function JobCard({ job }: { job: Job }) {
           </div>
         ) : null}
       </div>
+
+      {running && now?.pair && !job.elsewhere ? (
+        <ConnectCommand
+          projectId={now.pair.project_id}
+          folder={now.pair.folder}
+          installed={now.pair.installed}
+        />
+      ) : null}
 
       {over(job) ? null : (
         <div className="flex flex-wrap items-center gap-2">

@@ -2,24 +2,30 @@
 import type { Spot } from "./types";
 
 /**
- * The hand of the engineer: a pointer that goes to a field or a button, with the text appearing in it. It is drawn over
- * the page and changes nothing in it, so a form the user is filling in is never touched. What really happens are the calls,
- * and they do not wait for it.
+ * The hand of the engineer: one mouse that stays on the screen while a job is being done. It travels to a menu entry, a
+ * field or a button, presses it, and types letter by letter. It is drawn over the page and changes nothing in it, so a form
+ * the user is filling in is never touched. What really happens are the calls, and they do not wait for it.
  */
 
-const MOVE_MS = 170;
-const TYPE_MS = 260;
-const FIRST_MS = 1500;
-const NEXT_MS = 250;
+/** Slow enough to follow with the eyes, and still much faster than a person. */
+const TRAVEL_MS = 380;
+const PRESS_MS = 260;
+const LETTER_MS = 26;
+const LONGEST_TYPING_MS = 700;
+const FIRST_MS = 2500;
+const NEXT_MS = 400;
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const still = () => window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
 interface Hand {
   root: HTMLElement;
-  pointer: HTMLElement;
+  mouse: HTMLElement;
+  arrow: HTMLElement;
+  label: HTMLElement;
   ring: HTMLElement;
-  text: HTMLElement;
+  /** What was typed into each field of this step. It stays until the step is over, as it does in a form. */
+  typed: HTMLElement[];
 }
 let hand: Hand | null = null;
 
@@ -32,110 +38,227 @@ function make(tag: string, className: string, into: HTMLElement): HTMLElement {
 
 function theHand(): Hand {
   if (hand && document.body.contains(hand.root)) return hand;
-  const root = make("div", "pointer-events-none fixed inset-0 z-50 opacity-0", document.body);
+  const root = make("div", "engineer-hand", document.body);
   root.setAttribute("aria-hidden", "true");
   root.dataset.testid = "engineer-hand";
-  root.style.transition = "opacity 150ms";
-  const ring = make("div", "absolute left-0 top-0 rounded-lg ring-2 ring-sky-500", root);
-  ring.style.boxShadow = "0 0 0 6px rgb(14 165 233 / 0.2)";
-  const text = make(
-    "div",
-    "absolute left-0 top-0 overflow-hidden whitespace-nowrap rounded bg-background px-1 font-mono text-sm text-foreground",
-    root,
-  );
-  const pointer = make("div", "absolute left-0 top-0 flex items-start gap-1", root);
-  // An arrow like the one people know, with a name on it so that nobody takes it for their own.
-  pointer.innerHTML =
-    '<svg width="22" height="22" viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.6L9.6 19z" fill="#0284c7" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>' +
-    '<span class="mt-3 rounded bg-sky-600 px-1.5 py-0.5 text-xs font-medium text-white shadow">Engineer</span>';
-  for (const part of [ring, pointer]) {
-    part.style.transition = `transform ${MOVE_MS}ms ease-out, width ${MOVE_MS}ms, height ${MOVE_MS}ms`;
-  }
-  hand = { root, pointer, ring, text };
+  const ring = make("div", "engineer-ring", root);
+  const mouse = make("div", "engineer-mouse", root);
+  const arrow = make("div", "engineer-arrow", mouse);
+  arrow.innerHTML =
+    '<svg width="30" height="30" viewBox="0 0 24 24"><path d="M4 2.5l15.5 8.7-6.7 1.8L9.3 20z" fill="#0284c7" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+  const label = make("span", "engineer-label", mouse);
+  label.textContent = "Engineer";
+  mouse.style.transform = `translate(${window.innerWidth / 2}px, ${window.innerHeight / 2}px)`;
+  hand = { root, mouse, arrow, label, ring, typed: [] };
   return hand;
 }
 
+/** Shows the hand, with a word for what it is doing. Without a word it only waits. */
+export function present(doing = "Engineer"): void {
+  const { root, label } = theHand();
+  root.dataset.on = "true";
+  if (label.textContent !== doing) label.textContent = doing;
+}
+
+export function putAway(): void {
+  if (!hand) return;
+  delete hand.root.dataset.on;
+  forgetTyped();
+}
+
+/** The step is over: what stood in the fields goes, and the frame around the last one too. */
+export function forgetTyped(): void {
+  if (!hand) return;
+  for (const one of hand.typed.splice(0)) one.remove();
+  delete hand.ring.dataset.on;
+}
+
+const words = (element: Element) => (element.textContent ?? "").trim();
+const seen = (element: Element | null | undefined) =>
+  element instanceof HTMLElement && !element.closest("[data-engineer]") ? element : null;
+
 /**
- * The place a spot means: `testid:…`, `id:…`, `label:…` for the field with that label, `text:…` for a button, and `open:…`
- * for a choice that shows other fields.
+ * The place a spot means: `testid:…`, `id:…`, `label:…` for the field with that label, `text:…` for a button, `menu:…` for
+ * the entry of a page in the menu, `now:…` for what is being worked on in a list, and `open:…` for a choice that shows other
+ * fields.
  */
 export function find(at: string): HTMLElement | null {
-  const [kind, name] = [at.slice(0, at.indexOf(":")), at.slice(at.indexOf(":") + 1)];
-  const words = (element: Element) => (element.textContent ?? "").trim();
-  const seen = (element: Element | null | undefined) =>
-    element instanceof HTMLElement && !element.closest("[data-engineer]") ? element : null;
+  const kind = at.slice(0, at.indexOf(":"));
+  const name = at.slice(at.indexOf(":") + 1);
   if (kind === "testid")
     return seen(document.querySelector(`[data-testid=${JSON.stringify(name)}]`));
   if (kind === "id") return seen(document.getElementById(name));
+  if (kind === "now") {
+    // The part of a list that is being worked on at this moment, such as one of the gates.
+    const list = document.querySelector(`[data-testid=${JSON.stringify(name)}]`);
+    return seen(list?.querySelector("[data-status=running]") ?? list);
+  }
+  if (kind === "menu")
+    return seen(
+      document.querySelector(`nav[aria-label="Primary"] a[href=${JSON.stringify(name)}]`),
+    );
   if (kind === "label") {
     const label = [...document.querySelectorAll("label")].find((one) => words(one) === name);
     return seen(label?.control ?? label);
   }
-  if (kind === "open")
-    return seen(
-      [...document.querySelectorAll("label")].find((one) => words(one).startsWith(name))?.control,
+  if (kind === "open") {
+    const label = [...document.querySelectorAll("label")].find((one) =>
+      words(one).startsWith(name),
     );
+    return seen(
+      label?.control ??
+        [...document.querySelectorAll("[role=radio], [role=tab]")].find((one) =>
+          words(one).startsWith(name),
+        ),
+    );
+  }
   return seen([...document.querySelectorAll("button, a")].find((one) => words(one) === name));
 }
 
-/** Puts the hand on a place as it is now. A page that is still loading moves its fields. */
-function goTo(place: HTMLElement): void {
-  const box = place.getBoundingClientRect();
-  const { pointer, ring, text } = theHand();
-  ring.style.width = `${box.width}px`;
-  ring.style.height = `${box.height}px`;
-  ring.style.transform = `translate(${box.left}px, ${box.top}px)`;
-  pointer.style.transform = `translate(${box.left + Math.min(box.width - 12, 36)}px, ${box.top + box.height - 10}px)`;
-  text.style.transform = `translate(${box.left + 8}px, ${box.top + Math.max((box.height - 24) / 2, 0)}px)`;
-  text.style.maxWidth = `${Math.max(box.width - 16, 40)}px`;
+/** The entry of the menu that a page belongs to. A plan and a run belong to Deploy, wherever they were started. */
+export function menuOf(path: string): string {
+  const plain = path.split("?")[0];
+  if (/^\/projects\/[^/]+\/(deploy|autonomous-deploy)(\/|$)/.test(plain)) return "/deploy";
+  if (/^\/projects\/[^/]+\/deployments\//.test(plain)) return "/deployments";
+  if (plain.startsWith("/settings/")) return plain;
+  return `/${plain.split("/")[1] ?? ""}`;
 }
 
 async function appears(at: string, patience: number): Promise<HTMLElement | null> {
   const until = Date.now() + patience;
   for (;;) {
     const found = find(at);
-    if (found || Date.now() > until) return found;
+    if (found && found.getClientRects().length > 0) return found;
+    if (Date.now() > until) return found;
     await pause(50);
   }
 }
 
-/** Goes from spot to spot. One that is not on the page is passed over: the work is done either way. */
-export async function point(spots: Spot[], stop: () => boolean): Promise<void> {
-  if (spots.length === 0 || document.hidden) return;
-  // Many of them go by faster, so that twenty values do not take longer to show than to store.
-  const hurry = Math.min(1, 5 / spots.length);
-  let first = true;
-  for (const spot of spots) {
-    const place = await appears(spot.at, first ? FIRST_MS : NEXT_MS);
-    if (stop()) return;
-    first = false;
-    if (!place) continue;
-    place.scrollIntoView({ block: "center", behavior: "instant" as ScrollBehavior });
-    const { root, text, ring } = theHand();
-    const slow = still() ? 0 : hurry;
-    root.style.opacity = "1";
-    text.style.visibility = "hidden";
-    goTo(place);
-    await pause(MOVE_MS * slow);
-    if (spot.text) {
-      text.style.visibility = "visible";
-      const beats = Math.max(1, Math.round(8 * slow));
-      for (let beat = 1; beat <= beats; beat += 1) {
-        goTo(place);
-        text.textContent = spot.text.slice(0, Math.ceil((spot.text.length * beat) / beats));
-        await pause((TYPE_MS * slow) / beats);
-      }
-    } else if (slow) {
-      // Pressing it.
-      ring.animate?.([{ opacity: 1 }, { opacity: 0.3 }, { opacity: 1 }], { duration: 160 });
-      await pause(120 * slow);
-    }
-    // The one thing it really presses. Nothing is stored by it, and without it the fields it goes to next are not there.
-    if (spot.at.startsWith("open:")) place.click();
-    if (stop()) return;
+/** Where a place is, asked again each time: a page that draws a field anew puts another one there. */
+type Place = () => HTMLElement | null;
+
+/** Puts the frame and the mouse on a place as it is now. A page that is still loading moves its fields. */
+function goTo(place: Place, typed?: HTMLElement): void {
+  const box = place()?.getBoundingClientRect();
+  // For a moment it may not be there at all. The mouse waits where it is.
+  if (!box || (box.width === 0 && box.height === 0)) return;
+  const { mouse, ring } = theHand();
+  ring.dataset.on = "true";
+  ring.style.width = `${box.width}px`;
+  ring.style.height = `${box.height}px`;
+  ring.style.transform = `translate(${box.left}px, ${box.top}px)`;
+  const inside = Math.min(Math.max(box.width * 0.35, 14), 90);
+  mouse.style.transform = `translate(${box.left + Math.min(inside, box.width - 6)}px, ${box.top + box.height * 0.55}px)`;
+  if (typed) {
+    typed.style.transform = `translate(${box.left}px, ${box.top}px)`;
+    typed.style.width = `${box.width}px`;
+    typed.style.height = `${box.height}px`;
   }
 }
 
-export function putAway(): void {
-  if (hand) hand.root.style.opacity = "0";
+async function travel(place: Place, pace: number): Promise<void> {
+  const top = () => place()?.getBoundingClientRect().top ?? 0;
+  const box = place()?.getBoundingClientRect();
+  if (!box) return;
+  if (box.top < 60 || box.bottom > window.innerHeight - 40) {
+    place()?.scrollIntoView({ block: "center", behavior: pace > 0 ? "smooth" : "auto" });
+    // The mouse arrives when the page has stopped moving.
+    let before = NaN;
+    for (let looks = 0; looks < 12 && top() !== before; looks += 1) {
+      before = top();
+      await pause(45);
+    }
+  }
+  goTo(place);
+  await pause(TRAVEL_MS * pace);
+  goTo(place);
+}
+
+async function press(pace: number): Promise<void> {
+  if (pace <= 0) return;
+  const { root, arrow, mouse } = theHand();
+  const wave = make("div", "engineer-wave", root);
+  wave.style.transform = mouse.style.transform;
+  arrow.dataset.down = "true";
+  await pause(PRESS_MS * pace);
+  delete arrow.dataset.down;
+  setTimeout(() => wave.remove(), 450);
+}
+
+/** The text in the field, drawn the way the field would show it. */
+function sheetFor(place: HTMLElement): HTMLElement {
+  const { root, typed } = theHand();
+  const sheet = make("div", "engineer-typed", root);
+  const look = window.getComputedStyle(place);
+  for (const name of [
+    "font",
+    "color",
+    "paddingLeft",
+    "paddingRight",
+    "borderRadius",
+    "letterSpacing",
+  ] as const) {
+    sheet.style[name] = look[name];
+  }
+  typed.push(sheet);
+  return sheet;
+}
+
+async function type(place: Place, text: string, pace: number): Promise<void> {
+  const field = place();
+  if (!field) return;
+  const sheet = sheetFor(field);
+  goTo(place, sheet);
+  sheet.dataset.writing = "true";
+  const total = Math.min(text.length * LETTER_MS, LONGEST_TYPING_MS) * pace;
+  const beats = Math.max(1, Math.min(text.length, Math.round(total / 16)));
+  for (let beat = 1; beat <= beats; beat += 1) {
+    sheet.textContent = text.slice(0, Math.ceil((text.length * beat) / beats));
+    goTo(place, sheet);
+    await pause(total / beats);
+  }
+  delete sheet.dataset.writing;
+}
+
+/** Goes to a page the way a person does, through the menu. Returns when it has been pressed. */
+export async function pressMenu(path: string): Promise<void> {
+  if (document.hidden) return;
+  present("Opening the page");
+  const entry = find(`menu:${menuOf(path)}`);
+  if (!entry || entry.getClientRects().length === 0) return;
+  const pace = still() ? 0 : 1;
+  await travel(() => find(`menu:${menuOf(path)}`), pace);
+  await press(pace);
+}
+
+/**
+ * Goes from spot to spot. One that is not on the page is passed over: the work is done either way. With `only looking`, it
+ * goes there and presses nothing.
+ */
+export async function point(
+  spots: Spot[],
+  stop: () => boolean,
+  onlyLooking = false,
+): Promise<void> {
+  if (spots.length === 0 || document.hidden) return;
+  // Many of them go by faster, so that twenty values do not take a minute to show.
+  const pace = still() ? 0 : Math.max(0.35, Math.min(1, 7 / spots.length));
+  let first = true;
+  for (const spot of spots) {
+    const found = await appears(spot.at, first ? FIRST_MS : NEXT_MS);
+    if (stop()) return;
+    if (!found) continue;
+    let last: HTMLElement | null = found;
+    const place = () => (last?.isConnected ? last : (last = find(spot.at)));
+    first = false;
+    present(onlyLooking ? "Watching" : spot.text ? "Typing" : "Pressing");
+    await travel(place, pace);
+    if (stop()) return;
+    if (onlyLooking) continue;
+    await press(pace);
+    // The one thing it really presses. Nothing is stored by it, and without it the fields it goes to next are not there.
+    if (spot.at.startsWith("open:")) place()?.click();
+    else if (spot.text) await type(place, spot.text, pace);
+    if (stop()) return;
+  }
 }

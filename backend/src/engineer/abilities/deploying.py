@@ -62,6 +62,9 @@ async def _deploy(ctx: Ctx) -> Now:
     where = place(ctx.args)
     if where and where not in WHERE:
         raise Cannot("no-such-place", f"I cannot deploy to '{where}'. I can deploy to {', '.join(WHERE)}.")
+    if ctx.kept.get("run_id"):
+        # It reads the project once more itself, and that is no reason to go back to the beginning.
+        return await _follow(ctx, uuid.UUID(ctx.kept["run_id"]))
     if (first := await _files_are_here(ctx)) is not None:
         return first
     environment = await _environment(ctx)
@@ -74,8 +77,6 @@ async def _deploy(ctx: Ctx) -> Now:
             choices=(("yes", "Go live"), ("stop", "Not now")),
             key="live",
         )
-    if ctx.kept.get("run_id"):
-        return await _follow(ctx, uuid.UUID(ctx.kept["run_id"]))
     plan = await _the_plan(ctx, where)
     if isinstance(plan, Now):
         return plan
@@ -146,7 +147,8 @@ async def _the_plan(ctx: Ctx, where: str) -> PlanState | Now:
     said = " ".join(one for one in (f"Deploy it to {_in_words(where)}." if where else "", wish) if one)
     body = {"mode": "automatic", "wish": said}
     say = "Planning the deployment."
-    return Now("do", say, _plan_page(ctx), (Call("POST", f"{ctx.path}/plans", body, {"id": "plan_id"}),))
+    show = _plan_page(ctx, "open:Automatic", "testid:start-plan")
+    return Now("do", say, show, (Call("POST", f"{ctx.path}/plans", body, {"id": "plan_id"}),))
 
 
 def _in_words(where: str) -> str:
@@ -167,13 +169,17 @@ async def _still_good(ctx: Ctx, plan: PlanState, where: str) -> bool:
     return not where or bool({step.kind for step in plan.delivery} & WHERE[where][0])
 
 
-def _plan_page(ctx: Ctx) -> Show:
-    return Show(f"{ctx.path}/deploy")
+#: Where the page says what the engineer is thinking about.
+_THINKING: Final = "testid:engineer-working"
+
+
+def _plan_page(ctx: Ctx, *spots: str) -> Show:
+    return Show(f"{ctx.path}/deploy", tuple(Spot(at) for at in spots))
 
 
 def _next_of_the_plan(ctx: Ctx, plan: PlanState, where: str) -> Now | None:
     """What the plan needs before it can be carried out. None when it is ready."""
-    path, show = f"/plans/{plan.id}", _plan_page(ctx)
+    path, show = f"/plans/{plan.id}", _plan_page(ctx, _THINKING)
     if plan.at_work:
         return Now("wait", _DOING.get(str(plan.working), "I am working on the plan."), show)
     if plan.stage == "created":
@@ -181,13 +187,16 @@ def _next_of_the_plan(ctx: Ctx, plan: PlanState, where: str) -> Now | None:
     if plan.stage == "consulted":
         answers = _answers(plan, where)
         body = {"answers": answers, "decide_for_me": True}
-        return Now("do", "Deciding what is open.", show, (Call("PUT", f"{path}/answers", body),))
+        decide = _plan_page(ctx, "testid:decide-for-me")
+        return Now("do", "Deciding what is open.", decide, (Call("PUT", f"{path}/answers", body),))
     if plan.stage == "answered":
         return Now("do", "Working out which files it needs.", show, (Call("STREAM", f"{path}/files"),))
     if plan.stage == "proposed":
-        return Now("do", "Taking the files as proposed.", show, (Call("PUT", f"{path}/files", {"files": []}),))
+        done = _plan_page(ctx, "testid:files-done")
+        return Now("do", "Taking the files as proposed.", done, (Call("PUT", f"{path}/files", {"files": []}),))
     if plan.stage == "chosen" and any(file.include for file in plan.files):
-        return Now("do", "Writing down what each file has to do.", show, (Call("STREAM", f"{path}/prompt"),))
+        write = _plan_page(ctx, "testid:generate-prompt", _THINKING)
+        return Now("do", "Writing down what each file has to do.", write, (Call("STREAM", f"{path}/prompt"),))
     return None
 
 
@@ -237,7 +246,8 @@ async def _begin(ctx: Ctx, plan: PlanState, environment: Any) -> Now:
         }
     runs = f"{ctx.path}/autonomous-deploy"
     calls = (Call("POST", runs, body, {"id": "run_id"}), Call("POST", f"{runs}/{{run_id}}/start"))
-    return Now("do", "Starting the deployment.", _plan_page(ctx), calls)
+    ready = _plan_page(ctx, "testid:prompt-done", "testid:start-automatic")
+    return Now("do", "Starting the deployment.", ready, calls)
 
 
 def _slug(name: str) -> str:
@@ -296,7 +306,7 @@ async def _follow(ctx: Ctx, run_id: uuid.UUID) -> Now:
     if run is None:
         raise Cannot("run-gone", "The deployment is gone.")
     page = f"{ctx.path}/autonomous-deploy/{run_id}"
-    show = Show(page)
+    show = Show(page, (Spot("now:run-gates"),))
     if run.status == "succeeded":
         return Now("done", await _where_it_is(ctx, run_id), show, link=(page, "See the deployment"))
     if run.status in {"cancelled", "cancelling"}:
@@ -509,9 +519,8 @@ async def _roll_back(ctx: Ctx) -> Now:
 
 def _needs(args: Mapping[str, str]) -> frozenset[str]:
     where = place(args)
-    needed = {"project"} | ({_LOGIN[where]} if where in _LOGIN else set())
-    # Vercel builds a site itself. Everything else is built and delivered by the agent.
-    return frozenset(needed if where in {"vercel", "github"} else needed | {"agent"})
+    # Also for Vercel and GitHub: a run begins with the agent reading the project as it is at that moment.
+    return frozenset({"project", "agent"} | ({_LOGIN[where]} if where in _LOGIN else set()))
 
 
 def _which_label(verb: str) -> Any:

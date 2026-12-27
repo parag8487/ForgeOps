@@ -426,6 +426,7 @@ def shown(job: Job, now: Now | None = None, *, elsewhere: bool = False) -> dict[
             "spots": [spot.as_json() for spot in now.show.spots] if now.show else [],
             "calls": [call.as_json() for call in now.calls],
             "choices": [{"word": word, "label": label} for word, label in now.choices],
+            "pair": dict(now.pair) if now.pair else None,
             "token": step.get("token", "") if step and now.kind == "do" else "",
         }
     return {

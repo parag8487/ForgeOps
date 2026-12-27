@@ -143,6 +143,39 @@ export function renderCommand(request: CommandRequest): string {
 }
 
 /**
+ * The whole command that connects a computer to a project, with nothing left to fill in.
+ *
+ * `--replace` is for agents before 0.2.3, which stop when they served another project and it is missing. Where there was no
+ * pairing it changes nothing.
+ */
+export function connectCommand(to: {
+  code?: string;
+  backend?: string;
+  projectId?: string;
+  folder?: string;
+  platform: Platform;
+  shell?: Shell;
+}): string {
+  const folder = to.folder?.trim() ?? "";
+  return renderCommand({
+    verb: "connect",
+    platform: to.platform,
+    shell: to.shell,
+    location: { kind: "on-path" },
+    flags: {
+      code: to.code ?? "<paste the code above>",
+      backend: to.backend || "<loading>",
+      ...(to.projectId === undefined ? {} : { project: to.projectId }),
+      // A Windows path with both kinds of slash works and looks like a mistake.
+      ...(folder === ""
+        ? {}
+        : { workspace: /^[a-z]:/i.test(folder) ? folder.replaceAll("/", "\\") : folder }),
+      replace: true,
+    },
+  });
+}
+
+/**
  * Detect the platform from the browser, defaulting to Windows only when it is actually indicated.
  *
  * `navigator.userAgentData.platform` is preferred where available; `navigator.platform` is

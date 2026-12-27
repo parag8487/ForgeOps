@@ -408,6 +408,22 @@ func newPairCmd(a *App) *cobra.Command {
 	return cmd
 }
 
+// sayWhatIsServed names the project this computer is connected to. `run` goes on with that one, whatever folder it is started
+// in, and people who meant another project waited in front of a window that said nothing.
+func (a *App) sayWhatIsServed(cmd *cobra.Command) {
+	store, err := a.CredentialStore()
+	if err != nil {
+		return
+	}
+	creds, err := store.Load(cmd.Context())
+	if err != nil || creds.ProjectID == "" {
+		return
+	}
+	_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Connected computer: this serves the project %s in %s.\n"+
+		"Keep this window open; Ctrl+C ends it. For another project, copy the command that ForgeOps shows for it.\n",
+		creds.ProjectID, creds.WorkspaceRoot)
+}
+
 func newRunCmd(a *App) *cobra.Command {
 	var workspace string
 	cmd := &cobra.Command{
@@ -424,6 +440,7 @@ func newRunCmd(a *App) *cobra.Command {
 				}
 			}
 			a.logger.Info("agent starting", zap.String("version", a.bi.Version), zap.String("workspace", a.cfg.Executor.WorkspaceRoot))
+			a.sayWhatIsServed(cmd)
 			return a.Run(cmd.Context())
 		},
 	}

@@ -12,6 +12,7 @@ import { useProjectSelection } from "@/lib/current-project";
 import { AgentConnectPanel } from "@/features/agent/AgentConnectPanel";
 import type { ProjectPage } from "@/features/projects/types";
 import { CodeCountdown } from "@/features/agent/CodeCountdown";
+import { usePairingCodes } from "@/features/agent/pairing-code";
 
 /**
  * Mirrors `DeviceRead` in `backend/src/auth/device_read_routes.py`.
@@ -45,13 +46,6 @@ interface DeviceRead {
 interface DevicePage {
   devices: DeviceRead[];
   next_cursor: string | null;
-}
-
-/** Mirrors `PairingCodeResponse`. The code exists in this response and nowhere else, ever. */
-interface PairingCode {
-  code: string;
-  device_id: string;
-  expires_at: string;
 }
 
 /** What §3.7's five states mean, so the screen explains rather than colour-codes. */
@@ -290,16 +284,15 @@ function MintPairingCode() {
     retry: false,
   });
   const selectedProjectPath = projects.data?.projects?.find((p) => p.id === projectId)?.path;
-  const [issued, setIssued] = useState<PairingCode | null>(null);
+  // The same code the engineer shows, because a new one would make it worthless.
+  const codes = usePairingCodes();
+  const issued = codes.codes[projectId] ?? null;
   const { allowed, reason } = useCapability("mint_pairing_code");
 
   const mint = useMutation({
-    mutationFn: () => api.post<PairingCode>("/agents/pairing-codes", { project_id: projectId }),
-    onSuccess: (code) => {
-      setIssued(code);
-      // A pending device row now exists, so the list below is stale.
-      void queryClient.invalidateQueries({ queryKey: queryKeys.devices.all });
-    },
+    mutationFn: () => codes.mint(projectId),
+    // A pending device row now exists, so the list below is stale.
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: queryKeys.devices.all }),
   });
 
   if (!allowed) {
@@ -385,7 +378,7 @@ function MintPairingCode() {
         workspacePath={selectedProjectPath}
       />
 
-      <GovernanceRefusal error={mint.error} action="mint a pairing code" />
+      <GovernanceRefusal error={codes.error} action="mint a pairing code" />
     </section>
   );
 }

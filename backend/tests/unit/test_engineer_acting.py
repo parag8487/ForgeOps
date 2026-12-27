@@ -96,9 +96,9 @@ def test_what_a_step_needs_is_put_before_it_once() -> None:
         ("deploy", None),
         ("restart", None),
     ]
-    assert [s["do"] for s in with_what_it_needs([step("deploy", {"where": "vercel"})], {"project", "vercel"})] == [
-        "deploy"
-    ]
+    # Also for Vercel, because a run begins with the agent reading the project.
+    vercel = with_what_it_needs([step("deploy", {"where": "vercel"})], {"project", "vercel"})
+    assert [s["do"] for s in vercel] == ["connect_agent", "deploy"]
 
 
 def test_dummy_values_for_a_deployment_are_filled_in_when_it_is_known_which() -> None:
@@ -145,16 +145,19 @@ def test_every_place_the_hand_points_at_is_on_the_website() -> None:
     )
     spots = set()
     for p in (ROOT / "backend/src/engineer/abilities").glob("*.py"):
-        spots |= set(re.findall(r'"((?:testid|id|text|label|open):[^"]+)"', p.read_text(encoding="utf-8")))
+        spots |= set(re.findall(r'"((?:testid|id|text|label|open|now):[^"]+)"', p.read_text(encoding="utf-8")))
     assert len(spots) > 30
     missing = []
     for spot in spots:
         kind, name = spot.split(":", 1)
         begins = name.split("{", 1)[0]
         fits = {
-            "testid": begins in pages or f"{name.rsplit('-', 1)[0]}-${{" in pages,
+            "testid": begins in pages
+            or name.removeprefix("copy-") in pages
+            or f"{name.rsplit('-', 1)[0]}-${{" in pages,
             "id": f'id="{begins}' in pages or f'id: "{begins}' in pages,
             "text": re.search(rf"[>\"\s]{re.escape(name)}[<\"\s]", pages) is not None,
+            "now": name in pages,
             "open": name in pages,
             "label": re.search(rf">\s*{re.escape(name)}\s*<", pages) is not None,
         }[kind]

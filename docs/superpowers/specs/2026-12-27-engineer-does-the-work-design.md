@@ -36,9 +36,14 @@ button. So the model only chooses. What a choice does is written here, in code.
    way. New steps that go further than what was agreed are put to the user first. After five errors it stops and says what is
    left to do. It never deletes anything and never switches a protection off to get rid of an error.
 8. **It is done when it is so.** A deployment is done when the run has seen it answer, not when a call came back.
-9. **Shown by a hand** (`features/engineer/job/Hand.tsx`): a pointer that goes to the field or button, with the text appearing
-   in it. It is drawn over the page and changes nothing in it, so a form of the user's is never touched. The calls do not wait
-   for it. When the user clicks or types on the page, the job holds still for a moment. It can be switched off.
+9. **Shown by a hand** (`features/engineer/job/hand.ts`, `Stage.tsx`): the screen glows blue, and one mouse stays on it for the
+   whole job. It goes through the menu, presses buttons and types letter by letter, slow enough to follow and still faster than
+   a person. It is drawn over the page and changes nothing in it, so a form of the user's is never touched. Short calls are made
+   when their button is pressed; what takes long is begun at once. When the user clicks or types on the page, the job holds
+   still for a moment. Switched off, everything goes at full speed.
+10. **Connecting the computer is one command to copy.** The card shows it whole: the code, the address, the project and the
+   folder. The browser makes the code and renews it before it runs out (`features/agent/pairing-code.ts`), and it is never
+   stored or given to the model. `forgeops-agent run` is not offered: it goes on with the project it served last.
 
 ## Kept honest by tests
 

@@ -224,20 +224,23 @@ async def _remove_environment(ctx: Ctx) -> Now:
 
 
 async def _connect_agent(ctx: Ctx) -> Now:
-    show = Show(f"/pairing?project={ctx.project}", (Spot("testid:mint-code"),))
     if await ctx.agent_connected():
-        return Now("done", "The agent on your computer is connected.")
-    known = await ctx.one(
-        "SELECT 1 FROM agent_devices WHERE project_id = :p AND status = 'active' AND last_seen IS NOT NULL",
-        p=ctx.project,
+        return Now("done", "Your computer is connected.")
+    project = await ctx.one("SELECT name, path FROM projects WHERE id = :p", p=ctx.project)
+    # Starting the program again is not enough: it goes on with the project it served last, and that may be another one.
+    # The command with a new code is right in every case.
+    here_before = await ctx.one(
+        "SELECT 1 FROM agent_devices a JOIN projects p ON p.id = a.project_id WHERE a.last_seen IS NOT NULL "
+        "AND p.tenant_id IS NOT DISTINCT FROM CAST(:t AS uuid) LIMIT 1",
+        t=ctx.tenant_id,
     )
-    how = (
-        "Your computer knows this project, and the agent is not running. Open a terminal and run `forgeops-agent run`. "
-        "I go on as soon as it is connected."
-        if known
-        else "Press 'Mint a pairing code' on this page and run the command it shows in a terminal. I go on as soon as your computer is connected."
+    say = (
+        f"Copy this command, paste it into a terminal and press Enter. It connects your computer to {project.name}, and the window has "
+        "to stay open. I go on by myself as soon as it is connected."
     )
-    return Now("user", how, show)
+    spots = (Spot("testid:mint-code"), Spot("testid:copy-connect-command"))
+    pair = {"project_id": str(ctx.project), "folder": str(project.path or ""), "installed": here_before is not None}
+    return Now("user", say, Show(f"/pairing?project={ctx.project}", spots), pair=pair)
 
 
 async def _revoke_agent(ctx: Ctx) -> Now:

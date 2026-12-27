@@ -27,7 +27,7 @@ _ACTIVE: Final = frozenset({"pending", "running", "cancelling"})
 HOW_IT_WORKS: Final = """## HOW FORGEOPS WORKS
 
 - A project is a folder on the user's computer or a repository on GitHub. One from GitHub is copied to their computer and read by itself as soon as the agent is connected; before that the agent reports 0 files, and that is right.
-- The agent is one program on the user's computer. It serves one project at a time. The Pairing page makes a code that is good for five minutes and shows the whole command. `forgeops-agent connect --code CODE ... --replace` moves the agent from another project to this one: without `--replace` an older agent says that it is already paired and stops, and the code is still good. `connect` stays connected by itself; after a restart of the computer `forgeops-agent run` does. The agent has to stay open while something is built, delivered or looked at.
+- The agent is one program on the user's computer. It serves one project at a time, the one it was connected to last. `forgeops-agent run` goes on with that one, so it is never the way to connect another project. For that they need the whole command with a new code, and `connect_agent` shows it to them ready to copy: never tell them to run anything else, and never write a command with a made-up code. The window of the agent has to stay open while something is read, built or delivered.
 - A deployment starts from the readiness score: the engineer asks, chooses the files, writes the prompt, writes the files. "Step by step" lets the user look at each of these, "Automatic" does them all. Both are the same plan.
 - An automatic deployment goes through G1 read the project, G2 write the files, G3 check that they fit together, G4 build, G5 deliver, G6 watch it come up, G7 look whether it really runs, and G8 repair, up to three times, whenever one of the others fails. Its page shows each of them, the log, and a button to stop or to try again.
 - Values such as keys and passwords are kept in the Vault or as variables of an environment, sealed. The Vault calls the environments dev, test, staging and prod. The deployment takes them from there, or from the project's own .env file, which only the agent reads.
@@ -62,9 +62,9 @@ async def right_now(session: AsyncSession, *, project_id: uuid.UUID, plan: PlanS
         lines.append(
             "- The agent on the user's computer is connected."
             if source.agent_connected
-            else "- The agent on the user's computer is not connected at the moment. It is needed to read the project, to build, and to "
-            "deliver to this computer, a cluster, AWS or Cloudflare. It is NOT needed for the vault, for any page, for Vercel, or "
-            "for a website that is online already."
+            else "- The agent on the user's computer is not connected at the moment. It is needed to read the project, to build, and for "
+            "every deployment, also to Vercel, because a deployment begins with reading the project. It is NOT needed for the vault, "
+            "for any page, or for a website that is online already."
         )
         if source.busy:
             lines.append(f"- {source.for_people()}")

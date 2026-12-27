@@ -16,8 +16,9 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { JobCard } from "./job/JobCard";
+import { Stage } from "./job/Stage";
 import { over, type Job } from "./job/types";
-import { useJob, useJobStore, useShowMe } from "./job/useJob";
+import { takeUp, useJob, useJobStore, useShowMe } from "./job/useJob";
 import { Switch } from "./parts";
 import { useRemember } from "./Remembered";
 import { Said } from "./Said";
@@ -209,13 +210,11 @@ export function EngineerPanel() {
       );
       if (done) {
         add({ who: "engineer", text: String(done.answer ?? written) });
-        // A job that is on its way is finished first. The new one is the next.
-        const busy = useJobStore.getState().job;
-        if (done.job && (!busy || busy.status !== "running")) takeJob(done.job as Job);
+        if (done.job) await takeUp(done.job as Job);
       }
       setAnswer("");
     },
-    [add, entries, show, stream, takeJob],
+    [add, entries, show, stream],
   );
   useEffect(() => {
     const asked: Asked = (question) => void ask(question);
@@ -236,6 +235,7 @@ export function EngineerPanel() {
         data-engineer
         className="pointer-events-none fixed bottom-5 right-5 z-40 flex max-w-sm flex-col items-end gap-3"
       >
+        <Stage job={job} />
         {job ? (
           <div className="pointer-events-auto relative max-h-[70vh] w-80 max-w-[calc(100vw-2.5rem)] overflow-y-auto rounded-xl shadow-lg">
             {over(job) ? (
@@ -332,6 +332,7 @@ export function EngineerPanel() {
       data-engineer
       className="fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l border-border bg-card shadow-2xl"
     >
+      <Stage job={job} />
       <header className="flex items-center justify-between gap-3 border-b border-border px-5 py-3">
         <div className="flex items-center gap-3">
           <span className="flex size-8 items-center justify-center rounded-full bg-sky-600 text-white">

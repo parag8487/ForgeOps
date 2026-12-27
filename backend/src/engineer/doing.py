@@ -43,8 +43,8 @@ class Call:
 
 @dataclass(frozen=True, slots=True)
 class Spot:
-    """A field or button on a page: `testid:…`, `id:…`, `label:…` for the field with that label, `text:…` for a button. Only
-    `open:…` is really pressed: a choice that shows other fields and stores nothing."""
+    """A field or button on a page: `testid:…`, `id:…`, `label:…` for the field with that label, `text:…` for a button,
+    `now:…` for what is being worked on in a list. Only `open:…` is really pressed: a choice that shows other fields and stores nothing."""
 
     at: str
     #: What appears in the field. Empty for a button, which is pressed.
@@ -75,6 +75,9 @@ class Now:
     key: str = ""
     #: For `done`: where the result is.
     link: tuple[str, str] | None = None
+    #: The computer has to be connected to this project: the page shows the whole command, with a code it makes itself. The
+    #: code never comes here, because it is kept nowhere in the clear.
+    pair: Mapping[str, Any] | None = None
 
 
 class Cannot(Exception):  # noqa: N818 - it reads as what it says

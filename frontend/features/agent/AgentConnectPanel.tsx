@@ -28,6 +28,7 @@ import {
 import { UninstallDialog } from "./UninstallDialog";
 import {
   archiveName,
+  connectCommand,
   detectPlatform,
   installOnPathCommand,
   PLATFORM_LABELS,
@@ -131,24 +132,13 @@ export function AgentConnectPanel({
   const shells = shellsFor(active);
   const activeShell: Shell = shell !== undefined && shells.includes(shell) ? shell : shells[0];
 
-  const connectCommand = renderCommand({
-    verb: "connect",
+  const connecting = connectCommand({
+    code,
+    backend: info.data?.backend_ws_url,
+    projectId,
+    folder: workspacePath,
     platform: active,
     shell: activeShell,
-    location: { kind: "on-path" },
-    flags: {
-      code: code ?? "<paste the code above>",
-      backend: info.data?.backend_ws_url || "<loading>",
-      ...(projectId === undefined ? {} : { project: projectId }),
-      // Omitted rather than rendered empty when the project records no path: a `--workspace ""` would
-      // be a command that fails on a quoting error rather than one that says what is missing.
-      ...(workspacePath === undefined || workspacePath.trim() === ""
-        ? {}
-        : { workspace: workspacePath }),
-      // Agents before 0.2.3 stop when they served another project and this is missing. Later ones need no such word, and
-      // where there was no pairing it changes nothing. The earlier pairing stays valid until somebody revokes it below.
-      replace: true,
-    },
   });
 
   const doctorCommand = renderCommand({
@@ -249,7 +239,7 @@ export function AgentConnectPanel({
         <li className="space-y-1">
           <p className="font-medium">3. Connect</p>
           <CommandBlock
-            command={connectCommand}
+            command={connecting}
             caption="Pairs, indexes this machine's working tree, and stays running to apply approved change sets."
             testId="connect-command"
           />

@@ -39,7 +39,7 @@ _BUSY: Final = frozenset(
         "plan-not-ready",
     }
 )
-_NO_AGENT: Final = frozenset({"no-agent", "device-not-connected"})
+_NO_AGENT: Final = frozenset({"no-agent", "device-not-connected", "agent-disconnected"})
 _NO_ACCOUNT: Final[Mapping[str, str]] = {
     "no-github": "GitHub",
     "github-link-absent": "GitHub",

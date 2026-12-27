@@ -80,3 +80,140 @@
     @apply bg-background text-foreground;
   }
 }
+
+/* The engineer at work: a glow around the whole screen, one mouse that stays on it, and what it types. */
+.engineer-glow {
+  position: fixed;
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
+  box-shadow:
+    inset 0 0 0 3px rgb(56 189 248 / 0.95),
+    inset 0 0 46px 10px rgb(14 165 233 / 0.55),
+    inset 0 0 150px 36px rgb(14 165 233 / 0.24);
+  animation: engineer-breathe 2.6s ease-in-out infinite;
+}
+.engineer-glow[data-mood="yours"] {
+  box-shadow:
+    inset 0 0 0 3px rgb(56 189 248 / 0.6),
+    inset 0 0 40px 6px rgb(14 165 233 / 0.3);
+  animation: none;
+}
+@keyframes engineer-breathe {
+  50% {
+    opacity: 0.55;
+  }
+}
+.engineer-hand {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms;
+}
+.engineer-hand[data-on] {
+  opacity: 1;
+}
+.engineer-hand > * {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.engineer-mouse {
+  transition: transform 380ms cubic-bezier(0.3, 0.1, 0.2, 1);
+}
+.engineer-arrow {
+  filter: drop-shadow(0 2px 5px rgb(2 132 199 / 0.55));
+  transition: transform 110ms;
+  transform-origin: 4px 3px;
+}
+.engineer-arrow[data-down] {
+  transform: scale(0.78);
+}
+.engineer-label {
+  position: absolute;
+  left: 22px;
+  top: 24px;
+  white-space: nowrap;
+  border-radius: 999px;
+  background: rgb(2 132 199);
+  padding: 2px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: white;
+  box-shadow: 0 2px 8px rgb(2 132 199 / 0.45);
+}
+.engineer-ring {
+  border-radius: 8px;
+  box-shadow:
+    0 0 0 2px rgb(14 165 233),
+    0 0 0 7px rgb(14 165 233 / 0.22);
+  opacity: 0;
+  transition:
+    transform 380ms cubic-bezier(0.3, 0.1, 0.2, 1),
+    width 380ms,
+    height 380ms,
+    opacity 150ms;
+}
+.engineer-ring[data-on] {
+  opacity: 1;
+}
+.engineer-wave::after {
+  content: "";
+  position: absolute;
+  left: -20px;
+  top: -20px;
+  width: 46px;
+  height: 46px;
+  border-radius: 999px;
+  border: 3px solid rgb(14 165 233);
+  background: rgb(14 165 233 / 0.25);
+  animation: engineer-wave 480ms ease-out forwards;
+}
+@keyframes engineer-wave {
+  from {
+    transform: scale(0.2);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+}
+.engineer-typed {
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  white-space: pre;
+  border: 1px solid rgb(14 165 233);
+  background: var(--color-background);
+}
+.engineer-typed[data-writing]::after {
+  content: "";
+  width: 1.5px;
+  height: 1.2em;
+  margin-left: 1px;
+  background: currentColor;
+}
+/* The card of the job stands beside the page while it works, and covers nothing of it. */
+@media (min-width: 1100px) {
+  main {
+    transition: padding-right 250ms;
+  }
+  body[data-engineer-works] main {
+    padding-right: 23.5rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .engineer-glow,
+  .engineer-wave::after {
+    animation: none;
+  }
+  .engineer-mouse,
+  .engineer-ring,
+  main {
+    transition: none;
+  }
+}
