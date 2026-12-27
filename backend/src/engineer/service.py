@@ -34,7 +34,15 @@ from .checks import (
     proposal_problems,
     to_carry_out,
 )
-from .diagnosis import Diagnosis, Failure, diagnosis_problems, known_cause, without_own_work
+from .diagnosis import (
+    Diagnosis,
+    Failure,
+    diagnosis_problems,
+    known_cause,
+    only_the_quote_is_wrong,
+    with_a_real_quote,
+    without_own_work,
+)
 from .improving import Improvement, improve_instruction, improvement_problems
 from .thinking import (
     Abilities,
@@ -185,18 +193,30 @@ class Engineer:
         """Why a deployment failed and which files have to change, or what only the user can do about it."""
         if (known := known_cause(failure)) is not None:
             return Outcome(known)
+        good_enough: list[Diagnosis] = []
+
+        def check(value: Diagnosis) -> list[str]:
+            if only_the_quote_is_wrong(value, failure, dossier):
+                good_enough.append(value)
+            return diagnosis_problems(value, failure, dossier)
+
         answer = await ask_structured(
             self._model,
             instruction=diagnose_instruction(dossier, plan, failure, abilities, budget=self._budget),
             schema=Diagnosis,
-            check=lambda value: diagnosis_problems(value, failure, dossier),
+            check=check,
             on_thought=watcher.thought,
             on_wait=self._waiting(watcher),
             sleep=self._sleep,
         )
         if answer.value is None:
-            raise EngineerError(plain_reason(answer.failure))
-        return Outcome(without_own_work(answer.value), answer.usage, answer.endpoint_id)
+            if not good_enough:
+                raise EngineerError(plain_reason(answer.failure))
+            # The cause and the changes were right, and only the line it was read from was not copied well. A deployment is
+            # not given up for that.
+            answer.value = good_enough[-1]
+        settled = with_a_real_quote(without_own_work(answer.value), failure)
+        return Outcome(settled, answer.usage, answer.endpoint_id)
 
     async def improve(
         self,

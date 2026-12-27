@@ -110,6 +110,8 @@ type CommandOutcome struct {
 	Output         string
 	BackupManifest json.RawMessage
 	Hashes         map[string]string
+	// Said is what was done, for the log on this computer.
+	Said string
 }
 
 // CommandRunner executes one verified command. `executor.Dispatcher` (leaf 8.7) is the
@@ -688,11 +690,16 @@ func (s *liveSession) execute(ctx context.Context, frame commandFrame) {
 	// A SUCCESSFUL command used to log nothing at all, so "the agent executed it and the backend
 	// lost the result" and "the agent never received it" produced identical evidence: an empty
 	// agent log and a change set stuck at `applying`. One line per command closes that.
-	s.manager.logger.Info("command executed",
-		zap.String("command_id", commandID),
-		zap.String("operation", string(verified.Operation())),
-		zap.String("status", outcome.Status),
-		zap.Int("files", len(outcome.Hashes)))
+	told := []zap.Field{
+		zap.String("operation", string(verified.Operation())), zap.String("status", outcome.Status), zap.String("command_id", commandID),
+	}
+	// "files: 0" stood behind every command that writes none, also behind one that had just read a whole project.
+	if outcome.Said != "" {
+		told = append(told, zap.String("done", outcome.Said))
+	} else if len(outcome.Hashes) > 0 {
+		told = append(told, zap.Int("files_written", len(outcome.Hashes)))
+	}
+	s.manager.logger.Info("command executed", told...)
 	s.notify(execCtx, "command.result", result)
 }
 

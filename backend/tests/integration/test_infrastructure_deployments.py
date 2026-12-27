@@ -151,11 +151,9 @@ async def test_nothing_is_made_before_somebody_has_seen_what_it_costs(
     assert asked["aws"]["profile"] == "work" and asked["aws"]["region"] == "us-east-1"
     assert asked["aws"]["state_bucket"] == SEEN["state_bucket"]
     assert asked["variables"] == {"SESSION_SECRET": "a-real-looking-secret"}
-    assert (asked["directory"], asked["environment_name"], asked["project_name"]) == (
-        "infra",
-        "live",
-        "indexed-subject",
-    )
+    assert (asked["directory"], asked["environment_name"]) == ("infra", "live")
+    # Other tests leave projects of the same name behind, and then this one has its id in its name. See `naming`.
+    assert asked["project_name"] in {"indexed-subject", f"indexed-subject-{project_id[:8]}"}
     assert asked["images"] == [{"name": "web", "dockerfile": "Dockerfile"}]
     waiting = await shop.read(deployment)
     assert (waiting["status"], waiting["change_set_id"], waiting["healthy"]) == ("planning", None, None)

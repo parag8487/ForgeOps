@@ -87,7 +87,7 @@ async def test_it_knows_which_values_the_page_asks_for_itself(
     provider.answers = [json.dumps({"worth_saying": False})]
     await _observe(client, project_id)
     told = provider.prompts[-1]
-    assert "not stored yet: TF_VAR_db_password" in told and "asks for them itself" in told
+    assert "not stored in ForgeOps: TF_VAR_db_password" in told and "asks for them itself" in told
 
     # A file that was switched off takes its step with it, and is nothing to talk about any more.
     plan = (await client.get(f"/api/v1/projects/{project_id}/plans?limit=1")).json()["plans"][0]
@@ -200,3 +200,98 @@ async def test_another_tenants_project_is_not_talked_about(client: AsyncClient, 
         refused = await client.post(f"/api/v1/engineer/{path}", json={"project_id": somewhere, "page": "/", **body})
         assert refused.status_code == 403
     assert provider.prompts == []
+
+
+async def _ask(client: AsyncClient, project_id: str, question: str, **more: Any) -> dict[str, Any]:
+    answer = await client.post("/api/v1/engineer/ask", json={"question": question, "project_id": project_id, **more})
+    assert answer.status_code == 200, answer.text
+    event, data = frames(answer.text)[-1]
+    assert event == "complete", data
+    return dict(data)
+
+
+async def _running(app: Any, project_id: str, *, status: str = "running") -> str:
+    from sqlalchemy import text
+
+    from .readiness_app_support import USER
+
+    run = uuid.uuid4()
+    async with app.state.sessionmaker() as session:
+        await session.execute(
+            text(
+                "INSERT INTO autonomous_deployments (id, project_id, attempt_number, status, strategy, configuration, "
+                "progress_pct, payload_hash, created_by, dispatch_status, fence_token, log_sequence_counter, "
+                "outbox_sequence_counter, started_at, lease_expires_at, current_stage) VALUES (:r, :p, 2, :s, 'plan', "
+                "CAST(:c AS jsonb), 60, 'x', :u, 'pending', 0, 1, 0, now() - interval '4 minutes', now() + interval '5 minutes', "
+                "'deliver_1')"
+            ),
+            {
+                "r": run,
+                "p": uuid.UUID(project_id),
+                "s": status,
+                "u": USER,
+                "c": json.dumps({"plan_steps": [{"kind": "compose", "title": "Start it here"}]}),
+            },
+        )
+        for at, (name, state) in enumerate(
+            [("G1_blueprint", "succeeded"), ("deliver_1", "running"), ("G7_verification", "pending")]
+        ):
+            await session.execute(
+                text(
+                    "INSERT INTO autonomous_deployment_stages (id, run_id, stage_name, position, status, progress_pct, metadata, "
+                    "started_at) VALUES (gen_random_uuid(), :r, :n, :at, :s, 0, '{}', now() - interval '3 minutes')"
+                ),
+                {"r": run, "n": name, "at": at, "s": state},
+            )
+        await session.execute(
+            text(
+                "INSERT INTO autonomous_deployment_logs (run_id, log_seq, level, stage_name, message) "
+                "VALUES (:r, 1, 'INFO', 'deliver_1', '#10 [builder 4/6] RUN npm install')"
+            ),
+            {"r": run},
+        )
+        await session.commit()
+    return str(run)
+
+
+async def test_a_running_deployment_is_the_first_thing_the_engineer_knows(
+    client: AsyncClient, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    run = await _running(readiness_app, project_id)
+    provider.answers = ["Yes, it is building the image now."]
+    await _ask(client, project_id, "is it getting deployed? how much time?")
+    [prompt] = provider.prompts
+    now = prompt[prompt.index("## RIGHT NOW\n") : prompt.index("## WHAT YOU CAN DO FOR THEM")]
+    assert "A DEPLOYMENT IS RUNNING: attempt 2, for 4 minutes" in now and run in now
+    assert "at step 2 of 3, 'Start it here', for 3 minutes" in now and "Done: read the project" in now
+    assert "RUN npm install" in now, "the last lines of its log"
+    assert "It is newer than anything in the conversation" in now
+    assert prompt.rstrip().endswith("is it getting deployed? how much time?"), (
+        "what is asked stands last, behind the code"
+    )
+
+    # While it runs nobody is spoken to unasked, because a repair may need what the provider still allows today.
+    assert await _observe(client, project_id) == {"remark": None, "why": "deploying"} and len(provider.prompts) == 1
+
+
+async def test_the_engineer_does_what_it_is_told_and_the_values_are_really_there(
+    client: AsyncClient, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    await _planned(client, project_id, provider)
+    provider.answers = [
+        'I am filling them in.\n\n```do\n{"actions": [{"do": "store_placeholders", "asked": true}]}\n```'
+    ]
+    done = await _ask(client, project_id, "go to the vault and add dummy values")
+    assert done["answer"] == "I am filling them in."
+    [action] = done["actions"]
+    assert action["ask"] is False and action["calls"]
+    names = {call["body"]["key"] for call in action["calls"]}
+    for call in action["calls"]:
+        kept = await client.request(call["method"], f"/api/v1{call['path']}", json=call["body"])
+        assert kept.status_code == 200, kept.text
+    listed = (await client.get(f"/api/v1/secrets?project_id={project_id}")).json()
+    assert names <= {one["key"] for one in listed}
+
+    # Now that they are there, nobody can overwrite them this way.
+    provider.answers = ['Done.\n```do\n{"actions": [{"do": "store_placeholders", "asked": true}]}\n```']
+    assert (await _ask(client, project_id, "again"))["actions"] == []

@@ -489,6 +489,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     # which is a true statement an operator can act on.
     app.state.notification_service = NotificationService(channels=compose_channels(settings))
     from .cloud.accounts import CloudAccounts
+    from .cloud.routes import look_again
     from .cloud.settler import CloudSettler
     from .deployments.autonomous_recovery import resume_stopped_runs
     from .deployments.dispatcher import DeploymentDispatcher
@@ -502,6 +503,8 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     # Protocol it declares itself, so it never names `incidents`.
     from .incidents.healer import IncidentHealer
     from .incidents.recorders import DeploymentIncidents, IncidentConclusions
+    from .integrations.cloudflare import CloudflareLogins
+    from .live.routes import Watch
     from .secrets.deployment_variables import StoredVariables
     from .secrets.registry_credentials import SecretStoreRegistryCredentials
 
@@ -679,6 +682,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         lessons=app.state.lessons,
     )
     app.state.cloud_accounts = CloudAccounts(pepper=settings.envelope_pepper.get_secret_value())
+    app.state.look_at_account = look_again
     app.state.infrastructure_plans = InfrastructurePlans(
         deployments=app.state.deployment_service,
         settler=deployment_settler,
@@ -707,6 +711,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         links=lambda: app.state.github_link_service,
         live=agent_hub.has_live_session,
     )
+    app.state.live_watch = Watch(sessionmaker)
     # A project from GitHub is copied and read as soon as its agent is there.
     keeper_task = asyncio.create_task(app.state.project_keeper.run())
     app.state.governance_chokepoint = GovernanceChokepoint(
@@ -751,6 +756,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         registry_credential_provider=SecretStoreRegistryCredentials(app.state.secret_store),
         deployment_variables=app.state.deployment_variables,
         cloud_logins=app.state.cloud_accounts,
+        platform_logins=CloudflareLogins(pepper=settings.envelope_pepper.get_secret_value()),
     )
     app.state.chokepoint = app.state.governance_chokepoint
     app.state.mcp_task_store = mcp_task_store
@@ -1012,6 +1018,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
         unanswered_task.cancel()
         watch_task.cancel()
         keeper_task.cancel()
+        await app.state.live_watch.close()
         resume_task.cancel()
         bundle_task.cancel()
         revocation_task.cancel()
@@ -1163,10 +1170,12 @@ def create_app() -> FastAPI:
     # authenticated instead by a single-use `state` this server minted and bound to the user who asked.
     # A route whose authentication `require_principal` cannot express must not sit under it and look as
     # though it does. Neither router adds a way to sign in: Authentik OIDC remains the only one.
+    from .integrations.cloudflare import router as cloudflare_router
     from .integrations.routes import callback_router as github_callback_router
     from .integrations.routes import router as integrations_router
 
     app.include_router(integrations_router, dependencies=changes)
+    app.include_router(cloudflare_router, dependencies=changes)
     app.include_router(github_callback_router)
 
     # §2.1. Every route under `require_principal` at the router, and every mutation audited. It is NOT a
@@ -1185,7 +1194,9 @@ def create_app() -> FastAPI:
     from .deployments.live import overview_router as deployment_overview_router
     from .deployments.live import router as deployment_live_router
     from .deployments.routes import router as deployments_router
+    from .live.routes import router as live_router
 
+    app.include_router(live_router, dependencies=changes)
     app.include_router(deployments_router, dependencies=changes)
     app.include_router(deployment_live_router, dependencies=changes)
     app.include_router(deployment_overview_router, dependencies=changes)

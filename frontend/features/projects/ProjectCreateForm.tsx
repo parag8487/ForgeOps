@@ -8,6 +8,7 @@ import { api, queryKeys } from "@/lib/api";
 import { GovernanceRefusal } from "@/components/ui/governance-refusal";
 import { GitHubConnection, useGitHubLink } from "@/features/integrations/GitHubConnection";
 import { RepositoryPicker, type RepositoryItem } from "@/features/integrations/RepositoryPicker";
+import { useCurrentProjectStore } from "@/lib/current-project";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { ProjectResponse } from "./types";
@@ -28,6 +29,7 @@ export function ProjectCreateForm({
   const [parentDirectory, setParentDirectory] = useState("");
 
   const link = useGitHubLink();
+  const workOn = useCurrentProjectStore((state) => state.setProjectId);
 
   const create = useMutation({
     mutationFn: () =>
@@ -45,6 +47,8 @@ export function ProjectCreateForm({
             settings: {},
           }),
     onSuccess: (project) => {
+      // Whoever adds a project goes on with that one, on every page.
+      workOn(project.id);
       void queryClient.invalidateQueries({ queryKey: queryKeys.projects.all });
       setName("");
       setPath("");

@@ -115,6 +115,8 @@ export function LookAfter({
   const stopped =
     now.data?.paused ?? (parts.length > 0 && parts.every((one) => STOPPED.test(one.state)));
   const cluster = now.data?.kind === "kubernetes" || now.data?.kind === "helm";
+  // A website on a platform has no container to restart, and nothing to pause.
+  const hosted = ["vercel", "cloudflare"].includes(String(deployment.delivery?.kind));
   return (
     <section aria-labelledby="now" className="space-y-4" data-testid="deployment-now">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -130,7 +132,7 @@ export function LookAfter({
           >
             {now.isFetching ? <Loader2 className="animate-spin" /> : <RefreshCw />} Look again
           </Button>
-          {stopped ? null : (
+          {stopped || hosted ? null : (
             <Button
               size="sm"
               variant="outline"
@@ -141,15 +143,17 @@ export function LookAfter({
               <RotateCw /> Restart
             </Button>
           )}
-          <Button
-            size="sm"
-            variant="outline"
-            data-testid={`act-${stopped ? "resume" : "pause"}`}
-            disabled={act.isPending || parts.length === 0}
-            onClick={() => act.mutate(stopped ? "resume" : "pause")}
-          >
-            {stopped ? <Play /> : <Pause />} {stopped ? "Start it again" : "Pause"}
-          </Button>
+          {hosted ? null : (
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid={`act-${stopped ? "resume" : "pause"}`}
+              disabled={act.isPending || parts.length === 0}
+              onClick={() => act.mutate(stopped ? "resume" : "pause")}
+            >
+              {stopped ? <Play /> : <Pause />} {stopped ? "Start it again" : "Pause"}
+            </Button>
+          )}
         </div>
       </div>
       {act.isPending ? (
@@ -391,12 +395,14 @@ export function TakeDown({
   deployment,
   environment,
   inAws,
+  kind,
   onStarted,
 }: {
   projectId: string;
-  deployment: Deployment;
+  deployment: Pick<Deployment, "id">;
   environment: string;
   inAws: boolean;
+  kind?: string | null;
   onStarted: (started: Started) => void;
 }) {
   const client = useQueryClient();
@@ -434,7 +440,9 @@ export function TakeDown({
       <p>
         {inAws
           ? `Everything ForgeOps has made for ${environment} in AWS is deleted, databases and buckets included. First I show you exactly what that is.`
-          : `What runs in ${environment} is removed. What is stored in volumes stays.`}
+          : kind === "vercel" || kind === "cloudflare"
+            ? `The website is removed from ${kind === "vercel" ? "Vercel" : "Cloudflare Pages"}, and its address stops working.`
+            : `What runs in ${environment} is removed. What is stored in volumes stays.`}
       </p>
       <label className="block max-w-xs space-y-1.5">
         <span className="font-medium">Type {environment} to go on</span>

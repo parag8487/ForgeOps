@@ -36,6 +36,8 @@ from ..core.plan_store import PlanState, load_plan
 from ..environments.service import EnvironmentService
 from .breaker import CircuitOpenError, DeploymentCircuitBreaker
 from .infrastructure import InfrastructurePlans
+from .naming import outside_name, slug
+from .preflight import refuse_the_impossible
 from .service import DeploymentRecord, DeploymentService
 
 router = APIRouter(
@@ -315,7 +317,7 @@ async def request_deployment(
 
 #: How a plan's step travels to the agent. `github` and `vercel` are carried out by the platform's own services, and a
 #: `manual` step by the user.
-_AGENT_STEPS = frozenset({"docker", "compose", "kubernetes", "helm", "opentofu"})
+_AGENT_STEPS = frozenset({"docker", "compose", "kubernetes", "helm", "opentofu", "cloudflare"})
 
 
 async def _plan_step(
@@ -374,6 +376,14 @@ async def _has_a_page(session: AsyncSession, plan: PlanState) -> bool:
     return bool(found.scalar_one())
 
 
+def site_name(project: str, environment: str, kind: str) -> str:
+    """The name of a website on Cloudflare Pages. Every environment but production has a site of its own."""
+    whole = project if kind == "production" else f"{project}-{environment}"
+    # The end tells two projects with one long name apart, so it is the middle that is left out.
+    name = slug(whole)
+    return (name if len(name) <= 58 else f"{name[:40].strip('-')}-{name[-17:].strip('-')}") or "forgeops-site"
+
+
 async def _deliver_step(
     request: Request,
     session: AsyncSession,
@@ -385,6 +395,7 @@ async def _deliver_step(
     body: DeploymentRequest,
 ) -> dict[str, Any]:
     """Ask governance for one step of a plan, and record it whatever the answer is."""
+    await refuse_the_impossible(request, session, principal, plan=plan, steps=[step], environment_id=environment.id)
     settings = step.settings
     directory = (settings.directory or "").strip("/")
     files = [*step.files]
@@ -398,6 +409,11 @@ async def _deliver_step(
     }
     if step.kind in {"docker", "compose"} and await _has_a_page(session, plan):
         delivery["page"] = True
+    if step.kind == "cloudflare":
+        delivery["named"] = await outside_name(session, plan.project_id)
+        delivery["site"] = site_name(delivery["named"], environment.name, environment.kind)
+        [site] = settings.sites[:1] or [None]
+        files = [(site.dockerfile or site.directory or ".") if site else "."]
     if step.kind == "opentofu":
         delivery |= {"directory": directory, "var_files": [f for f in step.files if f.endswith(".tfvars")]}
         files = [directory or "."]
@@ -436,6 +452,8 @@ async def deliver(
 ) -> dict[str, Any]:
     """Start one delivery, whether it is new, an earlier version again, or taking one down."""
     if delivery["kind"] == "opentofu":
+        if delivery.get("cloud") == "aws":
+            delivery = {"named": await outside_name(session, project_id), **delivery}
         if (
             delivery.get("cloud") == "aws"
             and await request.app.state.cloud_accounts.where(session, environment_id=environment.id) is None

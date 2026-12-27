@@ -4,7 +4,7 @@
 
 Point ForgeOps at a project. It scores how ready the project is, asks the questions an experienced engineer would ask,
 proposes each file with its reason, writes the ones you approve, and delivers them: to Docker on your computer, to a
-Kubernetes cluster, to **AWS**, to GitHub or to Vercel. When something fails, it reads the exact output and corrects what
+Kubernetes cluster, to **AWS**, to GitHub, to Vercel or to Cloudflare Pages. When something fails, it reads the exact output and corrects what
 caused it. You decide which files it writes, and you see every price before anything is made.
 
 ### Why ForgeOps matters
@@ -286,7 +286,7 @@ decision, an approval and a backup.
 | Kubernetes, Helm    | applied to the cluster you choose, followed until the rollout is finished                                                                                                                   |
 | AWS                 | an OpenTofu module written for this project: containers, functions, virtual machines, databases, queues, buckets, websites, whatever it needs. Planned, priced, agreed to, applied, watched |
 | Google Cloud, Azure | through OpenTofu                                                                                                                                                                            |
-| GitHub, Vercel      | through their APIs                                                                                                                                                                          |
+| GitHub, Vercel, Cloudflare | through their APIs                                                                                                                                                                          |
 
 ### Looks after it
 

@@ -4,9 +4,11 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/pflag"
 
@@ -193,16 +195,7 @@ func TestConnect_HasOnlyTheFlagsTheUIRenders(t *testing.T) {
 	// rather than only the repository gate.
 	want := map[string]bool{"code": true, "backend": true, "project": true, "workspace": true}
 
-	// `--replace` is DELIBERATELY NOT RENDERED, and the reason is that the UI cannot know its cost.
-	//
-	// It unpairs this device from whatever project it currently holds a certificate for. The web page
-	// printing the command has no idea what the operator's local agent is paired to — it cannot even
-	// know whether an agent is installed — so a rendered `--replace` would advise every reader to
-	// destroy a pairing that most of them do not have and some of them need.
-	//
-	// The CLI names it at the only moment it is relevant: in the refusal, where the agent has just read
-	// its own credential and can say which project it would be unpairing from. That is better placement
-	// than a checkbox on a page, so this is an exclusion rather than a gap.
+	// The page adds `--replace` for agents of earlier versions, which stop without it. This one moves by itself.
 	notRendered := map[string]bool{"replace": true}
 	got := map[string]bool{}
 	cmd.Flags().VisitAll(func(f *pflag.Flag) { got[f.Name] = true })
@@ -220,29 +213,60 @@ func TestConnect_HasOnlyTheFlagsTheUIRenders(t *testing.T) {
 	}
 }
 
-func TestConnect_AlreadyPairedWithCodeRefusesWithoutReplace(t *testing.T) {
-	app := connectApp(t, map[string]string{
-		"AGENT_BACKEND_WSS_URL": "ws://127.0.0.1:1/api/v1/ws/agent",
-	})
+// pairedApp is an agent that serves project-123, in front of a backend nobody can reach.
+func pairedApp(t *testing.T) (*App, *session.FileStore) {
+	t.Helper()
+	app := connectApp(t, map[string]string{"AGENT_BACKEND_WSS_URL": "ws://127.0.0.1:1/api/v1/ws/agent"})
 	store, err := app.CredentialStore()
 	if err != nil {
 		t.Fatalf("CredentialStore: %v", err)
 	}
-	err = store.Save(t.Context(), session.Credentials{
-		DeviceID:    "device-123",
-		ProjectID:   "project-123",
-		DeviceToken: []byte("token-123"),
-	})
-	if err != nil {
+	if err := store.Save(t.Context(), session.Credentials{DeviceID: "device-123", ProjectID: "project-123", DeviceToken: []byte("token-123")}); err != nil {
 		t.Fatalf("store.Save: %v", err)
 	}
+	return app, store
+}
 
-	_, err = runConnect(t, app, "--code", "NEWCOD")
-	if err == nil {
-		t.Fatal("connect must refuse when --code is passed to an already paired agent without --replace")
+func TestConnect_ACodeThatDoesNotWorkCostsNothing(t *testing.T) {
+	for _, more := range [][]string{nil, {"--replace"}, {"--project", "project-456"}} {
+		app, store := pairedApp(t)
+		_, err := runConnect(t, app, append([]string{"--code", "NEWCOD"}, more...)...)
+		if err == nil {
+			t.Fatal("nobody answers there, so it cannot have worked")
+		}
+		if strings.Contains(err.Error(), "re-run") || !strings.Contains(err.Error(), "still serves project project-123, as before") {
+			t.Errorf("%v: it has to say that nothing changed, and to ask for no other command: %v", more, err)
+		}
+		kept, err := store.Load(t.Context())
+		if err != nil || kept.DeviceID != "device-123" || string(kept.DeviceToken) != "token-123" {
+			t.Errorf("%v: the earlier pairing is gone: %+v, %v", more, kept.DeviceID, err)
+		}
 	}
-	if !strings.Contains(err.Error(), "--replace") {
-		t.Errorf("refusal should mention --replace, got: %v", err)
+}
+
+func TestConnect_TheSameCommandAgainGoesOn(t *testing.T) {
+	app, _ := pairedApp(t)
+	// The code was used the first time. The project is the one this agent serves, so there is nothing to refuse.
+	// It stays connected from then on, as it should, so somebody has to stop it here.
+	ctx, stop := context.WithTimeout(t.Context(), 3*time.Second)
+	defer stop()
+	cmd := newConnectCmd(app)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetContext(ctx)
+	cmd.SetArgs([]string{"--code", "USEDUP", "--project", "project-123"})
+	err := cmd.Execute()
+	if !strings.Contains(out.String(), "already connected to this project; the code was not needed") {
+		t.Fatalf("it did not go on: %v\n%s", err, out.String())
+	}
+}
+
+func TestConnect_AnotherProjectWithoutACodeSaysWhatToDo(t *testing.T) {
+	app, _ := pairedApp(t)
+	_, err := runConnect(t, app, "--project", "project-456")
+	if err == nil || !strings.Contains(err.Error(), "Make a code for the other one on the Pairing page") {
+		t.Errorf("it does not say how to go on: %v", err)
 	}
 }
 

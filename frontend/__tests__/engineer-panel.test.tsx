@@ -10,7 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeServer, Frames, Refusal } from "./support/fake-server";
 
 let pathname = "/readiness";
-vi.mock("next/navigation", () => ({ usePathname: () => pathname }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => pathname,
+  useRouter: () => ({ push: vi.fn() }),
+}));
 
 import { askEngineer, EngineerPanel } from "@/features/engineer/EngineerPanel";
 import { Remembered } from "@/features/engineer/Remembered";

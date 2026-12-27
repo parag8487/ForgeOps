@@ -11,24 +11,19 @@ import { api } from "@/lib/api";
 import { onActivity, type Activity } from "@/lib/activity";
 import { projectIn, useCurrentProjectStore } from "@/lib/current-project";
 import { getAccessToken } from "@/lib/session";
+import { onTold, type Remark } from "@/lib/told";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { Switch } from "./parts";
 import { useRemember } from "./Remembered";
 import { Said } from "./Said";
-import { useEngineerStream } from "./useEngineerStream";
-
-interface Remark {
-  kind: "advice" | "warning" | "next_step" | "well_done";
-  text: string;
-  because: string;
-  open: { path: string; label: string } | null;
-}
+import { useActions, type Action } from "./useActions";
+import { problemText, useEngineerStream } from "./useEngineerStream";
 
 type Line =
   | { who: "engineer"; remark: Remark }
-  | { who: "user" | "engineer"; text: string; remark?: undefined };
+  | { who: "user" | "engineer"; text: string; actions?: Action[]; remark?: undefined };
 type Entry = Line & { id: number };
 
 /** Whether the engineer looks along without being asked. The user's choice, kept in this browser. */
@@ -52,6 +47,8 @@ export function askEngineer(question: Question): void {
 
 /** How long a remark stays over the page. After that it waits in the panel, and the button says so. */
 const SHOWN_MS = 20_000;
+/** The most that can be asked at once. Enough for the output of a command, which is what people ask about. */
+const LONGEST = 20_000;
 /** How long to wait for a pause in what the user does. A form that saves five values is one thing done, not five. */
 const PAUSE_MS = 2500;
 
@@ -79,6 +76,7 @@ export function EngineerPanel() {
   const counter = useRef(0);
   const did = useRef<Activity[]>([]);
   const end = useRef<HTMLDivElement | null>(null);
+  const act = useActions();
 
   const add = useCallback((line: Line) => {
     counter.current += 1;
@@ -91,6 +89,34 @@ export function EngineerPanel() {
   useEffect(() => {
     where.current = { pathname, projectId };
   }, [pathname, projectId]);
+
+  // What happens is known the moment it does, and said without asking a model.
+  useEffect(
+    () =>
+      onTold((remark) => {
+        add({ who: "engineer", remark });
+        // Somebody who is looking at it already sees it. It is still written down for later.
+        if (remark.open?.path.split("?")[0] === where.current.pathname) return;
+        setBubble(remark);
+        setUnread((count) => count + 1);
+      }),
+    [add],
+  );
+
+  const carryOut = useCallback(
+    async (action: Action) => {
+      try {
+        const said = await act(action);
+        if (said) add({ who: "engineer", text: said });
+      } catch (error) {
+        add({
+          who: "engineer",
+          text: `That did not work: ${problemText(error)}`,
+        });
+      }
+    },
+    [act, add],
+  );
 
   useEffect(() => {
     if (!watching) return;
@@ -174,10 +200,20 @@ export function EngineerPanel() {
           setAnswer(written);
         },
       );
-      if (done) add({ who: "engineer", text: String(done.answer ?? written) });
+      if (done) {
+        const actions = (done.actions ?? []) as Action[];
+        add({
+          who: "engineer",
+          text: String(done.answer ?? written),
+          actions: actions.filter((one) => one.ask),
+        });
+        setAnswer("");
+        // What the user asked for goes at once. What costs money or deletes something waits for the button.
+        for (const action of actions.filter((one) => !one.ask)) await carryOut(action);
+      }
       setAnswer("");
     },
-    [add, entries, show, stream],
+    [add, carryOut, entries, show, stream],
   );
   useEffect(() => {
     const asked: Asked = (question) => void ask(question);
@@ -311,12 +347,12 @@ export function EngineerPanel() {
                 , and I am here on every page.
               </>
             ) : (
-              "Ask me anything about your project or its deployment. I have read the code, and I see what you do here, though never what you type into a form."
+              "Ask me anything, or tell me what to do: fill in test values, deploy again, take something down. I know what is going on here at every moment, and I have read your code. What you type into a form I never see."
             )}
           </p>
         ) : null}
         {entries.map((entry) => (
-          <Message key={entry.id} entry={entry} projectId={projectId} />
+          <Message key={entry.id} entry={entry} projectId={projectId} onAct={carryOut} />
         ))}
         {stream.running ? (
           <div className="space-y-2 text-sm">
@@ -351,7 +387,7 @@ export function EngineerPanel() {
             aria-label="Ask the engineer"
             rows={2}
             value={draft}
-            maxLength={4000}
+            maxLength={LONGEST}
             placeholder="Ask the engineer"
             onChange={(event) => setDraft(event.target.value)}
             onKeyDown={(event) => {
@@ -407,9 +443,38 @@ function UserSaid({ text, projectId }: { text: string; projectId: string | null 
   );
 }
 
-function Message({ entry, projectId }: { entry: Entry; projectId: string | null }) {
-  if (entry.who === "user") return <UserSaid text={entry.text} projectId={projectId} />;
-  if (!entry.remark) return <Said text={entry.text} />;
+function Message({
+  entry,
+  projectId,
+  onAct,
+}: {
+  entry: Entry;
+  projectId: string | null;
+  onAct: (action: Action) => Promise<void>;
+}) {
+  const [pressed, setPressed] = useState<string[]>([]);
+  if (entry.who === "user") return <UserSaid text={entry.text ?? ""} projectId={projectId} />;
+  if (!entry.remark) {
+    return (
+      <div className="space-y-2.5">
+        <Said text={entry.text} />
+        {entry.actions?.map((action) => (
+          <Button
+            key={action.id}
+            size="sm"
+            variant="outline"
+            disabled={pressed.includes(action.id)}
+            onClick={() => {
+              setPressed((now) => [...now, action.id]);
+              void onAct(action);
+            }}
+          >
+            {action.label}
+          </Button>
+        ))}
+      </div>
+    );
+  }
   const { remark } = entry;
   return (
     <div

@@ -193,3 +193,47 @@ def test_the_repair_is_told_the_error_the_cause_and_the_earlier_attempts() -> No
     ]
     text = repair_situation(history)
     assert ERROR.strip() in text and GOOD["cause"] in text and "wrong port" in text
+
+
+#: What stopped the owner's own deployment on 2026-12-27, as the agent sent it.
+WEBPACK = """[docker] #12 [builder 6/6] RUN npm run build
+[docker] #12 42.98 Failed to compile.
+[docker] #12 42.98 ./node_modules/ably/build/ably.js
+[docker] #12 42.98 Module parse failed: 'super' keyword outside a method (310:16)
+[docker] #12 42.98 File was processed with these loaders:
+[docker] #12 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1
+image build failed: the image web could not be built from Dockerfile"""
+
+
+async def test_a_quote_without_the_numbers_before_each_line_is_a_quote(dossier: ProjectDossier) -> None:
+    failure = Failure(phase="image build", text=WEBPACK, files=["Dockerfile"])
+    copied = (
+        "./node_modules/ably/build/ably.js\nModule parse failed: 'super' keyword outside a method (310:16)\n"
+        + "x" * 500
+    )
+    model = ScriptedModel(json.dumps(GOOD | {"log_quote": copied}))
+    result = await Engineer(model).diagnose(
+        dossier=dossier, plan=_plan(), failure=failure, abilities=Abilities(), watcher=Watcher()
+    )
+    assert len(model.prompts) == 1, "nobody is asked again for the form of a quote"
+    assert result.value.log_quote.splitlines()[1] == "Module parse failed: 'super' keyword outside a method (310:16)"
+    assert result.value.sure == "certain"
+
+
+async def test_a_right_repair_is_not_thrown_away_for_its_quote(dossier: ProjectDossier) -> None:
+    failure = Failure(phase="image build", text=WEBPACK, files=["Dockerfile"])
+    model = ScriptedModel(*[json.dumps(GOOD | {"log_quote": "webpack could not read a file"})] * 3)
+    result = await Engineer(model).diagnose(
+        dossier=dossier, plan=_plan(), failure=failure, abilities=Abilities(), watcher=Watcher()
+    )
+    assert len(model.prompts) == 3 and result.value.changes[0].path == "Dockerfile"
+    assert result.value.log_quote == "image build failed: the image web could not be built from Dockerfile"
+    assert result.value.sure == "likely", "what it was read from is not known, so it is no longer certain"
+    # One that nobody could act on is still refused.
+    from src.engineer.service import EngineerError
+
+    nothing = ScriptedModel(*[json.dumps(GOOD | {"changes": [], "log_quote": "made up words"})] * 3)
+    with pytest.raises(EngineerError):
+        await Engineer(nothing).diagnose(
+            dossier=dossier, plan=_plan(), failure=failure, abilities=Abilities(), watcher=Watcher()
+        )

@@ -8,6 +8,42 @@ commit as the work it describes, so a fresh clone answers "where are we?" withou
 history. Task statuses are exactly `done`, `in-progress` or `pending`; phase statuses are
 exactly `completed`, `in-progress`, `not-started` or `blocked`.
 
+### 2026-12-27: live pages, an engineer who acts, and deployments that say beforehand what cannot work
+
+Not released yet. One afternoon of real use found all of it; the causes stand in the
+[design](docs/superpowers/specs/2026-12-27-live-state-and-honest-deployments-design.md).
+
+- **Every page is up to date by itself.** `GET /api/v1/live` compares a small picture of the organisation once a second and says
+  what is different (`core/live_picture.py`, `live/routes.py`). The page asks for that again, and the engineer says it in a
+  sentence, without a model. A project that was just added is the one every page goes on with.
+- **The engineer knows what is going on, and does what it is told.** What runs now, its step, its age and the end of its log
+  stand first in what it is given (`engineer/right_now.py`). It can fill in test values, read the project, deploy again, stop,
+  restart, pause and take down (`engineer/acting.py`). Each is a call the page could make too, with the user's own rights. What
+  costs money or deletes something waits for a button, and a value that is there is never overwritten.
+- **What cannot work is refused before anything is built** (`core/feasibility.py`): services AWS has not opened for the account,
+  a step named after another platform than it goes to, a missing login, an agent that is too old. It says what to choose instead.
+  The engineer says so too when two answers exclude each other. An old refusal of AWS is asked about once more first.
+- **Two things that always stop a Node image are found in the files**: a lock file without what `package.json` asks for, and
+  `.next/standalone` in a project that does not make it (`core/node_facts.py`).
+- **A right repair is not thrown away for its quote.** Three correct diagnoses had been refused because the quoted log line was
+  too long or not copied to the letter.
+- **A first deployment to AWS that fails for good is taken down by itself**, so it costs nothing. Where something had worked
+  before, nothing is deleted without a person.
+- **Websites on Vercel are deployments like all others**: listed with their address, looked at, taken down. Schema `0045` lists
+  the ones from before. Only what ForgeOps made is removed; a project that was on Vercel earlier stays.
+- **Cloudflare Pages is a place of its own.** "Deploy to Cloudflare Pages" had gone to Vercel, because no step could reach
+  Cloudflare. The agent builds the site and Cloudflare's own program sends it. Needs an agent after `v0.2.2`.
+- **G1 to G8 are on the page of a run**, worked out from its stages, its log and its repairs (`deployments/gates_view.py`).
+- **Two projects of one name have nothing in common outside** (`deployments/naming.py`). Names in an AWS account came from the
+  project's name alone, so taking one down would have removed the images of the other.
+- **A new code moves the agent**, without `--replace`, and a code that does not work leaves the old pairing as it was. The
+  terminal says how many files were read, and no longer "files: 0" after each command.
+- **A website of your own is never touched.** Each one ForgeOps makes on Cloudflare carries the project's id as a setting.
+  One without it is neither written over nor deleted; the project takes another name when its own is taken.
+- Proven against a real Cloudflare account: published, opened, published again, taken down (`TestCloudflare_ForReal`).
+- Not proven: containers in a real AWS account, which
+  AWS has not opened yet.
+
 ### 2026-12-27: a deleted project is forgotten
 
 Not released yet. An administrator deleted a project, added it again, and was told "Not authorised" on every page.

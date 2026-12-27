@@ -212,7 +212,10 @@ HOST_ACTION_OPERATIONS: Final[frozenset[str]] = frozenset(
 #: What the server does itself. There is no agent to send a command to, and the same rules hold.
 GITHUB_PUBLISH_OPERATION: Final[str] = "github.publish"
 VERCEL_DEPLOY_OPERATION: Final[str] = "vercel.deploy"
-PUBLISH_OPERATIONS: Final[frozenset[str]] = frozenset({GITHUB_PUBLISH_OPERATION, VERCEL_DEPLOY_OPERATION})
+VERCEL_REMOVE_OPERATION: Final[str] = "vercel.remove"
+PUBLISH_OPERATIONS: Final[frozenset[str]] = frozenset(
+    {GITHUB_PUBLISH_OPERATION, VERCEL_DEPLOY_OPERATION, VERCEL_REMOVE_OPERATION}
+)
 #: How `governance.rego` names a decision that a rule of the organisation itself asked for. Nobody answers one of these by
 #: having asked for the change, and the second only somebody else can answer.
 RULE_WANTS_APPROVAL: Final[str] = "rules.approval"
@@ -301,6 +304,12 @@ class CloudLogins(Protocol):
     async def __call__(
         self, session: AsyncSession, *, project_id: uuid.UUID, environment_name: str, account_ref: str
     ) -> dict[str, Any] | None: ...
+
+
+class PlatformLogins(Protocol):
+    """How the agent signs in to the platform a website is published on, read when the command is signed."""
+
+    async def __call__(self, session: AsyncSession, *, deployment_id: str) -> dict[str, str] | None: ...
 
 
 class RegistryCredentialProvider(Protocol):
@@ -952,6 +961,7 @@ class GovernanceChokepoint:
         registry_credential_provider: RegistryCredentialProvider | None = None,
         deployment_variables: DeploymentVariables | None = None,
         cloud_logins: CloudLogins | None = None,
+        platform_logins: PlatformLogins | None = None,
         change_set_settler: ChangeSetSettler | None = None,
         change_set_dispatcher: ChangeSetDispatcher | None = None,
     ) -> None:
@@ -978,6 +988,7 @@ class GovernanceChokepoint:
         self._registry_credential = registry_credential_provider
         self._deployment_variables = deployment_variables
         self._cloud_logins = cloud_logins
+        self._platform_logins = platform_logins
         self._settler = change_set_settler
         self._dispatcher = change_set_dispatcher
 
@@ -3812,6 +3823,12 @@ class GovernanceChokepoint:
             )
             if login is not None:
                 envelope_args["aws"] = login
+        delivered = envelope_args.get("delivery")
+        to_cloudflare = isinstance(delivered, Mapping) and delivered.get("kind") == "cloudflare"
+        if operation == DEPLOY_OPERATION and to_cloudflare and self._platform_logins is not None:
+            token = await self._platform_logins(session, deployment_id=str(envelope_args.get("deployment_id")))
+            if token is not None:
+                envelope_args["cloudflare"] = token
         with_values = (DEPLOY_OPERATION, IAC_OPERATION, IAC_PLAN_OPERATION)
         if operation in with_values and self._deployment_variables is not None:
             variables = await self._deployment_variables(

@@ -88,7 +88,15 @@ export interface PlannedFile {
 }
 
 export type StepKind =
-  "docker" | "compose" | "kubernetes" | "helm" | "opentofu" | "github" | "vercel" | "manual";
+  | "docker"
+  | "compose"
+  | "kubernetes"
+  | "helm"
+  | "opentofu"
+  | "github"
+  | "vercel"
+  | "cloudflare"
+  | "manual";
 
 export interface DeliveryStep {
   kind: StepKind;

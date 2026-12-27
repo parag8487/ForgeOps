@@ -110,7 +110,7 @@ Neither creates the accounts for signing in. The setup script does, and
 [development.md](development.md#signing-in-without-the-setup-script) says how to do it by hand.
 
 Database schema: `make migrate` runs `alembic upgrade head` inside the backend container.
-The schema spans migrations `0001_initial` through `0044_lessons`.
+The schema spans migrations `0001_initial` through `0045_sites_on_vercel`.
 
 ## Health versus readiness when operating the stack
 

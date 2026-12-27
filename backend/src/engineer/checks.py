@@ -9,6 +9,7 @@ from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
+from ..core.feasibility import another_platform
 from ..core.needed_values import STORE_ADDRESS
 from ..core.plan_contract import (
     ALWAYS_ASKED,
@@ -40,8 +41,9 @@ _PLACES: Final = (
         ),
         Choice(
             id="own_computer",
-            label="Your own computer",
-            detail="ForgeOps starts it here by itself. It costs nothing, and it runs while this computer does.",
+            label="Your own computer, in Docker",
+            detail="ForgeOps builds the containers and starts them here by itself. It costs nothing, and it runs while this computer "
+            "and Docker do.",
         ),
     ),
     (
@@ -99,6 +101,12 @@ def _offer_every_place(consultation: Consultation) -> None:
         return
     missing = [place for named, place in _PLACES if not any(named.search(option.label) for option in where.options)]
     where.options = [*where.options, *(place.model_copy() for place in missing)]
+    for option in where.options:
+        # People look for the word Docker, and a plain "Your own computer" did not tell them that it runs in containers.
+        if _PLACES[0][0].search(option.label) and not re.search(
+            r"docker|contain|kubernetes|compose", option.label, re.I
+        ):
+            option.label = f"{option.label.rstrip('. ')}, in Docker"[:120]
 
 
 #: An option that says itself that it cannot be had today.
@@ -325,6 +333,7 @@ def _unused_container_files(proposal: FileProposal) -> list[str]:
     """What is planned to build an image from, and no step builds."""
     used = {path for step in proposal.delivery if step.kind in _BUILDS for path in step.files}
     used |= {image.dockerfile for step in proposal.delivery for image in step.settings.images}
+    used |= {site.dockerfile for step in proposal.delivery for site in step.settings.sites if site.dockerfile}
     return [file.path for file in proposal.files if CONTAINER_FILE.search(file.path) and file.path not in used]
 
 
@@ -401,6 +410,18 @@ def _asked_for_their_own(step: DeliveryStep, name: str, decided: Mapping[str, De
         )
 
 
+def _about_cloudflare(step: DeliveryStep, name: str, parts: Sequence[Service]) -> Iterator[str]:
+    if step.kind != "cloudflare":
+        return
+    if len(step.settings.sites) != 1:
+        yield f"{name} needs exactly one entry in settings.sites, which says where the finished files of the website are"
+    if step.settings.environment:
+        yield (
+            f"{name} lists values the user supplies ({', '.join(step.settings.environment)}). Files in a browser can keep no secret. "
+            "Leave settings.environment empty, and give what the build needs a default in its Dockerfile"
+        )
+
+
 #: Parts that go on running, each as a program of its own.
 _GOES_ON: Final = frozenset({"web", "api", "worker", "model_server"})
 
@@ -427,7 +448,13 @@ def proposal_problems(
 ) -> list[str]:
     """`decided` is what the files have to carry out, `parts` what the project consists of, and `at_home` whether all of it
     runs on the user's own computer."""
+    if proposal.impossible:
+        return []  # nothing is planned, and the user is told why
     problems = list(_forgotten_parts(proposal, parts))
+    if not proposal.delivery:
+        problems.append(
+            "the delivery is empty: say how the result gets to where it runs, or say in `impossible` why it cannot"
+        )
     seen: set[str] = set()
     for file in proposal.files:
         if (reason := path_problem(file.path)) is not None:
@@ -484,6 +511,12 @@ def proposal_problems(
         ]
     for index, step in enumerate(proposal.delivery, start=1):
         name = f"delivery step {index} ({step.kind})"
+        if (named := another_platform(step)) is not None:
+            problems.append(
+                f"{name} is called '{step.title}' and its kind goes somewhere else than {named}. Use the kind for {named} when there "
+                "is one, and otherwise `github` or `manual`. The user has to get the place they chose"
+            )
+        problems += _about_cloudflare(step, name, parts)
         problems += _asked_for_their_own(step, name, decided or {})
         problems += [
             f"{name} uses '{p}', which neither exists nor is one of your files"
@@ -507,6 +540,8 @@ def proposal_problems(
                 f"{name} does not say where the finished files of the website are. Each entry of settings.sites needs "
                 "`directory`, or `dockerfile` and `path`. Something that is no website has none"
             )
+        if step.kind == "opentofu" and any(not site.bucket for site in step.settings.sites):
+            problems.append(f"{name} does not say which output of the module names the bucket of the website")
         if step.settings.cloud == "aws" and not step.settings.sites and (unused := _unused_container_files(proposal)):
             problems.append(
                 f"{name} builds no image from {', '.join(repr(p) for p in unused)}, and neither does another step. List in its "

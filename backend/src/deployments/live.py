@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..auth.dependencies import require_principal, visible_project
 from ..auth.principal import Principal
 from ..core.db import get_session
-from ..core.deployed import LEFT_SOMETHING
+from ..core.deployed import LEFT_SOMETHING, in_aws
 from ..core.errors import ProblemException, problem
 from ..core.running_port import Running
 from ..governance.chokepoint import (
@@ -35,8 +35,10 @@ from ..governance.chokepoint import (
     KUBERNETES_WORKLOAD_OPERATION,
     GovernanceChokepoint,
 )
+from . import hosting
 from .infrastructure import InfrastructurePlans
-from .routes import _as_json, deliver, own_deployment
+from .permission import published
+from .routes import _as_json, _started, deliver, own_deployment
 from .service import DeploymentRecord, DeploymentService
 
 router = APIRouter(
@@ -69,6 +71,9 @@ class Wanted(BaseModel):
 class TakeDown(BaseModel):
     #: The environment's name, typed by whoever wants this. It is the one thing here that cannot be undone.
     confirm: str = Field(max_length=64)
+    #: What a first deployment left behind when it failed. It goes without another question, because it never worked and
+    #: nobody can have stored anything in it.
+    leftover: bool = False
 
 
 def _governance(request: Request) -> GovernanceChokepoint:
@@ -141,6 +146,8 @@ async def now(
     costs: Annotated[bool, Query(description="Also what it really cost. AWS charges a cent for each look.")] = False,
 ) -> dict[str, Any]:
     environment = await _environment(request, session, record)
+    if _kind(record) == "vercel":
+        return await hosting.look(session, record, user_id=principal.user_id, app_state=request.app.state)
     return await look(
         _governance(request), session, principal, record=record, environment=environment, busy=busy, costs=costs
     )
@@ -452,6 +459,21 @@ async def go_back(record: Own, request: Request, principal: Caller, session: Dat
     )
 
 
+async def _ever_worked(session: AsyncSession, record: DeploymentRecord) -> bool:
+    """Whether a deployment to this place has run since it was last taken down. Then there may be data in it."""
+    return bool(
+        await session.scalar(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM deployments d WHERE d.environment_id = :e AND d.manifests ->> 0 = :m AND d.stable "
+                "AND NOT coalesce((d.delivery ->> 'destroy')::boolean, false) AND NOT EXISTS (SELECT 1 FROM deployments g "
+                "WHERE g.environment_id = d.environment_id AND g.manifests = d.manifests AND g.created_at > d.created_at "
+                "AND g.status = 'applied' AND (g.delivery ->> 'destroy')::boolean))"
+            ),
+            {"e": record.environment_id, "m": record.manifests[0]},
+        )
+    )
+
+
 @router.post("/take-down", status_code=202, summary="Remove everything a deployment has made")
 async def take_down(
     body: TakeDown, record: Own, request: Request, principal: Caller, session: Database
@@ -460,6 +482,13 @@ async def take_down(
     environment = await _environment(request, session, record)
     if body.confirm.strip() != environment.name:
         raise problem("deployment-invalid", detail=f"Type {environment.name} to take it down.")
+    if _kind(record) == "vercel":
+        return await _off_vercel(request, session, principal, record=record, environment=environment)
+    if body.leftover and await _ever_worked(session, record):
+        raise problem(
+            "deployment-invalid",
+            detail=f"Something has worked in {environment.name} before, so it is only taken down when somebody has seen what goes.",
+        )
     delivery = {
         k: v for k, v in (record.delivery or {"kind": _kind(record)}).items() if k not in {"versions", "went_back_to"}
     }
@@ -469,13 +498,79 @@ async def take_down(
         principal,
         project_id=record.project_id,
         environment=environment,
-        delivery={**delivery, "destroy": True, "title": f"Take down {environment.name}"},
+        delivery={
+            **delivery,
+            "destroy": True,
+            "title": f"Take down {environment.name}",
+            **({"leftover": True} if body.leftover else {}),
+        },
         files=list(record.manifests),
         plan_id=record.plan_id,
         cluster_context=record.cluster_context,
         namespace=record.namespace,
         reason=f"take down {environment.name}",
         auto_approve=True,
+    )
+
+
+async def _off_vercel(
+    request: Request, session: AsyncSession, principal: Principal, *, record: DeploymentRecord, environment: Any
+) -> dict[str, Any]:
+    """The server does this itself, as it does the delivery, so the rules are asked here and no agent is needed."""
+    agreed = (
+        await session.execute(
+            text(
+                "SELECT id FROM change_sets WHERE project_id = :p AND operation = 'vercel.remove' AND status = 'approved' "
+                "AND operation_args ->> 'target' = :site ORDER BY created_at DESC LIMIT 1"
+            ),
+            {"p": record.project_id, "site": record.manifests[0]},
+        )
+    ).scalar_one_or_none()
+    if (
+        agreed is None
+        and (
+            await _governance(request).permit(
+                session,
+                project_id=record.project_id,
+                principal=principal,
+                operation="vercel.remove",
+                target=record.manifests[0],
+                environment_name=environment.name,
+            )
+        ).change_set_id
+        is not None
+    ):
+        raise problem(
+            "deployment-invalid",
+            detail="A rule of your organisation wants somebody to look at this first. It waits among the approvals. Take it down "
+            "again once it is approved.",
+        )
+    told = await hosting.take_down(session, record, user_id=principal.user_id, app_state=request.app.state)
+    await published(session, agreed)
+    row = await hosting.record_removal(
+        session, record, user_id=principal.user_id, told=told, environment=environment.name
+    )
+    done: DeploymentRecord = await request.app.state.deployment_service.read(session, deployment_id=row)
+    return {**_started(done, environment), "told": told}
+
+
+@router.post("/forget", status_code=204, summary="Leave something that does not run out of the list")
+async def forget(record: Own, session: Database) -> None:
+    """For what was taken down, never worked, or was removed by hand. Its history and the audit trail stay."""
+    if (record.delivery or {}).get("cloud") == "aws":
+        running = await in_aws(session, project_id=record.project_id, environment_id=record.environment_id)
+        if running:
+            raise problem(
+                "deployment-invalid",
+                detail=f"{running[0]} still has something in AWS that costs money. Take it down first, or nobody can find it.",
+            )
+    await session.execute(
+        text(
+            "UPDATE deployments SET delivery = coalesce(delivery, '{}'::jsonb) || '{\"forgotten\": true}'::jsonb "
+            "WHERE environment_id = :e AND delivery ->> 'kind' IS NOT DISTINCT FROM CAST(:k AS text) "
+            "AND manifests ->> 0 = :m AND status NOT IN ('planning', 'planned', 'applying', 'pending_approval')"
+        ),
+        {"e": record.environment_id, "k": (record.delivery or {}).get("kind"), "m": record.manifests[0]},
     )
 
 
@@ -524,7 +619,7 @@ async def overview(principal: Caller, session: Database) -> dict[str, Any]:
             f"row_number() OVER (PARTITION BY d.environment_id, d.delivery ->> 'kind', d.manifests ->> 0, {LEFT_SOMETHING} "
             "ORDER BY d.created_at DESC) AS age_among_those, "
             "max(d.created_at) FILTER (WHERE d.status = 'applied' AND (d.delivery ->> 'destroy')::boolean) OVER place AS gone_at "
-            "FROM deployments d WHERE d.status <> 'discarded' "
+            "FROM deployments d WHERE d.status <> 'discarded' AND d.delivery ->> 'forgotten' IS NULL "
             "WINDOW place AS (PARTITION BY d.environment_id, d.delivery ->> 'kind', d.manifests ->> 0)) "
             "SELECT r.id, r.project_id, p.name AS project, r.environment_id, e.name AS environment, e.kind AS environment_kind, "
             "r.status, r.healthy, r.delivery, r.report, r.manifests ->> 0 AS what, r.total, r.age, "

@@ -23,6 +23,8 @@ from typing import Any, Final
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .node_facts import lock_beside, locked_names, not_in_the_lock
+
 #: A body larger than this is described, never loaded: no reader needs a megabyte of one file.
 MAX_BODY_BYTES: Final = 400_000
 #: Beyond this many paths the listing is grouped by directory, so a folder of images cannot crowd out the code.
@@ -290,7 +292,9 @@ def _line_at(body: str, offset: int) -> tuple[int, str]:
     return body.count("\n", 0, offset) + 1, body[start : end if end != -1 else len(body)].strip()[:160]
 
 
-def scan_facts(files: Mapping[str, str], skipped: Iterable[SkippedFile] = ()) -> tuple[Fact, ...]:
+def scan_facts(
+    files: Mapping[str, str], skipped: Iterable[SkippedFile] = (), locks: Mapping[str, frozenset[str]] | None = None
+) -> tuple[Fact, ...]:
     """The facts a deployment turns on, each with the line it was read from.
 
     Tests, documentation, lockfiles and build output are not read: a port in a fixture is not the application's
@@ -347,6 +351,14 @@ def scan_facts(files: Mapping[str, str], skipped: Iterable[SkippedFile] = ()) ->
             if mentions(kind):
                 each(kind, patterns, path, body)
 
+    for path in sorted(p for p in files if p.rsplit("/", 1)[-1] == "package.json" and not is_test_path(p)):
+        lock = lock_beside(path)
+        if absent := not_in_the_lock(files[path], (locks or {}).get(lock, frozenset())):
+            shown = ", ".join(absent[:12]) + (f" and {len(absent) - 12} more" if len(absent) > 12 else "")
+            told = (
+                f"{path} asks for {shown}, and {lock} does not have it, so `npm ci` fails there and `npm install` works"
+            )
+            add("lockfile_out_of_date", told, lock, None, "")
     for item in skipped:
         if item.path.lower().endswith(_WEIGHTS):
             add("model_weights", item.path, item.path, None, f"{human_size(item.size_bytes)}, {item.reason}")
@@ -413,6 +425,14 @@ class ProjectDossier:
     repo_url: str | None = None
     workspace: str | None = None
     inventory: Mapping[str, Any] = field(default_factory=dict)
+    #: What the lock files hold that are too large to be read by a model. They are hundreds of kilobytes as a rule.
+    large_locks: Mapping[str, frozenset[str]] = field(default_factory=dict)
+
+    @cached_property
+    def locks(self) -> dict[str, frozenset[str]]:
+        """The packages in each `package-lock.json`, whatever its size."""
+        small = {p: locked_names(b) for p, b in self.bodies.items() if p.rsplit("/", 1)[-1] == "package-lock.json"}
+        return {**self.large_locks, **small}
 
     @cached_property
     def by_path(self) -> dict[str, ProjectFile]:
@@ -428,7 +448,7 @@ class ProjectDossier:
 
     @cached_property
     def facts(self) -> tuple[Fact, ...]:
-        return scan_facts(self.bodies, self.skipped)
+        return scan_facts(self.bodies, self.skipped, self.locks)
 
     @cached_property
     def fingerprint(self) -> str:
@@ -654,6 +674,7 @@ def build_dossier(
     repo_url: str | None = None,
     workspace: str | None = None,
     inventory: Mapping[str, Any] | None = None,
+    large_locks: Mapping[str, frozenset[str]] | None = None,
 ) -> ProjectDossier:
     return ProjectDossier(
         name=name,
@@ -665,6 +686,7 @@ def build_dossier(
         repo_url=repo_url,
         workspace=workspace,
         inventory=dict(inventory or {}),
+        large_locks=dict(large_locks or {}),
     )
 
 
@@ -695,7 +717,15 @@ async def load_project_dossier(session: AsyncSession, *, project_id: uuid.UUID) 
             {"p": project_id},
         )
     ).scalar_one_or_none() or {}
+    large = await session.execute(
+        text(
+            "SELECT f.path, c.content FROM file_tree f JOIN file_contents c ON c.file_id = f.id WHERE f.project_id = :p "
+            "AND f.path ~ '(^|/)package-lock\\.json$' AND octet_length(c.content) > :cap LIMIT 8"
+        ),
+        {"p": project_id, "cap": MAX_BODY_BYTES},
+    )
     return build_dossier(
+        large_locks={str(row.path).replace("\\", "/"): locked_names(row.content) for row in large},
         name=str(project["name"]),
         repo_url=project["repo_url"],
         workspace=project["path"],

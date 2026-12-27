@@ -91,7 +91,7 @@ func summaryResult(summary IndexSummary) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("executor: unencodable scan summary: %w", err)
 	}
-	return Result{Status: "succeeded", Output: string(encoded)}, nil
+	return Result{Status: "succeeded", Output: string(encoded), Said: fmt.Sprintf("read %d file(s) in %s", summary.FilesIndexed, summary.Folder)}, nil
 }
 
 // scanFull is `scan.full` (??7.7, phases.md ??1.3).

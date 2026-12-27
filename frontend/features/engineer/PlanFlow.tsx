@@ -7,6 +7,7 @@ import { api, queryKeys } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { AutomaticStep, ManualStep, type ProjectBrief } from "./DeliverStep";
 import { FilesStep, type FileDecision } from "./FilesStep";
+import { Obstacles } from "./Obstacles";
 import { Problem, Section, Thinking } from "./parts";
 import { PromptStep } from "./PromptStep";
 import { QuestionsStep } from "./QuestionsStep";
@@ -315,6 +316,8 @@ function Planned({
   const interrupted = plan.stage === "answered" && !stream.running && asking === null;
   return (
     <div className="space-y-4">
+      {/* Said right after the answers, before anything is written for a place that cannot be used. */}
+      {reached(plan, "answered") && at !== "deliver" ? <Obstacles planId={plan.id} early /> : null}
       {plan.stale && !stream.running ? (
         <p className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
           Your project changed after this plan was made. It may still be right, and you can{" "}

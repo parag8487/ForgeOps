@@ -36,7 +36,7 @@ import (
 
 // deliverySpec is one step of a plan, as the signed envelope carries it.
 type deliverySpec struct {
-	// Kind is docker, compose, kubernetes or helm. Empty means "work it out from the first file".
+	// Kind is docker, compose, kubernetes, helm or cloudflare. Empty means "work it out from the first file".
 	Kind string `json:"kind,omitempty"`
 	// Context is docker's build context, relative to the workspace. Empty means the workspace.
 	Context       string `json:"context,omitempty"`
@@ -58,6 +58,9 @@ type deliverySpec struct {
 	Images []imageBuild `json:"images,omitempty"`
 	// Versions are the images of an earlier deployment to go back to, by their names in its report. Nothing is built then.
 	Versions map[string]string `json:"versions,omitempty"`
+	// Sites and Site are the finished files of a website, and its name on Cloudflare Pages.
+	Sites []siteUpload `json:"sites,omitempty"`
+	Site  string       `json:"site,omitempty"`
 	// Destroy takes down what this step has started, and leaves what it has stored.
 	Destroy bool `json:"destroy,omitempty"`
 }

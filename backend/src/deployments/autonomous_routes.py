@@ -41,6 +41,7 @@ from ..auth.dependencies import require_principal, visible_project
 from ..auth.principal import Principal
 from ..core.db import get_session
 from ..core.errors import ProblemException, problem
+from ..core.plan_store import load_plan
 from ..core.sse import SSE_MEDIA_TYPE, SSEEventType, format_event
 from .autonomous_models import AutonomousDeployment, AutonomousDeploymentOutbox
 from .autonomous_outbox import AutonomousOutboxPublisher, get_autonomous_event_channel
@@ -52,6 +53,8 @@ from .autonomous_schemas import (
     PaginatedLogsResponse,
 )
 from .autonomous_service import AutonomousDeploymentService
+from .gates_view import gates_of
+from .preflight import refuse_the_impossible
 
 logger = logging.getLogger(__name__)
 
@@ -144,6 +147,13 @@ async def create_run(
     session: Annotated[AsyncSession, Depends(get_session)],
 ) -> JSONResponse:
     """Create a new autonomous deployment run or return an existing run if idempotent."""
+    if body.plan_id is not None and not body.simulation_mode:
+        plan = await load_plan(session, plan_id=body.plan_id)
+        if plan is not None and plan.project_id == project_id:
+            asked = plan.delivery if body.step is None else plan.delivery[body.step : body.step + 1]
+            await refuse_the_impossible(
+                request, session, principal, plan=plan, steps=asked, environment_id=body.environment_id
+            )
     service = AutonomousDeploymentService()
     run, is_created = await service.create_run(
         session,
@@ -195,7 +205,30 @@ async def get_run(
     agent_connected = await _check_agent_connected(session, request.app.state, project_id)
     resp = AutonomousRunPublicResponse.model_validate(run)
     resp.agent_connected = agent_connected
+    resp.gates = await _gates(session, run)
     return resp
+
+
+async def _gates(session: AsyncSession, run: AutonomousDeployment) -> list[dict[str, Any]]:
+    lines = await session.execute(
+        text(
+            "SELECT stage_name, message FROM autonomous_deployment_logs WHERE run_id = :r ORDER BY log_seq DESC LIMIT 40"
+        ),
+        {"r": run.id},
+    )
+    repairs = await session.execute(
+        text(
+            "SELECT payload ->> 'status' FROM autonomous_deployment_outbox WHERE run_id = :r "
+            "AND event_type = 'recovery_attempted' ORDER BY event_seq"
+        ),
+        {"r": run.id},
+    )
+    return gates_of(
+        sorted(run.stages, key=lambda s: s.position),
+        run_status=str(run.status),
+        lines=[(str(row["stage_name"]), str(row["message"])) for row in lines.mappings().all()],
+        repairs=[str(one) for one in repairs.scalars().all()],
+    )
 
 
 @router.post(

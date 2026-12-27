@@ -49,6 +49,7 @@ class Abilities:
     agent_connected: bool = False
     github_connected: bool = False
     vercel_connected: bool = False
+    cloudflare_connected: bool = False
     environments: tuple[str, ...] = ()
     #: What is known of the connected AWS accounts and of the prices there. See `aws.accounts_text`.
     aws: str = ""
@@ -75,21 +76,28 @@ class Abilities:
             if self.vercel_connected
             else "No Vercel token is stored yet, so the user has to add one first."
         )
+        cloudflare = (
+            "A Cloudflare account is connected."
+            if self.cloudflare_connected
+            else "No Cloudflare account is connected yet, so the user has to connect one first."
+        )
         lines = [
             "## WHAT FORGEOPS CAN CARRY OUT",
             "",
             f"Through the ForgeOps agent on the computer where the project lives. {agent}",
-            "- docker: build one image and run one container from it.",
-            "- compose: build and start everything a Compose file describes.",
+            "- docker: build one image and run one container from it, on this computer.",
+            "- compose: build and start everything a Compose file describes, on this computer.",
             "- kubernetes: apply manifests to any cluster the user's kubectl can reach, then wait for the workloads.",
             "- helm: install or upgrade a chart on such a cluster.",
             "- opentofu: plan and apply an OpenTofu or Terraform module with the user's own cloud credentials. This reaches AWS, Google Cloud, Azure and every other provider with a module. For AWS, ForgeOps does everything around it as well: it signs in, builds and stores the images, keeps the values and the state, says what it costs before anything is made, watches it start, and can restart it, pause it, take it back to an earlier version and take it down.",
+            "- cloudflare: build a website whose finished files need no server and publish them on Cloudflare Pages. A server, a "
+            f"database or server-side rendering does not run there. {cloudflare}",
             "",
             f"- github: commit the files to a branch and open a pull request. A workflow can then test and build with every push, and deploy to anywhere, except what ForgeOps delivers itself through one of the steps above: that starts in ForgeOps, so no option says that a push deploys it. {github}",
-            f"- vercel: deploy to Vercel. {vercel}",
+            f"- vercel: deploy to Vercel, and to nowhere else. {vercel}",
             "- manual: something only the user can do, written out exactly.",
             "",
-            "Any other platform is reached with a pipeline (github) or with written steps (manual). Do not rule a platform out because it is not listed.",
+            "Any other platform is reached with a pipeline (github) or with written steps (manual). Do not rule a platform out because it is not listed, and never use a kind for another platform than its own: a step for Netlify is not of the kind vercel.",
         ]
         if self.environments:
             lines += ["", f"Environments already defined in ForgeOps: {', '.join(self.environments)}."]
@@ -305,6 +313,7 @@ Work out what has to be decided before this project is deployed, and ask the per
 
 3. Ask 4 to 10 questions in all. Offer the options that make sense for THIS project, 2 to 7 of them, and say what each would mean here, including roughly what it costs to run, what ForgeOps does by itself and what the user has to have or do first. Name real platforms and services. Recommend one and say why.
    For where to run it, show the real spread: the user's own computer, a server they rent or own, a Kubernetes cluster, the large clouds (AWS, Google Cloud, Azure) by the service that fits, and the platform that suits this kind of project. Leave out only what cannot work here. Let them pick several when that is sensible.
+   The user's own computer is always one of them. Its label says that it runs in Docker there, and its detail that ForgeOps builds the containers and starts them by itself, for nothing.
    For scaling, automatic scaling is one of the options whenever something runs that could have copies. Use `only_if` for a question that matters only after a certain answer to a question of an earlier topic, for example cluster details only when a cluster was chosen. Use kind "many" when several can be true and "text" when only the user knows, such as a domain name. A text question may stay empty, and a value for it is never made up, so recommend one only when the project shows it.
 
 4. `evidence`: for anything you say about the code, give the file and a piece of the line copied exactly as it is written there. Leave evidence empty when there is none.
@@ -338,6 +347,10 @@ def propose_instruction(dossier: ProjectDossier, plan: PlanState, abilities: Abi
 
 Decide exactly which files have to be written or changed to do what was decided, and how the result is delivered.
 
+`impossible`
+- Look at everything the user chose together before you plan anything. When it cannot work, say so here and leave the rest empty: a website without a server that is to run background jobs, a project with a server or a database on a platform that only serves files, a service this login is refused, several copies with a database in a file. Say which answer to change, and to what. ForgeOps shows it to the user, who then chooses again.
+- What can be made to work with a file or a change to the application is not impossible: plan that.
+
 `decisions`
 - One entry for every decision above that has an id in brackets, in their order: the files that carry it out. What the user chose is done and is not weighed again.
 - One that is open you decide now, for the place the user chose, and write it in `instead`, in a sentence for them. On their own computer, for example, no platform manages a database, so it runs beside the application. Another one they left to you stays as it is, unless it does not fit what they chose; then `instead` says what you decide.
@@ -360,6 +373,7 @@ Decide exactly which files have to be written or changed to do what was decided,
 - {_NOBODY_HELPS}
 - `files` are the ones the step hands to the tool, in the order they are applied. Leave out files that only sit beside them.
 - docker: `settings.context` is the build context directory and `settings.container_port` the port the application really listens on, if it listens. Whatever the application writes and needs again later is lost with the next deployment unless its directory is in `settings.volumes`; ForgeOps keeps each of them in a volume. compose: name the Compose file. kubernetes: name the manifests in the order they must be applied; a kustomization is named itself and applied as one. helm and opentofu: `settings.directory` is the chart or module directory.
+- cloudflare: one entry in `settings.sites` says where the finished files are: `directory` when nothing has to be built, otherwise the `dockerfile` that builds them, its `context`, and the `path` of the finished files in that image, such as /app/dist. The last stage of that Dockerfile keeps those files at that path and needs no server. The address asks for an index.html at the top of them.
 - kubernetes and helm: `settings.images` lists every image that is built from this project, with the exact name and tag the manifests use. ForgeOps builds each one and gives it to the cluster: directly when the cluster runs on the user's computer, and with `docker push` for any other cluster, so there the name has to include the user's registry and `needs` has to say that they must be logged in to it.
 - `settings.environment` lists the NAMES of the variables the user has to supply for it to start. Leave out what the code has a default for, such as a port or a directory, and what follows from the files themselves, such as the address of a database or a queue that is one of the services in them. The user types the values into ForgeOps or keeps them in the project's own .env file, and ForgeOps hands them over with the step. Never plan a file or a manual step for them.
 - opentofu: a value a module needs is listed as `TF_VAR_name`, and the module declares the variable `name` as sensitive. One that goes to AWS has `settings.cloud` = "aws" and is planned as described under HOW FORGEOPS CARRIES OUT A MODULE FOR AWS.

@@ -93,7 +93,8 @@ offers a new one when it runs out. Do steps 1 and 2 **before** you make a code, 
 
 A device certificate is made for one project, so an agent serves one project at a time.
 
-- **To move it to another project**, run `connect` with a code of that project and `--replace`. The old credential is
+- **To move it to another project**, run the command the Pairing page shows for that project. A code that does not work leaves
+  the earlier pairing as it was. Agents up to `v0.2.2` need `--replace` for it, which the page adds. The old credential is
   removed from the computer, but it stays valid until an administrator revokes the device on the Pairing page; the
   command names it.
 - **For two projects at once**, start a second agent with its own state folder in `AGENT_STATE_DIR`, which keeps its own

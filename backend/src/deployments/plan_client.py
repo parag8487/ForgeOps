@@ -119,6 +119,14 @@ class PlanClient:
         await self._beat()
         return await self._call("GET", f"/projects/{project_id}/deployments/{deployment_id}")
 
+    async def remove_leftovers(self, project_id: uuid.UUID, deployment_id: str, *, environment: str) -> dict[str, Any]:
+        """Take down what a deployment had made that never worked."""
+        return await self._call(
+            "POST",
+            f"/projects/{project_id}/deployments/{deployment_id}/take-down",
+            {"confirm": environment, "leftover": True},
+        )
+
     async def diagnose(
         self, project_id: uuid.UUID, *, run_id: uuid.UUID, deployment_id: str | None = None
     ) -> dict[str, Any]:

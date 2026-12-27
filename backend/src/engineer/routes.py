@@ -38,6 +38,7 @@ from ..auth.dependencies import require_principal
 from ..auth.principal import Principal
 from ..core.db import apply_tenant_context, get_session
 from ..core.errors import ProblemException, problem
+from ..core.feasibility import check_plan
 from ..core.incident_port import ConclusionRecorder, EvidenceRecord, MetricsEvidencePort
 from ..core.lessons import NOTHING, LessonPort
 from ..core.memory_port import MemoryPort
@@ -61,6 +62,7 @@ from ..core.running_port import RunningPort
 from ..core.sse import SSEEventType
 from ..core.structured_output import complete_when_available
 from ..core.tenancy import load_visible_project, tenant_clause, tenant_params
+from .acting import AsItIsWritten, abilities_now, actions_of, visible_part
 from .aws import accounts_text, closed_services
 from .checks import answer_problems, decided_anew, fill_recommended, to_carry_out
 from .diagnosis import (
@@ -73,6 +75,7 @@ from .diagnosis import (
     load_incident_failure,
 )
 from .improving import changes_of
+from .right_now import right_now
 from .ruling import RuleFacts, write_rule
 from .runner import Stream, run_and_stream
 from .service import Engineer, EngineerError, Outcome
@@ -200,6 +203,11 @@ async def load_abilities(
     vercel = (
         await session.execute(text("SELECT 1 FROM provider_credentials WHERE key_ref = :r"), {"r": f"vercel:{user}"})
     ).first()
+    cloudflare = (
+        await session.execute(
+            text("SELECT 1 FROM provider_credentials WHERE key_ref = :r"), {"r": f"cloudflare:{user}"}
+        )
+    ).first()
     names = (
         await session.execute(
             text("SELECT name FROM environments WHERE project_id = :p ORDER BY name"), {"p": project_id}
@@ -221,6 +229,7 @@ async def load_abilities(
         agent_connected=seen is not None and datetime.now(UTC) - seen < timedelta(seconds=60),
         github_connected=github is not None,
         vercel_connected=vercel is not None,
+        cloudflare_connected=cloudflare is not None,
         environments=tuple(str(name) for name in names),
     )
 
@@ -324,6 +333,15 @@ async def read_plan(plan_id: uuid.UUID, principal: PrincipalDep, session: Sessio
     return present(plan, stale=not await is_for_this_code(session, plan))
 
 
+@router.get("/plans/{plan_id}/check", summary="What would stop this plan, before anything is started")
+async def check(
+    plan_id: uuid.UUID, principal: PrincipalDep, session: SessionDep, environment_id: uuid.UUID | None = None
+) -> dict[str, Any]:
+    plan = await _visible_plan(session, principal, plan_id)
+    verdict = await check_plan(session, plan=plan, environment_id=environment_id, user_id=principal.user_id)
+    return {"obstacles": [one.as_json() for one in verdict.obstacles]}
+
+
 # ─── asking ───────────────────────────────────────────────────────────────────
 
 _AFTER_ANSWERS: dict[str, Any] = {
@@ -413,6 +431,11 @@ async def propose_files(
         dossier, abilities = await _read_project(request, plan, principal, stream)
         await stream.note("Working out which files your decisions need, and nothing beyond them")
         outcome = await engineer.propose(dossier=dossier, plan=plan, abilities=abilities, watcher=stream)
+        if outcome.value.impossible:
+            raise EngineerError(
+                "What you chose cannot work together, so I have planned nothing yet. "
+                + " ".join(f"{one.what.rstrip('. ')}. {one.instead.rstrip('. ')}." for one in outcome.value.impossible)
+            )
         return {
             **_AFTER_ANSWERS,
             "answers": plan.answers | decided_anew(outcome.value, to_carry_out(plan.questions, plan.answers)),
@@ -861,7 +884,8 @@ class Said(BaseModel):
 
 
 class AskRequest(BaseModel):
-    question: str = Field(min_length=2, max_length=4000)
+    #: Long enough for the output of a command, which is what people ask about.
+    question: str = Field(min_length=2, max_length=20_000)
     project_id: uuid.UUID | None = None
     page: str = Field(default="/", max_length=400)
     #: The readiness finding the question is about.
@@ -902,6 +926,18 @@ async def _abilities_here(
     )
 
 
+async def _being_deployed(session: AsyncSession, principal: Principal) -> bool:
+    return bool(
+        await session.scalar(
+            text(
+                "SELECT EXISTS (SELECT 1 FROM autonomous_deployments r JOIN projects p ON p.id = r.project_id "
+                "WHERE r.status = 'running' AND r.lease_expires_at > now() AND p.tenant_id IS NOT DISTINCT FROM CAST(:t AS uuid))"
+            ),
+            {"t": principal.tenant_id},
+        )
+    )
+
+
 @router.post("/engineer/observe", summary="A remark on what the user just did, when it deserves one")
 async def observe(
     body: ObserveRequest, request: Request, principal: PrincipalDep, session: SessionDep
@@ -923,6 +959,9 @@ async def observe(
         page=body.page,
         did=[Did(d.method, d.path, d.status) for d in body.did],
     )
+    if await _being_deployed(session, principal):
+        # Nobody needs a remark then: the page shows each step. What the provider allows in a day is kept for a repair.
+        return silent("deploying")
     memory = Memory(request.app.state.redis, str(principal.user_id))
     if await memory.resting():
         return silent("unavailable")
@@ -1011,12 +1050,16 @@ async def ask(body: AskRequest, request: Request, principal: PrincipalDep, sessi
         session, user_id=principal.user_id, project_id=body.project_id, settings=settings, page=body.page
     )
     abilities = await _abilities_here(request, session, principal, body.project_id)
-    dossier = finding = None
+    dossier = finding = plan = None
+    now, pages = "", pages_for(body.project_id)
     if body.project_id is not None:
+        plan = next(iter(await list_plans(session, project_id=body.project_id, limit=1)), None)
+        now = await right_now(session, project_id=body.project_id, plan=plan)
         dossier = await load_project_dossier(session, project_id=body.project_id)
         if body.finding:
             readiness = await readiness_snapshot(session, project_id=body.project_id, settings=settings)
             finding = next((c for c in (readiness or {}).get("checks", []) if c["id"] == body.finding), None)
+    can = await abilities_now(session, project_id=body.project_id, plan=plan, pages=pages)
     await session.commit()
     prompt = answer_instruction(
         situation,
@@ -1025,23 +1068,33 @@ async def ask(body: AskRequest, request: Request, principal: PrincipalDep, sessi
         dossier=dossier,
         finding=finding,
         history=[(line.who, line.text) for line in body.history],
-        pages=pages_for(body.project_id),
+        pages=pages,
+        now=now,
+        can=can,
     )
     stream = Stream()
     stream.send(SSEEventType.STATUS, {"state": "thinking"})
+
+    written = AsItIsWritten()
+
+    async def show(text: str) -> None:
+        if visible := written.feed(text):
+            await stream.token(visible)
 
     async def work() -> None:
         try:
             result = await complete_when_available(
                 model,
                 prompt,
-                on_token=stream.token,
+                on_token=show,
                 on_thought=stream.thought,
                 may_serve_from_cache=False,
                 store_in_cache=False,
             )
             if result.ok and result.content:
-                stream.send(SSEEventType.COMPLETE, {"state": "done", "answer": result.content})
+                actions = [one.as_json() for one in actions_of(result.content, can)]
+                answer = visible_part(result.content) or "I am on it."
+                stream.send(SSEEventType.COMPLETE, {"state": "done", "answer": answer, "actions": actions})
             else:
                 detail = plain_reason("; ".join(result.failure_reasons))
                 stream.send(SSEEventType.ERROR, {"state": "engineer_failed", "detail": detail})

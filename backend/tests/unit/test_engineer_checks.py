@@ -90,11 +90,17 @@ def test_their_own_computer_and_a_large_cloud_are_always_on_offer(dossier: Proje
     where.options[1].detail = "For example at AWS."
     assert consultation_problems(c, dossier) == []
     offered = ground_consultation(c, dossier).questions[0]
-    assert [o.label for o in offered.options[2:]] == ["Your own computer", "A large cloud: AWS, Google Cloud or Azure"]
+    assert [o.label for o in offered.options[2:]] == [
+        "Your own computer, in Docker",
+        "A large cloud: AWS, Google Cloud or Azure",
+    ]
     assert offered.recommended == where.recommended and len({o.id for o in offered.options}) == 4
 
     where.options[0].label, where.options[1].label = "This machine, with Docker", "Google Cloud Run"
     assert len(ground_consultation(c, dossier).questions[0].options) == 2, "it was thought of already"
+    where.options[0].label = "Your computer"
+    named = ground_consultation(c, dossier).questions[0].options[0].label
+    assert named == "Your computer, in Docker", "people look for the word"
     c.understanding.services[0].kind = "library"
     where.options[0].label = "npm"
     assert len(ground_consultation(c, dossier).questions[0].options) == 2, "a library runs nowhere"

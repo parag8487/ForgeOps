@@ -438,7 +438,7 @@ func repositoryClone(ctx context.Context, d *dispatcher, v *envelope.Verified, s
 				return Result{}, fmt.Errorf("executor: unencodable clone report: %w", merr)
 			}
 			sink.Progress(100, "repository.clone", fmt.Sprintf("%s is already in %s", args.RepoFullName, target))
-			return Result{Status: "cloned", Output: string(encoded)}, nil
+			return Result{Status: "cloned", Output: string(encoded), Said: args.RepoFullName + " was in " + target + " already"}, nil
 		}
 		return Result{}, err
 	}
@@ -508,7 +508,7 @@ func repositoryClone(ctx context.Context, d *dispatcher, v *envelope.Verified, s
 	sink.Progress(100, "repository.clone", fmt.Sprintf(
 		"cloned %s into %s (%d file(s), %d byte(s), %s)",
 		args.RepoFullName, target, files, size, time.Since(started).Round(time.Millisecond)))
-	return Result{Status: "cloned", Output: string(encoded)}, nil
+	return Result{Status: "cloned", Output: string(encoded), Said: fmt.Sprintf("copied %d file(s) of %s to %s", files, args.RepoFullName, target)}, nil
 }
 
 // defaultDirectoryName is the repository's own name, which is what a person expects.

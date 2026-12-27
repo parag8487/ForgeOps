@@ -37,7 +37,7 @@ from ..audit.writer import AuditDraft
 from ..auth.dependencies import require_principal
 from ..auth.principal import Principal
 from ..core.db import get_session
-from ..core.deployed import in_aws
+from ..core.deployed import in_aws, on_a_platform
 from ..core.errors import forbidden_problem, problem
 from ..core.project_source import ProjectSource, project_source
 from ..integrations.github_link import GitHubLinkError, GitHubLinkNotFoundError, GitHubUserClient
@@ -872,6 +872,12 @@ async def delete_project(
             detail=f"{', '.join(running)} still {'has' if len(running) == 1 else 'have'} something in your AWS account that "
             "costs money, and nobody could find or remove it without this project. Take it down first, on the page of its "
             "deployment.",
+        )
+    if online := await on_a_platform(session, project_id=project_id):
+        raise problem(
+            "environment-invalid",
+            detail=f"{', '.join(online)} is still online, and ForgeOps could not remove it any more without this project. Take it "
+            "down first under Deployments. If you want to keep it online, choose 'Remove from this list' there.",
         )
     cascaded: dict[str, int] = {}
     for table, query in CASCADING_TABLES:

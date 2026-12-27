@@ -13,7 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 #: did as well, and one that took everything down did not.
 LEFT_SOMETHING: Final = (
     "((d.status IN ('applied', 'degraded') OR (d.status = 'failed' AND d.report ->> 'phase' IN "
-    "('infrastructure apply', 'infrastructure state', 'start', 'website'))) "
+    "('infrastructure apply', 'infrastructure state', 'start', 'website', 'image delivery')) "
+    # Values are written into the account only when the plan is carried out, and only that has a change set.
+    "OR (d.status = 'failed' AND d.report ->> 'phase' = 'values' AND d.change_set_id IS NOT NULL)) "
     "AND NOT (d.status = 'applied' AND coalesce((d.delivery ->> 'destroy')::boolean, false)))"
 )
 
@@ -24,6 +26,27 @@ RUNS_IN_AWS: Final = (
     "WHERE g.environment_id = e.id AND g.created_at > d.created_at AND g.status = 'applied' "
     "AND (g.delivery ->> 'destroy')::boolean))"
 )
+
+
+#: SQL over `environments e`: a website of it is on a platform, where nobody would find it without ForgeOps.
+_ON_A_PLATFORM: Final = (
+    "EXISTS (SELECT 1 FROM deployments d WHERE d.environment_id = e.id AND d.delivery ->> 'kind' IN ('vercel', 'cloudflare') "
+    f"AND d.delivery ->> 'forgotten' IS NULL AND (d.status = 'applying' OR {LEFT_SOMETHING}) AND NOT EXISTS "
+    "(SELECT 1 FROM deployments g WHERE g.environment_id = e.id AND g.created_at > d.created_at AND g.status = 'applied' "
+    "AND g.manifests = d.manifests AND (g.delivery ->> 'destroy')::boolean))"
+)
+
+
+async def on_a_platform(session: AsyncSession, *, project_id: uuid.UUID) -> list[str]:
+    """The websites of a project that are still online on Vercel or Cloudflare."""
+    rows = await session.execute(
+        text(
+            "SELECT DISTINCT d.manifests ->> 0 AS site FROM environments e JOIN deployments d ON d.environment_id = e.id "  # noqa: S608
+            f"AND d.delivery ->> 'kind' IN ('vercel', 'cloudflare') WHERE e.project_id = :p AND {_ON_A_PLATFORM}"
+        ),
+        {"p": project_id},
+    )
+    return sorted(str(site) for site in rows.scalars())
 
 
 async def in_aws(session: AsyncSession, *, project_id: uuid.UUID, environment_id: uuid.UUID | None = None) -> list[str]:

@@ -64,7 +64,7 @@ const DEFAULT_SHELL: Record<Platform, Shell> = {
  */
 export const AGENT_COMMANDS = {
   pair: { verb: "pair", flags: ["code", "backend", "wipe"] },
-  connect: { verb: "connect", flags: ["code", "backend", "project", "workspace"] },
+  connect: { verb: "connect", flags: ["code", "backend", "project", "workspace", "replace"] },
   run: { verb: "run", flags: [] },
   scan: { verb: "scan", flags: ["project"] },
   watch: { verb: "watch", flags: ["project", "debounce", "once"] },

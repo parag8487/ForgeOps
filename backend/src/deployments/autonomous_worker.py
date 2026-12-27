@@ -43,7 +43,7 @@ from .autonomous_service import (
     plan_steps,
     what_happens,
 )
-from .plan_delivery import MAX_REPAIRS, continue_from, repair_failure, stored_variables
+from .plan_delivery import MAX_REPAIRS, continue_from, leave_nothing_behind, repair_failure, stored_variables
 
 logger = logging.getLogger(__name__)
 
@@ -1321,6 +1321,11 @@ async def run_pipeline(
                         continue
                     message = f"{message.rstrip('. ')}. {repair.message}".strip()
                     details = {**(details if isinstance(details, dict) else {}), "diagnosis": repair.diagnosis}
+
+                if not cancelled and not _is_simulation_mode(session, run, context):
+                    left = await leave_nothing_behind(session, run, stage=stage.stage_name, context=context)
+                    message = f"{message.rstrip()} {left}".strip() if left else message
+                    heartbeat_mgr.assert_ownership()
 
                 # Append failure log
                 await service.append_logs(

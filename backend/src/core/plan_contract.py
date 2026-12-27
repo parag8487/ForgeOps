@@ -31,7 +31,7 @@ Topic = Literal[
 ]
 #: What each topic is about, in the words the model is given. A topic is a thing to think about, never an answer.
 TOPICS: Final[dict[Topic, str]] = {
-    "target": "Where it should run: this machine, a server, Kubernetes, AWS, Google Cloud, Azure, Vercel, an existing pipeline, or several.",
+    "target": "Where it should run: this machine, a server, Kubernetes, AWS, Google Cloud, Azure, Vercel, Cloudflare Pages, an existing pipeline, or several.",
     "packaging": "Whether it needs containers at all, one image or several, or a platform that builds from source.",
     "exposure": "How people or other systems reach it: domain, HTTPS, public or private, load balancer, WebSockets, or nothing at all.",
     "scaling": "How many copies run: one, a fixed number, or automatic scaling between a minimum and a maximum and on what signal. What in the code prevents running two copies.",
@@ -251,7 +251,9 @@ class SiteUpload(_Contract):
     path: str | None = Field(
         default=None, max_length=400, description="Where the finished files are in that image, such as /app/dist."
     )
-    bucket: str = Field(max_length=120, description="The module's output that is the name of the bucket.")
+    bucket: str = Field(
+        default="", max_length=120, description="opentofu: the module's output that is the name of the bucket."
+    )
     distribution: str | None = Field(
         default=None, max_length=120, description="The module's output that is the id of the CloudFront distribution."
     )
@@ -291,12 +293,14 @@ class DeliverySettings(_Contract):
         "stores the images and the values, and works out what it costs.",
     )
     sites: list[SiteUpload] = Field(
-        default_factory=list, max_length=4, description="opentofu with AWS: websites whose files go to a bucket."
+        default_factory=list,
+        max_length=4,
+        description="opentofu with AWS: websites whose files go to a bucket. cloudflare: the one website that is published.",
     )
 
 
 class DeliveryStep(_Contract):
-    kind: Literal["docker", "compose", "kubernetes", "helm", "opentofu", "github", "vercel", "manual"]
+    kind: Literal["docker", "compose", "kubernetes", "helm", "opentofu", "github", "vercel", "cloudflare", "manual"]
     title: str = Field(max_length=160)
     what_happens: str = Field(default="", max_length=800)
     files: list[str] = Field(default_factory=list, max_length=32, description="The files this step uses, in order.")
@@ -329,11 +333,27 @@ class Account(_Contract):
     )
 
 
+class Conflict(_Contract):
+    """Something the user chose that cannot be had, alone or together with something else they chose."""
+
+    what: str = Field(
+        min_length=10, max_length=500, description="What cannot be done and why, in words of the user's choices."
+    )
+    instead: str = Field(min_length=5, max_length=400, description="Which answer to change, and to what.")
+
+
 class FileProposal(_Contract):
+    #: Asked for before anything else, so that nothing is planned that could never work.
+    impossible: list[Conflict] = Field(
+        default_factory=list,
+        max_length=4,
+        description="Only when what the user chose cannot work: two choices that exclude each other, or one this project cannot "
+        "do. Something that is only unwise or costs more is no conflict. Usually empty.",
+    )
     #: Comes first, so that every decision is thought of before the files are.
     decisions: list[Account] = Field(max_length=40, description="One for every decision, in their order.")
     files: list[PlannedFile] = Field(max_length=32)
-    delivery: list[DeliveryStep] = Field(min_length=1, max_length=8)
+    delivery: list[DeliveryStep] = Field(max_length=8)
     left_out: list[LeftOut] = Field(default_factory=list, max_length=16)
 
 

@@ -459,8 +459,8 @@ erDiagram
 
 `audit_events` stands alone on purpose: it has no foreign keys, so that deleting a project cannot delete its history.
 
-**Migrations:** 44 revisions, `0001_initial` to `0044_lessons`. The last four are what this document is about:
-`0041_deployment_plans`, `0042_cloud_accounts`, `0043_own_rules` and `0044_lessons`. The commands to look at the tables are in
+**Migrations:** 45 revisions, `0001_initial` to `0045_sites_on_vercel`. The last four are what this document is about:
+`0042_cloud_accounts`, `0043_own_rules`, `0044_lessons` and `0045_sites_on_vercel`. The commands to look at the tables are in
 [DATABASE-COMMANDS.md](../DATABASE-COMMANDS.md).
 
 ---

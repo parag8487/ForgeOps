@@ -13,6 +13,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
+from ..core.aws_limits import closed_services
 from ..core.aws_module import goes_to_aws
 from ..core.plan_store import PlanState
 
@@ -150,25 +151,6 @@ def accounts_text(accounts: Sequence[Any], places: Mapping[str, tuple[str, str]]
     lines += [f"- The environment {name} is in {region} of '{account}'." for name, (account, region) in places.items()]
     lines += ["", "The user chooses the account and the region for an environment on the page. Do not ask for them."]
     return "\n".join(lines)
-
-
-#: What people call the services that need an action AWS may refuse.
-_CLOSED_BY: Final[Mapping[str, tuple[str, ...]]] = {
-    "ec2:CreateSecurityGroup": ("EC2", "ECS", "Fargate", "EKS", "RDS", "Aurora", "ElastiCache"),
-    "ecs:CreateService": ("ECS", "Fargate"),
-    "rds:CreateDBInstance": ("RDS", "Aurora"),
-    "lambda:CreateFunction": ("Lambda",),
-    "cloudfront:CreateDistribution": ("CloudFront",),
-}
-
-
-def closed_services(accounts: Sequence[Any]) -> tuple[str, ...]:
-    """What none of the connected accounts can make now, by the names people use. Nothing when no account is connected."""
-    closed = [
-        {name for action in (one.seen or {}).get("may_not") or [] for name in _CLOSED_BY.get(action, ())}
-        for one in accounts
-    ]
-    return tuple(sorted(set.intersection(*closed))) if closed else ()
 
 
 def _dollars(amount: float) -> str:

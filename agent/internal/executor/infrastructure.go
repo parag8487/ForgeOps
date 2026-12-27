@@ -896,14 +896,14 @@ func (x *infrastructure) publish(ctx context.Context, site siteUpload) (*Result,
 }
 
 // copyOut takes a directory out of an image. It returns what Docker said when that did not work.
-func (x *infrastructure) copyOut(ctx context.Context, image, from, to string) string {
-	made, err := x.delivery.runner.Run(ctx, "docker", "create", image, "nothing-is-run")
+func (x *delivery) copyOut(ctx context.Context, image, from, to string) string {
+	made, err := x.runner.Run(ctx, "docker", "create", image, "nothing-is-run")
 	if err != nil || !made.Passed {
 		return withError(made, err).Output
 	}
 	container := lastLine(made.Output)
-	defer func() { _, _ = x.delivery.runner.Run(ctx, "docker", "rm", "-f", container) }()
-	copied, err := x.delivery.runner.Run(ctx, "docker", "cp", container+":"+strings.TrimSuffix(from, "/")+"/.", to)
+	defer func() { _, _ = x.runner.Run(ctx, "docker", "rm", "-f", container) }()
+	copied, err := x.runner.Run(ctx, "docker", "cp", container+":"+strings.TrimSuffix(from, "/")+"/.", to)
 	if err != nil || !copied.Passed {
 		return nonEmpty(withError(copied, err).Output, "it could not be copied")
 	}

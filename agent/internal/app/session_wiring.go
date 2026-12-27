@@ -114,6 +114,7 @@ func (r commandRunner) Execute(
 		Output:         result.Output,
 		BackupManifest: result.BackupManifest,
 		Hashes:         result.Hashes,
+		Said:           result.Said,
 	}, nil
 }
 

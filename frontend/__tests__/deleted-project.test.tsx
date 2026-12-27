@@ -28,7 +28,8 @@ import ProjectsPage from "@/app/(shell)/projects/page";
 import { ProjectGuard } from "@/components/layout/project-guard";
 import { ProjectPicker } from "@/components/ui/project-picker";
 import { EngineerPanel } from "@/features/engineer/EngineerPanel";
-import { useCurrentProjectStore } from "@/lib/current-project";
+import { ProjectCreateForm } from "@/features/projects/ProjectCreateForm";
+import { useCurrentProjectStore, useProjectSelection } from "@/lib/current-project";
 import { clearSession, setSession } from "@/lib/session";
 
 const GONE = "11111111-1111-1111-1111-111111111111";
@@ -166,7 +167,11 @@ describe("a project that was deleted", () => {
     show(null);
     await screen.findByText(/not here any more/i);
     vi.useFakeTimers();
-    render(<EngineerPanel />);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <EngineerPanel />
+      </QueryClientProvider>,
+    );
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5000);
     });
@@ -195,5 +200,47 @@ describe("a project that is still there", () => {
     show(<ProjectPicker value={ARCHIVED} onChange={vi.fn()} />);
     expect(await screen.findByRole("option", { name: "Old shop (archived)" })).toBeInTheDocument();
     expect(screen.getByLabelText("Project")).toHaveValue(ARCHIVED);
+  });
+});
+
+describe("the project that is worked on", () => {
+  it("is never a deleted one, although a list from a moment ago still has it", async () => {
+    useCurrentProjectStore.setState({ projectId: "", gone: [GONE] });
+    server.on("GET /projects", {
+      projects: [project(GONE, "Portfolio"), project(HERE, "Portfolio")],
+      next_cursor: null,
+    });
+    function Page() {
+      const [id, choose] = useProjectSelection();
+      return <ProjectPicker value={id} onChange={choose} />;
+    }
+    show(<Page />);
+    await waitFor(() => expect(remembered()).toBe(HERE));
+    expect(await screen.findByLabelText("Project")).toHaveValue(HERE);
+    // One entry, so its id says nothing to anybody.
+    expect(screen.getAllByRole("option").map((one) => one.textContent)).toEqual(["Portfolio"]);
+  });
+
+  it("cannot become a deleted one again", () => {
+    useCurrentProjectStore.setState({ projectId: HERE, gone: [GONE] });
+    act(() => useCurrentProjectStore.getState().setProjectId(GONE));
+    expect(remembered()).toBe(HERE);
+  });
+
+  it("is the one that was just added", async () => {
+    useCurrentProjectStore.setState({ projectId: HERE, gone: [] });
+    const added = project("44444444-4444-4444-4444-444444444444", "Shop");
+    server
+      .on("GET /integrations/github", { connected: false })
+      .on("GET /projects/:p", (_: never, path: string) =>
+        path.includes(added.id) ? added : project(HERE, "Portfolio"),
+      )
+      .on("POST /projects", added);
+    const user = show(<ProjectCreateForm />);
+    await user.click(screen.getByRole("radio", { name: /in a folder on my computer/i }));
+    await user.type(screen.getByLabelText("Name"), "Shop");
+    await user.type(screen.getByLabelText("Folder"), "/srv/shop");
+    await user.click(screen.getByRole("button", { name: "Create project" }));
+    await waitFor(() => expect(remembered()).toBe(added.id));
   });
 });

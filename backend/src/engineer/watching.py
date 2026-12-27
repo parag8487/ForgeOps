@@ -28,6 +28,8 @@ from ..core.project_dossier import ProjectDossier
 from ..core.project_source import project_source
 from ..core.readiness_snapshot import readiness_snapshot
 from ..core.structured_output import ask_structured
+from .acting import Ability, how_to_act
+from .right_now import HOW_IT_WORKS
 from .thinking import PERSONA, Abilities, decisions_text, delivery_text, readiness_text
 
 #: How often one person is spoken to without having asked. Each remark costs a call to the provider.
@@ -48,7 +50,7 @@ _PAGES: Final = {
     "/approvals": "changes that wait for a decision",
     "/vault": "secrets",
     "/models": "the AI provider and its key",
-    "/settings/integrations": "the AWS accounts and their regions, GitHub and Vercel",
+    "/settings/integrations": "the AWS accounts and their regions, GitHub, Vercel and Cloudflare",
     "/pairing": "connect the agent on the user's computer",
     "/monitoring": "metrics of what is running",
     "/incidents": "failures and their causes",
@@ -281,8 +283,9 @@ async def _one_project(
             both(delivery_text(steps, plan.left_out))
             wanted = dict.fromkeys(name for step in steps for name in step.settings.environment)
             both(
-                f"Values that only the user has, and that are not stored yet: {', '.join(missing)}. The deployment page asks "
-                "for them itself."
+                f"Values that only the user has, and that are not stored in ForgeOps: {', '.join(missing)}. They may be in the "
+                "project's own .env file, which only the agent can read. When a deployment is past its beginning, they were found. "
+                "The deployment page asks for them itself."
                 if (missing := [name for name in wanted if name not in stored])
                 else "Every value that only the user has is stored."
             )
@@ -424,6 +427,8 @@ def answer_instruction(
     finding: Mapping[str, Any] | None,
     history: Sequence[tuple[str, str]],
     pages: Mapping[str, str],
+    now: str = "",
+    can: Sequence[Ability] = (),
     budget: int = 200_000,
 ) -> str:
     listed = "\n".join(f"- {path}: {about}" for path, about in pages.items())
@@ -435,39 +440,45 @@ def answer_instruction(
             f"\nThey are asking about the readiness finding `{finding.get('id')}`{where}: {finding.get('found') or 'not found'}. "
             f"Why it is checked: {finding.get('why')}. The usual remedy: {finding.get('remedy')}\n"
         )
-    head = f"""{PERSONA}
+    # What is asked stands at the very end, with how things are right before it. Behind two hundred thousand characters of
+    # code the question was the part that counted least, and the answer was about whatever stood last.
+    first = f"""{PERSONA}
+You run this installation of ForgeOps for the user and sit beside them while they work. You know every page of it, what is going on in it, and how far it is.
+
+{HOW_IT_WORKS}
+
 {abilities.text()}
+"""
+    said = f"\n## THE CONVERSATION SO FAR\n\n{earlier}\n" if earlier else ""
+    last = f"""
 
-## WHERE YOU ARE
-
-You are sitting beside the user while they work in ForgeOps, and they asked you something.
+## WHAT HAPPENED BEFORE
 
 {situation.now}
-{
-        f'''
-## THE CONVERSATION SO FAR
+{said}
+{now}
 
-{earlier}
-'''
-        if earlier
-        else ""
-    }
-## THEIR QUESTION
-{about}
-{question.strip()}
+{how_to_act(can) if can else ""}
 
 ## HOW TO ANSWER
 
-- Answer the question in the first sentence. Then say what it means for this project, with the file and line you saw it in.
-- If the honest answer is "you do not need that here", say so and why.
-- If the project does not show it, say that it does not, and what you would look at.
-- When something is to be done, name the one next step. Link to a page as [what it is](path), using only these paths:
+- The first sentence answers what was asked. When that is how things stand, it comes from RIGHT NOW: whether something runs, at which step, what it is doing according to its log, how long it still takes; or what became of the last deployment, where it is, and why it failed.
+- Do what they tell you to do, when it is on your list. Whatever is not needed for it is no reason to wait: the vault, the pages and Vercel work without the agent.
+- Mention a problem only when it matters for what was asked, and once.
+- Answer like the person who is responsible for this deployment and has done it a hundred times: decide, say what is wrong, say what happens next. No list of things to read. When what you or a page said before was wrong, say so in half a sentence and go on.
+- What they pasted is output of a command or a page: say what it means, whether it is a problem at all, and what to do. A command stands in a code block and is complete, with every flag it needs.
+- Name a file and line only when the answer depends on it. If the honest answer is "you do not need that", say so and why. If the project does not show something, say that it does not.
+- When something is left for the user, name the one next step. Link to a page as [what it is](path), using only a path that stands in RIGHT NOW or one of these:
 {listed}
-- You only talk here. Files are written from the deployment plan, and nothing is changed without the user.
-- Plain Markdown without headings, under 180 words unless they asked for more.
+- Files of the project are written from the deployment plan and by a repair, not here in the conversation.
+- Plain Markdown without headings, under 150 words unless they asked for more.
 
+## WHAT THEY SAY NOW
+{about}
+{question.strip()}
 """
     if dossier is None:
-        return head
+        return first + last
     focus = [str(finding["path"])] if finding is not None and finding.get("path") else []
-    return head + dossier.render(budget_chars=max(budget - len(head), 20_000), focus=focus)
+    project = dossier.render(budget_chars=max(budget - len(first) - len(last), 20_000), focus=focus)
+    return f"{first}\n{project}{last}"

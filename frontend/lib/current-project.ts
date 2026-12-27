@@ -23,7 +23,9 @@ export const useCurrentProjectStore = create<CurrentProject>()(
     (set) => ({
       projectId: "",
       gone: [],
-      setProjectId: (projectId) => set({ projectId }),
+      // A list from a moment ago can still offer a project that was deleted since.
+      setProjectId: (projectId) =>
+        set((now) => (now.gone.includes(projectId) ? now : { projectId })),
       forget: (id) =>
         set((now) => ({
           projectId: now.projectId === id ? "" : now.projectId,

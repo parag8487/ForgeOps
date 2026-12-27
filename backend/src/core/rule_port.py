@@ -18,6 +18,7 @@ CHANGES: Final[dict[str, str]] = {
     "iac.apply": "infrastructure is created, changed or deleted with OpenTofu, in AWS or elsewhere",
     "github.publish": "files are committed to GitHub, or proposed as a pull request",
     "vercel.deploy": "the project is deployed to Vercel",
+    "vercel.remove": "what ForgeOps has put on Vercel is removed there",
     "aws.action": "something in AWS is restarted, paused, started again or put back",
     "aws.prepare": "the bucket for OpenTofu's state is made in an AWS account",
     "aws.sign_in": "somebody signs in to AWS on the agent's computer",

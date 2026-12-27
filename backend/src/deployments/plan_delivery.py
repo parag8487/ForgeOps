@@ -23,6 +23,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
+from ..core.deployed import LEFT_SOMETHING
 from .autonomous_service import (
     DELIVERY_STAGE_PREFIX,
     STAGE_GITHUB_RELEASE,
@@ -300,8 +301,12 @@ async def _follow(
     stage: str,
     client: PlanClient,
     started: dict[str, Any],
+    *,
+    patient: bool = True,
 ) -> dict[str, Any]:
-    """Watch a deployment until it has ended, passing the agent's output on to the run's log as it arrives."""
+    """Watch a deployment until it has ended, passing the agent's output on to the run's log as it arrives.
+
+    `patient` waits for a person's yes. Without it, one that needs a yes is handed back as it is."""
     deployment, seen, since, told = started["deployment"], "", time.monotonic(), False
     # Often at first, because a container that was built before is up in a second or two.
     pause = 0.4
@@ -322,6 +327,8 @@ async def _follow(
                     pubsub = await _subscribe(session, redis, deployment)
             if passed > (_APPROVAL_SECONDS if waiting else _DELIVERY_SECONDS):
                 return {**deployment, "report": {**(deployment.get("report") or {}), "error": _too_late(status)}}
+            if waiting and not patient and passed > 5:
+                return deployment
             if waiting and not told and (status != "planned" or passed > 1.5):  # one that needs nobody goes on at once
                 told = True
                 await log(session, run, context, stage, _asks_for(deployment, started), "WARN")
@@ -407,6 +414,50 @@ async def _new_lines(pubsub: Any, *, seconds: float) -> list[str]:
             if said and (not lines or lines[-1] != said):
                 lines.append(said)
     return lines
+
+
+# ─── what a failure leaves behind ─────────────────────────────────────────────
+
+
+async def leave_nothing_behind(
+    session: AsyncSession, run: AutonomousDeployment, *, stage: str, context: Any = None
+) -> str:
+    """Take down what this run had made in a cloud when nothing there has ever worked, and say what became of it.
+
+    A half-made network with a database in it costs money every hour and is of no use to anybody. Where something had worked
+    before, it stays: a person decides about that, because their data may be in it.
+    """
+    left = (
+        await session.execute(
+            text(
+                "SELECT d.id, e.name FROM deployments d JOIN environments e ON e.id = d.environment_id "  # noqa: S608
+                "WHERE d.project_id = :p AND d.created_at >= :since AND d.delivery ->> 'cloud' = 'aws' "
+                f"AND {LEFT_SOMETHING} AND NOT EXISTS (SELECT 1 FROM deployments g WHERE g.environment_id = d.environment_id "
+                "AND g.manifests = d.manifests AND g.created_at > d.created_at AND g.status = 'applied' "
+                "AND (g.delivery ->> 'destroy')::boolean) ORDER BY d.created_at DESC LIMIT 1"
+            ),
+            {"p": run.project_id, "since": run.created_at},
+        )
+    ).first()
+    if left is None:
+        return ""
+    page = "It is under Deployments, where you can take it down."
+    try:
+        async with engineer(session, run, context, stage=stage) as helper:
+            await log(
+                session, run, context, stage, "Taking down what was already made in AWS, so that it costs nothing"
+            )
+            started = await helper.client.remove_leftovers(run.project_id, str(left.id), environment=str(left.name))
+            ended = await _follow(session, run, context, stage, helper.client, started, patient=False)
+    except Exception as error:  # noqa: BLE001 - the failure itself is what has to be reported, with this beside it
+        logger.info("what %s left behind stays: %s", run.id, error)
+        return f"A part was already made in AWS, and it may cost money: {error} {page}"
+    if ended["status"] == "applied":
+        return "What had already been made in AWS is taken down again, so it costs you nothing."
+    if ended["status"] in _WAITING:
+        return f"A part was already made in AWS and costs money. Taking it down waits for your yes. {page}"
+    reason = (ended.get("report") or {}).get("error") or "it did not say why"
+    return f"A part was already made in AWS and could not be taken down ({str(reason)[:300]}). {page}"
 
 
 # ─── repair ───────────────────────────────────────────────────────────────────

@@ -119,6 +119,8 @@ class TestTheRegistryMatchesTheAuthority:
             "policy-invalid",
             "dependency-unavailable",
             "resource-absent",
+            # Refused before it starts, because what is connected cannot carry it out.
+            "deployment-impossible",
         }
         extra = sorted(set(PROBLEM_REGISTRY) - set(C1_TYPES) - phase2_types)
         assert not extra, extra

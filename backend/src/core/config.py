@@ -632,9 +632,9 @@ class Settings(BaseSettings):
     #: from the whole project and a small local model cannot hold it. Empty means "use GENERATION_TIER's own chain",
     #: which is how an installation without internet access runs entirely on its own model server.
     generation_default_endpoints: str = "gemini-3.8-flash,gemini-3.6-flash,gemini-2.5-flash,gemini-3.5-flash-lite"
-    #: The models for a question to the engineer, where somebody waits for the first word. The quick ones come early here.
+    #: The models for a question to the engineer. A good answer counts more than a second, so the small one comes last.
     #: Empty means the models above.
-    question_endpoints: str = "gemini-3.8-flash,gemini-2.5-flash,gemini-3.5-flash-lite,gemini-3.6-flash"
+    question_endpoints: str = "gemini-3.8-flash,gemini-3.6-flash,gemini-2.5-flash,gemini-3.5-flash-lite"
     #: The models for small things nobody asked for by name: the engineer's remarks, explaining an incident, answering
     #: from the documents. Small ones of their own, because a free Google key allows 20 requests a day for each model,
     #: and a remark must never use up what a plan needs. Empty means the models above.

@@ -61,6 +61,7 @@ export const queryKeys = {
   },
   /** What the engineer was asked to keep in mind about a project. */
   lessons: ["lessons"] as const,
+  incidents: ["incidents"] as const,
   remembered: (projectId: string) => ["remembered", projectId] as const,
   /** One automatic deployment: its record and its log, which are always asked for together. */
   runs: {
@@ -130,6 +131,7 @@ export const queryKeys = {
     all: ["integrations"] as const,
     github: () => [...queryKeys.integrations.all, "github"] as const,
     vercel: () => [...queryKeys.integrations.all, "vercel"] as const,
+    cloudflare: () => [...queryKeys.integrations.all, "cloudflare"] as const,
     /**
      * The repository picker. The query and the page are part of the key for the reason the project
      * filters are: two searches are two different responses, and a key that ignored the term would

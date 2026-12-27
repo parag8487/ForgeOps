@@ -72,6 +72,8 @@ export function DeploymentPage({
   const report = (deployment.report ?? {}) as InfrastructureReport;
   const inAws = deployment.delivery?.cloud === "aws";
   const removes = Boolean(deployment.delivery?.destroy);
+  // A run delivers to Vercel, so a new version of it is started where runs are.
+  const onVercel = deployment.delivery?.kind === "vercel";
   const same = list.data.deployments.filter((one) => samePlace(one, deployment));
   const halfMade = (one: Deployment) =>
     one.status === "failed" &&
@@ -124,7 +126,13 @@ export function DeploymentPage({
               </a>
             ) : null}
           </div>
-          {isCurrent ? (
+          {isCurrent && onVercel ? (
+            <Button asChild data-testid="deliver-again">
+              <Link href={`/projects/${projectId}/deploy`}>
+                <Rocket /> Deploy my changes
+              </Link>
+            </Button>
+          ) : isCurrent ? (
             <Button
               data-testid="deliver-again"
               disabled={again.isPending || busy}
@@ -170,11 +178,13 @@ export function DeploymentPage({
             <Problem text="Part of it was made before it stopped. That part exists, and costs, until it is corrected or taken down." />
           ) : null}
           <Failure report={report} />
-          <EngineerFix
-            projectId={projectId}
-            source={{ deployment_id: deployment.id }}
-            onRetry={retry}
-          />
+          {onVercel ? null : (
+            <EngineerFix
+              projectId={projectId}
+              source={{ deployment_id: deployment.id }}
+              onRetry={retry}
+            />
+          )}
         </section>
       ) : null}
 
@@ -192,7 +202,7 @@ export function DeploymentPage({
         </section>
       ) : null}
 
-      {isCurrent && deployment.status === "applied" ? (
+      {isCurrent && deployment.status === "applied" && !onVercel ? (
         <section aria-labelledby="change" className="space-y-3">
           <h2 id="change" className="text-base font-semibold">
             Change it
@@ -229,6 +239,7 @@ export function DeploymentPage({
           deployment={deployment}
           environment={environment}
           inAws={inAws}
+          kind={deployment.delivery?.kind}
           onStarted={open}
         />
       ) : null}

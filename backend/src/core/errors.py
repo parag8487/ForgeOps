@@ -197,6 +197,8 @@ PROBLEM_REGISTRY: Final[dict[str, ProblemSpec]] = {
     # settled deployment is an expected event that must be reported as ignored rather than as an error.
     "deployment-absent": ProblemSpec(404, "No such deployment"),
     "deployment-invalid": ProblemSpec(422, "The deployment request is not valid"),
+    # A 409 and no 422: the request is right, and what is connected at the moment cannot carry it out.
+    "deployment-impossible": ProblemSpec(409, "This deployment cannot work as it is"),
     "deployment-conflict": ProblemSpec(409, "The deployment has already settled"),
     # Revision 0042. An account that belongs to somebody else is as absent as one that never was. `cloud-refused` carries
     # AWS's own reason, and is no 502: what has to change is the login that was sent.

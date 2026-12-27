@@ -36,6 +36,7 @@ try:
 except ImportError:
     pathspec = None
 
+from . import hosting
 from .autonomous_models import (
     AutonomousDeployment,
     AutonomousDeploymentOutbox,
@@ -1245,8 +1246,20 @@ async def execute_vercel_deploy(
             agreed = await permission_to_publish(
                 session, run, context, stage=STAGE_VERCEL_DEPLOY, operation="vercel.deploy", target=project
             )
-        async with project_folder(session, run, context) if real else contextlib.nullcontext() as folder:
-            result = await _deploy_to_vercel(session, run, context, folder)
+        row = await hosting.begun(session, run, site=vercel_name(project)) if real else None
+        result = None
+        try:
+            async with project_folder(session, run, context) if real else contextlib.nullcontext() as folder:
+                result = await _deploy_to_vercel(session, run, context, folder)
+        finally:
+            # Whatever ended it, nothing is left behind that looks as if it were still being delivered.
+            await hosting.ended(
+                session,
+                row,
+                passed=result is not None and result.passed,
+                details=_from_vercel(run, result),
+                message=result.message if result is not None else "The delivery was broken off.",
+            )
         if result.passed:
             await published(session, agreed)
         return result
@@ -1254,6 +1267,18 @@ async def execute_vercel_deploy(
         return GateResult(
             gate_id="", passed=False, message=str(error), details={"error": str(error), "user_must": error.user_must}
         )
+
+
+def vercel_name(project: str) -> str:
+    """A project's name the way Vercel takes it."""
+    return re.sub(r"[^a-z0-9-]", "-", project.lower()).strip("-")[:90] or "forgeops-project"
+
+
+def _from_vercel(run: AutonomousDeployment, result: GateResult | None) -> dict[str, Any]:
+    """What is known of the delivery: what the stage has kept since it began, and how it ended."""
+    stage = next((s for s in (run.stages or []) if s.stage_name == STAGE_VERCEL_DEPLOY), None)
+    details = dict(result.details or {}) if result is not None else {}
+    return {**(getattr(stage, "stage_metadata", None) or {}), **details}
 
 
 async def _give_vercel_variables(
@@ -1388,7 +1413,7 @@ async def _deploy_to_vercel(
 
         app_root_dir = resolve_application_root(workspace_path, v_app_root, target="vercel")
         detected_framework = v_cfg.get("framework") or detect_vercel_framework(app_root_dir)
-        safe_proj_name = re.sub(r"[^a-z0-9-]", "-", proj.lower()).strip("-")[:90] or "forgeops-project"
+        safe_proj_name = vercel_name(proj)
         file_manifest: list[dict[str, Any]] = [
             {
                 "file": item.rel_path,

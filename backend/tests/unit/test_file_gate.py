@@ -400,3 +400,62 @@ def test_the_address_of_a_store_in_the_same_file_is_written_there() -> None:
     assert problems(f"      - DATABASE_URL=postgres://{login}@store/shop", "postgres:17") == []
     assert problems("      - JWT_SECRET=${JWT_SECRET}") == []
     assert problems("      - MONGO_URI=${MONGO_URI}", "nginx:1.29") == [], "the database is somewhere else"
+
+
+NEXT = '{"name":"web","scripts":{"build":"next build"},"dependencies":{"next":"^15","ably":"^2"},"devDependencies":{}}'
+LOCK = '{"lockfileVersion":3,"packages":{"":{},"node_modules/next":{"version":"15.3.3"}%s}}'
+NEXT_IMAGE = (
+    "FROM node:22-alpine AS builder\nWORKDIR /app\nCOPY web/package*.json ./\nRUN npm ci\nCOPY web/ ./\nRUN npm run build\n"
+    "FROM node:22-alpine\nWORKDIR /app\nCOPY --from=builder /app/public ./public\n"
+    'COPY --from=builder /app/.next/standalone ./\nUSER node\nEXPOSE 3000\nCMD ["node", "server.js"]\n'
+)
+
+
+def _next(**more: str) -> ProjectDossier:
+    files = {
+        "web/package.json": NEXT,
+        "web/package-lock.json": LOCK % "",
+        "web/next.config.ts": "export default {}\n",
+        "web/src/page.tsx": "export default 1\n",
+        **more,
+    }
+    return build_dossier(name="web", files=[ProjectFile(p, len(b), p, b) for p, b in files.items()])
+
+
+def test_an_image_that_can_never_be_built_is_found_without_building_it() -> None:
+    """Each of these stopped the owner's deployment, or would have been the next thing to stop it (2026-12-27)."""
+    found = "\n".join(_messages({"Dockerfile": NEXT_IMAGE}, _next()))
+    assert "runs `npm ci`, and web/package-lock.json does not have ably, which web/package.json asks for" in found
+    assert "Next.js makes only with `output: 'standalone'`, and web/next.config.ts does not say that" in found
+    assert "copies the folder `public` from the stage that builds, and the project has none" in found
+
+    good = _next(
+        **{
+            "web/package-lock.json": LOCK % ',"node_modules/ably":{"version":"2.1.0"}',
+            "web/next.config.ts": "export default { output: 'standalone' }\n",
+            "web/public/logo.svg": "<svg/>",
+        }
+    )
+    assert _messages({"Dockerfile": NEXT_IMAGE}, good) == []
+    assert "npm ci" not in "\n".join(_messages({"Dockerfile": NEXT_IMAGE.replace("npm ci", "npm install")}, _next()))
+
+
+def test_a_package_the_plan_adds_makes_the_lock_file_out_of_date() -> None:
+    whole = _next(**{"web/package-lock.json": LOCK % ',"node_modules/ably":{"version":"2.1.0"}'})
+    added = NEXT.replace('"ably":"^2"', '"ably":"^2","three":"^0.165"')
+    found = "\n".join(_messages({"Dockerfile": NEXT_IMAGE, "web/package.json": added}, whole))
+    assert "does not have three" in found
+
+
+def test_the_engineer_knows_of_it_before_it_writes_anything() -> None:
+    [fact] = [f for f in _next().facts if f.kind == "lockfile_out_of_date"]
+    assert "asks for ably" in fact.value and "`npm install` works" in fact.value
+    assert not [f for f in _dossier().facts if f.kind == "lockfile_out_of_date"]
+
+
+def test_a_lock_file_too_large_for_a_model_is_still_compared() -> None:
+    """The owner's had 624 kilobytes, so its text never came this far and nobody noticed that it was out of date."""
+    files = [ProjectFile("web/package.json", 9, "a", NEXT), ProjectFile("web/package-lock.json", 624_064, "b", None)]
+    dossier = build_dossier(name="web", files=files, large_locks={"web/package-lock.json": frozenset({"next"})})
+    assert "does not have ably" in "\n".join(_messages({"Dockerfile": NEXT_IMAGE}, dossier))
+    assert [f.kind for f in dossier.facts if f.kind == "lockfile_out_of_date"]

@@ -68,10 +68,7 @@ func newConnectCmd(a *App) *cobra.Command {
 			if !isPaired || replace {
 				if strings.TrimSpace(code) == "" {
 					if replace {
-						return errors.New(
-							"connect: stage 1 (pair): --replace needs --code, because wiping the " +
-								"existing credential leaves this agent unpaired and only a " +
-								"pairing code can pair it again")
+						return errors.New("connect: stage 1 (pair): --replace needs --code, because only a code can pair this agent again")
 					}
 					return errors.New("connect: --code is required (mint one from the ForgeOps UI)")
 				}
@@ -115,77 +112,45 @@ func newConnectCmd(a *App) *cobra.Command {
 			}
 			resolvedProject := strings.TrimSpace(projectID)
 			switch {
-			case paired:
-				if replace {
-					if code == "" {
-						return fmt.Errorf(
-							"connect: stage 1 (pair): --replace needs --code, because wiping the " +
-								"existing credential leaves this agent unpaired and only a " +
-								"pairing code can pair it again")
+			case paired && strings.TrimSpace(code) != "":
+				// A code is made for one project by somebody who wants this computer to serve it, so it says enough. What
+				// the agent had before is put back when the code does not work, so a mistake costs nothing.
+				before, lerr := store.Load(ctx)
+				if lerr != nil {
+					return fmt.Errorf("connect: stage 1 (pair): %w", lerr)
+				}
+				if err := manager.Wipe(ctx); err != nil {
+					return fmt.Errorf("connect: stage 1 (pair): unpairing: %w", err)
+				}
+				result, perr := manager.Pair(ctx, code, resolved)
+				if perr != nil {
+					if serr := store.Save(ctx, before); serr != nil {
+						return fmt.Errorf("connect: stage 1 (pair): %w. The earlier pairing could not be put back either: %v", perr, serr)
 					}
-					if err := manager.Wipe(ctx); err != nil {
-						return fmt.Errorf("connect: stage 1 (pair): unpairing: %w", err)
+					if resolvedProject == "" || resolvedProject != pairedProject {
+						return fmt.Errorf("connect: stage 1 (pair): %w. This agent still serves project %s, as before", perr, nonEmptyID(pairedProject))
 					}
-					if pairedProject != "" {
-						_, _ = fmt.Fprintf(out,
-							"[1/3] pair   unpaired from project %s at your request; pairing anew\n",
-							pairedProject)
-					} else {
-						_, _ = fmt.Fprintf(out,
-							"[1/3] pair   unpaired existing credential at your request; pairing anew\n")
-					}
-					if pairedDevice != "" {
-						_, _ = fmt.Fprintf(out,
-							"[1/3] pair   NOTE the old credential is removed from this machine but "+
-								"NOT revoked;\n"+
-								"             device %s stays authorised until an admin revokes it\n"+
-								"             (Agents screen, or DELETE /api/v1/agents/%s)\n",
-							pairedDevice, pairedDevice)
-					}
-					result, perr := manager.Pair(ctx, code, resolved)
-					if perr != nil {
-						return fmt.Errorf("connect: stage 1 (pair): %w", perr)
-					}
-					_, _ = fmt.Fprintf(out, "[1/3] pair   device %s, credentials in %s\n",
-						result.DeviceID, result.StoreBackend)
-					if resolvedProject == "" {
-						resolvedProject = result.ProjectID
-					}
+					// The same command once more, after a restart for example. Its code is used up, and its pairing is there.
+					_, _ = fmt.Fprintf(out, "[1/3] pair   already connected to this project; the code was not needed\n")
 					break
 				}
-
+				if pairedProject != "" && pairedProject != result.ProjectID {
+					_, _ = fmt.Fprintf(out, "[1/3] pair   this agent served project %s until now, and serves %s from here on\n", pairedProject, result.ProjectID)
+				}
+				if pairedDevice != "" {
+					_, _ = fmt.Fprintf(out, "             the earlier pairing (device %s) can be revoked on the Pairing page\n", pairedDevice)
+				}
+				_, _ = fmt.Fprintf(out, "[1/3] pair   device %s, credentials in %s\n", result.DeviceID, result.StoreBackend)
+				if resolvedProject == "" {
+					resolvedProject = result.ProjectID
+				}
+			case paired:
 				if resolvedProject != "" && pairedProject != "" && resolvedProject != pairedProject {
 					return fmt.Errorf(
-						"connect: stage 1 (pair): this agent is already paired to project %s, but "+
-							"--project names %s. A device certificate authorises one project, so one "+
-							"agent serves one project and the backend would refuse the scan with 403.\n\n"+
-							"Your pairing code has NOT been used — this was decided locally, before "+
-							"anything was sent.\n\n"+
-							"If %s REPLACES the project this agent was serving, move the agent and give "+
-							"up the old pairing:\n"+
-							"    re-run this command with --replace, using the same code.\n\n"+
-							"If both projects are separate codebases you want indexed at the same time, "+
-							"give this one its own credential store and run a second agent:\n"+
-							"    $env:AGENT_STATE_DIR=\"$env:LOCALAPPDATA\\ForgeOps\\%s\"\n"+
-							"    forgeops-agent connect --code <code> --project %s --workspace <path>\n"+
-							"  One state directory holds one credential, so both stay paired. Only worth "+
-							"it when the two projects are different directories.\n\n"+
-							"To carry on with the project this device already has, drop --project.",
-						pairedProject, resolvedProject, resolvedProject,
-						shortID(resolvedProject), resolvedProject)
+						"connect: stage 1 (pair): this agent serves project %s, and --project names %s. One agent serves one "+
+							"project. Make a code for the other one on the Pairing page of ForgeOps, and run the command it shows",
+						pairedProject, resolvedProject)
 				}
-
-				if code != "" {
-					return fmt.Errorf(
-						"connect: stage 1 (pair): this agent is already paired to project %s (device %s), "+
-							"but a pairing code was provided. Existing credentials are kept by default to avoid "+
-							"burning single-use codes.\n\n"+
-							"To replace the existing credential and pair anew with this code, re-run with:\n"+
-							"    --replace --code %s\n\n"+
-							"To continue using the existing pairing, omit --code.",
-						pairedProject, pairedDevice, code)
-				}
-
 				if resolvedProject == "" {
 					resolvedProject = pairedProject
 				}
@@ -238,13 +203,16 @@ func newConnectCmd(a *App) *cobra.Command {
 					"[2/3] scan   %v. A project from GitHub is copied there and read as soon as this is connected.\n", err)
 			case err != nil:
 				return fmt.Errorf("connect: stage 2 (scan): %w", err)
+			case summary.FilesIndexed == 0:
+				_, _ = fmt.Fprintf(out, "[2/3] scan   there are no files in this folder yet. A project from GitHub is copied here as soon as this is "+
+					"connected, and read by itself. The number of files is shown then.\n")
 			default:
 				_, _ = fmt.Fprintf(out,
 					"[2/3] scan   indexed %d file(s), %d chunk(s), %d dependency edge(s), %d redaction(s)\n",
 					summary.FilesIndexed, summary.ChunksIndexed, summary.Dependencies,
 					summary.RedactionCount)
 			}
-			if summary.VectorsAbsentReason != "" {
+			if summary.VectorsAbsentReason != "" && summary.FilesIndexed > 0 {
 				_, _ = fmt.Fprintf(out, "             no vectors were written: %s\n",
 					summary.VectorsAbsentReason)
 			}
@@ -269,9 +237,8 @@ func newConnectCmd(a *App) *cobra.Command {
 
 	cmd.Flags().StringVar(&code, "code", "", "the one-time pairing code from the ForgeOps UI (required)")
 	cmd.Flags().BoolVar(&replace, "replace", false,
-		"when this agent is already paired, unpair from it and pair anew using --code. Requires --code, "+
-			"because wiping leaves the agent unpaired. Opt-in rather than automatic: it destroys this "+
-			"device's identity for the existing pairing, which a mistyped command must not do")
+		"kept for commands of earlier versions: with --code an agent that is paired already is moved to the "+
+			"code's project by itself, and keeps its earlier pairing when the code does not work")
 	cmd.Flags().StringVar(&backend, "backend", "",
 		"backend URL; overrides AGENT_BACKEND_WSS_URL and any value discovered from .env")
 	cmd.Flags().StringVar(&projectID, "project", "",
@@ -293,23 +260,17 @@ func newConnectCmd(a *App) *cobra.Command {
 // certificate authorises one project, so a stored credential is only usable for the project it was
 // issued for, and the caller cannot judge that from a bool. Empty means a credential written before
 // the field existed.
-// shortID is the leading segment of a uuid, for naming a directory a human has to type.
-//
-// A full uuid in a path is correct and unreadable; the first segment is unique enough to keep two projects
-// apart on one machine and short enough that an operator can see which is which in a file browser.
-func shortID(id string) string {
-	if index := strings.Index(id, "-"); index > 0 {
-		return id[:index]
-	}
-	if len(id) > 8 {
-		return id[:8]
+// nonEmptyID names a project, also when an early version did not store which one it was.
+func nonEmptyID(id string) string {
+	if id == "" {
+		return "it was paired to"
 	}
 	return id
 }
 
 // alreadyPaired reports whether a usable credential exists, and what it is for.
 //
-// The DEVICE ID is returned as well as the project because `--replace` discards this credential without
+// The DEVICE ID is returned as well as the project because a new code discards this credential without
 // revoking it — `DELETE /api/v1/agents/{device_id}` is admin-only, so the agent cannot revoke itself — and an
 // operator cannot revoke what nobody named. Re-pairing therefore leaves the previous certificate valid and
 // authorised, which is worth saying out loud at the moment it happens rather than leaving to be discovered in

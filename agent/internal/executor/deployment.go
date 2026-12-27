@@ -112,6 +112,8 @@ type deploymentArgs struct {
 	Variables map[string]string `json:"variables,omitempty"`
 	// AWS is how to sign in to the account the environment is in, for a cluster and a registry there.
 	AWS *cloud.Login `json:"aws,omitempty"`
+	// Cloudflare is how to sign in there, for a step that publishes a website.
+	Cloudflare *cloudflareLogin `json:"cloudflare,omitempty"`
 	// Delivery is the plan's step. Absent for a deployment that names bare files, whose kind is then read from them.
 	Delivery *deliverySpec `json:"delivery,omitempty"`
 }
@@ -273,8 +275,10 @@ func applyManifests(ctx context.Context, d *dispatcher, v *envelope.Verified, si
 		return x.helm(ctx, files)
 	case "kubernetes":
 		return x.kubernetes(ctx, files)
+	case "cloudflare":
+		return x.cloudflare(ctx)
 	default:
-		return Result{}, fmt.Errorf("%w: %q is not a way of delivering this agent knows", ErrBadArgs, spec.Kind)
+		return Result{}, fmt.Errorf("%w: %q is not a way of delivering this agent knows. A newer agent may: `forgeops-agent update`", ErrBadArgs, spec.Kind)
 	}
 }
 

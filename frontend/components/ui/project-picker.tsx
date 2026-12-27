@@ -5,6 +5,7 @@ import { useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { api, queryKeys } from "@/lib/api";
+import { useCurrentProjectStore } from "@/lib/current-project";
 
 /** Choose one of the projects there are. An id that does not exist cannot be typed, because there is nothing to type. */
 
@@ -40,9 +41,14 @@ export function ProjectPicker({
 
   // Memoised because the effect below depends on it: a fresh array literal on every render would
   // re-run the effect on every render.
-  const rows = useMemo(() => projects.data?.projects ?? [], [projects.data]);
+  // A project that was deleted a moment ago is still in the list that is being fetched again.
+  const gone = useCurrentProjectStore((state) => state.gone);
+  const rows = useMemo(
+    () => (projects.data?.projects ?? []).filter((row) => !gone.includes(row.id)),
+    [projects.data, gone],
+  );
 
-  // Select the first project once the list arrives, so the panel below has something real to show
+  // Select the newest project once the list arrives, so the panel below has something real to show
   // rather than an empty state that looks like a failure. Only when nothing is chosen yet: a
   // reselection on every refetch would fight the operator.
   useEffect(() => {

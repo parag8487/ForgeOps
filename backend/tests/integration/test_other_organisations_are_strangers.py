@@ -184,7 +184,9 @@ async def test_no_list_holds_anything_of_theirs(
     readiness_app: Any, stranger: AsyncClient, owned: dict[str, str]
 ) -> None:
     """The routes without an id in their address. There is nothing to refuse, so what they leave out is what counts."""
-    lists = [path for method, path in _routes(readiness_app) if method == "GET" and "{" not in path]
+    # The live stream has no end to wait for. That it says nothing to strangers is in `test_what_changes_live.py`.
+    endless = "/api/v1/live"
+    lists = [p for method, p in _routes(readiness_app) if method == "GET" and "{" not in p and p != endless]
     assert len(lists) > 15
     told = {}
     for path in lists:

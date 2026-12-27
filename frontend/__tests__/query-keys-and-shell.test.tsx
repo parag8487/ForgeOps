@@ -17,6 +17,7 @@
  * third of them had never been called.
  */
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -239,8 +240,13 @@ describe("the shell layout", () => {
       ),
     }));
 
+    vi.doMock("@/features/engineer/EngineerPanel", () => ({ EngineerPanel: () => null }));
     const ShellLayout = (await import("@/app/(shell)/layout")).default;
-    const { container } = render(<ShellLayout>{<p>panel</p>}</ShellLayout>);
+    const { container } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ShellLayout>{<p>panel</p>}</ShellLayout>
+      </QueryClientProvider>,
+    );
 
     const skip = screen.getByRole("link", { name: /skip to main content/i });
     expect(skip).toHaveAttribute("href", "#main");

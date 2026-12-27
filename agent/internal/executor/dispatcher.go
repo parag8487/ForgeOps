@@ -39,6 +39,8 @@ type Result struct {
 	BackupManifest json.RawMessage `json:"backup_manifest,omitempty"`
 	// Hashes are the post-image hashes of what was written, by relative path.
 	Hashes map[string]string `json:"hashes,omitempty"`
+	// Said is what was done, in a few words for whoever watches the agent. It is not sent.
+	Said string `json:"-"`
 }
 
 // Dispatcher runs one verified command.

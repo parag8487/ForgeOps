@@ -7,6 +7,7 @@
 
 import { Suspense } from "react";
 import { AwsAccounts } from "@/features/cloud/AwsAccounts";
+import { CloudflareConnection } from "@/features/integrations/CloudflareConnection";
 import { GitHubConnection } from "@/features/integrations/GitHubConnection";
 import { VercelConnection } from "@/features/integrations/VercelConnection";
 
@@ -29,6 +30,7 @@ export default function IntegrationsPage() {
       </Suspense>
       <GitHubConnection />
       <VercelConnection />
+      <CloudflareConnection />
     </main>
   );
 }

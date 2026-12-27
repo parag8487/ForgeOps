@@ -62,6 +62,14 @@ export interface PlannedStep {
   needs?: string[];
 }
 
+export interface Gate {
+  id: string;
+  name: string;
+  what: string;
+  status: "pending" | "running" | "succeeded" | "failed" | "skipped";
+  note: string;
+}
+
 export interface AutonomousRunPublicResponse {
   id: string;
   project_id: string;
@@ -79,6 +87,8 @@ export interface AutonomousRunPublicResponse {
   completed_at?: string | null;
   stages: StagePublicResponse[];
   agent_connected?: boolean | null;
+  /** G1 to G8 with what each is doing. */
+  gates?: Gate[];
   initial_readiness?: ReadinessCheckpoint | null;
   post_generation_readiness?: ReadinessCheckpoint | null;
 }

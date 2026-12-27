@@ -28,12 +28,13 @@ import { NOT_ENDED, ON_ITS_WAY } from "@/features/deployments/states";
 import { AwsPlace, useAwsPlace } from "@/features/cloud/AwsPlace";
 import { Confirm } from "./Confirm";
 import { EngineerFix } from "./EngineerFix";
+import { Obstacles } from "./Obstacles";
 import { EngineerSays, Problem, Section } from "./parts";
 import type { DeliveryStep, Plan } from "./types";
 import { problemText } from "./useEngineerStream";
 import { EnvironmentChoice, useEnvironments, useValues, ValuesNeeded } from "./Values";
 
-const BY_AGENT = ["docker", "compose", "kubernetes", "helm", "opentofu"];
+const BY_AGENT = ["docker", "compose", "kubernetes", "helm", "opentofu", "cloudflare"];
 
 export interface ProjectBrief {
   id: string;
@@ -94,6 +95,7 @@ function Preparation({
         value={to.environmentId}
         onChange={to.setEnvironmentId}
       />
+      <Obstacles planId={plan.id} environmentId={to.environmentId} />
       <AwsPlace projectId={project.id} environment={to.environment} at={to.aws} />
       <ValuesNeeded
         projectId={project.id}

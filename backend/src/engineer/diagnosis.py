@@ -16,7 +16,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any, Final, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationInfo, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -56,6 +56,10 @@ class Failure:
     source: dict[str, str] = field(default_factory=dict)
 
 
+#: A quote shows where to look. A longer one is cut, because a right diagnosis is worth more than its form.
+MAX_QUOTE_CHARS: Final = 400
+
+
 class Change(BaseModel):
     path: str = Field(max_length=400)
     why: str = Field(
@@ -68,7 +72,9 @@ class Change(BaseModel):
 class Diagnosis(BaseModel):
     what_happened: str = Field(max_length=600, description="In plain words, for somebody who does not read logs.")
     cause: str = Field(max_length=900, description="The root cause, not the last symptom.")
-    log_quote: str = Field(max_length=400, description="The part of the error output that shows it, copied exactly.")
+    log_quote: str = Field(
+        max_length=MAX_QUOTE_CHARS, description="One or two lines of the error output that show it, copied exactly."
+    )
     evidence: list[Evidence] = Field(default_factory=list, max_length=6)
     sure: Literal["certain", "likely", "guess"]
     changes: list[Change] = Field(default_factory=list, max_length=8)
@@ -85,6 +91,17 @@ class Diagnosis(BaseModel):
         description="When following one of WHAT EARLIER DEPLOYMENTS TAUGHT caused this failure, that sentence, copied. "
         "Otherwise empty.",
     )
+
+    @field_validator("log_quote", mode="before")
+    @classmethod
+    def _short(cls, quote: Any) -> Any:
+        return quote.strip()[:MAX_QUOTE_CHARS] if isinstance(quote, str) else quote
+
+    @field_validator("what_happened", "cause", mode="before")
+    @classmethod
+    def _bounded_text(cls, said: Any, info: ValidationInfo) -> Any:
+        most = 600 if info.field_name == "what_happened" else 900
+        return said if not isinstance(said, str) or len(said) <= most else said[: most - 1].rstrip() + "…"
 
 
 #: What lies outside the project's files, and therefore with the user.
@@ -319,10 +336,48 @@ async def load_incident_failure(
     return Failure(phase=phase, text=_bounded("\n\n".join(parts)), files=files, source=about), plan_id
 
 
+#: What a tool writes before each line: `[docker] #12 42.98 `, or the time.
+_BEFORE_A_LINE: Final = re.compile(r"^\s*(?:\[docker\]\s*)?(?:#\d+\s+)?(?:\d+\.\d+\s+)?")
+_MARKS_THE_CAUSE: Final = re.compile(
+    r"\berror\b|\bfail|\bfatal\b|\bdenied\b|\bnot found\b|exception|refused|cannot", re.I
+)
+
+
+def _bare(line: str) -> str:
+    return re.sub(r"\s+", "", _BEFORE_A_LINE.sub("", line))
+
+
+def real_quote(quote: str, log: str) -> str | None:
+    """The quote as it stands in the log. A model leaves out the numbers before a line, or joins two lines, and is right all
+    the same. None when not one line of it is there."""
+    if quote.strip() and re.sub(r"\s+", "", quote) in re.sub(r"\s+", "", log):
+        return quote
+    lines = [(line, _bare(line)) for line in log.splitlines()]
+    kept = []
+    for part in re.split(r"\n|\\n|\s\.{3}\s|…", quote):
+        if len(bare := _bare(part)) >= 12 and (found := next((line for line, b in lines if bare in b), None)):
+            kept.append(_BEFORE_A_LINE.sub("", found).strip())
+    return "\n".join(dict.fromkeys(kept))[:MAX_QUOTE_CHARS] or None
+
+
+def with_a_real_quote(value: Diagnosis, failure: Failure) -> Diagnosis:
+    """The diagnosis with words that are in the log: its own when they are, and otherwise the line that names an error."""
+    if (quote := real_quote(value.log_quote, failure.text)) is not None:
+        return value if quote == value.log_quote else value.model_copy(update={"log_quote": quote})
+    lines = [_BEFORE_A_LINE.sub("", line).strip() for line in failure.text.splitlines()]
+    marked = [line for line in lines if _MARKS_THE_CAUSE.search(line)] or [line for line in lines if line] or [""]
+    sure = "likely" if value.sure == "certain" else value.sure
+    return value.model_copy(update={"log_quote": marked[-1][:MAX_QUOTE_CHARS], "sure": sure})
+
+
+def only_the_quote_is_wrong(value: Diagnosis, failure: Failure, dossier: ProjectDossier) -> bool:
+    """Whether everything that somebody acts on is right. Then it is used, whatever became of the quote."""
+    return not diagnosis_problems(with_a_real_quote(value, failure), failure, dossier)
+
+
 def diagnosis_problems(value: Diagnosis, failure: Failure, dossier: ProjectDossier) -> list[str]:
     problems = []
-    squeezed = re.sub(r"\s+", "", failure.text)
-    if re.sub(r"\s+", "", value.log_quote) not in squeezed or not value.log_quote.strip():
+    if real_quote(value.log_quote, failure.text) is None:
         problems.append(
             "`log_quote` is not in the error output; copy the words that show the cause exactly as they are there"
         )

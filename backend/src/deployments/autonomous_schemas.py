@@ -385,6 +385,8 @@ class AutonomousRunPublicResponse(BaseModel):
     completed_at: datetime | None = None
     stages: list[StagePublicResponse] = Field(default_factory=list)
     agent_connected: bool | None = None
+    #: G1 to G8, with what each is doing. See `gates_view.gates_of`.
+    gates: list[dict[str, Any]] = Field(default_factory=list)
     initial_readiness: ReadinessCheckpointPublicResponse | None = None
     post_generation_readiness: ReadinessCheckpointPublicResponse | None = None
     readiness_checkpoints: list[ReadinessCheckpointPublicResponse] = Field(default_factory=list)

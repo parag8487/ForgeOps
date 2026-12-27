@@ -4,6 +4,7 @@ import { AppHeader } from "@/components/layout/app-header";
 import { ProjectGuard } from "@/components/layout/project-guard";
 import { RoleNotice } from "@/components/layout/role-notice";
 import { EngineerPanel } from "@/features/engineer/EngineerPanel";
+import { LiveUpdates } from "@/features/live/LiveUpdates";
 
 export default function ShellLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -27,6 +28,7 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
           </AuthBoundary>
         </main>
       </div>
+      <LiveUpdates />
       <EngineerPanel />
     </div>
   );

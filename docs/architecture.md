@@ -134,7 +134,7 @@ prepends middleware, so registration order in the app factory is the reverse of 
 
 ## Data model
 
-`backend/alembic/versions` holds 44 revisions, `0001_initial` to `0044_lessons`, and 54 tables.
+`backend/alembic/versions` holds 45 revisions, `0001_initial` to `0045_sites_on_vercel`, and 54 tables.
 [DATABASE-COMMANDS.md](../DATABASE-COMMANDS.md) says what the important ones hold and how to look at them. What matters for the
 shape of it:
 
@@ -184,8 +184,8 @@ passes the checks, it fails and says which file and why; nothing canned takes it
 ### What a plan can deliver
 
 `docker` (one image), `compose`, `kubernetes` (including Kustomize), `helm`, `opentofu` (AWS with everything
-[below](#aws); Google Cloud, Azure and anything else with a provider as far as OpenTofu goes), `github`, `vercel`, and
-`manual` for what only you can do, written as steps. A plan has as many as the project needs, up to eight. What kind of
+[below](#aws); Google Cloud, Azure and anything else with a provider as far as OpenTofu goes), `github`, `vercel`,
+`cloudflare` (a website on Cloudflare Pages, built and sent by the agent), and `manual` for what only you can do, written as steps. A plan has as many as the project needs, up to eight. What kind of
 software it is does not matter to the engine: a web app, a worker, a job, a static site or a model server are all read the
 same way.
 

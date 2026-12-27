@@ -5,8 +5,8 @@
  * Pick a repository from the connected GitHub account.
  */
 
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 
 import { api, ApiProblemError, queryKeys } from "@/lib/api";
 
@@ -36,6 +36,8 @@ export interface RepositoryPage {
 }
 
 const PER_PAGE = 10;
+/** How long to wait for the next letter. GitHub is asked for a word, not for every letter of it. */
+const PAUSE_MS = 300;
 
 export function RepositoryPicker({
   selected,
@@ -44,8 +46,16 @@ export function RepositoryPicker({
   selected: RepositoryItem | null;
   onSelect: (repository: RepositoryItem) => void;
 }) {
+  const [typed, setTyped] = useState("");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(1);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setQuery(typed.trim());
+      setPage(1);
+    }, PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [typed]);
 
   const repositories = useQuery<RepositoryPage>({
     queryKey: queryKeys.integrations.githubRepositories(query, page, PER_PAGE),
@@ -54,6 +64,8 @@ export function RepositoryPicker({
         `/integrations/github/repositories?query=${encodeURIComponent(query)}&page=${page}&per_page=${PER_PAGE}`,
       ),
     staleTime: 0,
+    // What was found before stays until the new answer is there, and the search box with it.
+    placeholderData: keepPreviousData,
   });
 
   if (repositories.isPending) {
@@ -63,6 +75,22 @@ export function RepositoryPicker({
       </div>
     );
   }
+
+  const search = (
+    <div className="space-y-1.5">
+      <label htmlFor="repo-search" className="block text-sm font-medium">
+        Find a repository
+      </label>
+      <input
+        id="repo-search"
+        data-testid="repo-picker-search"
+        value={typed}
+        onChange={(event) => setTyped(event.target.value)}
+        placeholder="Search by name, owner/name, or language"
+        className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      />
+    </div>
+  );
 
   if (repositories.isError) {
     const problem = repositories.error as ApiProblemError | Error;
@@ -74,15 +102,19 @@ export function RepositoryPicker({
       problem instanceof ApiProblemError &&
       Boolean(problem.problem.type?.endsWith("github-link-absent"));
     return (
-      <div
-        className={`rounded-lg border p-4 text-sm ${absent ? "border-border bg-muted/20" : "border-destructive/40 bg-destructive/10 text-destructive"}`}
-      >
-        <p
-          data-testid={absent ? "repo-picker-unlinked" : "repo-picker-error"}
-          role={absent ? undefined : "alert"}
+      <div className="space-y-3">
+        {/* The same place in the page as below, so the box is the same box and keeps what is typed into it. */}
+        {typed === "" ? null : search}
+        <div
+          className={`rounded-lg border p-4 text-sm ${absent ? "border-border bg-muted/20" : "border-destructive/40 bg-destructive/10 text-destructive"}`}
         >
-          {detail}
-        </p>
+          <p
+            data-testid={absent ? "repo-picker-unlinked" : "repo-picker-error"}
+            role={absent ? undefined : "alert"}
+          >
+            {detail}
+          </p>
+        </div>
       </div>
     );
   }
@@ -101,22 +133,7 @@ export function RepositoryPicker({
 
   return (
     <div className="space-y-3">
-      <div className="space-y-1.5">
-        <label htmlFor="repo-search" className="block text-sm font-medium">
-          Find a repository
-        </label>
-        <input
-          id="repo-search"
-          data-testid="repo-picker-search"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setPage(1);
-          }}
-          placeholder="Search by name, owner/name, or language"
-          className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        />
-      </div>
+      {search}
 
       <p data-testid="repo-picker-count" className="text-xs text-muted-foreground">
         {listing.total === 0

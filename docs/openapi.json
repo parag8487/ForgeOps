@@ -847,6 +847,14 @@
             ],
             "title": "Error Summary"
           },
+          "gates": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Gates",
+            "type": "array"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -1560,6 +1568,60 @@
           "clone_state"
         ],
         "title": "CloneDispatchResponse",
+        "type": "object"
+      },
+      "CloudflareStatus": {
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account"
+          },
+          "connected": {
+            "default": false,
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "token_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Hint"
+          }
+        },
+        "title": "CloudflareStatus",
+        "type": "object"
+      },
+      "CloudflareToken": {
+        "properties": {
+          "account_id": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Account Id",
+            "type": "string"
+          },
+          "token": {
+            "maxLength": 400,
+            "minLength": 20,
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "CloudflareToken",
         "type": "object"
       },
       "CodebaseStatusResponse": {
@@ -6817,6 +6879,11 @@
             "maxLength": 64,
             "title": "Confirm",
             "type": "string"
+          },
+          "leftover": {
+            "default": false,
+            "title": "Leftover",
+            "type": "boolean"
           }
         },
         "required": [
@@ -7425,7 +7492,7 @@
             "title": "Project Id"
           },
           "question": {
-            "maxLength": 4000,
+            "maxLength": 20000,
             "minLength": 2,
             "title": "Question",
             "type": "string"
@@ -10366,6 +10433,88 @@
         ]
       }
     },
+    "/api/v1/integrations/cloudflare": {
+      "delete": {
+        "operationId": "disconnect_api_v1_integrations_cloudflare_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudflareStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Forget the Cloudflare account",
+        "tags": [
+          "integrations"
+        ]
+      },
+      "get": {
+        "operationId": "status_api_v1_integrations_cloudflare_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudflareStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Whether a Cloudflare account is connected",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
+    "/api/v1/integrations/cloudflare/token": {
+      "put": {
+        "description": "Try the token, find its account, and see that it may work with Pages. One that may not is not kept.",
+        "operationId": "connect_api_v1_integrations_cloudflare_token_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloudflareToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudflareStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Connect a Cloudflare account",
+        "tags": [
+          "integrations"
+        ]
+      }
+    },
     "/api/v1/integrations/github": {
       "delete": {
         "description": "Delete the link and ask GitHub to invalidate the token.\n\nThe local delete happens even when the revocation call fails, and the response says which \u2014 a\ndisconnect that refused because GitHub was unreachable would block a user from doing the safe\nthing during exactly the incident in which they want to.",
@@ -11162,6 +11311,20 @@
         ]
       }
     },
+    "/api/v1/live": {
+      "get": {
+        "operationId": "live_api_v1_live_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "What changes, as it happens",
+        "tags": [
+          "live"
+        ]
+      }
+    },
     "/api/v1/mcp": {
       "post": {
         "description": "Single MCP ingress. Dispatch is chosen from headers, never from the body.\n\nTwo orchestration paths exist and share no generic \"forward then authorise\"\nhelper (Design \u00a75.3):\n\n  tools/list  verify \u2192 route \u2192 cache|upstream \u2192 OPA filter \u2192 return\n  tools/call  verify \u2192 route \u2192 parse \u2192 resolve metadata \u2192 OPA authorise\n              \u2192 invoke upstream only on allow",
@@ -11473,6 +11636,68 @@
           }
         },
         "summary": "Decide, or let the engineer decide",
+        "tags": [
+          "engineer"
+        ]
+      }
+    },
+    "/api/v1/plans/{plan_id}/check": {
+      "get": {
+        "operationId": "check_api_v1_plans__plan_id__check_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "environment_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Environment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Check Api V1 Plans  Plan Id  Check Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "What would stop this plan, before anything is started",
         "tags": [
           "engineer"
         ]
@@ -14232,6 +14457,53 @@
           }
         },
         "summary": "Everything that was done with a deployment",
+        "tags": [
+          "deployments"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/deployments/{deployment_id}/forget": {
+      "post": {
+        "description": "For what was taken down, never worked, or was removed by hand. Its history and the audit trail stay.",
+        "operationId": "forget_api_v1_projects__project_id__deployments__deployment_id__forget_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "deployment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deployment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Leave something that does not run out of the list",
         "tags": [
           "deployments"
         ]

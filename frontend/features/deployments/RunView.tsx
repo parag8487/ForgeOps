@@ -24,6 +24,7 @@ import { EngineerFix } from "@/features/engineer/EngineerFix";
 import { EngineerSays, Problem } from "@/features/engineer/parts";
 import { isDiagnosis, type Plan } from "@/features/engineer/types";
 import { problemText } from "@/features/engineer/useEngineerStream";
+import { Gates } from "./Gates";
 import { RunLog } from "./RunLog";
 import type { Deployment } from "./DeploymentDashboard";
 import { InfrastructurePlan } from "./InfrastructurePlan";
@@ -147,7 +148,7 @@ export function RunView({
             ) : null}
           </div>
           <div className="flex items-center gap-3 text-sm text-muted-foreground">
-            <span className="tabular-nums">
+            <span className="tabular-nums" title="How long it has been running">
               {formatElapsedTime(run.started_at, run.completed_at, now)}
             </span>
             {run.status === "pending" ? (
@@ -211,6 +212,8 @@ export function RunView({
           <Problem text="The ForgeOps agent on your computer is not connected. Start it, and this goes on." />
         ) : null}
       </header>
+
+      <Gates gates={run.gates ?? []} />
 
       {unconfirmed?.change_set_id ? (
         <Confirm

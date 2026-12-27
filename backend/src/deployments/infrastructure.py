@@ -5,9 +5,9 @@ A container on the user's own computer costs nothing and is replaced by the next
 money every hour, and deleting it deletes what is in it. So this kind of deployment has two halves. `start` has the agent
 work out what would happen, which changes nothing. `agree` carries out exactly that plan, named by its digest.
 
-Two kinds of plan go on by themselves. One changes nothing at all, and then it is only looked whether everything runs. The
-other is a new version of what runs already, that creates nothing, deletes nothing and costs no more, in an environment whose
-owner has switched its confirmation off.
+Three kinds of plan go on by themselves. One changes nothing at all, and then it is only looked whether everything runs. The
+second is a new version of what runs already, that creates nothing, deletes nothing and costs no more, in an environment whose
+owner has switched its confirmation off. The third removes what a first deployment had made before it failed for good.
 """
 
 from __future__ import annotations
@@ -62,6 +62,12 @@ def in_words(report: Mapping[str, Any], delivery: Mapping[str, Any] | None = Non
         said = "a new version of the website"
     monthly = (report.get("estimate") or {}).get("monthly")
     return (said or "nothing to create or change") + (f", about ${monthly:.2f} a month" if monthly is not None else "")
+
+
+def _why_by_itself(record: DeploymentRecord, said: str) -> str:
+    if (record.delivery or {}).get("leftover"):
+        return f"what a deployment that never worked had made is removed, so that it costs nothing: {said}"
+    return f"a new version of what runs already: {said}"
 
 
 class InfrastructurePlans:
@@ -147,7 +153,8 @@ class InfrastructurePlans:
         return {
             "deployment_id": str(record.id),
             "project_id": str(record.project_id),
-            "project_name": str(name),
+            # Two projects may have one name, and in the account each needs one of its own. See `naming`.
+            "project_name": str(delivery.get("named") or name),
             "environment_name": environment_name,
             **{
                 key: delivery[key]
@@ -187,9 +194,7 @@ class InfrastructurePlans:
             environment_name=environment_name,
             environment_requires_approval=not by_itself,
             auto_approve=by_itself,
-            reason=f"a new version of what runs already: {said}"
-            if by_itself and report.get("plan_had_changes")
-            else said,
+            reason=_why_by_itself(record, said) if by_itself and report.get("plan_had_changes") else said,
         )
         await self._deployments.attach_change_set(
             session,
@@ -269,7 +274,10 @@ class InfrastructurePlans:
         ).one()
         report, delivery = dict(record.report or {}), record.delivery or {}
         nothing = not report.get("plan_had_changes") and not delivery.get("sites")
-        if row.user_id is not None and (nothing or (not row.requires_approval and only_a_new_version(report))):
+        leftover = bool(delivery.get("leftover") and report.get("destroys"))
+        if row.user_id is not None and (
+            nothing or leftover or (not row.requires_approval and only_a_new_version(report))
+        ):
             asked = Principal.for_user(
                 user_id=row.user_id,
                 subject=row.idp_subject,

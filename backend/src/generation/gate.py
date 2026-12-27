@@ -21,6 +21,7 @@ import yaml
 from ..core.aws_module import files_of, module_problems
 from ..core.content_regression import regression_findings
 from ..core.needed_values import addresses_nobody_has, with_its_images
+from ..core.node_facts import lock_beside, next_configs, not_in_the_lock
 from ..core.plan_contract import DeliveryStep
 from ..core.project_dossier import ProjectDossier
 from ..secrets.redaction import redact_source
@@ -402,6 +403,9 @@ def _problems_in(
     for pattern, lockfiles, what in _LOCKFILES:
         if pattern.search(runs) and not names & set(lockfiles):
             problems.append(f"it runs {what}, which needs {' or '.join(lockfiles)}, and the build context has none")
+    bodies = {**dossier.bodies, **files}
+    problems += _lock_out_of_date(body, context, bodies, dossier.locks)
+    problems += _never_made(body, context, bodies, available)
 
     ignore_name, ignore = _ignore_file(path, context, files, dossier)
     if ignore:
@@ -411,6 +415,50 @@ def _problems_in(
             if matching and all(_ignored(p, rules) for p in matching):
                 problems.append(f"it copies '{source}', which {ignore_name} keeps out of the build context")
     return problems
+
+
+def _lock_out_of_date(
+    body: str, context: str, bodies: Mapping[str, str], locks: Mapping[str, frozenset[str]]
+) -> list[str]:
+    """`npm ci` with a lock file that does not have what package.json asks for. It stops every time, after half a minute."""
+    found: list[str] = []
+    copied: list[str] = []
+    for line in body.splitlines():
+        if re.match(r"(?i)^\s*FROM\s", line):
+            copied = []
+        elif re.match(r"(?i)^\s*(?:COPY|ADD)\s", line):
+            copied += [s.rpartition("/")[0] for s in _copied(line) if re.search(r"(?:^|/)package[^/]*\.json$", s)]
+            if not copied and re.match(r"(?i)^\s*COPY\s+\.\s", line):
+                copied = [""]
+        elif re.search(r"(?i)^\s*RUN\s.*\bnpm\s+(?:clean-install|ci)\b", line) and "npm install" not in line:
+            for folder in dict.fromkeys(copied):
+                path = posixpath.normpath(posixpath.join(context, folder, "package.json"))
+                package, lock = bodies.get(path), locks.get(lock_beside(path))
+                if package and lock and (absent := not_in_the_lock(package, lock)):
+                    found.append(
+                        f"it runs `npm ci`, and {lock_beside(path)} does not have {', '.join(absent[:6])}"
+                        f"{' and others' if len(absent) > 6 else ''}, which {path} asks for, so that stops the build. Use "
+                        "`npm install` in the image until the lock file is made again"
+                    )
+    return found
+
+
+def _never_made(body: str, context: str, bodies: Mapping[str, str], available: Sequence[str]) -> list[str]:
+    """Folders of a finished Next.js build that this project does not make."""
+    configs = {p: made for p, made in next_configs(bodies).items() if in_context([p], context)}
+    from_a_stage = "\n".join(line for line in body.splitlines() if re.match(r"(?i)^\s*COPY\s.*--from=", line))
+    found = []
+    if ".next/standalone" in from_a_stage and configs and not any(configs.values()):
+        found.append(
+            f"it copies `.next/standalone`, which Next.js makes only with `output: 'standalone'`, and {' and '.join(sorted(configs))} "
+            f"{'do' if len(configs) > 1 else 'does'} not say that. Add it there, as a change to the application, or copy `.next`, `node_modules` and `package.json` "
+            "and start it with `next start`"
+        )
+    if configs and re.search(r"/public/?\s", from_a_stage) and not any("public/" in path for path in available):
+        found.append(
+            "it copies the folder `public` from the stage that builds, and the project has none, so the build stops there"
+        )
+    return found
 
 
 def _ignore_file(path: str, context: str, files: Mapping[str, str], dossier: ProjectDossier) -> tuple[str, str]:

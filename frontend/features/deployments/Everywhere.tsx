@@ -2,7 +2,8 @@
 "use client";
 
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
 import { api, queryKeys } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +12,7 @@ import { Problem } from "@/features/engineer/parts";
 import { problemText } from "@/features/engineer/useEngineerStream";
 import { dollars } from "@/lib/money";
 import { ago } from "@/lib/when";
+import { TakeDown } from "./LookAfter";
 import { NOT_ENDED, stateOf } from "./states";
 
 interface One {
@@ -46,6 +48,8 @@ const WHERE: Record<string, string> = {
   kubernetes: "in a Kubernetes cluster",
   helm: "in a Kubernetes cluster",
   opentofu: "in a cloud account",
+  vercel: "on Vercel",
+  cloudflare: "on Cloudflare Pages",
 };
 
 /** Everything that runs, in every project. The page somebody opens in the morning. */
@@ -171,6 +175,51 @@ function PlaceRow({ place }: { place: Place }) {
           {place.deployments > 1 ? `, ${place.deployments} deployments` : ""}
         </p>
       </div>
+      <PlaceActions place={place} main={main} />
     </li>
+  );
+}
+
+/** Taking down what runs, and clearing away what does not. */
+function PlaceActions({ place, main }: { place: Place; main: One }) {
+  const client = useQueryClient();
+  const router = useRouter();
+  const forget = useMutation({
+    mutationFn: () => api.post(`/projects/${place.project_id}/deployments/${main.id}/forget`),
+    onSettled: () => client.invalidateQueries({ queryKey: queryKeys.deployments.all }),
+  });
+  if ([main, place.newest].some((one) => NOT_ENDED.includes(one?.status ?? ""))) return null;
+  return (
+    <div className="flex basis-full flex-wrap items-center gap-3">
+      {place.running ? (
+        <TakeDown
+          projectId={place.project_id}
+          deployment={place.running}
+          environment={place.environment}
+          inAws={place.running.kind === "aws"}
+          kind={place.running.kind}
+          onStarted={({ deployment }) => {
+            // In a cloud somebody has to look at what goes first. Elsewhere the list shows it at once.
+            if (deployment && place.running?.kind === "aws") {
+              router.push(`/projects/${place.project_id}/deployments/${deployment.id}`);
+            }
+          }}
+        />
+      ) : null}
+      {!place.running || ["vercel", "cloudflare"].includes(place.running.kind ?? "") ? (
+        <button
+          type="button"
+          className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
+          disabled={forget.isPending}
+          title={
+            place.running ? "It stays online, and ForgeOps no longer looks after it" : undefined
+          }
+          onClick={() => forget.mutate()}
+        >
+          {place.running ? "Keep it online and remove it from this list" : "Remove from this list"}
+        </button>
+      ) : null}
+      {forget.error ? <Problem text={problemText(forget.error)} /> : null}
+    </div>
   );
 }

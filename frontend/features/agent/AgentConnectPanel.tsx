@@ -145,6 +145,9 @@ export function AgentConnectPanel({
       ...(workspacePath === undefined || workspacePath.trim() === ""
         ? {}
         : { workspace: workspacePath }),
+      // Agents before 0.2.3 stop when they served another project and this is missing. Later ones need no such word, and
+      // where there was no pairing it changes nothing. The earlier pairing stays valid until somebody revokes it below.
+      replace: true,
     },
   });
 

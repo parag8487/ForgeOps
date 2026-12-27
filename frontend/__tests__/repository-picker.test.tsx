@@ -210,4 +210,40 @@ describe("RepositoryPicker", () => {
       expect(get).toHaveBeenCalledWith(expect.stringContaining("query=web"));
     });
   });
+
+  it("takes a whole word without being clicked again, and asks for the word and not for each letter", async () => {
+    get.mockImplementation(async (path: string) => {
+      const query = new URLSearchParams(path.split("?")[1]).get("query") ?? "";
+      const items = [sampleRepo, sampleArchived].filter((one) => one.full_name.includes(query));
+      return { items, total: items.length, page: 1, per_page: 10, truncated: false };
+    });
+    const user = userEvent.setup();
+    renderWithClient(<RepositoryPicker selected={null} onSelect={vi.fn()} />);
+    const box = await screen.findByTestId("repo-picker-search");
+    await screen.findByTestId("repo-option-acme/old-api");
+
+    await user.click(box);
+    await user.keyboard("web-app");
+
+    expect(screen.getByTestId("repo-picker-search")).toBe(box);
+    expect(box).toHaveFocus();
+    expect(box).toHaveValue("web-app");
+    await waitFor(() =>
+      expect(screen.queryByTestId("repo-option-acme/old-api")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByTestId("repo-option-acme/web-app")).toBeInTheDocument();
+    expect(get.mock.calls.length).toBeLessThan(5);
+  });
+
+  it("keeps the box when a search fails, so that another word can be tried", async () => {
+    get.mockImplementation(async (path: string) => {
+      if (path.includes("query=x")) throw new Error("GitHub did not answer");
+      return { items: [sampleRepo], total: 1, page: 1, per_page: 10, truncated: false };
+    });
+    const user = userEvent.setup();
+    renderWithClient(<RepositoryPicker selected={null} onSelect={vi.fn()} />);
+    await user.type(await screen.findByTestId("repo-picker-search"), "x");
+    expect(await screen.findByTestId("repo-picker-error")).toHaveTextContent(/did not answer/);
+    expect(screen.getByTestId("repo-picker-search")).toHaveValue("x");
+  });
 });
