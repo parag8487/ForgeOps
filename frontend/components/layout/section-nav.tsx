@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { PageMotion, useDirection } from "./motion";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cn } from "@/lib/utils";
@@ -19,32 +20,40 @@ function bringIntoRow(link: HTMLAnchorElement | null) {
  */
 export function SectionFrame({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  useDirection();
+  const here = pathname ?? "/";
   const area = areaOf(pathname);
   const pages = area?.pages ?? [];
-  if (!area || !pages.some((page) => page.href === pathname)) return <>{children}</>;
+  if (!area || !pages.some((page) => page.href === pathname))
+    return <PageMotion id={here}>{children}</PageMotion>;
 
   if (area.href === "/settings") {
     return (
-      <div className="grid gap-x-14 gap-y-6 lg:grid-cols-[11.5rem_minmax(0,1fr)]">
-        <nav aria-label="Settings" className="fg-rail">
-          <RailLink page={pages[0]} pathname={pathname} />
-          {SETTINGS_GROUPS.map((group) => (
-            <div key={group.label} className="fg-rail-group">
-              <p className="fg-rail-title">{group.label}</p>
-              {group.items.map((page) => (
-                <RailLink key={page.href} page={page} pathname={pathname} />
-              ))}
-            </div>
-          ))}
-        </nav>
-        <div className="min-w-0">{children}</div>
-      </div>
+      <PageMotion id="/settings/*">
+        <div className="grid gap-x-14 gap-y-6 lg:grid-cols-[11.5rem_minmax(0,1fr)]">
+          <nav aria-label="Settings" className="fg-rail">
+            <RailLink page={pages[0]} pathname={pathname} />
+            {SETTINGS_GROUPS.map((group) => (
+              <div key={group.label} className="fg-rail-group">
+                <p className="fg-rail-title">{group.label}</p>
+                {group.items.map((page) => (
+                  <RailLink key={page.href} page={page} pathname={pathname} />
+                ))}
+              </div>
+            ))}
+          </nav>
+          <div className="min-w-0">
+            <PageMotion id={here}>{children}</PageMotion>
+          </div>
+        </div>
+      </PageMotion>
     );
   }
 
+  // Leaving an area takes its tabs along. Inside of it they stay, and only the page changes.
   return (
-    <>
-      <nav aria-label={area.label} className="fg-tabs">
+    <PageMotion id={`${area.href}/*`}>
+      <nav aria-label={area.label} className="fg-tabs" data-area="">
         {pages.map((page) => (
           <Link
             key={page.href}
@@ -57,8 +66,8 @@ export function SectionFrame({ children }: { children: React.ReactNode }) {
           </Link>
         ))}
       </nav>
-      {children}
-    </>
+      <PageMotion id={here}>{children}</PageMotion>
+    </PageMotion>
   );
 }
 

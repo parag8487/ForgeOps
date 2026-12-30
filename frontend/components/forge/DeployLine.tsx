@@ -89,6 +89,12 @@ export function DeployLine({
           heatEl.classList.remove("cooling");
         }
       }
+      const base = segRefs.current[id];
+      if (base) {
+        const added = prevRef.current[id] === "off" && curr === "wait";
+        if (added) base.classList.add("fg-grow");
+        else if (curr !== "wait") base.classList.remove("fg-grow");
+      }
       nextPrev[id] = curr;
     }
     prevRef.current = nextPrev;
@@ -120,6 +126,7 @@ export function DeployLine({
   const renderSegment = (id: string, d: string, st: LineStatus, p: number) => {
     const hot = st === "run" && p > 0.01;
     const visible = st === "done" || p > 0.01;
+    const seeking = st === "run" && !hot;
     const a = Math.max(0, p - 0.16);
     const headDash = `0 ${a} ${Math.max(0.01, p - a)} 2`;
     return (
@@ -139,6 +146,13 @@ export function DeployLine({
           className={cn("ln-glow", hot && "on")}
           strokeDasharray={hot ? headDash : "0 2"}
         />
+        {seeking ? (
+          <>
+            <path d={d} pathLength={1} filter={`url(#${filterId})`} className="ln-seek glow" />
+            <path d={d} pathLength={1} className="ln-seek" />
+            <path d={d} pathLength={1} className="ln-seek core" />
+          </>
+        ) : null}
         {visible ? (
           <path
             ref={(el) => {

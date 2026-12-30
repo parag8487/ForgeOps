@@ -150,6 +150,13 @@ export function measureLightsAgainstStage(
   const toStage = (x: number, y: number): [number, number] => [ox + x * scaleX, oy + y * scaleY];
   const out: ForgeLight[] = [];
 
+  // Where the heat of a step without a figure is right now. The stylesheet moves it, so it is asked where it has got to.
+  const seeking = (id: string): number => {
+    const heat = segMap[id]?.parentElement?.querySelector(".ln-seek.core");
+    if (!heat) return 0;
+    const offset = Number.parseFloat(getComputedStyle(heat).strokeDashoffset);
+    return Number.isFinite(offset) ? Math.max(0, Math.min(1, 0.09 - offset)) : 0;
+  };
   const pushPoint = (id: string, p: number) => {
     const path = segMap[id];
     if (!path || typeof path.getTotalLength !== "function") return;
@@ -167,7 +174,9 @@ export function measureLightsAgainstStage(
       if (st.p > 0.01) pushPoint(step.id, st.p);
       else {
         const [sx, sy] = toStage(pt[0], pt[1]);
-        out.push([sx, sy, 0.9, 0]);
+        out.push([sx, sy, 0.7, 0]);
+        const far = seeking(step.id);
+        if (far > 0.02 && far < 0.99) pushPoint(step.id, far);
       }
     } else if (st.st === "bad") {
       const [sx, sy] = toStage(pt[0], pt[1]);
@@ -186,7 +195,9 @@ export function measureLightsAgainstStage(
       if (st.p > 0.01) pushPoint(place.id, st.p);
       else {
         const [sx, sy] = toStage(pt[0], pt[1]);
-        out.push([sx, sy, 0.9, 0]);
+        out.push([sx, sy, 0.7, 0]);
+        const far = seeking(place.id);
+        if (far > 0.02 && far < 0.99) pushPoint(place.id, far);
       }
     } else if (st.st === "bad") {
       const [sx, sy] = toStage(pt[0], pt[1]);

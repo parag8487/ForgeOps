@@ -194,15 +194,17 @@ export function ProjectMap({
       onPointerLeave={() => setLit(null)}
     >
       <svg className="fg-wires" aria-hidden="true">
-        {wires.map((wire) => {
+        {wires.map((wire, index) => {
           const isLit = lit === wire.projectId || lit === wire.destKey;
           return (
             <path
               key={wire.id}
               d={wire.d}
-              pathLength={1}
+              style={{ ["--i" as string]: index }}
+              // A dashed one is measured in pixels, the others as a whole.
+              pathLength={wire.status === "bad" ? undefined : 1}
               className={cn(
-                wire.status === "bad" && "off",
+                wire.status === "bad" ? "off" : "fresh",
                 wire.status === "warm" && "warm",
                 isLit && "lit",
               )}

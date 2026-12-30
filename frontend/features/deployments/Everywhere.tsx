@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { canAsk, useAnswers, useAsking } from "@/features/answers/answers";
+import { AnswerSpark } from "@/features/answers/AnswerChart";
 import { Empty } from "@/components/ui/page";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -171,6 +173,9 @@ function PlaceRow({ place }: { place: Place }) {
         <PlaceActions place={place} main={main} />
       </div>
       <div className="space-y-1 md:text-right">
+        {place.running?.status === "applied" && canAsk(main.address) && !removed ? (
+          <Speed address={main.address} />
+        ) : null}
         {main.monthly && !removed ? (
           <p className="font-medium tabular-nums">{dollars(main.monthly)} a month</p>
         ) : null}
@@ -180,6 +185,25 @@ function PlaceRow({ place }: { place: Place }) {
         </p>
       </div>
     </li>
+  );
+}
+
+/** How fast it answers right now, and how it did before. Asked seldom here: the list may be long. */
+function Speed({ address }: { address: string }) {
+  useAsking(address, 15_000);
+  const last = useAnswers(address).at(-1);
+  if (!last) return null;
+  return (
+    <p className="fg-place-speed md:justify-end">
+      <AnswerSpark address={address} />
+      {last.ms === null ? (
+        <span className="text-bad">no answer</span>
+      ) : (
+        <span>
+          <span className="font-medium">{last.ms}</span> ms
+        </span>
+      )}
+    </p>
   );
 }
 

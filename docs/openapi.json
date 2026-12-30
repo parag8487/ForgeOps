@@ -9981,7 +9981,7 @@
     },
     "/api/v1/deployments": {
       "get": {
-        "description": "For each thing an environment runs: the deployment it is from, and the newest one if that is another.",
+        "description": "For each thing an environment runs: the deployment it is from, and the newest one if that is another. With the\nautomatic runs that are on their way, so that a page opened in the middle of one can show it.",
         "operationId": "overview_api_v1_deployments_get",
         "responses": {
           "200": {

@@ -610,7 +610,8 @@ async def events(record: Own, session: Database) -> dict[str, Any]:
 
 @overview_router.get("", summary="What runs in every environment of every project")
 async def overview(principal: Caller, session: Database) -> dict[str, Any]:
-    """For each thing an environment runs: the deployment it is from, and the newest one if that is another."""
+    """For each thing an environment runs: the deployment it is from, and the newest one if that is another. With the
+    automatic runs that are on their way, so that a page opened in the middle of one can show it."""
     rows = await session.execute(
         text(
             "WITH ranked AS (SELECT d.*, count(*) OVER place AS total, "  # noqa: S608
@@ -667,4 +668,15 @@ async def overview(principal: Caller, session: Database) -> dict[str, Any]:
             entry["newest"] = one
         if row.runs:
             entry["running"] = one
-    return {"places": list(places.values())}
+    runs = await session.execute(
+        text(
+            "SELECT r.id::text AS id, r.project_id::text AS project_id, p.name AS project, r.status "
+            "FROM autonomous_deployments r JOIN projects p ON p.id = r.project_id "
+            "WHERE p.tenant_id IS NOT DISTINCT FROM CAST(:tenant AS uuid) "
+            # One that nobody ever started stays pending for good. It is on its way only while it is new.
+            "AND (r.status IN ('running', 'cancelling') "
+            "OR (r.status = 'pending' AND r.created_at > now() - interval '10 minutes')) ORDER BY r.created_at DESC"
+        ),
+        {"tenant": principal.tenant_id},
+    )
+    return {"places": list(places.values()), "runs": [dict(row) for row in runs.mappings()]}

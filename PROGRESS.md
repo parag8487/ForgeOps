@@ -20,8 +20,18 @@ exactly `completed`, `in-progress`, `not-started` or `blocked`.
   the form for a new project is behind a button once there is one; archiving and deleting ask in a dialog.
 - **One line that splits to its places** stands for a deployment everywhere (`components/forge/`). Orange is only where work happens now.
 - **Fixed on the way:** the finder's open state was stored, so a page came up with the finder over it.
-- **Proved** with 1,005 unit tests, 31 walks through the built site, and every page looked at from 320 to 1920 px. **Not yet proved** with
-  the new pages: the long walks against the real server (`journey`, `onboarding`, `paint`, `self-healing`), whose steps were adapted.
+- **Everything of the approved sample moves here too** (`components/layout/motion.tsx`): pages lie side by side in the order of the menu,
+  and the line, the dark stage and the sentence travel to their place on the next page. The styles had been there with nothing that started
+  them; a walk now fails when a page only jumps.
+- **The live card finds a run that is already on its way.** `GET /deployments` names the running ones (`runs`). Before, the dashboard knew
+  one only when a message came while it was open, and showed an empty line otherwise. Where the server reports no percentage, heat goes
+  along the line again and again, and no figure is made up.
+- **How fast an app answers is measured by the browser that shows it** (`features/answers/`): each dot on the card is one real call with its
+  real time, kept in that browser for a day. Nothing is drawn for the time in which nobody measured.
+- **The light on the stage was out** wherever React drew a page twice: its canvas was given back and used again.
+- **Proved** with 1,015 unit tests, 32 walks through the built site, 13 kinds of page change measured, and pages looked at from 320 to
+  1920 px. **Not yet proved:** the new part of `GET /deployments` against a database, and the long walks against the real server
+  (`journey`, `onboarding`, `paint`, `self-healing`), whose steps were adapted.
 
 ### 2026-12-28: two rules that contradicted each other, and an agent that can deliver to Cloudflare
 

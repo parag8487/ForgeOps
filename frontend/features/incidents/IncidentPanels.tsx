@@ -217,7 +217,7 @@ export function IncidentDetail({
     <article
       aria-labelledby="incident-detail-heading"
       data-testid="incident-detail"
-      className="space-y-7"
+      className="fg-reveal space-y-7"
     >
       <h2 id="incident-detail-heading" className="fg-h2">
         {incident.title}

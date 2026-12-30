@@ -55,16 +55,3 @@ export function toggleThemeWithSpread(apply: () => void, source?: HTMLElement | 
     cleanup();
   }
 }
-
-/** Route order corresponding to the four primary top-bar tabs. */
-const PRIMARY_ORDER = ["/", "/deploy", "/deployments", "/projects"] as const;
-
-export function tabIndexOf(pathname: string): number {
-  if (pathname === "/") return 0;
-  if (/^\/(deploy|projects\/[^/]+\/deploy)(\/|$)/.test(pathname)) return 1;
-  if (/^\/(deployments|projects\/[^/]+\/(deployments|autonomous-deploy))(\/|$)/.test(pathname)) {
-    return 2;
-  }
-  if (pathname.startsWith("/projects")) return 3;
-  return PRIMARY_ORDER.length;
-}

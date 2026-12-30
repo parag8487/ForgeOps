@@ -33,7 +33,8 @@ export default function AutonomousDeployRunPage() {
   if (runQuery.isLoading) {
     return (
       <div data-testid="pipeline-page-skeleton" className="space-y-8 w-full pb-16">
-        <div className="stage p-6 space-y-5">
+        {/* Without the name of the stage: what is replaced while the pages change would end the movement. */}
+        <div className="stage space-y-5 p-6" style={{ viewTransitionName: "none" }}>
           <div className="flex items-center justify-between">
             <Skeleton className="h-7 w-64 bg-stage-2" />
             <Skeleton className="h-9 w-28 bg-stage-2" />

@@ -242,6 +242,7 @@ describe("the shell layout", () => {
     }));
     vi.doMock("@/components/forge/CommandFinder", () => ({ CommandFinder: () => null }));
     vi.doMock("@/components/forge/RunSignal", () => ({ RunSignal: () => null }));
+    vi.doMock("@/components/forge/RunWatcher", () => ({ RunWatcher: () => null }));
     vi.doMock("@/components/layout/auth-boundary", () => ({
       AuthBoundary: ({ children }: { children: React.ReactNode }) => (
         <div data-testid="boundary">{children}</div>

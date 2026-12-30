@@ -192,6 +192,45 @@ test.describe("Feature routes", () => {
     }
   });
 
+  test("going from page to page is seen as a movement, in the direction of the menu", async ({
+    page,
+  }) => {
+    // The styles of the movement were there for a while with nothing that started it, and nobody noticed: a page that
+    // only jumps still works. It also ends early when something that travels is replaced on the way.
+    await page.goto("/");
+    await expect(page.locator("h1")).toHaveCount(1);
+    await page.evaluate(() => {
+      const seen: { took: number; way: string | undefined }[] = [];
+      Object.assign(window, { seen });
+      const start = document.startViewTransition.bind(document);
+      document.startViewTransition = (change) => {
+        const moving = start(change);
+        let ready = 0;
+        void moving.ready.then(() => (ready = performance.now()));
+        void moving.finished.then(() =>
+          seen.push({
+            took: ready ? performance.now() - ready : 0,
+            way: document.documentElement.dataset.go,
+          }),
+        );
+        return moving;
+      };
+    });
+    const bar = page.getByRole("navigation", { name: "Primary" });
+    const last = () =>
+      page.evaluate(() => (window as unknown as { seen: { took: number; way: string }[] }).seen);
+    let before = 0;
+    for (const [n, area] of [...AREAS.slice(1), "Dashboard" as const].entries()) {
+      await bar.getByRole("link", { name: area }).first().click();
+      await expect.poll(async () => (await last()).length).toBe(n + 1);
+      const { took, way } = (await last())[n];
+      expect(took, `to ${area}`).toBeGreaterThan(350);
+      const at = AREAS.indexOf(area);
+      expect(way, `to ${area}`).toBe(at >= before ? "on" : "back");
+      before = at;
+    }
+  });
+
   test("no route renders the not-implemented panel", async ({ page }) => {
     // The panel exists so that a page nothing serves says so instead of showing samples. No page needs it any more.
     for (const { path } of ROUTES) {

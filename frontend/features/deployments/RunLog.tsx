@@ -44,6 +44,8 @@ export function RunLog({
 }) {
   const box = useRef<HTMLDivElement | null>(null);
   const [follow, setFollow] = useState(true);
+  // What was said before the page was opened is there at once. What comes while somebody reads arrives.
+  const [opened] = useState(() => Date.now());
   const [search, setSearch] = useState("");
   const [copied, setCopied] = useState<"Copied" | "Your browser did not allow it" | null>(null);
   const stages = useMemo(() => [...new Set(lines.map((line) => line.stage_name))], [lines]);
@@ -132,14 +134,27 @@ export function RunLog({
           ) : (
             shown.map((line) => {
               const mono = isTechnicalLine(line.message, line.level);
+              const fresh = Date.parse(line.created_at ?? "") > opened;
               return (
                 <div
                   key={line.log_seq}
-                  className="grid grid-cols-[68px_minmax(0,1fr)] items-baseline gap-3 border-b border-rule/60 py-1.5 [contain-intrinsic-size:auto_1.75rem] [content-visibility:auto]"
+                  className={cn(
+                    "grid grid-cols-[68px_minmax(0,1fr)] items-baseline gap-3 py-1",
+                    fresh
+                      ? "fg-arrive"
+                      : "[contain-intrinsic-size:auto_1.75rem] [content-visibility:auto]",
+                  )}
                 >
-                  <span className="fg-mono shrink-0 select-none tabular-nums text-ink-2">
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-tip={titleOf(line.stage_name)}
+                    aria-label={`${clock(line.created_at)}, ${titleOf(line.stage_name)}`}
+                    onClick={() => onStage(line.stage_name)}
+                    className="fg-mono select-none text-left tabular-nums text-ink-2 hover:text-ink hover:underline"
+                  >
                     {clock(line.created_at)}
-                  </span>
+                  </button>
                   <span
                     className={cn(
                       "min-w-0 whitespace-pre-wrap break-words",
@@ -152,7 +167,17 @@ export function RunLog({
                     {line.level === "ERROR" || line.level === "WARN" ? (
                       <span className="font-semibold">{line.level} </span>
                     ) : null}
-                    {line.message}
+                    {fresh && !mono
+                      ? line.message.split(" ").map((word, i) => (
+                          <span
+                            key={i}
+                            className="fg-arrive"
+                            style={{ animationDelay: `${Math.min(i, 30) * 28}ms` }}
+                          >
+                            {word}{" "}
+                          </span>
+                        ))
+                      : line.message}
                   </span>
                 </div>
               );

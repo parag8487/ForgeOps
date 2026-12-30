@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { DashboardStage } from "@/features/dashboard/DashboardStage";
 import { PageHead } from "@/components/ui/page";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -21,6 +22,9 @@ export default function DeploymentsPage() {
         What runs in every environment of every project. Open one to see how it is doing, change it,
         go back to an earlier version or take it down.
       </PageHead>
+      <div className="mb-12 empty:hidden">
+        <DashboardStage onlyWhileActive />
+      </div>
       <Everywhere />
     </div>
   );

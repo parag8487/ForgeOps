@@ -18,6 +18,7 @@ export function StageFooter({
   selectedId,
   onSelect,
   onStep,
+  onNow,
   canApprove,
   onApprove,
 }: {
@@ -25,6 +26,8 @@ export function StageFooter({
   selectedId: string | null;
   onSelect: (id: string) => void;
   onStep: (delta: -1 | 1) => void;
+  /** Back from an earlier step to the one the run is at. */
+  onNow?: () => void;
   canApprove: boolean;
   onApprove?: () => void;
 }) {
@@ -44,7 +47,7 @@ export function StageFooter({
             <button
               key={dash.id}
               type="button"
-              title={dash.label}
+              data-tip={dash.label}
               aria-label={`Go to ${dash.label}`}
               aria-pressed={isHere}
               className={`${dash.status}${isHere ? " here" : ""}`}
@@ -71,7 +74,15 @@ export function StageFooter({
           <span>approve</span>
         </button>
       </div>
-      <span className="fg-mono ml-auto whitespace-nowrap" data-testid="stage-progress-count">
+      {selectedId && onNow ? (
+        <button type="button" className="fg-to-now" onClick={onNow}>
+          Back to now
+        </button>
+      ) : null}
+      <span
+        className={`fg-mono whitespace-nowrap${selectedId && onNow ? "" : " ml-auto"}`}
+        data-testid="stage-progress-count"
+      >
         {doneCount} / {total} · {pct}%
       </span>
     </div>

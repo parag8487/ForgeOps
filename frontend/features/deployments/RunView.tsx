@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { ItIsThere, StepDetail, stepNow } from "./StepDetail";
+import { AskAboutRun } from "./AskAboutRun";
+import { useForgeMoments } from "@/components/forge/use-forge-moments";
 import { BackLink } from "@/components/ui/page";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -13,7 +16,6 @@ import { Button } from "@/components/ui/button";
 import { DeployLine, type ForgeLight } from "@/components/forge/DeployLine";
 import { ForgeSurface, type ForgeSurfaceHandle } from "@/components/forge/ForgeSurface";
 import { StageFooter, type StageDash } from "@/components/forge/StageFooter";
-import { useRunSignalStore } from "@/components/forge/RunSignal";
 import { Confirm } from "@/features/engineer/Confirm";
 import { EngineerFix } from "@/features/engineer/EngineerFix";
 import { EngineerSays, Problem } from "@/features/engineer/parts";
@@ -63,11 +65,9 @@ export function RunView({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
+  const stageRef = useRef<HTMLElement | null>(null);
   const lightsRef = useRef<() => ForgeLight[]>(() => []);
   const forgeRef = useRef<ForgeSurfaceHandle | null>(null);
-  const setRunSignal = useRunSignalStore((s) => s.set);
-  const clearRunSignal = useRunSignalStore((s) => s.clear);
-  const prevStatusRef = useRef(run.status);
 
   const stages = useMemo(
     () => [...run.stages].sort((a, b) => a.position - b.position),
@@ -84,23 +84,6 @@ export function RunView({
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [active]);
-
-  useEffect(() => {
-    const mood =
-      run.status === "running"
-        ? "hot"
-        : run.status === "failed"
-          ? "bad"
-          : run.status === "succeeded"
-            ? "done"
-            : "idle";
-    setRunSignal(mood, run.progress_pct);
-    if (prevStatusRef.current === "running" && run.status === "succeeded") {
-      forgeRef.current?.finish();
-    }
-    prevStatusRef.current = run.status;
-    return () => clearRunSignal();
-  }, [run.status, run.progress_pct, setRunSignal, clearRunSignal]);
 
   const base = `/projects/${projectId}/autonomous-deploy/${run.id}`;
   const act = useMutation({
@@ -154,6 +137,10 @@ export function RunView({
     [run, repairs, now],
   );
 
+  const placeIds = useMemo(() => placeDefs.map((one) => one.id), [placeDefs]);
+  useForgeMoments(stageRef, forgeRef, run.id, lineStates, placeIds, run.status === "succeeded");
+  const here = picked ?? stepNow(run);
+
   const dashes: StageDash[] = stages.map((s) => ({
     id: s.stage_name,
     label: stageTitle(s.stage_name, steps),
@@ -199,20 +186,18 @@ export function RunView({
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const selectedStage = picked ? (stages.find((s) => s.stage_name === picked) ?? null) : null;
-
   return (
     <div data-testid="run-view">
       <div>
         <BackLink href={`/projects/${projectId}`} label={projectName} />
       </div>
 
-      <section className="stage mb-10">
+      <section ref={stageRef} className="stage mb-12">
         <ForgeSurface ref={forgeRef} lightsRef={lightsRef} active={active} />
-        <div className="flex flex-wrap items-start justify-between gap-4 px-7 pt-6">
-          <div className="min-w-0 space-y-1.5">
+        <div className="fg-stage-head">
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-3">
-              <h1 className="fg-page-title text-stage-ink">Deploying {projectName}</h1>
+              <h1>{projectName}</h1>
               <Badge
                 variant={status.variant}
                 data-testid="run-status"
@@ -227,21 +212,18 @@ export function RunView({
                 {status.label}
               </Badge>
               {run.attempt_number > 1 ? (
-                <span className="text-xs text-stage-ink-2">Attempt {run.attempt_number}</span>
+                <span className="text-sm text-stage-ink-2">Attempt {run.attempt_number}</span>
               ) : null}
             </div>
             {active && last ? (
-              <p role="status" className="max-w-2xl truncate text-sm text-stage-ink-2">
+              <p role="status" className="fg-now max-w-2xl truncate">
                 {last.message}
               </p>
             ) : null}
           </div>
 
           <div className="flex items-center gap-3">
-            <span
-              className="fg-mono text-lg text-stage-ink tabular-nums"
-              title="How long it has been running"
-            >
+            <span className="fg-clock" title="How long it has been running">
               {formatElapsedTime(run.started_at, run.completed_at, now)}
             </span>
             {run.status === "pending" ? (
@@ -292,11 +274,12 @@ export function RunView({
 
         <div className="px-2 pt-2">
           <DeployLine
+            key={run.id}
             steps={trunkDefs}
             places={placeDefs}
             states={lineStates}
             loop={loopState}
-            selectedId={picked}
+            selectedId={here}
             onPick={(id) => setPicked(picked === id ? null : id)}
             onLightsRef={lightsRef}
           />
@@ -307,6 +290,7 @@ export function RunView({
           selectedId={picked}
           onSelect={(id) => setPicked(picked === id ? null : id)}
           onStep={stepByDelta}
+          onNow={() => setPicked(null)}
           canApprove={Boolean(unconfirmed || workedOut)}
           onApprove={unconfirmed || workedOut ? triggerApprove : undefined}
         />
@@ -333,27 +317,12 @@ export function RunView({
 
       {workedOut ? <InfrastructurePlan projectId={projectId} deployment={workedOut} /> : null}
 
-      <div className="fg-split">
+      <div className="fg-two is-even mt-0">
         <div className="min-w-0 space-y-10">
-          {run.status === "succeeded" ? (
-            <p className="text-sm">
-              <Link href="/deployments" className="font-medium underline underline-offset-4">
-                Everything that runs
-              </Link>{" "}
-              shows how it is doing from now on, and lets you change it, pause it or go back.
-            </p>
-          ) : null}
-          {run.status === "succeeded" && mine.length > 0 ? (
-            <EngineerSays>
-              <p className="font-medium">Left for you:</p>
-              <ul className="list-disc space-y-1 pl-5">
-                {mine.map((step) => (
-                  <li key={step.title}>
-                    <span className="font-medium">{step.title}.</span> {step.what_happens}
-                  </li>
-                ))}
-              </ul>
-            </EngineerSays>
+          {run.status === "succeeded" && picked === null ? (
+            <ItIsThere run={run} projectId={projectId} />
+          ) : here ? (
+            <StepDetail run={run} stageName={here} now={now} />
           ) : null}
           {run.status === "failed" ? (
             <section aria-label="The failure" className="space-y-4">
@@ -409,131 +378,128 @@ export function RunView({
             </section>
           ) : null}
 
-          {selectedStage ? (
-            <div className="fg-reveal space-y-3 border-t border-rule pt-4">
-              <div className="flex items-baseline justify-between gap-3">
-                <h2 className="fg-h2">{stageTitle(selectedStage.stage_name, steps)}</h2>
-                <button
-                  type="button"
-                  onClick={() => setPicked(null)}
-                  className="text-xs text-ink-2 underline underline-offset-4 hover:text-ink"
-                >
-                  Show every step
-                </button>
-              </div>
-              <p className="text-sm text-ink-2">
-                Status: {selectedStage.status}
-                {selectedStage.started_at
-                  ? ` · ${formatElapsedTime(selectedStage.started_at, selectedStage.completed_at, now)}`
-                  : ""}
-              </p>
-              {selectedStage.error_message ? (
-                <p className="whitespace-pre-wrap break-words text-sm text-bad">
-                  {selectedStage.error_message.slice(0, 1200)}
-                </p>
-              ) : null}
-            </div>
+          {run.status === "succeeded" ? (
+            <p className="text-sm">
+              <Link href="/deployments" className="font-medium underline underline-offset-4">
+                Everything that runs
+              </Link>{" "}
+              shows how it is doing from now on, and lets you change it, pause it or go back.
+            </p>
           ) : null}
-
+          {run.status === "succeeded" && mine.length > 0 ? (
+            <EngineerSays>
+              <p className="font-medium">Left for you:</p>
+              <ul className="list-disc space-y-1 pl-5">
+                {mine.map((step) => (
+                  <li key={step.title}>
+                    <span className="font-medium">{step.title}.</span> {step.what_happens}
+                  </li>
+                ))}
+              </ul>
+            </EngineerSays>
+          ) : null}
+          <WhereItIs places={run.places ?? []} />
+        </div>
+        <div className="min-w-0">
           <RunLog
             lines={log}
             titleOf={(stage) => stageTitle(stage, steps)}
             stage={picked}
             onStage={setPicked}
           />
+          <AskAboutRun projectId={projectId} failed={run.status === "failed"} />
         </div>
+      </div>
 
-        <aside aria-label="The run at a glance" className="min-w-0 space-y-10">
-          <WhereItIs places={run.places ?? []} />
-          <section aria-labelledby="run-steps" className="space-y-3">
-            <h2 id="run-steps" className="fg-h2">
-              Steps
-            </h2>
-            <ol className="divide-y divide-rule border-t border-rule" data-testid="run-stages">
-              {stages.map((stage) => {
-                const links = stageLinks(stage);
-                const title = stageTitle(stage.stage_name, steps);
-                const isPicked = picked === stage.stage_name;
-                const statusColor =
-                  stage.status === "failed"
-                    ? "bg-bad"
-                    : stage.status === "running" || stage.status === "cancelling"
-                      ? "bg-hot"
-                      : stage.status === "succeeded"
-                        ? "bg-ink"
-                        : "bg-rule-2";
-                return (
-                  <li
-                    key={stage.stage_name}
-                    data-testid={`stage-${stage.stage_name}`}
-                    data-status={stage.status}
-                    className={isPicked ? "bg-sunk/60 px-3 -mx-3 rounded-lg" : undefined}
-                  >
-                    <div className="flex items-start gap-3 py-3.5">
-                      <span
-                        aria-hidden
-                        className={`mt-1.5 size-2 shrink-0 rounded-full ${statusColor}`}
-                      />
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <button
-                          type="button"
-                          aria-pressed={isPicked}
-                          title="Show only the log of this step"
-                          onClick={() => setPicked(isPicked ? null : stage.stage_name)}
-                          className={`text-left text-sm font-medium underline-offset-4 hover:underline ${
-                            stage.status === "pending" ? "text-ink-2" : "text-ink"
-                          }`}
-                        >
-                          {title}
-                        </button>
-                        {stage.status === "failed" && stage.error_message ? (
-                          <p className="whitespace-pre-wrap break-words text-sm text-bad">
-                            {stage.error_message.slice(0, 1200)}
-                          </p>
-                        ) : null}
-                        {links.length > 0 ? (
-                          <p className="flex flex-wrap gap-4 text-sm">
-                            {links.map((link) => (
-                              <a
-                                key={link.href}
-                                href={link.href}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 font-medium underline underline-offset-4"
-                              >
-                                {link.label} <ExternalLink className="size-3.5" />
-                              </a>
-                            ))}
-                          </p>
-                        ) : null}
-                      </div>
-                      <span className="fg-mono shrink-0 text-ink-2 tabular-nums">
-                        {stage.status === "pending"
-                          ? ""
-                          : formatElapsedTime(stage.started_at, stage.completed_at, now)}
-                      </span>
+      <div className="fg-two is-even">
+        <section aria-labelledby="run-steps" className="min-w-0">
+          <h2 id="run-steps" className="fg-h2 mb-3">
+            Steps
+          </h2>
+          <ol className="divide-y divide-rule border-t border-rule" data-testid="run-stages">
+            {stages.map((stage) => {
+              const links = stageLinks(stage);
+              const title = stageTitle(stage.stage_name, steps);
+              const isPicked = picked === stage.stage_name;
+              const statusColor =
+                stage.status === "failed"
+                  ? "bg-bad"
+                  : stage.status === "running" || stage.status === "cancelling"
+                    ? "bg-hot"
+                    : stage.status === "succeeded"
+                      ? "bg-ink"
+                      : "bg-rule-2";
+              return (
+                <li
+                  key={stage.stage_name}
+                  data-testid={`stage-${stage.stage_name}`}
+                  data-status={stage.status}
+                  className={isPicked ? "bg-sunk/60 px-3 -mx-3 rounded-lg" : undefined}
+                >
+                  <div className="flex items-start gap-3 py-3.5">
+                    <span
+                      aria-hidden
+                      className={`mt-1.5 size-2 shrink-0 rounded-full ${statusColor}`}
+                    />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <button
+                        type="button"
+                        aria-pressed={isPicked}
+                        title="Show only the log of this step"
+                        onClick={() => setPicked(isPicked ? null : stage.stage_name)}
+                        className={`text-left text-sm font-medium underline-offset-4 hover:underline ${
+                          stage.status === "pending" ? "text-ink-2" : "text-ink"
+                        }`}
+                      >
+                        {title}
+                      </button>
+                      {stage.status === "failed" && stage.error_message ? (
+                        <p className="whitespace-pre-wrap break-words text-sm text-bad">
+                          {stage.error_message.slice(0, 1200)}
+                        </p>
+                      ) : null}
+                      {links.length > 0 ? (
+                        <p className="flex flex-wrap gap-4 text-sm">
+                          {links.map((link) => (
+                            <a
+                              key={link.href}
+                              href={link.href}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 font-medium underline underline-offset-4"
+                            >
+                              {link.label} <ExternalLink className="size-3.5" />
+                            </a>
+                          ))}
+                        </p>
+                      ) : null}
                     </div>
-                  </li>
-                );
-              })}
-            </ol>
+                    <span className="fg-mono shrink-0 text-ink-2 tabular-nums">
+                      {stage.status === "pending"
+                        ? ""
+                        : formatElapsedTime(stage.started_at, stage.completed_at, now)}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
 
-            {typeof before === "number" && typeof after === "number" && before !== after ? (
-              <p className="text-sm" data-testid="run-readiness">
-                Readiness went from <strong className="tabular-nums">{before}</strong> to{" "}
-                <strong className="tabular-nums">{after}</strong>.
-              </p>
-            ) : null}
-          </section>
-          {(run.gates ?? []).length > 0 ? (
-            <section aria-labelledby="run-gates-title" className="space-y-3">
-              <h2 id="run-gates-title" className="fg-h2">
-                Gates
-              </h2>
-              <Gates gates={run.gates ?? []} />
-            </section>
+          {typeof before === "number" && typeof after === "number" && before !== after ? (
+            <p className="text-sm" data-testid="run-readiness">
+              Readiness went from <strong className="tabular-nums">{before}</strong> to{" "}
+              <strong className="tabular-nums">{after}</strong>.
+            </p>
           ) : null}
-        </aside>
+        </section>
+        {(run.gates ?? []).length > 0 ? (
+          <section aria-labelledby="run-gates-title" className="min-w-0">
+            <h2 id="run-gates-title" className="fg-h2 mb-3">
+              Gates
+            </h2>
+            <Gates gates={run.gates ?? []} />
+          </section>
+        ) : null}
       </div>
     </div>
   );

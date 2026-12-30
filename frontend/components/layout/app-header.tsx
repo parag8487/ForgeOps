@@ -66,7 +66,7 @@ export function AppHeader({
         </Link>
 
         <nav aria-label="Primary" className="fg-nav max-lg:hidden">
-          {NAV_AREAS.map(({ href, label }) => {
+          {NAV_AREAS.map(({ href, label }, index) => {
             const active = area?.href === href;
             return (
               <Link
@@ -77,7 +77,7 @@ export function AppHeader({
                 }
                 className="fg-nav-item"
               >
-                <span>{label}</span>
+                <span style={{ viewTransitionName: `tab-${index}` }}>{label}</span>
                 {href === "/approvals" && waiting > 0 ? (
                   <span className="fg-count" aria-label={`${waiting} waiting`}>
                     {waiting}

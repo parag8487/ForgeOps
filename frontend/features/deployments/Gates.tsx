@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
-import { Check, Loader2, Minus, X } from "lucide-react";
+import { Loader2, Minus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Gate } from "./run-types";
 
@@ -58,7 +58,21 @@ function Sign({ status }: { status: Gate["status"] }) {
   if (status === "running") {
     return <Loader2 aria-hidden className={cn(size, "animate-spin text-hot-ink")} />;
   }
-  if (status === "succeeded") return <Check aria-hidden className={cn(size, "text-ink")} />;
+  if (status === "succeeded")
+    return (
+      <svg viewBox="0 0 16 16" aria-hidden className={cn(size, "text-ink")}>
+        <path
+          className="fg-tick"
+          pathLength={1}
+          d="M3 8.5l3.4 3.4L13 4.6"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
   if (status === "failed") return <X aria-hidden className={cn(size, "text-bad")} />;
   if (status === "skipped") return <Minus aria-hidden className={size} />;
   return null;

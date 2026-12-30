@@ -5,6 +5,8 @@
  * §2.2's deployment dashboard, and §2.3's timeline read from the same rows.
  */
 
+import { Button } from "@/components/ui/button";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 
@@ -16,10 +18,9 @@ import {
 import { Confirm } from "@/features/engineer/Confirm";
 import { Problem } from "@/features/engineer/parts";
 import { problemText } from "@/features/engineer/useEngineerStream";
-import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { api, queryKeys } from "@/lib/api";
-import { onDay } from "@/lib/when";
+import { ago, onDay } from "@/lib/when";
 import { InfrastructurePlan } from "./InfrastructurePlan";
 import { NOT_ENDED, ON_ITS_WAY, stateOf } from "./states";
 import { useDeliverAgain } from "./useDeliverAgain";
@@ -87,16 +88,7 @@ export function DeploymentDashboard({ projectId }: { projectId: string }) {
 
   const list = deployments.data?.deployments ?? [];
   return (
-    <section aria-label="Deployments" className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <p className="max-w-prose text-sm text-muted-foreground">
-          A deployment starts from a plan you made with the engineer, whether you start each step
-          yourself or let it run.
-        </p>
-        <Button asChild>
-          <Link href={`/projects/${projectId}/deploy`}>Deploy this project</Link>
-        </Button>
-      </div>
+    <div className="space-y-5">
       {again.error ? (
         <div data-testid="deployment-problem">
           <Problem text={problemText(again.error)} />
@@ -115,48 +107,24 @@ export function DeploymentDashboard({ projectId }: { projectId: string }) {
           Loading…
         </p>
       ) : list.length === 0 ? (
-        <p data-testid="deployments-empty" className="border-t border-rule py-6 text-sm text-ink-2">
-          Nothing has been deployed for this project yet.
-        </p>
+        <div className="space-y-4">
+          <p data-testid="deployments-empty" className="text-ink-2">
+            Nothing has been deployed for this project yet.
+          </p>
+          <Button asChild>
+            <Link href={`/projects/${projectId}/deploy`}>Deploy this project</Link>
+          </Button>
+        </div>
       ) : (
-        <ol data-testid="deployment-history" className="divide-y divide-rule border-t border-rule">
-          {list.map((deployment) => (
-            <li
+        <ol data-testid="deployment-history" className="fg-versions">
+          {list.map((deployment, index) => (
+            <Version
               key={deployment.id}
-              data-testid={`deployment-${deployment.id}`}
-              className="space-y-3 py-5"
+              projectId={projectId}
+              deployment={deployment}
+              // The newest one, and whatever is on its way or waits for somebody.
+              startOpen={index === 0 || NOT_ENDED.includes(deployment.status)}
             >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge
-                    variant={stateOf(deployment.status, deployment.delivery?.destroy).variant}
-                    data-testid={`deployment-status-${deployment.id}`}
-                  >
-                    {stateOf(deployment.status, deployment.delivery?.destroy).label}
-                  </Badge>
-                  <Link
-                    href={`/projects/${projectId}/deployments/${deployment.id}`}
-                    data-testid={`open-deployment-${deployment.id}`}
-                    className="text-sm font-medium underline-offset-4 hover:underline"
-                  >
-                    {deployment.delivery?.title ?? deployment.manifests.join(", ")}
-                  </Link>
-                  {deployment.stable ? (
-                    <Badge variant="outline" data-testid={`deployment-stable-${deployment.id}`}>
-                      a rollback can return to this
-                    </Badge>
-                  ) : null}
-                </div>
-                {deployment.created_at ? (
-                  <time
-                    dateTime={deployment.created_at}
-                    title={deployment.created_at}
-                    className="fg-mono text-ink-2"
-                  >
-                    {onDay(deployment.created_at)}
-                  </time>
-                ) : null}
-              </div>
               {deployment.status === "planned" ? (
                 <InfrastructurePlan projectId={projectId} deployment={deployment} />
               ) : NOT_ENDED.includes(deployment.status) ||
@@ -194,11 +162,87 @@ export function DeploymentDashboard({ projectId }: { projectId: string }) {
                   }
                 />
               ) : null}
-            </li>
+            </Version>
           ))}
         </ol>
       )}
-    </section>
+    </div>
+  );
+}
+
+/** One of the deployments: what it was and how it stands, and the rest when somebody opens it. */
+function Version({
+  projectId,
+  deployment,
+  startOpen,
+  children,
+}: {
+  projectId: string;
+  deployment: Deployment;
+  startOpen: boolean;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(startOpen);
+  const state = stateOf(deployment.status, deployment.delivery?.destroy);
+  const mood = NOT_ENDED.includes(deployment.status)
+    ? "hot"
+    : deployment.status === "failed" || deployment.status === "degraded"
+      ? "bad"
+      : deployment.status === "applied" && !deployment.delivery?.destroy
+        ? "live"
+        : "past";
+  const title = deployment.delivery?.title ?? deployment.manifests.join(", ");
+  return (
+    <li data-testid={`deployment-${deployment.id}`} data-mood={mood} data-open={open}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="fg-versions-head"
+      >
+        <span className="min-w-0">
+          <b>{title}</b>{" "}
+          <Badge
+            variant={state.variant}
+            className="ml-1"
+            data-testid={`deployment-status-${deployment.id}`}
+          >
+            {state.label}
+          </Badge>
+        </span>
+        {deployment.created_at ? (
+          <time
+            dateTime={deployment.created_at}
+            title={onDay(deployment.created_at)}
+            className="shrink-0 text-ink-2"
+          >
+            {ago(deployment.created_at)}
+          </time>
+        ) : null}
+      </button>
+      <div className="fg-fold">
+        <div>
+          <div className="space-y-3 pb-2 pt-3">
+            {children}
+            <div className="flex flex-wrap items-center gap-3">
+              <Link
+                href={`/projects/${projectId}/deployments/${deployment.id}`}
+                data-testid={`open-deployment-${deployment.id}`}
+                aria-label={`Open ${title}`}
+                className="font-medium underline underline-offset-4"
+              >
+                Open it
+              </Link>
+              {deployment.stable ? (
+                <Badge variant="outline" data-testid={`deployment-stable-${deployment.id}`}>
+                  a rollback can return to this
+                </Badge>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </div>
+    </li>
   );
 }
 

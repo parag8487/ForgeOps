@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { canAsk } from "@/features/answers/answers";
+import { AnswerChart } from "@/features/answers/AnswerChart";
+import { ProjectStageCard } from "@/components/forge/ProjectStageCard";
 import { BackLink, Section } from "@/components/ui/page";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -23,6 +26,8 @@ import { Actions, Costs, InfrastructurePlan } from "./InfrastructurePlan";
 import { LookAfter, RealCosts, TakeDown } from "./LookAfter";
 import { NOT_ENDED, ON_ITS_WAY, stateOf, type InfrastructureReport } from "./states";
 import { useDeliverAgain, type Started } from "./useDeliverAgain";
+
+const ON_STAGE = "border-steel-0 bg-stage-ink text-stage hover:bg-stage-ink/90";
 
 /** A deployment that stopped here has made some of what it was to make. */
 const HALF_MADE = ["infrastructure apply", "infrastructure state", "start", "website"];
@@ -92,49 +97,65 @@ export function DeploymentPage({
 
   return (
     <div className="fg-page" data-testid="deployment-page">
-      <header className="fg-head space-y-4">
-        <BackLink href="/deployments" label="All deployments" />
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1.5">
-            <h1 className="fg-page-title flex flex-wrap items-center gap-3">
-              <span>
-                <Link
-                  href={`/projects/${projectId}`}
-                  className="underline-offset-[6px] hover:underline"
-                >
-                  {projectName}
-                </Link>{" "}
-                in {environment}
-              </span>
-              <Badge variant={state.variant} data-testid="deployment-state">
-                {state.label}
-              </Badge>
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              {deployment.delivery?.title ?? deployment.manifests.join(", ")}
-              {inAws && place?.region ? `, in ${place.region} of ${place.account_name}` : ""}.{" "}
-              <span title={onDay(deployment.created_at)}>{ago(deployment.created_at)}</span>
-            </p>
+      <BackLink href="/deployments" label="All deployments" />
+      <ProjectStageCard
+        title={
+          <>
+            <Link
+              href={`/projects/${projectId}`}
+              className="underline-offset-[6px] hover:underline"
+            >
+              {projectName}
+            </Link>{" "}
+            in {environment}
+          </>
+        }
+        summary={
+          <>
+            <Badge
+              variant={state.variant}
+              data-testid="deployment-state"
+              className="mr-2 border-steel-0 bg-stage-2 text-stage-ink"
+            >
+              {state.label}
+            </Badge>
+            {deployment.delivery?.title ?? deployment.manifests.join(", ")}
+            {inAws && place?.region ? `, in ${place.region} of ${place.account_name}` : ""}.{" "}
+            <span title={onDay(deployment.created_at)}>{ago(deployment.created_at)}</span>
             {report.address && isCurrent ? (
               <a
                 href={report.address}
                 target="_blank"
                 rel="noreferrer"
                 data-testid="deployment-address"
-                className="inline-flex items-center gap-1.5 text-sm font-medium underline underline-offset-4"
+                className="mt-2 flex w-fit items-center gap-1.5 font-medium underline underline-offset-4"
               >
                 {report.address} <ExternalLink className="size-3.5" />
               </a>
             ) : null}
-          </div>
-          {isCurrent && onVercel ? (
-            <Button asChild data-testid="deliver-again">
+          </>
+        }
+        lanes={[
+          {
+            id: deployment.id,
+            name: deployment.delivery?.title ?? environment,
+            address: isCurrent ? (report.address ?? null) : null,
+            status: deployment.status,
+            removes,
+            live: isCurrent && deployment.status === "applied",
+          },
+        ]}
+        actions={
+          isCurrent && onVercel ? (
+            <Button asChild size="sm" className={ON_STAGE} data-testid="deliver-again">
               <Link href={`/projects/${projectId}/deploy`}>
                 <Rocket /> Deploy my changes
               </Link>
             </Button>
           ) : isCurrent ? (
             <Button
+              size="sm"
+              className={ON_STAGE}
               data-testid="deliver-again"
               disabled={again.isPending || busy}
               onClick={retry}
@@ -142,8 +163,10 @@ export function DeploymentPage({
             >
               <Rocket /> {again.isPending ? "Starting…" : "Deploy my changes"}
             </Button>
-          ) : null}
-        </div>
+          ) : null
+        }
+      />
+      <div className="mb-8 mt-10 space-y-4">
         {!isCurrent && current && !NOT_ENDED.includes(deployment.status) ? (
           <p className="border-l-2 border-rule-2 pl-4 text-sm text-ink-2">
             This is an earlier one.{" "}
@@ -156,7 +179,7 @@ export function DeploymentPage({
           </p>
         ) : null}
         {again.error ? <Problem text={problemText(again.error)} /> : null}
-      </header>
+      </div>
 
       {deployment.status === "planned" ? (
         <InfrastructurePlan projectId={projectId} deployment={deployment} />
@@ -187,6 +210,12 @@ export function DeploymentPage({
             />
           )}
         </section>
+      ) : null}
+
+      {isCurrent && deployment.status === "applied" && canAsk(report.address) ? (
+        <Section title="How fast it answers" about="Measured by your browser while you look.">
+          <AnswerChart address={report.address} name={environment} />
+        </Section>
       ) : null}
 
       {isCurrent && deployment.status !== "failed" ? (

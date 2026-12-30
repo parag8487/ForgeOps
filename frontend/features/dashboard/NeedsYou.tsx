@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { WaitingChanges } from "./WaitingChanges";
 import Link from "next/link";
-import { Circle, GitPullRequestArrow } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { Place } from "@/features/deployments/Everywhere";
 
@@ -21,76 +21,53 @@ export interface SetupNeed {
  */
 export function NeedsYou({
   needs,
-  pending,
+  waiting,
   troubledPlaces,
+  projectNames,
 }: {
   needs: readonly SetupNeed[];
-  pending: number;
+  /** The changes that wait for a decision. */
+  waiting: readonly string[];
   troubledPlaces: readonly Place[];
+  projectNames: ReadonlyMap<string, string>;
 }) {
   const openNeeds = needs.filter((need) => need.done !== true);
-  const empty = pending === 0 && troubledPlaces.length === 0 && openNeeds.length === 0;
+  const empty = waiting.length === 0 && troubledPlaces.length === 0 && openNeeds.length === 0;
 
   return (
-    <div>
-      <div className="mb-3 flex items-baseline justify-between gap-4">
-        <h2 className="text-[1.2rem] font-medium tracking-[-0.018em]">Needs you</h2>
-        <Link
-          href="/onboarding"
-          className="text-sm text-ink-2 underline underline-offset-4 hover:text-ink"
-        >
+    <div className="min-w-0">
+      <div className="fg-sec-head">
+        <h2 className="fg-h2">Needs you</h2>
+        <Link href="/onboarding" className="fg-quiet-link">
           Getting started
         </Link>
       </div>
 
       {empty ? (
-        <p className="border-t border-rule py-4 text-sm text-ink-2">Nothing needs you.</p>
+        <p className="border-t border-rule py-4 text-ink-2">Nothing needs you.</p>
       ) : (
-        <ul className="divide-y divide-rule border-t border-rule">
-          {pending > 0 ? (
-            <li className="flex flex-wrap items-center justify-between gap-4 py-4">
-              <div className="min-w-0">
-                <p className="flex items-center gap-2 font-medium text-ink">
-                  <GitPullRequestArrow className="size-4 shrink-0" aria-hidden />
-                  <Link
-                    href="/approvals"
-                    data-testid="waiting-for-you"
-                    className="underline-offset-4 hover:underline"
-                  >
-                    <strong>{pending}</strong> {pending === 1 ? "change waits" : "changes wait"} for
-                    your decision
-                  </Link>
-                </p>
-                <p className="mt-0.5 pl-6 text-sm text-ink-2">
-                  Review and decide them on the approvals page.
-                </p>
-              </div>
-              <Button asChild size="sm">
-                <Link href="/approvals">Review</Link>
-              </Button>
-            </li>
-          ) : null}
+        <ul className="fg-needs">
+          {waiting.length > 0 ? <WaitingChanges ids={waiting} projectNames={projectNames} /> : null}
 
           {troubledPlaces.slice(0, 3).map((place) => {
             const target = place.running ?? place.newest;
             return (
-              <li
-                key={`${place.environment_id}-${target?.id}`}
-                className="flex flex-wrap items-center justify-between gap-4 py-4"
-              >
-                <div className="min-w-0">
-                  <h3 className="text-[1rem] font-medium text-ink">
+              <li key={`${place.environment_id}-${target?.id}`}>
+                <div>
+                  <h3>
                     {place.project}: {place.environment} needs attention
                   </h3>
-                  <p className="mt-0.5 text-sm text-bad">
+                  <p className="text-bad">
                     {target?.error?.split("\n")[0] || "The deployment failed or is degraded."}
                   </p>
                 </div>
-                <Button asChild size="sm" variant="outline">
-                  <Link href={`/projects/${place.project_id}/deployments/${target?.id}`}>
-                    Look at it
-                  </Link>
-                </Button>
+                <div className="acts">
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={`/projects/${place.project_id}/deployments/${target?.id}`}>
+                      Look at it
+                    </Link>
+                  </Button>
+                </div>
               </li>
             );
           })}
@@ -100,26 +77,18 @@ export function NeedsYou({
               key={need.id}
               data-testid={`need-${need.id}`}
               data-done={need.done === null ? "unknown" : "false"}
-              className="flex flex-wrap items-center justify-between gap-4 py-4"
             >
-              <div className="min-w-0 flex-1">
-                <p className="flex items-center gap-2.5 text-[0.98rem] font-medium text-ink">
-                  <Circle
-                    className="size-4 shrink-0 text-rule-2"
-                    aria-label={need.done === null ? "Not known" : "Missing"}
-                  />
-                  {need.title}
+              <div>
+                <h3>{need.title}</h3>
+                <p>
+                  {need.done === false ? need.why : "It is not known yet whether this is done."}
                 </p>
-                {need.done === false ? (
-                  <p className="mt-1 pl-[26px] text-sm text-ink-2">{need.why}</p>
-                ) : null}
               </div>
-              <Link
-                href={need.href}
-                className="text-sm text-ink-2 underline decoration-rule-2 underline-offset-4 hover:text-ink hover:decoration-current"
-              >
-                {need.action}
-              </Link>
+              <div className="acts">
+                <Button asChild size="sm" variant="outline">
+                  <Link href={need.href}>{need.action}</Link>
+                </Button>
+              </div>
             </li>
           ))}
         </ul>

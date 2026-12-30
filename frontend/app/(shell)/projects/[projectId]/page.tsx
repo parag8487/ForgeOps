@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { canAsk } from "@/features/answers/answers";
+import { AnswerChart } from "@/features/answers/AnswerChart";
+import { Swap, useSoftState } from "@/components/layout/motion";
 import { BackLink, Facts, Section } from "@/components/ui/page";
 import { Suspense, useState } from "react";
 import Link from "next/link";
@@ -107,22 +110,28 @@ function ProjectDetail() {
 
   const lanes: ProjectLane[] = (() => {
     const envNames = new Map((envs.data?.environments ?? []).map((e) => [e.id, e.name]));
-    const latestByEnv = new Map<string, Deployment>();
-    for (const d of deployments.data?.deployments ?? []) {
-      if (!latestByEnv.has(d.environment_id)) latestByEnv.set(d.environment_id, d);
-    }
-    return [...latestByEnv.values()].map((d) => {
-      const report = (d.report ?? {}) as { address?: string };
+    const all = deployments.data?.deployments ?? [];
+    return [...new Set(all.map((d) => d.environment_id))].map((id) => {
+      const mine = all.filter((d) => d.environment_id === id);
+      const newest = mine[0];
+      // What was last carried out says what is there, unless it took everything away.
+      const done = mine.find((d) => d.status === "applied" || d.status === "degraded");
+      const there = done && !done.delivery?.destroy ? done : undefined;
+      const report = ((there ?? newest).report ?? {}) as { address?: string };
       return {
-        id: d.id,
-        name: envNames.get(d.environment_id) ?? d.delivery?.title ?? "Environment",
+        id: newest.id,
+        name: envNames.get(id) ?? newest.delivery?.title ?? "Environment",
         address: report.address ?? null,
-        status: d.status,
-        removes: Boolean(d.delivery?.destroy),
-        href: `/projects/${projectId}/deployments/${d.id}`,
+        status: newest.status,
+        removes: Boolean(newest.delivery?.destroy),
+        live: there?.status === "applied",
+        href: `/projects/${projectId}/deployments/${newest.id}`,
       };
     });
   })();
+
+  const [chosen, setChosen] = useSoftState<string | null>(null);
+  const lane = lanes.find((one) => one.id === chosen) ?? lanes.find((one) => one.live) ?? lanes[0];
 
   const summary = project.data
     ? lanes.length > 0
@@ -140,6 +149,8 @@ function ProjectDetail() {
         title={project.data?.name ?? "Project"}
         summary={summary}
         lanes={lanes}
+        selected={lane?.id}
+        onSelect={setChosen}
         actions={
           <>
             <Button
@@ -191,67 +202,105 @@ function ProjectDetail() {
                 </Link>
               ))}
             </nav>
-            {part.id === "overview" ? (
-              <>
-                <Section
-                  title="Deployments"
-                  about="What was delivered, whether it runs, and what went wrong when it did not."
-                  wide
-                  first
-                >
-                  <DeploymentDashboard projectId={projectId} />
-                </Section>
-                <Section title="Readiness">
-                  <ReadinessSummary projectId={projectId} />
-                </Section>
-                <Section title="About it">
-                  <ProjectFacts project={project.data} />
-                </Section>
-                <TagEditor project={project.data} />
-                <Section title="Activity">
-                  <ProjectActivity projectId={projectId} />
-                </Section>
-              </>
-            ) : null}
-            {part.id === "environments" ? (
-              <>
-                <EnvironmentManager projectId={projectId} />
-                <ReleaseTimeline projectId={projectId} />
-              </>
-            ) : null}
-            {part.id === "values" ? <ProjectSecrets projectId={projectId} /> : null}
-            {part.id === "files" ? (
-              <>
-                <Section
-                  title="Change history"
-                  about="Every set of files that was proposed for this project, newest first, and what became of it."
-                  wide
-                  first
-                >
-                  <ChangeHistoryTimeline projectId={projectId} />
-                </Section>
-                <Section title="Codebase index" wide>
-                  <CodebaseIndexPanel projectId={projectId} projectPath={project.data.path} />
-                </Section>
-              </>
-            ) : null}
-            {part.id === "computer" ? (
-              <>
-                <DockerDashboard projectId={projectId} />
-                <KubernetesDashboard projectId={projectId} />
-                <DevToolsPanel projectId={projectId} />
-              </>
-            ) : null}
-            {part.id === "notifications" ? (
-              <>
-                <NotificationBell projectId={projectId} />
-                <NotificationPreferences projectId={projectId} />
-              </>
-            ) : null}
+            <Swap id={part.id}>
+              {part.id === "overview" ? (
+                <>
+                  <div className="fg-two is-even mb-12 mt-0">
+                    <div className="min-w-0">
+                      {lane ? (
+                        <Swap id={lane.id}>
+                          <AnswersOf lane={lane} />
+                        </Swap>
+                      ) : (
+                        <>
+                          <h2 className="fg-h2">How fast it answers</h2>
+                          <p className="mt-2 text-ink-2">
+                            Once something runs, this shows how fast it answers.
+                          </p>
+                        </>
+                      )}
+                    </div>
+                    <section aria-labelledby="versions" className="min-w-0">
+                      <h2 id="versions" className="fg-h2 mb-4">
+                        Deployments
+                      </h2>
+                      <DeploymentDashboard projectId={projectId} />
+                    </section>
+                  </div>
+                  <Section title="Readiness">
+                    <ReadinessSummary projectId={projectId} />
+                  </Section>
+                  <Section title="About it">
+                    <ProjectFacts project={project.data} />
+                  </Section>
+                  <TagEditor project={project.data} />
+                  <Section title="Activity">
+                    <ProjectActivity projectId={projectId} />
+                  </Section>
+                </>
+              ) : null}
+              {part.id === "environments" ? (
+                <>
+                  <EnvironmentManager projectId={projectId} />
+                  <ReleaseTimeline projectId={projectId} />
+                </>
+              ) : null}
+              {part.id === "values" ? <ProjectSecrets projectId={projectId} /> : null}
+              {part.id === "files" ? (
+                <>
+                  <Section
+                    title="Change history"
+                    about="Every set of files that was proposed for this project, newest first, and what became of it."
+                    wide
+                    first
+                  >
+                    <ChangeHistoryTimeline projectId={projectId} />
+                  </Section>
+                  <Section title="Codebase index" wide>
+                    <CodebaseIndexPanel projectId={projectId} projectPath={project.data.path} />
+                  </Section>
+                </>
+              ) : null}
+              {part.id === "computer" ? (
+                <>
+                  <DockerDashboard projectId={projectId} />
+                  <KubernetesDashboard projectId={projectId} />
+                  <DevToolsPanel projectId={projectId} />
+                </>
+              ) : null}
+              {part.id === "notifications" ? (
+                <>
+                  <NotificationBell projectId={projectId} />
+                  <NotificationPreferences projectId={projectId} />
+                </>
+              ) : null}
+            </Swap>
           </div>
         ) : null}
       </AsyncState>
     </div>
+  );
+}
+
+/** The graph of the chosen place. It is about calls this browser makes, so it is only there where it can make them. */
+function AnswersOf({ lane }: { lane: ProjectLane }) {
+  const can = lane.live && canAsk(lane.address);
+  return (
+    <section aria-label={`How fast ${lane.name} answers`}>
+      <div className="fg-sec-head">
+        <h2 className="fg-h2">How fast {lane.name} answers</h2>
+        {can ? <span className="text-ink-2">Measured by your browser</span> : null}
+      </div>
+      {can && lane.address ? (
+        <AnswerChart key={lane.address} address={lane.address} name={lane.name} />
+      ) : (
+        <p className="mt-2 max-w-[56ch] text-ink-2">
+          {lane.live
+            ? "It has no address that a browser can ask, so there is no time to show."
+            : "Nothing is running here, so there is nothing to measure."}
+        </p>
+      )}
+    </section>
   );
 }
 

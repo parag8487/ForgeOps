@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { useOverview } from "@/features/live/useCurrentRun";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { Bell } from "lucide-react";
 import { api, queryKeys } from "@/lib/api";
 import { getSession, subscribe } from "@/lib/session";
-import type { Place } from "@/features/deployments/Everywhere";
 
 /**
  * Global notifications button in the top bar.
@@ -47,13 +47,7 @@ export function TopBarNotifications() {
     refetchInterval: 30_000,
   });
 
-  const everywhere = useQuery({
-    queryKey: queryKeys.deployments.everywhere(),
-    queryFn: () => api.get<{ places: Place[] }>("/deployments"),
-    enabled: authed,
-    retry: false,
-    refetchInterval: 30_000,
-  });
+  const everywhere = useOverview();
 
   const pendingCount = approvals.data?.change_sets.length ?? 0;
   const troubled = (everywhere.data?.places ?? []).filter((place) => {

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Tip } from "@/components/forge/Tip";
+import { RunWatcher } from "@/components/forge/RunWatcher";
 import { AuthBoundary } from "@/components/layout/auth-boundary";
 import { BottomBar } from "@/components/layout/app-header";
 import { SectionFrame } from "@/components/layout/section-nav";
@@ -29,6 +31,8 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
       </main>
       <BottomBar />
       <RunSignal />
+      <RunWatcher />
+      <Tip />
       <CommandFinder />
       <LiveUpdates />
       <EngineerPanel />

@@ -118,6 +118,15 @@ export function DeploySentence({
           ? "The engineer takes this on, step by step."
           : "I draw the way here as you write.";
 
+  // Sentences that would work as they are, with the projects somebody really has.
+  const tries = [
+    projects[0] ? `Deploy ${projects[0].name} to Docker` : null,
+    (projects[1] ?? projects[0])
+      ? `Deploy ${(projects[1] ?? projects[0]).name} to Vercel, and push it to a private repo`
+      : null,
+    projects[2] ? `Deploy ${projects[2].name} to AWS` : null,
+  ].filter((one) => one !== null);
+
   const submit = () => {
     if (!trimmed) return;
     if (toEngineer) onAskEngineer?.(trimmed);
@@ -185,6 +194,26 @@ export function DeploySentence({
           </Button>
         </div>
       </form>
+
+      {tries.length > 0 ? (
+        <div className="-mt-4 flex flex-wrap items-baseline gap-x-5 gap-y-2" data-testid="tries">
+          <span className="text-ink-2">Try</span>
+          {tries.map((one) => (
+            <button
+              key={one}
+              type="button"
+              className="fg-quiet-link text-left"
+              onClick={() => {
+                setText(one);
+                setCaretAtEnd(true);
+                areaRef.current?.focus();
+              }}
+            >
+              {one}
+            </button>
+          ))}
+        </div>
+      ) : null}
 
       <section className="space-y-4">
         <div className="flex flex-wrap items-baseline justify-between gap-3">

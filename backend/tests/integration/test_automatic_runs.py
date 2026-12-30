@@ -482,6 +482,7 @@ async def test_a_run_into_aws_waits_until_somebody_agrees_to_what_it_makes(
     agent.plans = [planned(*MADE), planned(*NEW_VERSION, now=41.51)]
     provider.answers = [_files(**{"Dockerfile": DOCKERFILE, "infra/main.tf": MODULE}), CLEAN]
     agreed: list[int] = []
+    shown: list[dict[str, Any]] = []
 
     async def person() -> None:
         """Waits for the run to say that it waits, looks at the plan, and says yes to it."""
@@ -499,6 +500,8 @@ async def test_a_run_into_aws_waits_until_somebody_agrees_to_what_it_makes(
                     continue
             [waiting] = (await client.get(f"/api/v1/projects/{project_id}/deployments")).json()["deployments"]
             agreed.append(len(agent.delivered))
+            # Whoever opens the overview in the middle of it is told which run is on its way.
+            shown.extend((await client.get("/api/v1/deployments")).json()["runs"])
             await client.post(
                 f"/api/v1/projects/{project_id}/deployments/{waiting['id']}/apply", json={"plan_digest": DIGEST}
             )
@@ -508,6 +511,10 @@ async def test_a_run_into_aws_waits_until_somebody_agrees_to_what_it_makes(
     watching.cancel()
     assert run["status"] == "succeeded", run["log"]
     assert agreed == [0] and len(agent.delivered) == 1, "nothing was made before the person agreed"
+    mine = [one for one in shown if one["project_id"] == str(project_id)]
+    assert [one["status"] for one in mine] == ["running"], mine
+    over = (await client.get("/api/v1/deployments")).json()["runs"]
+    assert all(one["project_id"] != str(project_id) for one in over), "one that has ended is on its way no more"
     assert (
         "It is worked out: 2 to create, about $41.51 a month. Nothing is created or changed until you say yes"
         in str(run["log"])

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { api, queryKeys } from "@/lib/api";
 import {
   DeployLine,
   type ForgeLight,
+  type LineLoopState,
   type LineNodeDef,
   type LineNodeState,
   type LineStatus,
@@ -18,252 +18,241 @@ import {
   destinationKeyOfKind,
   destinationLabelOf,
 } from "@/components/forge/ProjectMap";
-import { useRunSignalStore } from "@/components/forge/RunSignal";
+import { useForgeMoments } from "@/components/forge/use-forge-moments";
 import type { Place } from "@/features/deployments/Everywhere";
 import { buildRunLineModel } from "@/features/deployments/run-line";
-import { isActive, type AutonomousRunPublicResponse } from "@/features/deployments/run-types";
+import {
+  formatElapsedTime,
+  isActive,
+  stageTitle,
+  type AutonomousRunPublicResponse,
+} from "@/features/deployments/run-types";
 import { NOT_ENDED, stateOf } from "@/features/deployments/states";
 import { isDiagnosis, type Plan } from "@/features/engineer/types";
-import { useLiveRunsStore } from "@/features/live/live-runs-store";
+import { useCurrentRun } from "@/features/live/useCurrentRun";
+import { useRunSignalOf } from "@/features/live/useRunSignalOf";
+import { api, queryKeys } from "@/lib/api";
 import { ago } from "@/lib/when";
 
-interface PlaceSummaryLine {
+interface Shown {
+  /** What it is about: another one is another drawing. */
+  about: string;
+  source: "run" | "deployment";
+  name: string;
+  words: string;
+  href: string;
   steps: LineNodeDef[];
   places: LineNodeDef[];
   states: Record<string, LineNodeState>;
+  loop: LineLoopState | null;
   active: boolean;
-  headline: string;
-  href: string;
+  finished: boolean;
+  since: string | null;
+  until: string | null;
 }
 
 /**
- * When no automatic run is known, render only what GET /deployments really reports:
- * the project node and its place node with its real state word. Never invents steps or percentages.
+ * A deployment that somebody started by hand. Its steps are the states the server keeps of it, in the order it goes
+ * through them: worked out (only in a cloud account), allowed, delivered. Nothing says how far a step is, so no figure
+ * is shown. Of one that failed it is not known at which of them, so it gets no steps at all.
  */
-function summaryLineForPlace(place: Place | null): PlaceSummaryLine {
-  if (!place) {
-    return {
-      steps: [],
-      places: [],
-      states: {},
-      active: false,
-      headline: "No deployment has run yet.",
-      href: "/deploy",
-    };
+export function lineOfPlace(place: Place): Pick<Shown, "steps" | "places" | "states"> {
+  const newest = place.newest ?? place.running;
+  const status = newest?.status ?? "";
+  const kind = newest?.kind ?? "";
+  const target = kind ? destinationKeyOfKind(kind) : destinationKeyOf(place);
+  const places = [{ id: target, name: destinationLabelOf(target) }];
+  const order = [
+    ...(target === "aws" ? [{ id: "plan", name: "Plan" }] : []),
+    { id: "allowed", name: "Allowed" },
+    { id: "deliver", name: "Deliver" },
+  ];
+  const at: Record<string, { id: string; st: LineStatus }> = {
+    planning: { id: "plan", st: "run" },
+    planned: { id: "allowed", st: "ask" },
+    pending_approval: { id: "allowed", st: "ask" },
+    applying: { id: "deliver", st: "run" },
+  };
+  const here = at[status];
+  const index = here ? order.findIndex((one) => one.id === here.id) : -1;
+  if (status === "applied" || index >= 0) {
+    const states: Record<string, LineNodeState> = {};
+    order.forEach((one, i) => {
+      const done = status === "applied" || i < index;
+      states[one.id] = done ? { st: "done", p: 1 } : { st: i === index ? here.st : "wait", p: 0 };
+    });
+    states[target] = status === "applied" ? { st: "done", p: 1 } : { st: "wait", p: 0 };
+    return { steps: order, places, states };
   }
-  const latest = place.newest ?? place.running;
-  const status = latest?.status ?? "";
-  const destKey = latest?.kind ? destinationKeyOfKind(latest.kind) : destinationKeyOf(place);
-  const destName = destinationLabelOf(destKey);
-  const active = NOT_ENDED.includes(status);
+  const bad: LineNodeState = { st: "bad", p: 0 };
   const failed = status === "failed" || status === "degraded";
-  const waiting = status === "planned" || status === "pending_approval";
-  const done = status === "applied";
-
-  const nodeState: LineStatus = done
-    ? "done"
-    : waiting
-      ? "ask"
-      : failed
-        ? "bad"
-        : active
-          ? "run"
-          : "wait";
-
-  const label = stateOf(status, false).label;
-  const href = latest
-    ? `/projects/${place.project_id}/deployments/${latest.id}`
-    : `/projects/${place.project_id}`;
-
   return {
     steps: [{ id: "project", name: place.project }],
-    places: [{ id: destKey, name: destName }],
-    states: {
-      project: {
-        st: done ? "done" : active ? "run" : waiting ? "ask" : failed ? "bad" : "wait",
-        p: done ? 1 : 0,
-      },
-      [destKey]: { st: nodeState, p: done ? 1 : 0 },
-    },
-    active,
-    headline: `${place.environment}: ${label}`,
-    href,
+    places,
+    states: { project: { st: "wait", p: 0 }, [target]: failed ? bad : { st: "wait", p: 0 } },
   };
 }
 
+function wordsOfRun(run: AutonomousRunPublicResponse): string {
+  if (!isActive(run.status)) {
+    return run.status === "succeeded"
+      ? "Deployed"
+      : run.status === "failed"
+        ? "Failed"
+        : run.status.replaceAll("_", " ");
+  }
+  const steps = run.configuration?.plan_steps ?? [];
+  const now = run.stages.find((one) => one.status === "running")?.stage_name ?? run.current_stage;
+  return `${now ? stageTitle(now, steps) : "Automatic run"} · ${run.progress_pct}%`;
+}
+
+/** Once in a visit the light goes over the stage, as when a lamp is switched on. */
+let lit = false;
+
 /**
- * Dashboard dark stage.
- * When `/live` has announced a real automatic run, loads that run and draws its exact stages,
- * places, loop, and progress using the same helper as RunView.
- * Otherwise draws only the project and place reported by GET /deployments, without invented steps.
+ * What is being deployed now, on every visit and not only when a message about it arrives. An automatic run is drawn with
+ * the stages, places and figures it really has; anything else with the states the server keeps.
  */
-export function DashboardStage({
-  featuredPlace,
-  projectNames,
-}: {
-  featuredPlace: Place | null;
-  projectNames: ReadonlyMap<string, string>;
-}) {
+export function DashboardStage({ onlyWhileActive = false }: { onlyWhileActive?: boolean }) {
+  const stageRef = useRef<HTMLElement | null>(null);
   const lightsRef = useRef<() => ForgeLight[]>(() => []);
   const forgeRef = useRef<ForgeSurfaceHandle | null>(null);
-  const setRunSignal = useRunSignalStore((s) => s.set);
-  const clearRunSignal = useRunSignalStore((s) => s.clear);
-  const liveRunRef = useLiveRunsStore((s) => s.latest);
+  const { run, place, overview } = useCurrentRun();
+  const seen = overview.data;
+  const projectName = run
+    ? [...(seen?.runs ?? []), ...(seen?.places ?? [])].find(
+        (one) => one.project_id === run.project_id,
+      )?.project
+    : undefined;
+  useRunSignalOf(run, place);
 
-  const liveRun = useQuery({
-    queryKey: queryKeys.runs.one(liveRunRef?.projectId ?? "", liveRunRef?.runId ?? ""),
-    queryFn: () =>
-      api.get<AutonomousRunPublicResponse>(
-        `/projects/${liveRunRef!.projectId}/autonomous-deploy/${liveRunRef!.runId}`,
-      ),
-    enabled: Boolean(liveRunRef),
-    retry: false,
-  });
-
-  const planId = liveRun.data?.configuration?.plan_id;
-  const livePlan = useQuery({
+  const planId = run?.configuration?.plan_id;
+  const plan = useQuery({
     queryKey: [...queryKeys.plans.all, "one", planId],
     queryFn: () => api.get<Plan>(`/plans/${planId}`),
     enabled: Boolean(planId),
     retry: false,
   });
+  const history = plan.data?.history;
 
-  // A run that has ended makes room for whatever is on its way now.
-  const elsewhere = NOT_ENDED.includes(featuredPlace?.newest?.status ?? "");
-  const known = liveRun.data ?? null;
-  const realRun = known && (isActive(known.status) || !elsewhere) ? known : null;
-  const repairs = useMemo(() => {
-    if (!realRun) return [];
-    const found = (livePlan.data?.history ?? [])
-      .filter(isDiagnosis)
-      .filter((entry) => entry.source?.autonomous_run_id === realRun.id);
-    const ended = realRun.status === "failed" && found.length > 0 && !found.at(-1)?.corrected_by;
-    return ended ? found.slice(0, -1) : found;
-  }, [realRun, livePlan.data?.history]);
+  const shown = useMemo<Shown | null>(() => {
+    if (run) {
+      const found = (history ?? [])
+        .filter(isDiagnosis)
+        .filter((entry) => entry.source?.autonomous_run_id === run.id);
+      const ended = run.status === "failed" && found.length > 0 && !found.at(-1)?.corrected_by;
+      const model = buildRunLineModel(run, ended ? found.slice(0, -1) : found, 0, {
+        compact: true,
+      });
+      return {
+        about: run.id,
+        source: "run",
+        name: projectName ?? "Automatic run",
+        words: wordsOfRun(run),
+        href: `/projects/${run.project_id}/autonomous-deploy/${run.id}`,
+        steps: model.trunkDefs,
+        places: model.placeDefs,
+        states: model.lineStates,
+        loop: model.loopState,
+        active: isActive(run.status),
+        finished: run.status === "succeeded",
+        since: run.started_at ?? run.created_at ?? null,
+        until: run.completed_at ?? null,
+      };
+    }
+    if (!place) return null;
+    const newest = place.newest ?? place.running;
+    const status = newest?.status ?? "";
+    return {
+      about: newest?.id ?? place.project_id,
+      source: "deployment",
+      name: place.project,
+      words: `${place.environment}: ${stateOf(status, false).label}`,
+      href: newest
+        ? `/projects/${place.project_id}/deployments/${newest.id}`
+        : `/projects/${place.project_id}`,
+      ...lineOfPlace(place),
+      loop: null,
+      active: NOT_ENDED.includes(status),
+      finished: status === "applied",
+      since: newest?.created_at ?? null,
+      until: newest?.completed_at ?? null,
+    };
+  }, [run, place, history, projectName]);
 
-  const runModel = useMemo(
-    () => (realRun ? buildRunLineModel(realRun, repairs, 0, { compact: true }) : null),
-    [realRun, repairs],
+  const placeIds = useMemo(() => (shown?.places ?? []).map((one) => one.id), [shown?.places]);
+  useForgeMoments(
+    stageRef,
+    forgeRef,
+    shown?.about ?? "",
+    shown?.states ?? {},
+    placeIds,
+    shown?.finished ?? false,
   );
-
-  const fallback = useMemo(() => summaryLineForPlace(featuredPlace), [featuredPlace]);
-
   useEffect(() => {
-    if (realRun) {
-      const mood =
-        realRun.status === "running"
-          ? "hot"
-          : realRun.status === "failed"
-            ? "bad"
-            : realRun.status === "succeeded"
-              ? "done"
-              : "idle";
-      setRunSignal(mood, realRun.progress_pct);
-      return;
-    }
-    if (!featuredPlace) {
-      clearRunSignal();
-      return;
-    }
-    const status = (featuredPlace.newest ?? featuredPlace.running)?.status ?? "";
-    if (status === "planned" || status === "pending_approval") {
-      setRunSignal("ask", 0);
-    } else if (NOT_ENDED.includes(status)) {
-      setRunSignal("hot", 0);
-    } else if (status === "failed" || status === "degraded") {
-      setRunSignal("bad", 0);
-    } else if (status === "applied") {
-      setRunSignal("done", 100);
-    } else {
-      clearRunSignal();
-    }
-  }, [realRun, featuredPlace, setRunSignal, clearRunSignal]);
+    if (lit || !shown) return;
+    lit = true;
+    forgeRef.current?.finish();
+  }, [shown]);
 
-  if (realRun && runModel) {
-    const projectName = projectNames.get(realRun.project_id) ?? "Automatic run";
-    const active = isActive(realRun.status);
-    const when = realRun.completed_at ?? realRun.started_at ?? realRun.created_at;
-    return (
-      <section className="stage" data-testid="dashboard-stage" data-source="run">
-        <ForgeSurface ref={forgeRef} lightsRef={lightsRef} active={active} />
-        <div className="flex flex-wrap items-start justify-between gap-4 px-7 pt-6">
-          <div className="min-w-0">
-            <h2 className="text-[1.4rem] font-medium tracking-[-0.03em] text-stage-ink">
-              <Link
-                href={`/projects/${realRun.project_id}/autonomous-deploy/${realRun.id}`}
-                className="no-underline after:absolute after:inset-0 after:z-[1] focus-visible:outline-none"
-              >
-                {projectName}
-              </Link>
-            </h2>
-            <p className="mt-1 text-sm text-stage-ink-2">
-              {active
-                ? `Automatic run · ${realRun.progress_pct}%`
-                : realRun.status === "succeeded"
-                  ? "Deployed"
-                  : realRun.status === "failed"
-                    ? "Failed"
-                    : realRun.status.replaceAll("_", " ")}
-            </p>
-          </div>
-          {when ? <span className="fg-mono text-stage-ink-2">{ago(when)}</span> : null}
-        </div>
-        <div className="px-2 pb-2 pt-1">
-          <DeployLine
-            steps={runModel.trunkDefs}
-            places={runModel.placeDefs}
-            states={runModel.lineStates}
-            loop={runModel.loopState}
-            compact
-            onLightsRef={lightsRef}
-            ariaLabel={`Stages and places of ${projectName}`}
-          />
-        </div>
-      </section>
-    );
-  }
-
+  if (onlyWhileActive && !shown?.active) return null;
   return (
-    <section className="stage" data-testid="dashboard-stage" data-source="deployment">
-      <ForgeSurface ref={forgeRef} lightsRef={lightsRef} active={fallback.active} />
-      <div className="flex flex-wrap items-start justify-between gap-4 px-7 pt-6">
+    <section
+      ref={stageRef}
+      className="stage fg-slab"
+      data-testid="dashboard-stage"
+      data-source={shown?.source ?? "deployment"}
+    >
+      <ForgeSurface ref={forgeRef} lightsRef={lightsRef} active={shown?.active ?? false} />
+      <div className="fg-stage-head">
         <div className="min-w-0">
-          <h2 className="text-[1.4rem] font-medium tracking-[-0.03em] text-stage-ink">
+          <h2>
             <Link
-              href={fallback.href}
+              href={shown?.href ?? "/deploy"}
               className="no-underline after:absolute after:inset-0 after:z-[1] focus-visible:outline-none"
             >
-              {featuredPlace ? featuredPlace.project : "Ready to deploy"}
+              {shown?.name ?? "Ready to deploy"}
             </Link>
           </h2>
-          <p className="mt-1 text-sm text-stage-ink-2">{fallback.headline}</p>
-        </div>
-        {featuredPlace?.newest?.created_at ? (
-          <span className="fg-mono text-stage-ink-2">
-            {ago(featuredPlace.newest.completed_at ?? featuredPlace.newest.created_at)}
-          </span>
-        ) : null}
-      </div>
-      {fallback.steps.length > 0 ? (
-        <div className="px-2 pb-2 pt-1">
-          <DeployLine
-            steps={fallback.steps}
-            places={fallback.places}
-            states={fallback.states}
-            compact
-            onLightsRef={lightsRef}
-            ariaLabel={
-              featuredPlace ? `Status of ${featuredPlace.project}` : "Deployment destination"
-            }
-          />
-        </div>
-      ) : (
-        <div className="px-7 pb-6 pt-3">
-          <p className="text-sm text-stage-ink-2">
-            Start a deployment and its stages appear here as it runs.
+          <p className="fg-now" aria-live="polite">
+            {shown?.words ?? "No deployment has run yet."}
           </p>
         </div>
+        {shown?.since ? (
+          <Clock active={shown.active} since={shown.since} until={shown.until} />
+        ) : null}
+      </div>
+      {shown ? (
+        <DeployLine
+          key={shown.about}
+          steps={shown.steps}
+          places={shown.places}
+          states={shown.states}
+          loop={shown.loop}
+          compact
+          onLightsRef={lightsRef}
+          ariaLabel={`Steps and places of ${shown.name}`}
+        />
+      ) : (
+        <p className="px-7 pb-7 pt-3 text-sm text-stage-ink-2">
+          Start a deployment and its stages appear here as it runs.
+        </p>
       )}
     </section>
+  );
+}
+
+/** How long it has been going on, or when it ended. */
+function Clock({ active, since, until }: { active: boolean; since: string; until: string | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [active]);
+  return (
+    <span className="fg-clock" title={active ? "How long it has been going on" : "When it ended"}>
+      {active ? formatElapsedTime(since, null, now) : ago(until ?? since)}
+    </span>
   );
 }

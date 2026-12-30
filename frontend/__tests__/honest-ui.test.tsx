@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { lineOfPlace } from "@/features/dashboard/DashboardStage";
+import { clearSession, setSession } from "@/lib/session";
+import { describe, expect, it, vi, afterEach, beforeEach } from "vitest";
 import { act, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { buildRunLineModel } from "@/features/deployments/run-line";
@@ -189,15 +191,17 @@ describe("buildRunLineModel (no invented progress or repairs)", () => {
 });
 
 describe("DashboardStage honesty", () => {
+  afterEach(() => act(() => clearSession()));
   beforeEach(() => {
     mockGet.mockReset();
+    setSession("not-a-real-token", { subject: "somebody", role: null } as never);
     act(() => {
       useLiveRunsStore.getState().clear();
       useRunSignalStore.getState().clear();
     });
   });
 
-  it("renders no invented Read/Plan/Checks/Deliver steps or fixed percentages when no run is known", async () => {
+  it("draws the states the server keeps of a deployment that is no run, and no figure", async () => {
     mockGet.mockImplementation((path: string) => {
       if (path === "/health")
         return Promise.resolve({ status: "ok", version: "1.0", commit: "abc" });
@@ -262,11 +266,16 @@ describe("DashboardStage honesty", () => {
     const stage = await screen.findByTestId("dashboard-stage");
     await screen.findByText("production: Being delivered");
     expect(stage).toHaveAttribute("data-source", "deployment");
-    expect(stage.querySelector('[data-id="read"]')).toBeNull();
-    expect(stage.querySelector('[data-id="plan"]')).toBeNull();
-    expect(stage.querySelector('[data-id="check"]')).toBeNull();
-    expect(stage.querySelector('[data-id="deliver"]')).toBeNull();
-    expect(stage.textContent).not.toMatch(/\b(Read|Plan|Checks|Deliver)\b/);
+    // It is being delivered, so it was allowed. That it was read, planned or checked is said nowhere.
+    const drawn = [...stage.querySelectorAll("[data-id]")].map((one) => [
+      one.getAttribute("data-id"),
+      one.getAttribute("data-st"),
+    ]);
+    expect(drawn).toEqual([
+      ["allowed", "done"],
+      ["deliver", "run"],
+      ["docker", "wait"],
+    ]);
     expect(stage).not.toHaveTextContent("%");
     expect(useRunSignalStore.getState().progress).toBe(0);
   });
@@ -307,12 +316,51 @@ describe("DashboardStage honesty", () => {
     });
 
     renderWithClient(<HomePage />);
-    const stage = await screen.findByText("Automatic run · 42%");
-    expect(stage).toBeInTheDocument();
+    expect(await screen.findByText(/· 42%$/)).toBeInTheDocument();
     expect(screen.getByTestId("dashboard-stage")).toHaveAttribute("data-source", "run");
     expect(screen.getByTestId("dashboard-stage")).toHaveTextContent("Read");
     expect(screen.getByTestId("dashboard-stage")).toHaveTextContent("Files");
     expect(screen.getByTestId("dashboard-stage")).toHaveTextContent("Vercel");
     expect(useRunSignalStore.getState().progress).toBe(42);
+  });
+
+  it("finds a run that was on its way before the page was opened", async () => {
+    // Nothing is announced: the page only asks. It once showed an empty line until the next message came.
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/projects/p-1/autonomous-deploy/r-1") return Promise.resolve(BASE_RUN);
+      if (path === "/deployments") {
+        return Promise.resolve({
+          places: [],
+          runs: [{ id: "r-1", project_id: "p-1", project: "Billing", status: "running" }],
+        });
+      }
+      if (path.startsWith("/projects?")) return Promise.resolve({ projects: [] });
+      if (path.startsWith("/agents/devices")) return Promise.resolve({ devices: [] });
+      if (path === "/generation/models") return Promise.resolve([]);
+      if (path.startsWith("/approvals")) return Promise.resolve({ change_sets: [] });
+      if (path === "/ai/limits")
+        return Promise.resolve({ reached: [], models: 1, nothing_left: false });
+      return Promise.resolve({});
+    });
+    renderWithClient(<HomePage />);
+    expect(await screen.findByText(/· 42%$/)).toBeInTheDocument();
+    expect(screen.getByTestId("dashboard-stage")).toHaveAttribute("data-source", "run");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
+      "One deployment is running.",
+    );
+  });
+
+  it("claims no step of a deployment that failed, because nobody knows at which it did", () => {
+    const place = (status: string, kind: string) =>
+      ({ project: "Billing", newest: { status, kind }, running: null }) as never;
+    expect(lineOfPlace(place("failed", "docker")).steps.map((one) => one.id)).toEqual(["project"]);
+    expect(lineOfPlace(place("planning", "aws")).states).toMatchObject({
+      plan: { st: "run" },
+      allowed: { st: "wait" },
+      deliver: { st: "wait" },
+    });
+    expect(lineOfPlace(place("pending_approval", "vercel")).states).toMatchObject({
+      allowed: { st: "ask" },
+    });
   });
 });

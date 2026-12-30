@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { positionOf } from "@/components/layout/nav-routes";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -11,7 +12,7 @@ import { CommandFinder } from "@/components/forge/CommandFinder";
 import { ProjectStageCard } from "@/components/forge/ProjectStageCard";
 import type { Place } from "@/features/deployments/Everywhere";
 import { useUiStore } from "@/stores/ui-store";
-import { toggleThemeWithSpread, runViewTransition, tabIndexOf } from "@/lib/view-transitions";
+import { toggleThemeWithSpread, runViewTransition } from "@/lib/view-transitions";
 
 const mockPush = vi.fn();
 const mockSetTheme = vi.fn();
@@ -338,27 +339,44 @@ describe("CommandFinder", () => {
 });
 
 describe("ProjectStageCard", () => {
-  it("renders title, one summary sentence, and lanes with measured ms only when present", () => {
+  const lane = { address: "https://shop.example.org", href: "/a", live: true };
+
+  it("shows how long a real call took, and the state of what cannot be asked", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({}));
     render(
       <ProjectStageCard
         title="Shop"
         summary="Running across 2 environments."
         lanes={[
-          {
-            id: "1",
-            name: "production",
-            address: "https://shop.test",
-            status: "applied",
-            href: "/a",
-            ms: 48,
-          },
-          { id: "2", name: "local", address: null, status: "failed", href: "/b" },
+          { ...lane, id: "1", name: "production", status: "applied" },
+          { id: "2", name: "local", address: null, status: "failed", live: false, href: "/b" },
         ]}
       />,
     );
     expect(screen.getByRole("heading", { level: 1, name: "Shop" })).toBeInTheDocument();
-    expect(screen.getByText("48 ms")).toBeInTheDocument();
+    // Nothing is shown as measured before something was.
+    expect(screen.queryByText("ms")).toBeNull();
     expect(screen.getAllByText("Failed")).toHaveLength(2);
+    expect(await screen.findByText(/^\s*ms$/, {}, { timeout: 3000 })).toHaveTextContent(/^\d+ ms$/);
+    expect(screen.getByRole("link", { name: "Open production" })).toHaveAttribute("href", "/a");
+    vi.unstubAllGlobals();
+  });
+
+  it("lets somebody choose the place that the page below is about", async () => {
+    const choose = vi.fn();
+    render(
+      <ProjectStageCard
+        title="Shop"
+        summary=""
+        lanes={[{ ...lane, id: "1", name: "production", status: "applying", live: false }]}
+        selected="1"
+        onSelect={choose}
+      />,
+    );
+    const button = screen.getByRole("button", { name: /production/ });
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(button);
+    expect(choose).toHaveBeenCalledWith("1");
   });
 });
 
@@ -368,10 +386,19 @@ describe("view-transitions helpers", () => {
     runViewTransition(cb);
     toggleThemeWithSpread(cb, null);
     expect(cb).toHaveBeenCalledTimes(2);
-    expect(tabIndexOf("/")).toBe(0);
-    expect(tabIndexOf("/deploy")).toBe(1);
-    expect(tabIndexOf("/projects/abc/autonomous-deploy/1")).toBe(2);
-    expect(tabIndexOf("/projects/abc")).toBe(3);
-    expect(tabIndexOf("/audit")).toBe(4);
+    const along = [
+      "/",
+      "/deploy",
+      "/deployments",
+      "/incidents",
+      "/projects/abc/autonomous-deploy/1",
+      "/projects",
+      "/projects/abc",
+      "/approvals",
+      "/settings",
+      "/audit",
+    ].map(positionOf);
+    expect(along).toEqual([...along].sort((a, b) => a - b));
+    expect(new Set(along).size).toBe(along.length);
   });
 });

@@ -160,3 +160,12 @@ export function areaOf(pathname: string | null | undefined): NavArea | undefined
     [area, ...(area.pages ?? [])].some((page) => isRouteActive(page.href, pathname)),
   );
 }
+
+/** Where a page lies when all of them are put side by side. What is further inside an area lies further on. */
+export function positionOf(pathname: string): number {
+  const at = NAV_AREAS.findIndex((area) => area === areaOf(pathname));
+  if (at < 0) return NAV_AREAS.length * 100;
+  const page = (NAV_AREAS[at].pages ?? []).findIndex((one) => one.href === pathname);
+  const inside = page >= 0 ? page : pathname === NAV_AREAS[at].href ? 0 : 50;
+  return at * 100 + inside;
+}

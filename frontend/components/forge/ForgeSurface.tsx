@@ -120,7 +120,7 @@ export const ForgeSurface = forwardRef<
     const plain = () => {
       metal.style.visibility = "hidden";
     };
-    if (!gl) plain();
+    metal.style.visibility = gl ? "" : "hidden";
     metal.addEventListener("webglcontextlost", plain);
     let uSize: WebGLUniformLocation | null = null;
     let uScale: WebGLUniformLocation | null = null;
@@ -339,13 +339,17 @@ export const ForgeSurface = forwardRef<
       stage.removeEventListener("pointermove", onMove);
       stage.removeEventListener("pointerleave", onLeave);
       document.removeEventListener("visibilitychange", onVisibility);
-      gl?.getExtension("WEBGL_lose_context")?.loseContext();
+      metal.removeEventListener("webglcontextlost", plain);
+      // A browser has only a few of these, so one that is not needed any more is given back. Not at once: React may put
+      // the same canvas to use again, and its light would stay out.
+      setTimeout(() => {
+        if (!metal.isConnected) gl?.getExtension("WEBGL_lose_context")?.loseContext();
+      }, 0);
     };
   }, [lightsRef]);
 
-  useEffect(() => {
-    if (active) stateRef.current.wake();
-  }, [active]);
+  // Whatever has changed around it may have changed where light comes from. It goes to rest by itself.
+  useEffect(() => stateRef.current.wake());
 
   return (
     <>

@@ -8,6 +8,8 @@ export interface DeploymentEventPoint {
   created_at: string | null;
   status: string;
   repaired?: boolean;
+  /** How long it took, when it has ended. */
+  minutes?: number | null;
 }
 
 type BucketOutcome = "ok" | "fixed" | "stopped";
@@ -15,7 +17,7 @@ type BucketOutcome = "ok" | "fixed" | "stopped";
 interface DayBucket {
   key: string;
   label: string;
-  items: { id: string; outcome: BucketOutcome }[];
+  items: { id: string; outcome: BucketOutcome; minutes: number | null }[];
 }
 
 function dayKey(date: Date): string {
@@ -65,7 +67,7 @@ export function ActivityDaysChart({
       if (!bucket) continue;
       const isBad = ev.status === "failed" || ev.status === "degraded" || ev.status === "cancelled";
       const outcome: BucketOutcome = isBad ? "stopped" : ev.repaired ? "fixed" : "ok";
-      bucket.items.push({ id: ev.id, outcome });
+      bucket.items.push({ id: ev.id, outcome, minutes: ev.minutes ?? null });
       if (outcome === "ok") ok += 1;
       else if (outcome === "fixed") fixed += 1;
       else stopped += 1;
@@ -80,7 +82,15 @@ export function ActivityDaysChart({
     };
   }, [events, now]);
 
-  const maxPerDay = Math.max(1, ...buckets.map((b) => b.items.length));
+  // A bar is as high as the deployment took. One of which that is not known is as high as an ordinary one.
+  const known = buckets
+    .flatMap((b) => b.items.flatMap((one) => (one.minutes === null ? [] : [one.minutes])))
+    .sort((a, b) => a - b);
+  const ordinary = Math.max(0.5, known[Math.floor(known.length / 2)] ?? 1);
+  const height = (minutes: number | null) => Math.max(ordinary / 4, minutes ?? ordinary);
+  const highest = Math.max(
+    ...buckets.map((b) => b.items.reduce((sum, one) => sum + height(one.minutes), 0)),
+  );
 
   if (total === 0) {
     return (
@@ -100,7 +110,13 @@ export function ActivityDaysChart({
         {buckets.map((bucket, dayIndex) => (
           <div key={bucket.key} className="fg-day">
             {bucket.items.map((item) => {
-              const pct = Math.max(10, Math.round((1 / maxPerDay) * 88));
+              const pct = Math.max(7, (height(item.minutes) / highest) * 92);
+              const took =
+                item.minutes === null
+                  ? ""
+                  : item.minutes < 1
+                    ? "under a minute, "
+                    : `${Math.round(item.minutes)} min, `;
               const word =
                 item.outcome === "ok"
                   ? "went through"
@@ -110,7 +126,7 @@ export function ActivityDaysChart({
               return (
                 <span
                   key={item.id}
-                  title={`${bucket.label}: ${word}`}
+                  data-tip={`${bucket.label}: ${took}${word}`}
                   className={`fg-bar${item.outcome === "ok" ? "" : ` ${item.outcome}`}`}
                   style={{
                     flex: `0 0 ${pct}%`,

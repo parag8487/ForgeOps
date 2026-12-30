@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { useOverview } from "@/features/live/useCurrentRun";
 import { useMemo } from "react";
 import Link from "next/link";
 import { useQueries, useQuery } from "@tanstack/react-query";
@@ -27,6 +28,8 @@ interface Limits {
   models: number;
   nothing_left: boolean;
 }
+
+const COUNTS = ["", "One", "Two", "Three", "Four", "Five", "Six"];
 
 export default function HomePage() {
   const health = useQuery({
@@ -58,11 +61,7 @@ export default function HomePage() {
       api.get<{ change_sets: { id: string }[] }>("/approvals?status=pending_approval&limit=50"),
     retry: false,
   });
-  const everywhere = useQuery({
-    queryKey: queryKeys.deployments.everywhere(),
-    queryFn: () => api.get<{ places: Place[] }>("/deployments"),
-    retry: false,
-  });
+  const everywhere = useOverview();
   const limits = useQuery({
     queryKey: queryKeys.ai.limits(),
     queryFn: () => api.get<Limits>("/ai/limits"),
@@ -92,12 +91,22 @@ export default function HomePage() {
 
   const { chartEvents, historyLoading, historyPartial } = useMemo(() => {
     const seen = new Set<string>();
-    const out: { id: string; created_at: string | null; status: string }[] = [];
+    const out: { id: string; created_at: string | null; status: string; minutes: number | null }[] =
+      [];
     for (const q of historyQueries) {
       for (const dep of q.data?.deployments ?? []) {
         if (seen.has(dep.id)) continue;
         seen.add(dep.id);
-        out.push({ id: dep.id, created_at: dep.created_at, status: dep.status });
+        const took =
+          dep.created_at && dep.completed_at
+            ? (Date.parse(dep.completed_at) - Date.parse(dep.created_at)) / 60_000
+            : null;
+        out.push({
+          id: dep.id,
+          created_at: dep.created_at,
+          status: dep.status,
+          minutes: took !== null && took >= 0 ? took : null,
+        });
       }
     }
     const anyPending = historyQueries.some((q) => q.isPending);
@@ -141,36 +150,40 @@ export default function HomePage() {
 
   const next = needs.find((need) => need.done === false);
   const known = needs.every((need) => need.done !== null);
-  const pending = waiting.data?.change_sets.length ?? 0;
+  const waitingIds = (waiting.data?.change_sets ?? []).map((one) => one.id);
+  const pending = waitingIds.length;
 
-  const featuredPlace = useMemo(() => {
-    const activePlace = places.find((p) => NOT_ENDED.includes(p.newest?.status ?? ""));
-    return activePlace ?? places[0] ?? null;
-  }, [places]);
+  // One run may be on its way to several places, and is still one deployment.
+  const underWay = new Set([
+    ...(everywhere.data?.runs ?? []).map((one) => one.project_id),
+    ...places
+      .filter((one) => NOT_ENDED.includes(one.newest?.status ?? ""))
+      .map((one) => one.project_id),
+  ]);
+  const asked = places.filter((one) =>
+    ["planned", "pending_approval"].includes(one.newest?.status ?? ""),
+  ).length;
 
   const troubledPlaces = places.filter((p) => {
     const status = p.running?.status ?? p.newest?.status ?? "";
     return status === "failed" || status === "degraded";
   });
 
-  const stageActive = featuredPlace
-    ? NOT_ENDED.includes((featuredPlace.newest ?? featuredPlace.running)?.status ?? "")
-    : false;
-
   const attentionCount =
     needs.filter((n) => n.done === false).length + (pending > 0 ? 1 : 0) + troubledPlaces.length;
 
-  const headlineTop = stageActive
-    ? "One deployment is running."
-    : pending > 0
-      ? `${pending === 1 ? "One change waits" : `${pending} changes wait`} for you.`
-      : troubledPlaces.length > 0
-        ? "A deployment needs attention."
-        : next
-          ? "One step is missing."
-          : known
-            ? "Everything is connected."
-            : "Checking what is connected.";
+  const headlineTop =
+    underWay.size > 0
+      ? `${underWay.size === 1 ? "One deployment is" : `${COUNTS[underWay.size] ?? underWay.size} deployments are`} ${asked >= underWay.size ? "waiting" : "running"}.`
+      : pending > 0
+        ? `${pending === 1 ? "One change waits" : `${pending} changes wait`} for you.`
+        : troubledPlaces.length > 0
+          ? "A deployment needs attention."
+          : next
+            ? "One step is missing."
+            : known
+              ? "Everything is connected."
+              : "Checking what is connected.";
 
   const headlineSub =
     attentionCount === 0
@@ -179,7 +192,7 @@ export default function HomePage() {
         : "Reading current state."
       : attentionCount === 1
         ? "One thing needs you."
-        : `${["", "", "Two", "Three", "Four", "Five", "Six"][attentionCount] ?? attentionCount} things need you.`;
+        : `${COUNTS[attentionCount] ?? attentionCount} things need you.`;
 
   const primaryHref = next
     ? next.href
@@ -188,66 +201,55 @@ export default function HomePage() {
       : "/deploy";
 
   return (
-    <div className="space-y-12 pb-8">
-      <section className="grid items-end gap-8 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
-        <h1 className="fg-h1 text-ink">
+    <div>
+      <section className="fg-hello">
+        <h1 className="fg-h1 text-ink" aria-live="polite">
           {headlineTop}
-          <span className="mt-1 block text-ink-2">{headlineSub}</span>
+          <span className="block text-ink-2">{headlineSub}</span>
         </h1>
 
         {next ? (
-          <Link
-            href={next.href}
-            data-testid="next-step"
-            className="flex min-h-[68px] w-full items-center justify-between gap-4 rounded-2xl border border-rule-2 bg-surface py-3 pl-5 pr-3 text-left no-underline transition-colors hover:border-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
+          <Link href={next.href} data-testid="next-step" className="fg-askbar">
             <span className="min-w-0">
               <span className="block text-sm font-medium text-ink">{next.title}</span>
               <span className="block text-xs text-ink-2">{next.action}</span>
             </span>
-            <span
-              aria-hidden
-              className="grid size-10 shrink-0 place-items-center rounded-[10px] bg-ink text-paper"
-            >
+            <i aria-hidden>
               <ArrowRight className="size-[18px]" />
-            </span>
+            </i>
           </Link>
         ) : known ? (
-          <Link
-            href={primaryHref}
-            data-testid="next-step"
-            className="flex min-h-[68px] w-full items-center justify-between gap-4 rounded-2xl border border-rule-2 bg-surface py-3 pl-5 pr-3 text-left text-ink-2 no-underline transition-colors hover:border-ink hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
+          <Link href={primaryHref} data-testid="next-step" className="fg-askbar">
             <span>Tell the engineer what to deploy</span>
-            <span
-              aria-hidden
-              className="grid size-10 shrink-0 place-items-center rounded-[10px] bg-ink text-paper"
-            >
+            <i aria-hidden>
               <ArrowRight className="size-[18px]" />
-            </span>
+            </i>
           </Link>
         ) : (
-          <div className="flex min-h-[68px] w-full items-center justify-between rounded-2xl border border-rule bg-surface px-5 text-sm text-ink-2">
-            Looking at what is connected…
-          </div>
+          <div className="fg-askbar">Looking at what is connected…</div>
         )}
       </section>
 
-      <DashboardStage featuredPlace={featuredPlace} projectNames={projectNames} />
+      <DashboardStage />
 
-      <section className="grid gap-12 lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]">
-        <NeedsYou needs={needs} pending={pending} troubledPlaces={troubledPlaces} />
+      <section className="fg-two">
+        <NeedsYou
+          needs={needs}
+          waiting={waitingIds}
+          troubledPlaces={troubledPlaces}
+          projectNames={projectNames}
+        />
 
         <div className="space-y-6">
           <div>
-            <div className="mb-3 flex items-baseline justify-between gap-4">
+            <div className="fg-sec-head">
               <h2 className="fg-h2">Last 14 days</h2>
-              <span className="fg-mono text-ink-2">
+              <span className="text-ink-2">
                 {historyLoading
                   ? "Loading…"
                   : historyPartial
                     ? `${chartEvents.length} loaded (partial)`
-                    : `${chartEvents.length} recorded`}
+                    : `${chartEvents.length} recorded in all`}
               </span>
             </div>
             {historyLoading ? (
@@ -277,14 +279,19 @@ export default function HomePage() {
         </div>
       </section>
 
-      <ProjectsSection
-        projects={latestProjects}
-        places={places}
-        isPending={projects.isPending}
-        error={projects.error}
-      />
+      <div className="mt-12">
+        <ProjectsSection
+          projects={latestProjects}
+          places={places}
+          isPending={projects.isPending}
+          error={projects.error}
+        />
+      </div>
 
-      <footer data-testid="health-panel" className="border-t border-rule pt-6 text-xs text-ink-2">
+      <footer
+        data-testid="health-panel"
+        className="mt-12 border-t border-rule pt-6 text-sm text-ink-2"
+      >
         {health.data ? (
           <span className="flex flex-wrap items-center gap-2.5">
             <Badge variant={health.data.status === "ok" ? "success" : "warning"}>

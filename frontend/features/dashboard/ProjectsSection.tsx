@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
-import { useMemo, useState } from "react";
+import { ago } from "@/lib/when";
+import { AnswerSpark } from "@/features/answers/AnswerChart";
+import { Swap, useSoftState } from "@/components/layout/motion";
+import { useMemo } from "react";
 import Link from "next/link";
 import { AsyncState } from "@/components/ui/async-state";
-import { Button } from "@/components/ui/button";
 import { MiniRoute } from "@/components/forge/DeployLine";
 import {
   ProjectMap,
@@ -27,8 +29,11 @@ export function ProjectsSection({
   isPending: boolean;
   error: Error | null;
 }) {
-  const [viewMode, setViewMode] = useState<"map" | "list">("map");
-  const [placeFilter, setPlaceFilter] = useState<string>("all");
+  const [view, setView] = useSoftState<{ mode: "map" | "list"; place: string }>({
+    mode: "map",
+    place: "all",
+  });
+  const { mode: viewMode, place: placeFilter } = view;
 
   const destinationKeys = useMemo(
     () => [...new Set(places.map((p) => destinationKeyOf(p)))],
@@ -74,13 +79,10 @@ export function ProjectsSection({
     <section aria-labelledby="projects-heading" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-baseline gap-4">
-          <h2 id="projects-heading" className="text-[1.2rem] font-medium tracking-[-0.018em]">
+          <h2 id="projects-heading" className="fg-h2">
             Your projects
           </h2>
-          <Link
-            href="/projects"
-            className="text-sm text-ink-2 underline underline-offset-4 hover:text-ink"
-          >
+          <Link href="/projects" className="fg-quiet-link">
             All of them
           </Link>
         </div>
@@ -93,7 +95,7 @@ export function ProjectsSection({
                   key={key}
                   type="button"
                   aria-pressed={placeFilter === key}
-                  onClick={() => setPlaceFilter(key)}
+                  onClick={() => setView({ mode: "list", place: key })}
                   className={`border-b-2 pb-1 transition-colors ${
                     placeFilter === key
                       ? "border-ink text-ink"
@@ -112,14 +114,14 @@ export function ProjectsSection({
                 <button
                   type="button"
                   aria-pressed={viewMode === "map"}
-                  onClick={() => setViewMode("map")}
+                  onClick={() => setView({ mode: "map", place: "all" })}
                 >
                   Map
                 </button>
                 <button
                   type="button"
                   aria-pressed={viewMode === "list"}
-                  onClick={() => setViewMode("list")}
+                  onClick={() => setView({ mode: "list", place: placeFilter })}
                 >
                   List
                 </button>
@@ -136,65 +138,68 @@ export function ProjectsSection({
         emptyMessage="There is no project yet."
         label="projects"
       >
-        {showMap ? (
-          <div className="hidden sm:block">
-            <ProjectMap
-              projects={mapProjects}
-              places={places}
-              onFilterPlace={(key) => {
-                setViewMode("list");
-                setPlaceFilter(key);
-              }}
-            />
-          </div>
-        ) : null}
-
-        <ul className={`divide-y divide-rule border-t border-rule ${showMap ? "sm:hidden" : ""}`}>
-          {visibleProjects.map((project) => {
-            const mine = places.filter((p) => p.project_id === project.id);
-            const dests = [...new Set(mine.map((p) => destinationKeyOf(p)))];
-            const failed = mine
-              .filter((p) => {
-                const s = p.running?.status ?? p.newest?.status ?? "";
-                return s === "failed" || s === "degraded";
-              })
-              .map((p) => destinationKeyOf(p));
-            return (
-              <li
-                key={project.id}
-                className="grid items-center gap-4 py-4 md:grid-cols-[minmax(0,1.4fr)_140px_minmax(0,1fr)_auto]"
-              >
-                <div className="min-w-0">
-                  <Link
-                    href={`/projects/${project.id}`}
-                    className="text-[1.05rem] font-medium tracking-tight text-ink no-underline underline-offset-4 hover:underline"
-                  >
-                    {project.name}
+        <Swap id={showMap ? "map" : `list-${placeFilter}`}>
+          {showMap ? (
+            <div className="hidden sm:block">
+              <ProjectMap
+                projects={mapProjects}
+                places={places}
+                onFilterPlace={(key) => setView({ mode: "list", place: key })}
+              />
+            </div>
+          ) : null}
+          <ul className={showMap ? "sm:hidden" : undefined} data-testid="dashboard-projects">
+            {visibleProjects.map((project) => {
+              const mine = places.filter((p) => p.project_id === project.id);
+              const dests = [...new Set(mine.map((p) => destinationKeyOf(p)))];
+              const failed = mine
+                .filter((p) =>
+                  ["failed", "degraded"].includes((p.running ?? p.newest)?.status ?? ""),
+                )
+                .map((p) => destinationKeyOf(p));
+              const state = mapProjects.find((one) => one.id === project.id);
+              const when = mine
+                .map((p) => p.newest?.created_at ?? "")
+                .sort()
+                .at(-1);
+              return (
+                <li key={project.id}>
+                  <Link href={`/projects/${project.id}`} className="fg-line-row group">
+                    <span className="min-w-0">
+                      <strong>{project.name}</strong>
+                      <span className="block truncate text-ink-2">
+                        {project.tags.join(", ") || indexSummary(project.indexed_file_count)}
+                      </span>
+                    </span>
+                    <span className="route">
+                      {dests.length > 0 ? <MiniRoute places={dests} failedIds={failed} /> : null}
+                    </span>
+                    <span className="where">
+                      {dests.length > 0 ? dests.map(destinationLabelOf).join(", ") : "Not deployed"}
+                    </span>
+                    <span className="spark">
+                      <AnswerSpark
+                        address={mine.find((p) => p.running?.address)?.running?.address ?? null}
+                      />
+                    </span>
+                    <span
+                      className={
+                        state?.mood === "bad"
+                          ? "state text-bad"
+                          : state?.mood === "warm"
+                            ? "state text-hot-ink"
+                            : "state text-ink-2"
+                      }
+                    >
+                      {dests.length > 0 ? state?.state : ""}
+                    </span>
+                    <span className="when text-ink-2">{when ? ago(when) : ""}</span>
                   </Link>
-                  <p className="text-sm text-ink-2">{indexSummary(project.indexed_file_count)}</p>
-                </div>
-                <div className="hidden md:block">
-                  {dests.length > 0 ? (
-                    <MiniRoute places={dests} failedIds={failed} />
-                  ) : (
-                    <span className="text-xs text-ink-2">Not deployed</span>
-                  )}
-                </div>
-                <p className="truncate text-sm text-ink-2">
-                  {dests.length > 0 ? dests.map(destinationLabelOf).join(", ") : "No places yet"}
-                </p>
-                <div className="flex items-center gap-2">
-                  <Button asChild size="sm">
-                    <Link href={`/projects/${project.id}/deploy`}>Deploy</Link>
-                  </Button>
-                  <Button asChild size="sm" variant="outline">
-                    <Link href={`/readiness?project=${project.id}`}>Readiness</Link>
-                  </Button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                </li>
+              );
+            })}
+          </ul>
+        </Swap>
       </AsyncState>
     </section>
   );

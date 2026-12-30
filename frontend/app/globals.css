@@ -433,7 +433,7 @@
     padding: 36px var(--edge) 96px;
     outline: 0;
   }
-  .fg-main:has(> .fg-tabs) {
+  .fg-main:has(.fg-tabs[data-area]) {
     padding-top: 0;
   }
   .fg-head {
@@ -948,6 +948,12 @@
     font-family: var(--font-mono);
     font-size: 0.82rem;
   }
+  .fg-place-speed {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-variant-numeric: tabular-nums;
+  }
   .fg-place {
     display: grid;
     gap: 8px 32px;
@@ -1035,6 +1041,8 @@
     content: "";
   }
   .fg-step[data-state="done"]:has(+ .fg-step)::before {
+    animation: fg-lengthen 500ms var(--inout) both;
+    transform-origin: top;
     background: var(--ink);
   }
   .fg-step-mark {
@@ -1063,7 +1071,9 @@
   .fg-meter i {
     display: block;
     height: 100%;
+    animation: fg-widen 700ms var(--out) both;
     background: var(--ink);
+    transform-origin: left;
   }
   .fg-score {
     display: flex;
@@ -1175,6 +1185,7 @@
     inset: auto 0 -1px 0;
     height: 2px;
     background: var(--ink);
+    view-transition-name: tabmark;
   }
   .fg-tab:focus-visible {
     outline-offset: -3px;
@@ -1200,8 +1211,18 @@
     color: var(--ink);
   }
   .fg-rail-link.is-active {
-    background: var(--sunk);
+    position: relative;
+    z-index: 0;
     color: var(--ink);
+  }
+  .fg-rail-link.is-active::before {
+    position: absolute;
+    z-index: -1;
+    border-radius: inherit;
+    background: var(--sunk);
+    content: "";
+    inset: 0;
+    view-transition-name: railmark;
   }
   @media (min-width: 1024px) {
     .fg-rail {
@@ -1279,6 +1300,44 @@ html[data-run="ask"] .fg-nav-item[href="/deployments"]::after {
   --ln-ink-2: var(--stage-ink-2);
   --ln-bad: var(--stage-bad);
 }
+.fg-stage-head {
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding: 24px 24px 0 28px;
+}
+.fg-stage-head h1 {
+  font-size: clamp(1.6rem, 2.8vw, 2.3rem);
+  font-weight: 550;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
+}
+.fg-stage-head h2 {
+  font-size: 1.45rem;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.fg-stage-head .fg-now {
+  margin-top: 6px;
+  color: var(--stage-ink);
+}
+.fg-clock {
+  font: 300 1.5rem/42px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.06em;
+  white-space: nowrap;
+}
+.fg-slab {
+  cursor: pointer;
+}
+.fg-slab a:focus-visible::after {
+  border-radius: 16px;
+  outline: 2px solid var(--focus);
+  outline-offset: -4px;
+}
 .stage > :not(.surface) {
   position: relative;
 }
@@ -1321,6 +1380,58 @@ html[data-run="ask"] .fg-nav-item[href="/deployments"]::after {
 .ln-heat {
   stroke: var(--ln-1);
   stroke-width: 3;
+}
+/* A new figure is reached, not jumped to */
+.ln-heat,
+.ln-core,
+.ln-glow {
+  transition: stroke-dasharray 900ms linear;
+}
+/* It works, and nobody knows how far it is: heat goes along the way again and again, and no figure is made up */
+.ln-seek {
+  animation: fg-seek 2.1s var(--inout) infinite;
+  stroke: var(--hot);
+  stroke-dasharray: 0.22 2;
+  stroke-width: 4;
+}
+.ln-seek.glow {
+  opacity: 0.5;
+  stroke-width: 11;
+}
+.ln-seek.core {
+  animation-name: fg-seek-core;
+  stroke: var(--hot-core);
+  stroke-dasharray: 0.09 2;
+  stroke-width: 3;
+}
+@keyframes fg-seek {
+  from {
+    stroke-dashoffset: 0.22;
+  }
+  to {
+    stroke-dashoffset: -1;
+  }
+}
+@keyframes fg-seek-core {
+  from {
+    stroke-dashoffset: 0.09;
+  }
+  to {
+    stroke-dashoffset: -1.13;
+  }
+}
+/* A way that is added to the plan draws itself */
+.fg-grow {
+  animation: fg-grow 620ms var(--out) both;
+  stroke-dasharray: 1;
+}
+@keyframes fg-grow {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 .ln-heat.hot {
   stroke: var(--hot);
@@ -1617,6 +1728,407 @@ html[data-run="ask"] .fg-nav-item[href="/deployments"]::after {
   background: var(--bad);
 }
 
+/* The dashboard */
+.fg-hello {
+  display: grid;
+  align-items: end;
+  gap: 24px 48px;
+  margin-bottom: 32px;
+}
+.fg-askbar {
+  display: flex;
+  width: 100%;
+  min-height: 64px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 12px 12px 20px;
+  border: 1px solid var(--rule-2);
+  border-radius: 16px;
+  background: var(--surface);
+  color: var(--ink-2);
+  text-align: left;
+  text-decoration: none;
+  transition: border-color var(--micro) var(--out);
+  view-transition-name: composer;
+}
+a.fg-askbar:hover {
+  border-color: var(--ink);
+}
+.fg-askbar i {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--paper);
+}
+.fg-two {
+  display: grid;
+  gap: 48px;
+  margin-top: 48px;
+}
+@media (min-width: 1000px) {
+  .fg-hello {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  }
+  .fg-two {
+    grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
+  }
+  .fg-two.is-even {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  }
+}
+.fg-sec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-bottom: 12px;
+}
+.fg-quiet-link {
+  color: var(--ink-2);
+  text-decoration: underline;
+  text-decoration-color: var(--rule-2);
+  text-underline-offset: 4px;
+}
+.fg-quiet-link:hover {
+  color: var(--ink);
+}
+.fg-needs > li {
+  display: grid;
+  align-items: center;
+  gap: 8px 24px;
+  padding: 16px 0;
+  border-top: 1px solid var(--rule);
+}
+.fg-needs h3 {
+  font-weight: 600;
+}
+.fg-needs > li > div > p {
+  max-width: 62ch;
+  color: var(--ink-2);
+}
+.fg-needs > li > div > p.text-bad {
+  color: var(--bad);
+}
+.fg-needs .acts {
+  display: flex;
+  gap: 8px;
+}
+.fg-needs-more {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding-top: 8px;
+}
+@media (min-width: 640px) {
+  .fg-needs > li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+/* A project in the list, the whole line one link */
+.fg-line-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0 24px;
+  margin: 0 -12px;
+  padding: 14px 12px;
+  border-radius: 10px;
+  color: inherit;
+  text-decoration: none;
+  transition: background-color var(--micro) var(--out);
+}
+.fg-line-row::before {
+  position: absolute;
+  top: 0;
+  right: 12px;
+  left: 12px;
+  border-top: 1px solid var(--rule);
+  content: "";
+}
+.fg-line-row:hover {
+  background: var(--sunk);
+}
+.fg-line-row strong {
+  font-size: 1.05rem;
+  font-weight: 550;
+  letter-spacing: -0.015em;
+}
+.fg-line-row .route,
+.fg-line-row .spark,
+.fg-line-row .state {
+  display: none;
+}
+.fg-line-row .where {
+  grid-row: 2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fg-line-row .when {
+  text-align: right;
+  white-space: nowrap;
+}
+@media (min-width: 1000px) {
+  .fg-line-row {
+    grid-template-columns: minmax(0, 1.4fr) 132px minmax(0, 1.2fr) 110px minmax(0, 1fr) 104px;
+  }
+  .fg-line-row > span {
+    display: block !important;
+    grid-row: 1 !important;
+  }
+}
+.fg-line-row:hover .fg-route path {
+  animation: fg-grow 520ms var(--out);
+  stroke-dasharray: 1;
+}
+.fg-spark {
+  display: block;
+  overflow: visible;
+  width: 110px;
+  height: 30px;
+}
+.fg-spark path {
+  fill: none;
+  stroke: var(--ink-2);
+  stroke-linejoin: round;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.fg-line-row:hover .fg-spark path {
+  stroke: var(--ink);
+}
+.fg-tip {
+  position: fixed;
+  z-index: 70;
+  max-width: 260px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 0.85rem;
+  line-height: 1.4;
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 10px));
+}
+/* How fast it answers */
+.fg-chart {
+  position: relative;
+  margin-top: 24px;
+}
+.fg-plot {
+  position: relative;
+  margin-right: 58px;
+}
+.fg-plot svg {
+  position: relative;
+  display: block;
+  overflow: visible;
+  width: 100%;
+  height: 200px;
+}
+.fg-plot .area {
+  animation: fg-arrive var(--long) 300ms var(--out) both;
+  fill: var(--sunk);
+}
+.fg-plot .curve {
+  animation: fg-grow 900ms var(--inout) both;
+  fill: none;
+  stroke: var(--ink);
+  stroke-dasharray: 1;
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.fg-gridline {
+  position: absolute;
+  right: 0;
+  left: 0;
+  border-top: 1px solid var(--rule);
+}
+.fg-gridline b {
+  position: absolute;
+  top: -10px;
+  left: calc(100% + 10px);
+  color: var(--ink-2);
+  font-size: 0.87rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 400;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.fg-axis {
+  display: flex;
+  justify-content: space-between;
+  margin: 8px 58px 0 0;
+  color: var(--ink-2);
+  font-size: 0.87rem;
+  font-variant-numeric: tabular-nums;
+}
+.fg-cross {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid var(--ink);
+  pointer-events: none;
+}
+.fg-cross i {
+  position: absolute;
+  left: -5px;
+  width: 9px;
+  height: 9px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 0 3px var(--paper);
+}
+.fg-cross b {
+  position: absolute;
+  bottom: 8px;
+  left: 10px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 0.87rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.fg-cross.flip b {
+  right: 10px;
+  left: auto;
+}
+@keyframes fg-widen {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes fg-lengthen {
+  from {
+    transform: scaleY(0);
+  }
+}
+/* One step of a run, to be read */
+.fg-detail h2 {
+  font-size: 1.7rem;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+.fg-detail > p {
+  max-width: 58ch;
+  margin-top: 8px;
+  color: var(--ink-2);
+  font-size: 1.05rem;
+}
+.fg-lined {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  margin-top: 24px;
+}
+.fg-lined dt,
+.fg-lined dd {
+  padding: 9px 0;
+  border-top: 1px solid var(--rule);
+}
+.fg-lined dt {
+  padding-right: 24px;
+  color: var(--ink-2);
+}
+.fg-lined dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fg-arrive {
+  animation: fg-arrive var(--short) var(--out) both;
+}
+.fg-tick {
+  animation: fg-grow 380ms var(--out) both;
+  stroke-dasharray: 1;
+}
+.fg-to-now {
+  margin-left: auto;
+  color: var(--stage-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--stage-ink-2);
+  text-underline-offset: 3px;
+}
+/* What was live, one after the other, each to be opened */
+.fg-versions > li {
+  position: relative;
+  padding: 0 0 18px 34px;
+}
+.fg-versions > li::before {
+  position: absolute;
+  top: 14px;
+  bottom: -8px;
+  left: 7px;
+  width: 2px;
+  background: var(--rule-2);
+  content: "";
+}
+.fg-versions > li:last-child::before {
+  display: none;
+}
+.fg-versions > li::after {
+  position: absolute;
+  top: 6px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--rule-2);
+  border-radius: 50%;
+  background: var(--paper);
+  content: "";
+}
+.fg-versions > li[data-mood="live"]::after {
+  border-color: var(--ink);
+  background: var(--ink);
+}
+.fg-versions > li[data-mood="hot"]::after {
+  border-color: var(--hot);
+  background: var(--hot);
+}
+.fg-versions > li[data-mood="bad"]::after {
+  border-color: var(--bad);
+}
+.fg-versions-head {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 4px 16px;
+  text-align: left;
+}
+.fg-versions-head:hover b {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.fg-versions-head b {
+  font-weight: 550;
+}
+.fg-fold {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--long) var(--inout);
+}
+.fg-fold > div {
+  overflow: hidden;
+  min-width: 0;
+  transition: visibility var(--long);
+  visibility: hidden;
+}
+[data-open="true"] > .fg-fold {
+  grid-template-rows: 1fr;
+}
+[data-open="true"] > .fg-fold > div {
+  visibility: visible;
+}
+
 /* Map: what runs where */
 .fg-map {
   position: relative;
@@ -1642,6 +2154,10 @@ html[data-run="ask"] .fg-nav-item[href="/deployments"]::after {
   transition:
     opacity var(--short) var(--out),
     stroke-width var(--short) var(--out);
+}
+.fg-wires path.fresh {
+  animation: fg-grow 800ms calc(var(--i, 0) * 45ms) var(--inout) backwards;
+  stroke-dasharray: 1;
 }
 .fg-wires path.off {
   stroke: var(--bad);
@@ -1686,13 +2202,29 @@ html[data-run="ask"] .fg-nav-item[href="/deployments"]::after {
   grid-template-columns: minmax(0, 300px) minmax(0, 1fr) 110px;
   gap: 24px;
   align-items: center;
-  padding: 17px 16px;
+  padding: 17px 52px 17px 16px;
   border: 0;
   background: none;
   text-align: left;
   border-radius: 10px;
   color: var(--stage-ink);
   transition: background-color var(--short) var(--out);
+}
+.fg-lane-open {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  display: grid;
+  width: 30px;
+  height: 30px;
+  margin-top: -15px;
+  place-items: center;
+  border-radius: 8px;
+  color: var(--stage-ink-2);
+}
+.fg-lane-open:hover {
+  background: var(--steel-0);
+  color: var(--stage-ink);
 }
 .fg-lane.cap {
   padding-block: 0 4px;
@@ -1736,6 +2268,52 @@ button.fg-lane[aria-pressed="true"]:hover {
   width: 18px;
   height: 18px;
   border-radius: 5px;
+}
+/* One dot is one real call: it goes out, waits at the app as long as the app needs, and comes back */
+.fg-way u {
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--stage-ink);
+  box-shadow: 0 0 12px 1px var(--steel-1);
+}
+.fg-lane .ms b {
+  color: var(--stage-ink);
+  font-size: 1.45rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 450;
+  letter-spacing: -0.04em;
+}
+.fg-lane.hot .fg-way::after {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  left: 6px;
+  height: 4px;
+  margin-top: -2px;
+  animation: fg-weld 2.1s var(--inout) infinite;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, var(--hot) 70%, var(--hot-core));
+  content: "";
+  transform-origin: left;
+}
+@keyframes fg-weld {
+  from {
+    transform: scaleX(0);
+    opacity: 1;
+  }
+  70% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 0;
+  }
 }
 .fg-way i.app-hot {
   background: var(--hot-core);
@@ -1931,6 +2509,24 @@ button.fg-lane[aria-pressed="true"]:hover {
   background: var(--surface);
   color: var(--ink);
   box-shadow: 0 24px 70px oklch(15% 0.03 245 / 0.32);
+}
+.fg-palette[open] {
+  animation: fg-unfold var(--short) var(--out) both;
+}
+.fg-pop:not([hidden]),
+.fg-sheet:not([hidden]),
+[data-radix-popper-content-wrapper] > * {
+  animation: fg-unfold 180ms var(--out) both;
+}
+@keyframes fg-unfold {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+  }
+}
+/* What is opened in place opens, and does not jump */
+details[open] > :not(summary) {
+  animation: fg-reveal var(--long) var(--out) both;
 }
 .fg-palette::backdrop {
   background: oklch(20% 0.02 245 / 0.35);
@@ -2150,39 +2746,49 @@ button.fg-lane[aria-pressed="true"]:hover {
   }
 }
 
-/* View transitions: moving between pages and theme spread */
+/* Moving between pages: the line, the stage and the sentence travel, the rest makes room */
+::view-transition {
+  pointer-events: none;
+}
 ::view-transition-group(*) {
-  animation-duration: 420ms;
+  animation-duration: 480ms;
   animation-timing-function: var(--inout);
 }
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: 200ms;
 }
-html[data-go]::view-transition-old(root) {
-  animation: fg-leave 130ms var(--in) both;
-}
-html[data-go]::view-transition-new(root) {
-  animation: fg-enter 420ms 120ms var(--out) both;
-}
-html[data-go="on"] {
+html {
   --way: 1;
 }
 html[data-go="back"] {
   --way: -1;
 }
+::view-transition-old(.fg-page) {
+  animation: fg-leave 130ms var(--in) both;
+}
+::view-transition-new(.fg-page) {
+  animation: fg-enter 460ms 130ms var(--out) both;
+}
 @keyframes fg-leave {
   to {
     opacity: 0;
-    transform: translateX(calc(var(--way) * -32px));
+    transform: translateX(calc(var(--way) * -36px));
   }
 }
 @keyframes fg-enter {
   from {
     opacity: 0;
-    transform: translateX(calc(var(--way) * 40px));
+    transform: translateX(calc(var(--way) * 44px));
   }
 }
+::view-transition-old(.fg-swap) {
+  animation: fg-out 140ms var(--in) both;
+}
+::view-transition-new(.fg-swap) {
+  animation: fg-fadein 260ms 80ms var(--out) both;
+}
+/* The trunk lies in the middle of both drawings, so it stays one line while the stage grows */
 ::view-transition-old(line),
 ::view-transition-new(line) {
   height: 100%;
@@ -2190,6 +2796,18 @@ html[data-go="back"] {
   object-position: center;
   overflow: clip;
   mix-blend-mode: normal;
+}
+::view-transition-old(line) {
+  animation: fg-out 200ms 120ms linear both;
+}
+::view-transition-new(line) {
+  animation: fg-fadein 240ms linear both;
+}
+::view-transition-old(line):only-child {
+  animation: fg-out 150ms var(--in) both;
+}
+::view-transition-new(line):only-child {
+  animation: fg-fadein 320ms 160ms var(--out) both;
 }
 ::view-transition-old(stage),
 ::view-transition-new(stage),
@@ -2200,6 +2818,48 @@ html[data-go="back"] {
   object-position: top left;
   overflow: clip;
   border-radius: 16px;
+  mix-blend-mode: normal;
+}
+::view-transition-old(stage),
+::view-transition-old(composer) {
+  animation: fg-out 110ms 90ms linear both;
+}
+::view-transition-new(stage),
+::view-transition-new(composer) {
+  animation: fg-fadein 180ms var(--out) both;
+}
+html[data-keep]::view-transition-group(stage) {
+  border-radius: 16px;
+  background: var(--stage);
+}
+/* Coming from a page without one, the stage opens around the line */
+::view-transition-new(stage):only-child {
+  animation: fg-open 520ms var(--inout) both;
+}
+@keyframes fg-open {
+  from {
+    clip-path: inset(46% 0 46% 0 round 16px);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  to {
+    clip-path: inset(0 0 0 0 round 16px);
+  }
+}
+/* One that has no partner on the next page just leaves */
+::view-transition-old(stage):only-child,
+::view-transition-old(composer):only-child {
+  animation: fg-out 150ms var(--in) both;
+}
+::view-transition-old(tabmark):only-child,
+::view-transition-old(railmark):only-child {
+  animation: fg-out 130ms var(--in) both;
+}
+::view-transition-new(tabmark):only-child,
+::view-transition-new(railmark):only-child {
+  animation: fg-fadein 260ms 200ms var(--out) both;
 }
 ::view-transition-group(line) {
   z-index: 1;
@@ -2207,8 +2867,20 @@ html[data-go="back"] {
 ::view-transition-group(composer) {
   z-index: 2;
 }
-::view-transition-group(navmark) {
-  animation-duration: 300ms;
+::view-transition-group(navmark),
+::view-transition-group(tabmark),
+::view-transition-group(railmark) {
+  animation-duration: 320ms;
+}
+@keyframes fg-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes fg-fadein {
+  from {
+    opacity: 0;
+  }
 }
 html.theming::view-transition-old(*) {
   animation: none;
@@ -2222,7 +2894,10 @@ html.theming::view-transition-new(root) {
   z-index: 1;
 }
 html.theming .fg-top,
-html.theming .fg-nav-item,
+html.theming .fg-nav-item::before,
+html.theming .fg-nav-item span,
+html.theming .fg-tab::after,
+html.theming .fg-rail-link::before,
 html.theming .stage,
 html.theming .fg-composer,
 html.theming .fg-line-wrap {
@@ -2283,10 +2958,14 @@ html.theming .fg-line-wrap {
 }
 
 @media (max-width: 720px) {
+  .fg-lane-open {
+    top: 12px;
+    margin-top: 0;
+  }
   .fg-lane {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 10px 14px;
-    padding: 14px 12px;
+    padding: 14px 44px 14px 12px;
   }
   .fg-lane.cap {
     display: none;
@@ -2318,6 +2997,10 @@ html.theming .fg-line-wrap {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ln-seek {
+    animation: none !important;
+    stroke-dashoffset: 0;
+  }
   *,
   *::before,
   *::after {
