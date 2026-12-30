@@ -13,8 +13,7 @@ import { onDay } from "@/lib/when";
 import { cn } from "@/lib/utils";
 import { ANSWERS, type Change, type Example, type Rule, type WrittenRule } from "./types";
 
-const FIELD =
-  "h-9 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+const FIELD = "fg-field";
 
 /** Only what was asked travels, without what was answered to it. */
 const asked = ({ operation, environment, now, files, role }: Example) => ({
@@ -103,7 +102,7 @@ export function RuleEditor({
     <section
       aria-label={rule === null ? "A new rule" : `Change ${rule.name}`}
       data-testid="rule-editor"
-      className="space-y-6 rounded-xl border border-border bg-card p-5 shadow-sm"
+      className="space-y-6 border-t border-rule pt-6"
     >
       <form
         className="space-y-3"
@@ -292,7 +291,7 @@ function Situations({
   return (
     <div className="space-y-3">
       <div>
-        <h3 className="text-sm font-medium">What it answers</h3>
+        <h3 className="fg-h3">What it answers</h3>
         <p className="text-xs text-muted-foreground">
           Not what it is meant to answer: the rule was asked, by the same engine that decides.
         </p>
@@ -336,7 +335,7 @@ function Situations({
                     <span className="text-muted-foreground"> “{one.reason}”</span>
                   ) : null}
                   {meant && !stale ? (
-                    <span className="text-amber-700 dark:text-amber-400">
+                    <span className="text-ink-2">
                       {" "}
                       It was meant to be: {ANSWERS[meant]?.label.toLowerCase()}.
                     </span>
@@ -378,7 +377,7 @@ function AskAbout({ busy, onAsk }: { busy: boolean; onAsk: (one: Example) => voi
       <summary className="cursor-pointer text-sm text-muted-foreground">
         And what does it say when…
       </summary>
-      <div className="mt-3 grid gap-3 rounded-lg border border-border p-3 text-sm sm:grid-cols-2">
+      <div className="fg-note mt-3 grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 sm:col-span-2" htmlFor={`${id}-what`}>
           <span className="text-xs text-muted-foreground">What happens</span>
           <select

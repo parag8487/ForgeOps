@@ -1,22 +1,42 @@
+// SPDX-License-Identifier: Apache-2.0
 "use client";
 
-import { Moon, Sun } from "lucide-react";
+import { useSyncExternalStore } from "react";
 import { useTheme } from "next-themes";
-import { Button } from "@/components/ui/button";
+import { toggleThemeWithSpread } from "@/lib/view-transitions";
+
+const emptySubscribe = () => () => undefined;
 
 export function ThemeToggle() {
-  const { theme, setTheme } = useTheme();
+  const { theme, resolvedTheme, setTheme } = useTheme();
+  const mounted = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
+  const current = !mounted
+    ? "light"
+    : theme === "system"
+      ? (resolvedTheme ?? "light")
+      : (theme ?? "light");
+  const isDark = current === "dark";
+  const next = isDark ? "light" : "dark";
 
   return (
-    <Button
-      variant="ghost"
-      size="icon"
-      aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
-      onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+    <button
+      type="button"
+      aria-label={`Switch to ${next} theme`}
+      onClick={(event) => {
+        const source = event.currentTarget;
+        toggleThemeWithSpread(() => setTheme(next), source);
+      }}
+      className="fg-bar-button"
     >
-      <Sun className="h-5 w-5 rotate-0 scale-100 transition-all dark:-rotate-90 dark:scale-0" />
-      <Moon className="absolute h-5 w-5 rotate-90 scale-0 transition-all dark:rotate-0 dark:scale-100" />
+      <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+        <circle cx="10" cy="10" r="7" fill="none" stroke="currentColor" strokeWidth="1.6" />
+        <path d={isDark ? "M10 3a7 7 0 0 0 0 14z" : "M10 3a7 7 0 0 1 0 14z"} fill="currentColor" />
+      </svg>
       <span className="sr-only">Toggle theme</span>
-    </Button>
+    </button>
   );
 }

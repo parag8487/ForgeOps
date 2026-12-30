@@ -228,12 +228,20 @@ describe("the shell layout", () => {
     //      focusable thing and to target an element that can actually receive focus;
     //   2. `AuthBoundary` sits INSIDE <main>, so the sidebar and header stay rendered while the
     //      session is restoring. Wrapping the whole shell would blank the chrome on every reload.
-    vi.doMock("@/components/layout/app-sidebar", () => ({
-      AppSidebar: () => <nav data-testid="sidebar">nav</nav>,
-    }));
     vi.doMock("@/components/layout/app-header", () => ({
-      AppHeader: () => <header data-testid="header">header</header>,
+      AppHeader: ({ notificationsSlot }: { notificationsSlot?: React.ReactNode }) => (
+        <header data-testid="header">
+          <nav data-testid="nav">nav</nav>
+          {notificationsSlot}
+        </header>
+      ),
+      BottomBar: () => null,
     }));
+    vi.doMock("@/components/layout/top-bar-notifications", () => ({
+      TopBarNotifications: () => null,
+    }));
+    vi.doMock("@/components/forge/CommandFinder", () => ({ CommandFinder: () => null }));
+    vi.doMock("@/components/forge/RunSignal", () => ({ RunSignal: () => null }));
     vi.doMock("@/components/layout/auth-boundary", () => ({
       AuthBoundary: ({ children }: { children: React.ReactNode }) => (
         <div data-testid="boundary">{children}</div>
@@ -263,12 +271,14 @@ describe("the shell layout", () => {
 
     // The boundary is inside main; the chrome is outside it.
     expect(main).toContainElement(screen.getByTestId("boundary"));
-    expect(main).not.toContainElement(screen.getByTestId("sidebar"));
+    expect(main).not.toContainElement(screen.getByTestId("nav"));
     expect(main).not.toContainElement(screen.getByTestId("header"));
     expect(screen.getByTestId("boundary")).toContainElement(screen.getByText("panel"));
 
-    vi.doUnmock("@/components/layout/app-sidebar");
     vi.doUnmock("@/components/layout/app-header");
+    vi.doUnmock("@/components/layout/top-bar-notifications");
+    vi.doUnmock("@/components/forge/CommandFinder");
+    vi.doUnmock("@/components/forge/RunSignal");
     vi.doUnmock("@/components/layout/auth-boundary");
   });
 });

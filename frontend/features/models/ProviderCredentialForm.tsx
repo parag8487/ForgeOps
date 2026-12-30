@@ -122,24 +122,27 @@ export function ProviderCredentialForm({
   });
 
   return (
-    <div className="mt-3 space-y-2 rounded-md border border-border bg-muted/20 p-3">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <label className="text-xs font-medium" htmlFor={`cred-${keyRef}`}>
+    <div className="space-y-2">
+      <div className="flex max-w-2xl flex-wrap items-baseline justify-between gap-2">
+        <label className="font-medium" htmlFor={`cred-${keyRef}`}>
           API key for <code>{keyRef}</code>
         </label>
         {configured ? (
           <span className="text-xs text-muted-foreground" data-testid={`cred-configured-${keyRef}`}>
             {/* The length and last four, never the value. */}
-            configured · {configured.length} characters ending {configured.hint}
+            configured
+            {configured.length
+              ? ` · ${configured.length} characters ending ${configured.hint}`
+              : ""}
           </span>
         ) : (
-          <span className="text-xs text-amber-600" data-testid={`cred-absent-${keyRef}`}>
+          <span className="text-xs text-ink-2" data-testid={`cred-absent-${keyRef}`}>
             not configured
           </span>
         )}
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex max-w-2xl flex-wrap items-center gap-2">
         <input
           id={`cred-${keyRef}`}
           // `password` so it is not shoulder-read or captured by a screen recording. It is write-only
@@ -154,7 +157,7 @@ export function ProviderCredentialForm({
               ? "paste a new key to replace the current one"
               : "paste the provider's API key"
           }
-          className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs"
+          className="fg-field min-w-0 flex-1 basis-60"
           data-testid={`cred-input-${keyRef}`}
         />
         <Button
@@ -187,10 +190,9 @@ export function ProviderCredentialForm({
         ) : null}
       </div>
 
-      <p className="text-xs text-muted-foreground">
-        Test connection sends one real request — one token, temperature zero — so it costs a
-        fraction of a cent and proves the key is accepted, the model name exists and the host
-        answers. Saving a key alone proves none of those.
+      <p className="fg-hint">
+        Test connection sends one real request of one token. It costs a fraction of a cent and
+        proves that the key is accepted and the model answers. Saving a key alone proves neither.
       </p>
 
       {error !== null ? (
@@ -201,7 +203,7 @@ export function ProviderCredentialForm({
 
       {testResult !== null ? (
         <div
-          className={testResult.ok ? "text-xs text-emerald-600" : "text-xs text-destructive"}
+          className={testResult.ok ? "text-xs text-ink font-medium" : "text-xs text-bad"}
           data-testid={`cred-test-result-${keyRef}`}
         >
           <p className="font-medium" data-testid={`cred-test-category-${keyRef}`}>

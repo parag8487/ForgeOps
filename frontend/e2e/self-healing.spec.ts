@@ -349,7 +349,7 @@ test.describe("Criterion: a failed deploy is detected, explained, and its fix ap
     page,
   }) => {
     await gotoAsOperator(page, "/approvals");
-    await page.getByRole("button", { name: new RegExp(healing.changeSetId!) }).click();
+    await page.getByTestId(`change-set-${healing.changeSetId}`).click();
 
     await page.getByLabel(/reason/i).fill("approved after reading the correction");
     await page.getByRole("button", { name: "Approve" }).click();

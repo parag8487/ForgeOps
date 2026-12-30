@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { onDay } from "@/lib/when";
+import { Facts, More } from "@/components/ui/page";
 import { useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
@@ -88,11 +90,11 @@ export function CodebaseIndexPanel({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-8">
       <AsyncState isPending={status.isPending} error={status.error} label="index status">
         {status.data ? (
-          <div className="rounded-lg border border-border bg-background p-4 text-sm">
-            <p className="font-semibold" data-testid="index-headline">
+          <div>
+            <p className="font-medium" data-testid="index-headline">
               {statusMeaning.headline}
             </p>
             <p className="mt-1 text-muted-foreground">{statusMeaning.detail}</p>
@@ -103,26 +105,40 @@ export function CodebaseIndexPanel({
               </div>
             ) : null}
 
-            <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-1 text-xs sm:grid-cols-3">
-              <Fact label="Files" value={String(status.data.indexed_files)} />
-              <Fact label="Chunks" value={String(status.data.total_chunks)} />
-              <Fact label="Bytes" value={status.data.total_bytes.toLocaleString()} />
-              <Fact
-                label="Dependencies resolved"
-                value={`${status.data.resolved_dependencies} of ${
-                  status.data.resolved_dependencies + status.data.unresolved_dependencies
-                }`}
-              />
-              <Fact
-                label="Languages"
-                value={
-                  status.data.languages.length === 0
-                    ? "none detected"
-                    : status.data.languages.join(", ")
-                }
-              />
-              <Fact label="Last indexed" value={status.data.last_indexed_at ?? "never"} />
-            </dl>
+            <Facts
+              className="mt-5"
+              items={[
+                { label: "Files", value: status.data.indexed_files.toLocaleString() },
+                { label: "Chunks", value: status.data.total_chunks.toLocaleString() },
+                { label: "Bytes", value: status.data.total_bytes.toLocaleString() },
+                {
+                  label: "Dependencies resolved",
+                  value: `${status.data.resolved_dependencies} of ${
+                    status.data.resolved_dependencies + status.data.unresolved_dependencies
+                  }`,
+                },
+                {
+                  label: "Languages",
+                  value:
+                    status.data.languages.length === 0
+                      ? "none detected"
+                      : status.data.languages.join(", "),
+                },
+                {
+                  label: "Last indexed",
+                  value: status.data.last_indexed_at ? (
+                    <time
+                      dateTime={status.data.last_indexed_at}
+                      title={status.data.last_indexed_at}
+                    >
+                      {onDay(status.data.last_indexed_at)}
+                    </time>
+                  ) : (
+                    "never"
+                  ),
+                },
+              ]}
+            />
 
             {status.data.unresolved_dependencies > 0 ? (
               <p className="mt-3 text-xs text-muted-foreground">
@@ -143,30 +159,7 @@ export function CodebaseIndexPanel({
   );
 }
 
-function Fact({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex flex-col">
-      <dt className="font-medium">{label}</dt>
-      <dd className="text-muted-foreground">{value}</dd>
-    </div>
-  );
-}
-
-/**
- * How to scan — the exact command, and why there is no button.
- *
- * §2.2.1 confines `send_command` to `src/governance/`, so the only way the backend can tell an agent
- * to do anything is by minting a governed command envelope through the chokepoint. A "Scan now"
- * button would therefore need either an architecture violation or a new governed operation whose
- * approval semantics nobody has designed — and a scan is not a mutation of the user's tree, so
- * routing it through an approval gate would be governance theatre.
- *
- * The agent already owns its workspace and self-triggers: `forgeops-agent watch` runs fsnotify with a
- * real debounce and submits an incremental re-index on every edit. So the honest UI is not a button
- * that fakes a trigger; it is the command, exactly, and the observation that `watch` makes scanning
- * continuous. The one thing this screen CAN show — whether the index is populated and when it last
- * changed — is above, which is what the user actually wanted when they went looking for the button.
- */
+/** The same as the button of the readiness page, for a terminal. The command is run as it stands here by a test. */
 function ScanInstructions({ projectId, projectPath }: { projectId: string; projectPath: string }) {
   const [copied, setCopied] = useState(false);
   /*
@@ -183,35 +176,28 @@ function ScanInstructions({ projectId, projectPath }: { projectId: string; proje
   const watchCommand = `forgeops-agent watch --project ${projectId}`;
 
   return (
-    <div className="rounded-lg border border-border bg-muted/30 p-4 text-sm">
-      <p className="font-semibold">Scanning is agent-initiated, and there is no button here.</p>
-      <p className="mt-2 text-xs text-muted-foreground">
-        The backend cannot tell an agent to scan. §2.2.1 confines command dispatch to the governance
-        chokepoint, so anything the backend sends an agent is a signed, policy-evaluated,
-        audit-recorded envelope — and a scan reads your tree rather than mutating it, so putting it
-        through an approval gate would add ceremony without adding a control. The agent owns its own
-        workspace and triggers its own re-indexing.
+    <More title="Read it again from a terminal">
+      <p>
+        The page{" "}
+        <Link href={`/readiness?project=${projectId}`} className="underline underline-offset-4">
+          Readiness
+        </Link>{" "}
+        has a button for it. On the computer whose agent is paired with this project, this command
+        does the same:
       </p>
-      <p className="mt-3 text-xs font-medium">
-        Run this on the machine whose agent is paired to this project:
-      </p>
-      <pre className="mt-1 overflow-x-auto rounded bg-background p-2 text-xs">
+      <pre className="fg-code">
         <code data-testid="scan-command">{command}</code>
       </pre>
-      <p className="mt-2 text-xs text-muted-foreground">
-        There is no path argument, and that is not an omission. The agent indexes{" "}
-        <strong>the workspace it was configured with</strong> — it is the only party that can read
-        those files — so the directory is a property of the agent rather than of this command. This
-        project records <code className="break-all">{projectPath}</code>; if the agent&apos;s
-        workspace is somewhere else the scan will succeed and index the wrong tree, and the file
-        count above is how you would notice.
+      <p>
+        There is no path argument: the agent reads the folder it was started for, and this project
+        expects that to be <code className="break-all">{projectPath}</code>. Started for another
+        one, it would succeed and index the wrong tree.
       </p>
-      <p className="mt-2 text-xs text-muted-foreground">
-        Or leave <code>{watchCommand}</code> running: it watches with fsnotify, debounces, and
-        re-indexes a changed file together with the files that import it, so the index stays current
-        without anyone running anything.
+      <p>
+        <code>{watchCommand}</code> goes on running, and re-indexes a changed file together with the
+        files that import it.
       </p>
-      <button
+      <Button
         type="button"
         onClick={() => {
           // `navigator.clipboard` is absent in a non-secure context and in the jsdom used by the unit
@@ -222,16 +208,18 @@ function ScanInstructions({ projectId, projectPath }: { projectId: string; proje
             .then(() => setCopied(true))
             .catch(() => setCopied(false));
         }}
-        className="mt-3 rounded-md border border-border px-3 py-1.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        variant="outline"
+        size="sm"
+        className="mt-3"
       >
         Copy scan command
-      </button>
+      </Button>
       {copied ? (
         <span role="status" className="ml-2 text-xs text-muted-foreground">
           Copied.
         </span>
       ) : null}
-    </div>
+    </More>
   );
 }
 
@@ -267,7 +255,7 @@ function SymbolSearch({ projectId }: { projectId: string }) {
 
   return (
     <section aria-labelledby="symbols-heading" className="space-y-3">
-      <h3 id="symbols-heading" className="text-sm font-semibold">
+      <h3 id="symbols-heading" className="fg-h3">
         Search indexed symbols
       </h3>
       <form
@@ -279,7 +267,7 @@ function SymbolSearch({ projectId }: { projectId: string }) {
         }}
       >
         <div className="min-w-[14rem] flex-1">
-          <label htmlFor="symbol-query" className="block text-sm font-medium">
+          <label htmlFor="symbol-query" className="fg-label">
             Symbol name contains
           </label>
           <input
@@ -287,15 +275,12 @@ function SymbolSearch({ projectId }: { projectId: string }) {
             type="search"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
-            className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="fg-field font-mono"
           />
         </div>
-        <button
-          type="submit"
-          className="rounded-md border border-border px-3 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
+        <Button type="submit" variant="outline">
           Search
-        </button>
+        </Button>
       </form>
 
       {query === "" ? (
@@ -311,7 +296,7 @@ function SymbolSearch({ projectId }: { projectId: string }) {
           emptyMessage="No indexed symbol contains that. The index holds only what the last scan recorded."
           label="symbols"
         >
-          <ul className="divide-y divide-border rounded-lg border border-border bg-background">
+          <ul className="fg-rows">
             {symbols.data?.map((symbol) => (
               <li key={symbol.chunk_id} className="p-3 text-sm">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -325,7 +310,7 @@ function SymbolSearch({ projectId }: { projectId: string }) {
                 {symbol.signature ? (
                   <p className="mt-1 font-mono text-xs">{symbol.signature}</p>
                 ) : null}
-                <button
+                <Button
                   type="button"
                   aria-expanded={openChunk === symbol.chunk_id}
                   onClick={() =>
@@ -334,10 +319,12 @@ function SymbolSearch({ projectId }: { projectId: string }) {
                     )
                   }
                   data-testid={`chunk-toggle-${symbol.chunk_id}`}
-                  className="mt-2 rounded-md border border-border px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  variant="outline"
+                  size="sm"
+                  className="mt-2"
                 >
                   {openChunk === symbol.chunk_id ? "Hide stored chunk" : "Show stored chunk"}
-                </button>
+                </Button>
 
                 {openChunk === symbol.chunk_id ? (
                   <AsyncState isPending={chunk.isPending} error={chunk.error} label="chunk">
@@ -352,7 +339,7 @@ function SymbolSearch({ projectId }: { projectId: string }) {
                             : ` · ${chunk.data.token_count} tokens`}{" "}
                           · embedded by <code>{chunk.data.model_id}</code>
                         </p>
-                        <pre className="mt-1 max-h-64 overflow-auto rounded bg-muted p-2 text-xs">
+                        <pre className="fg-code mt-1 max-h-64">
                           <code>{chunk.data.content}</code>
                         </pre>
                         <p className="mt-1 text-xs text-muted-foreground">

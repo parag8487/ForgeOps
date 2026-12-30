@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { Button } from "@/components/ui/button";
+import { Facts, More, PageHead, Section } from "@/components/ui/page";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api, ApiProblemError } from "@/lib/api";
@@ -92,24 +94,21 @@ export default function PlanAnalysisPage() {
   });
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Plan analysis</h1>
-        <p className="mt-1 text-muted-foreground">
-          Paste the plan of an OpenTofu or Terraform run, and see how much it would touch and what
-          of it is dangerous.
-        </p>
-      </div>
+    <div className="fg-page">
+      <PageHead title="Plan analysis">
+        Paste the plan of an OpenTofu or Terraform run to see how much it touches and what is
+        dangerous.
+      </PageHead>
 
       <form
-        className="space-y-3 rounded-lg border border-border bg-background p-4"
+        className="space-y-5"
         onSubmit={(event) => {
           event.preventDefault();
           analyse.mutate();
         }}
       >
         <div>
-          <label htmlFor="plan-json" className="block text-sm font-medium">
+          <label htmlFor="plan-json" className="fg-label">
             Plan JSON
           </label>
           <textarea
@@ -121,22 +120,17 @@ export default function PlanAnalysisPage() {
             autoCapitalize="off"
             autoCorrect="off"
             data-testid="plan-json"
-            className="mt-1 w-full rounded-md border border-border bg-muted px-3 py-2 font-mono text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="fg-field font-mono"
           />
-          <p className="mt-1 text-xs text-muted-foreground">
-            The output of <code>tofu show -json tfplan</code>. The starting content above is a
-            minimal example so the shape is obvious — replace it with your own plan.
+          <p className="mt-1.5 max-w-[65ch] text-xs text-ink-2">
+            Output of <code className="fg-mono">tofu show -json tfplan</code>. Replace the example
+            with your own plan.
           </p>
         </div>
 
-        <button
-          type="submit"
-          disabled={analyse.isPending}
-          data-testid="analyse-plan"
-          className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
+        <Button type="submit" disabled={analyse.isPending} data-testid="analyse-plan">
           {analyse.isPending ? "Analysing…" : "Analyse"}
-        </button>
+        </Button>
 
         {analyse.error && !(analyse.error instanceof ApiProblemError) ? (
           <p role="alert" data-testid="plan-local-error" className="text-sm text-destructive">
@@ -150,112 +144,108 @@ export default function PlanAnalysisPage() {
       </form>
 
       {analyse.data ? (
-        <div className="space-y-4" data-testid="plan-result">
-          <div className="rounded-lg border border-border bg-background p-4">
-            <h2 className="text-sm font-semibold">
-              Verdict: <span data-testid="plan-verdict">{analyse.data.verdict}</span>
-            </h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {VERDICT_MEANING[analyse.data.verdict] ??
-                "This verdict has no description here, so only the analyzer's own value is shown rather than a guess at its meaning."}
-            </p>
-            {analyse.data.approval_decision ? (
-              <p className="mt-2 text-xs text-muted-foreground">
-                The approval gate&apos;s own decision for this plan would be{" "}
-                <code>{analyse.data.approval_decision}</code>.
+        <div className="mt-10" data-testid="plan-result">
+          <Section
+            title={
+              <>
+                Verdict: <span data-testid="plan-verdict">{analyse.data.verdict}</span>
+              </>
+            }
+          >
+            <div className="space-y-2">
+              <p className="max-w-[65ch] text-sm text-ink-2">
+                {VERDICT_MEANING[analyse.data.verdict] ??
+                  "This verdict has no description here, so only the analyzer's own value is shown."}
               </p>
-            ) : null}
-          </div>
+              {analyse.data.approval_decision ? (
+                <p className="text-xs text-ink-2">
+                  Approval gate decision:{" "}
+                  <code className="fg-mono">{analyse.data.approval_decision}</code>
+                </p>
+              ) : null}
+            </div>
+          </Section>
 
           {analyse.data.blast_radius ? (
-            <div className="rounded-lg border border-border bg-background p-4">
-              <h2 className="text-sm font-semibold">Blast radius</h2>
-              <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1 text-xs sm:grid-cols-4">
-                <div>
-                  <dt className="font-medium">Score</dt>
-                  <dd data-testid="blast-score">{analyse.data.blast_radius.score}</dd>
-                </div>
-                <div>
-                  <dt className="font-medium">Resources affected</dt>
-                  <dd>{analyse.data.blast_radius.affected_resources}</dd>
-                </div>
-                <div>
-                  <dt className="font-medium">Destructive actions</dt>
-                  <dd>{analyse.data.blast_radius.destructive_count}</dd>
-                </div>
-                <div>
-                  <dt className="font-medium">Stage verdict</dt>
-                  <dd>{analyse.data.blast_radius.verdict}</dd>
-                </div>
-              </dl>
+            <Section title="Blast radius">
+              <Facts
+                items={[
+                  {
+                    label: "Score",
+                    value: <span data-testid="blast-score">{analyse.data.blast_radius.score}</span>,
+                  },
+                  {
+                    label: "Resources affected",
+                    value: analyse.data.blast_radius.affected_resources,
+                  },
+                  {
+                    label: "Destructive actions",
+                    value: analyse.data.blast_radius.destructive_count,
+                  },
+                  { label: "Stage verdict", value: analyse.data.blast_radius.verdict },
+                ]}
+              />
 
               {analyse.data.blast_radius.stateful_deletions.length > 0 ? (
-                <div className="mt-3">
-                  <p className="text-xs font-medium">Stateful deletions</p>
-                  <p className="mt-0.5 text-xs text-muted-foreground">
-                    These are what make a score high rather than merely large. Deleting a stateless
-                    resource is recoverable by re-creating it; deleting one that holds state is not,
-                    so the analyzer weights them separately and names them.
+                <div className="pt-2">
+                  <p className="text-xs font-medium text-bad">Stateful deletions</p>
+                  <p className="mt-0.5 max-w-[65ch] text-xs text-ink-2">
+                    Deleting a stateless resource is recoverable by re-creating it; deleting one
+                    that holds state is not, so the analyzer weights them separately and names them.
                   </p>
-                  <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs">
+                  <ul className="mt-1 list-disc space-y-0.5 pl-5 fg-mono text-ink">
                     {analyse.data.blast_radius.stateful_deletions.map((resource) => (
-                      <li key={resource}>
-                        <code>{resource}</code>
-                      </li>
+                      <li key={resource}>{resource}</li>
                     ))}
                   </ul>
                 </div>
               ) : null}
-            </div>
+            </Section>
           ) : (
-            <div className="rounded-lg border border-border bg-background p-4 text-sm text-muted-foreground">
-              No blast radius was computed. That happens when an earlier stage refused the document,
-              so there was nothing to score — the findings below say which stage and why.
-            </div>
+            <p className="max-w-[65ch] border-t border-rule pt-6 text-sm text-ink-2">
+              No blast radius was computed. An earlier stage refused the document, so there was
+              nothing to score. See the findings below.
+            </p>
           )}
 
-          <div className="rounded-lg border border-border bg-background p-4">
-            <h2 className="text-sm font-semibold">Findings</h2>
+          <Section title="Findings">
             {analyse.data.findings.length === 0 ? (
-              <p className="mt-2 text-sm text-muted-foreground">
+              <p className="text-sm text-ink-2">
                 None. Every stage accepted the plan without comment.
               </p>
             ) : (
-              <ul className="mt-2 space-y-2" data-testid="plan-findings">
+              <ul className="fg-rows" data-testid="plan-findings">
                 {analyse.data.findings.map((finding) => (
                   <li
                     key={`${finding.stage}:${finding.code}:${finding.resource ?? ""}`}
-                    className="text-sm"
+                    className="py-3.5 text-sm"
                   >
                     <p className="font-medium">
-                      <span className="uppercase text-xs">{finding.severity}</span>{" "}
-                      <code className="text-xs">{finding.code}</code>
-                      <span className="ml-2 text-xs font-normal text-muted-foreground">
-                        from the {finding.stage} stage
+                      <span className="text-xs uppercase">{finding.severity}</span>{" "}
+                      <code className="fg-mono">{finding.code}</code>
+                      <span className="ml-2 text-xs font-normal text-ink-2">
+                        from {finding.stage}
                       </span>
                     </p>
-                    <p className="text-muted-foreground">{finding.message}</p>
+                    <p className="mt-0.5 max-w-[65ch] text-ink-2">{finding.message}</p>
                     {finding.resource ? (
-                      <p className="font-mono text-xs text-muted-foreground">{finding.resource}</p>
+                      <p className="mt-0.5 fg-mono text-ink-2">{finding.resource}</p>
                     ) : null}
                   </li>
                 ))}
               </ul>
             )}
-          </div>
+          </Section>
         </div>
       ) : null}
 
-      <aside className="rounded-lg border border-border bg-muted/30 p-4 text-xs text-muted-foreground">
-        <p className="font-medium text-foreground">This analyses. It does not authorise.</p>
-        <p className="mt-2">
-          Nothing here is stored, no change set is created, and no policy is evaluated — the OPA
-          stage and the approval gate are separate from this. So an <code>allow</code> verdict is a
-          prediction about how the chokepoint&apos;s blast-radius stage would score this plan, not
-          permission to apply it. The value is in getting that prediction <em>before</em> submitting
-          a change rather than as a refusal at the end of a generation run.
+      <More title="How this works">
+        <p>
+          This analyses. It does not authorise. Nothing is stored, no change set is created, and no
+          policy is evaluated. An <code className="fg-mono">allow</code> verdict predicts how the
+          blast-radius stage scores this plan, not permission to apply it.
         </p>
-      </aside>
+      </More>
     </div>
   );
 }

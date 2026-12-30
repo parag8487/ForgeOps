@@ -97,16 +97,16 @@ export function ProjectPicker({
   }
 
   return (
-    <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
-      <div className="flex-1">
-        <label htmlFor={id} className="block text-sm font-medium">
+    <div className="mb-9 max-w-sm">
+      <div>
+        <label htmlFor={id} className="fg-label">
           {label}
         </label>
         <select
           id={id}
           value={value}
           onChange={(event) => onChange(event.target.value)}
-          className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="fg-field mt-1"
         >
           {outside ? (
             <option value={value}>

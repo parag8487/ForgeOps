@@ -5,6 +5,7 @@
  * Settings → Integrations: the per-user links to outside services.
  */
 
+import { PageHead } from "@/components/ui/page";
 import { Suspense } from "react";
 import { AwsAccounts } from "@/features/cloud/AwsAccounts";
 import { CloudflareConnection } from "@/features/integrations/CloudflareConnection";
@@ -13,24 +14,17 @@ import { VercelConnection } from "@/features/integrations/VercelConnection";
 
 export default function IntegrationsPage() {
   return (
-    <main aria-labelledby="integrations-heading" className="max-w-4xl space-y-6">
-      <div>
-        <h1 id="integrations-heading" className="text-2xl font-bold tracking-tight">
-          Integrations
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Connections to outside services, held against your ForgeOps account. These are
-          integrations, not sign-in methods — you continue to sign in through your
-          organisation&apos;s identity provider.
-        </p>
-      </div>
-
+    <div className="fg-page">
+      <PageHead title="Integrations" id="integrations-heading">
+        Connections to outside services, held against your ForgeOps account. They are not sign-in
+        methods: you go on signing in through your organisation&apos;s identity provider.
+      </PageHead>
       <Suspense>
         <AwsAccounts />
       </Suspense>
       <GitHubConnection />
       <VercelConnection />
       <CloudflareConnection />
-    </main>
+    </div>
   );
 }

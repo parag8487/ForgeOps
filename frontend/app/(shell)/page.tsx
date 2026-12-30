@@ -1,15 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { useMemo } from "react";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, CircleCheck, Circle, GitPullRequestArrow } from "lucide-react";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { ArrowRight } from "lucide-react";
 import { api, queryKeys } from "@/lib/api";
-import { AsyncState } from "@/components/ui/async-state";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { EngineerSays } from "@/features/engineer/parts";
-import { indexSummary, type ProjectPage } from "@/features/projects/types";
+import { ActivityDaysChart } from "@/components/forge/ActivityDaysChart";
+import { DashboardStage } from "@/features/dashboard/DashboardStage";
+import { NeedsYou, type SetupNeed } from "@/features/dashboard/NeedsYou";
+import { ProjectsSection } from "@/features/dashboard/ProjectsSection";
+import type { Deployment } from "@/features/deployments/DeploymentDashboard";
+import type { Place } from "@/features/deployments/Everywhere";
+import { NOT_ENDED } from "@/features/deployments/states";
+import type { ProjectPage } from "@/features/projects/types";
 
 interface HealthEcho {
   status: string;
@@ -17,16 +22,12 @@ interface HealthEcho {
   commit: string;
 }
 
-interface Need {
-  id: string;
-  done: boolean | null;
-  title: string;
-  why: string;
-  href: string;
-  action: string;
+interface Limits {
+  reached: { model: string; requests: number | null; back_at: string | null }[];
+  models: number;
+  nothing_left: boolean;
 }
 
-/** What is there, what is missing before something can be deployed, and what waits for the user. All of it is asked for. */
 export default function HomePage() {
   const health = useQuery({
     queryKey: queryKeys.health.status(),
@@ -57,9 +58,61 @@ export default function HomePage() {
       api.get<{ change_sets: { id: string }[] }>("/approvals?status=pending_approval&limit=50"),
     retry: false,
   });
+  const everywhere = useQuery({
+    queryKey: queryKeys.deployments.everywhere(),
+    queryFn: () => api.get<{ places: Place[] }>("/deployments"),
+    retry: false,
+  });
+  const limits = useQuery({
+    queryKey: queryKeys.ai.limits(),
+    queryFn: () => api.get<Limits>("/ai/limits"),
+    retry: false,
+  });
 
-  const list = projects.data?.projects ?? [];
-  const needs: Need[] = [
+  const list = useMemo(() => projects.data?.projects ?? [], [projects.data?.projects]);
+  const places = useMemo(() => everywhere.data?.places ?? [], [everywhere.data?.places]);
+
+  const latestProjects = useMemo(
+    () =>
+      [...list]
+        .filter((p) => p.archived_at === null)
+        .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? "")),
+    [list],
+  );
+
+  // Fetch full real deployment lists per project so "Last 14 days" reflects history, not just newest/running.
+  const historyQueries = useQueries({
+    queries: latestProjects.map((project) => ({
+      queryKey: queryKeys.deployments.list(project.id),
+      queryFn: () => api.get<{ deployments: Deployment[] }>(`/projects/${project.id}/deployments`),
+      retry: false,
+      staleTime: 30_000,
+    })),
+  });
+
+  const { chartEvents, historyLoading, historyPartial } = useMemo(() => {
+    const seen = new Set<string>();
+    const out: { id: string; created_at: string | null; status: string }[] = [];
+    for (const q of historyQueries) {
+      for (const dep of q.data?.deployments ?? []) {
+        if (seen.has(dep.id)) continue;
+        seen.add(dep.id);
+        out.push({ id: dep.id, created_at: dep.created_at, status: dep.status });
+      }
+    }
+    const anyPending = historyQueries.some((q) => q.isPending);
+    const anyError = historyQueries.some((q) => q.isError);
+    const truncated = list.length >= 100;
+    return {
+      chartEvents: out,
+      historyLoading: latestProjects.length > 0 && anyPending && out.length === 0,
+      historyPartial: anyError || truncated,
+    };
+  }, [historyQueries, latestProjects.length, list.length]);
+
+  const projectNames = useMemo(() => new Map(list.map((p) => [p.id, p.name])), [list]);
+
+  const needs: SetupNeed[] = [
     {
       id: "model",
       done: models.data ? models.data.some((m) => m.available) : null,
@@ -85,167 +138,165 @@ export default function HomePage() {
       action: "Connect it",
     },
   ];
+
   const next = needs.find((need) => need.done === false);
   const known = needs.every((need) => need.done !== null);
   const pending = waiting.data?.change_sets.length ?? 0;
-  const latest = [...list]
-    .filter((p) => p.archived_at === null)
-    .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""))
-    .slice(0, 6);
+
+  const featuredPlace = useMemo(() => {
+    const activePlace = places.find((p) => NOT_ENDED.includes(p.newest?.status ?? ""));
+    return activePlace ?? places[0] ?? null;
+  }, [places]);
+
+  const troubledPlaces = places.filter((p) => {
+    const status = p.running?.status ?? p.newest?.status ?? "";
+    return status === "failed" || status === "degraded";
+  });
+
+  const stageActive = featuredPlace
+    ? NOT_ENDED.includes((featuredPlace.newest ?? featuredPlace.running)?.status ?? "")
+    : false;
+
+  const attentionCount =
+    needs.filter((n) => n.done === false).length + (pending > 0 ? 1 : 0) + troubledPlaces.length;
+
+  const headlineTop = stageActive
+    ? "One deployment is running."
+    : pending > 0
+      ? `${pending === 1 ? "One change waits" : `${pending} changes wait`} for you.`
+      : troubledPlaces.length > 0
+        ? "A deployment needs attention."
+        : next
+          ? "One step is missing."
+          : known
+            ? "Everything is connected."
+            : "Checking what is connected.";
+
+  const headlineSub =
+    attentionCount === 0
+      ? known
+        ? "Nothing needs you."
+        : "Reading current state."
+      : attentionCount === 1
+        ? "One thing needs you."
+        : `${["", "", "Two", "Three", "Four", "Five", "Six"][attentionCount] ?? attentionCount} things need you.`;
+
+  const primaryHref = next
+    ? next.href
+    : latestProjects.length === 1
+      ? `/projects/${latestProjects[0].id}/deploy`
+      : "/deploy";
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-10 pb-24">
-      <header className="space-y-4">
-        <h1 className="text-3xl font-bold tracking-tight">Home</h1>
-        <EngineerSays>
-          {next ? (
-            <>
-              <p className="text-base">
-                {list.length === 0
-                  ? "Welcome. I am the DevOps engineer you work with here, and this comes first:"
-                  : "One thing is missing before I can deploy anything:"}{" "}
-                <strong className="font-semibold">{next.title.toLowerCase()}</strong>. {next.why}
-              </p>
-              <Button asChild data-testid="next-step">
-                <Link href={next.href}>{next.action}</Link>
-              </Button>
-            </>
-          ) : known ? (
-            <>
-              <p className="text-base">
-                Everything is connected. Tell me what to deploy, and I read it, ask what you want,
-                and plan the rest with you.
-              </p>
-              <Button asChild data-testid="next-step">
-                <Link href={latest.length === 1 ? `/projects/${latest[0].id}/deploy` : "/deploy"}>
-                  Deploy something
-                </Link>
-              </Button>
-            </>
-          ) : (
-            <p className="text-base text-muted-foreground">Looking at what is connected…</p>
-          )}
-        </EngineerSays>
-      </header>
+    <div className="space-y-12 pb-8">
+      <section className="grid items-end gap-8 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+        <h1 className="fg-h1 text-ink">
+          {headlineTop}
+          <span className="mt-1 block text-ink-2">{headlineSub}</span>
+        </h1>
 
-      {pending > 0 ? (
-        <Link
-          href="/approvals"
-          data-testid="waiting-for-you"
-          className="flex items-center justify-between gap-4 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4 text-sm hover:bg-amber-500/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <span className="flex items-center gap-3">
-            <GitPullRequestArrow className="size-4 text-amber-600" />
-            <span>
-              <strong>{pending}</strong> {pending === 1 ? "change waits" : "changes wait"} for your
-              decision
+        {next ? (
+          <Link
+            href={next.href}
+            data-testid="next-step"
+            className="flex min-h-[68px] w-full items-center justify-between gap-4 rounded-2xl border border-rule-2 bg-surface py-3 pl-5 pr-3 text-left no-underline transition-colors hover:border-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="min-w-0">
+              <span className="block text-sm font-medium text-ink">{next.title}</span>
+              <span className="block text-xs text-ink-2">{next.action}</span>
             </span>
-          </span>
-          <ArrowRight className="size-4" />
-        </Link>
-      ) : null}
-
-      <section aria-labelledby="ready-heading" className="space-y-3">
-        <h2 id="ready-heading" className="text-lg font-semibold">
-          What is connected
-        </h2>
-        <ul className="divide-y divide-border rounded-xl border border-border bg-card">
-          {needs.map((need) => (
-            <li
-              key={need.id}
-              data-testid={`need-${need.id}`}
-              data-done={need.done === null ? "unknown" : String(need.done)}
-              className="flex items-center justify-between gap-4 px-5 py-3.5 text-sm"
+            <span
+              aria-hidden
+              className="grid size-10 shrink-0 place-items-center rounded-[10px] bg-ink text-paper"
             >
-              <span className="flex items-center gap-3">
-                {need.done ? (
-                  <CircleCheck className="size-4 text-emerald-600" aria-label="Done" />
-                ) : (
-                  <Circle
-                    className="size-4 text-muted-foreground/50"
-                    aria-label={need.done === null ? "Not known" : "Missing"}
-                  />
-                )}
-                {need.title}
-              </span>
-              <Link
-                href={need.href}
-                className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
-              >
-                {need.done ? "Look at it" : need.action}
-              </Link>
-            </li>
-          ))}
-        </ul>
-        <p className="text-xs text-muted-foreground">
-          New here?{" "}
-          <Link href="/onboarding" className="underline underline-offset-4 hover:text-foreground">
-            Getting started
-          </Link>{" "}
-          goes through it in order.
-        </p>
-      </section>
-
-      <section aria-labelledby="projects-heading" className="space-y-3">
-        <div className="flex items-baseline justify-between">
-          <h2 id="projects-heading" className="text-lg font-semibold">
-            Your projects
-          </h2>
-          <Link href="/projects" className="text-sm underline underline-offset-4">
-            All of them
+              <ArrowRight className="size-[18px]" />
+            </span>
           </Link>
-        </div>
-        <AsyncState
-          isPending={projects.isPending}
-          error={projects.error}
-          isEmpty={latest.length === 0}
-          emptyMessage="There is no project yet."
-          label="projects"
-        >
-          <ul className="grid gap-4 sm:grid-cols-2">
-            {latest.map((project) => (
-              <li
-                key={project.id}
-                className="flex flex-col justify-between gap-4 rounded-xl border border-border bg-card p-5"
-              >
-                <div className="space-y-1">
-                  <Link
-                    href={`/projects/${project.id}`}
-                    className="font-semibold underline-offset-4 hover:underline"
-                  >
-                    {project.name}
-                  </Link>
-                  <p className="text-xs text-muted-foreground">
-                    {indexSummary(project.indexed_file_count)}
-                  </p>
-                </div>
-                <div className="flex gap-2">
-                  <Button asChild size="sm">
-                    <Link href={`/projects/${project.id}/deploy`}>Deploy</Link>
-                  </Button>
-                  <Button asChild size="sm" variant="outline">
-                    <Link href={`/readiness?project=${project.id}`}>Readiness</Link>
-                  </Button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </AsyncState>
+        ) : known ? (
+          <Link
+            href={primaryHref}
+            data-testid="next-step"
+            className="flex min-h-[68px] w-full items-center justify-between gap-4 rounded-2xl border border-rule-2 bg-surface py-3 pl-5 pr-3 text-left text-ink-2 no-underline transition-colors hover:border-ink hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span>Tell the engineer what to deploy</span>
+            <span
+              aria-hidden
+              className="grid size-10 shrink-0 place-items-center rounded-[10px] bg-ink text-paper"
+            >
+              <ArrowRight className="size-[18px]" />
+            </span>
+          </Link>
+        ) : (
+          <div className="flex min-h-[68px] w-full items-center justify-between rounded-2xl border border-rule bg-surface px-5 text-sm text-ink-2">
+            Looking at what is connected…
+          </div>
+        )}
       </section>
 
-      <footer data-testid="health-panel" className="text-xs text-muted-foreground">
+      <DashboardStage featuredPlace={featuredPlace} projectNames={projectNames} />
+
+      <section className="grid gap-12 lg:grid-cols-[minmax(0,1.75fr)_minmax(0,1fr)]">
+        <NeedsYou needs={needs} pending={pending} troubledPlaces={troubledPlaces} />
+
+        <div className="space-y-6">
+          <div>
+            <div className="mb-3 flex items-baseline justify-between gap-4">
+              <h2 className="fg-h2">Last 14 days</h2>
+              <span className="fg-mono text-ink-2">
+                {historyLoading
+                  ? "Loading…"
+                  : historyPartial
+                    ? `${chartEvents.length} loaded (partial)`
+                    : `${chartEvents.length} recorded`}
+              </span>
+            </div>
+            {historyLoading ? (
+              <p className="border-t border-rule pt-4 text-sm text-ink-2">
+                Reading deployment history…
+              </p>
+            ) : (
+              <ActivityDaysChart events={chartEvents} />
+            )}
+          </div>
+
+          {limits.data && limits.data.reached.length > 0 ? (
+            <div className="border-t border-rule pt-4 text-sm">
+              <p className="font-medium text-bad">
+                {limits.data.nothing_left
+                  ? "AI request limit reached"
+                  : `AI limit reached on ${limits.data.reached.length} of ${limits.data.models} models`}
+              </p>
+              <p className="mt-1 text-ink-2">
+                {limits.data.reached.map((r) => r.model).join(", ")}.{" "}
+                <Link href="/models" className="text-ink underline underline-offset-4">
+                  Manage keys
+                </Link>
+              </p>
+            </div>
+          ) : null}
+        </div>
+      </section>
+
+      <ProjectsSection
+        projects={latestProjects}
+        places={places}
+        isPending={projects.isPending}
+        error={projects.error}
+      />
+
+      <footer data-testid="health-panel" className="border-t border-rule pt-6 text-xs text-ink-2">
         {health.data ? (
-          <span className="flex flex-wrap items-center gap-2">
+          <span className="flex flex-wrap items-center gap-2.5">
             <Badge variant={health.data.status === "ok" ? "success" : "warning"}>
               {health.data.status === "ok" ? "ForgeOps is running" : health.data.status}
             </Badge>
-            Version {health.data.version}
+            <span>Version {health.data.version}</span>
             {health.data.commit && health.data.commit !== "unknown" ? (
-              <code>{health.data.commit.slice(0, 12)}</code>
+              <code className="fg-mono">{health.data.commit.slice(0, 12)}</code>
             ) : null}
           </span>
         ) : health.error ? (
-          <span role="alert" className="text-destructive">
+          <span role="alert" className="text-bad">
             The ForgeOps server does not answer.
           </span>
         ) : null}

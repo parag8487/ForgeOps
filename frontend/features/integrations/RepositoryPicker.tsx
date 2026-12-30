@@ -5,6 +5,7 @@
  * Pick a repository from the connected GitHub account.
  */
 
+import { Button } from "@/components/ui/button";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
@@ -70,15 +71,15 @@ export function RepositoryPicker({
 
   if (repositories.isPending) {
     return (
-      <div className="rounded-lg border border-border p-4 text-sm text-muted-foreground">
+      <div className="fg-panel">
         <p data-testid="repo-picker-loading">Reading your repositories from GitHub…</p>
       </div>
     );
   }
 
   const search = (
-    <div className="space-y-1.5">
-      <label htmlFor="repo-search" className="block text-sm font-medium">
+    <div>
+      <label htmlFor="repo-search" className="fg-label">
         Find a repository
       </label>
       <input
@@ -87,7 +88,7 @@ export function RepositoryPicker({
         value={typed}
         onChange={(event) => setTyped(event.target.value)}
         placeholder="Search by name, owner/name, or language"
-        className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="fg-field"
       />
     </div>
   );
@@ -122,7 +123,7 @@ export function RepositoryPicker({
   const listing = repositories.data;
   if (!listing || !Array.isArray(listing.items)) {
     return (
-      <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">
+      <div className="fg-note is-bad">
         <p data-testid="repo-picker-error" role="alert">
           The repository list could not be read: the server did not return a repository page.
         </p>
@@ -146,10 +147,7 @@ export function RepositoryPicker({
           : ""}
       </p>
 
-      <ul
-        data-testid="repo-picker-list"
-        className="divide-y divide-border rounded-lg border border-border bg-card overflow-hidden shadow-sm"
-      >
+      <ul data-testid="repo-picker-list" className="fg-rows">
         {listing.items.map((repository) => {
           const chosen = selected?.full_name === repository.full_name;
           return (
@@ -167,23 +165,17 @@ export function RepositoryPicker({
               >
                 <span className="font-mono text-sm font-semibold">{repository.full_name}</span>
                 <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  <span className="rounded bg-muted px-1.5 py-0.5 font-medium">
-                    {repository.private ? "private" : "public"}
-                  </span>
+                  <span className="fg-tag">{repository.private ? "private" : "public"}</span>
                   <span>default branch {repository.default_branch}</span>
                   {repository.language ? (
-                    <span className="rounded bg-muted px-1.5 py-0.5">{repository.language}</span>
+                    <span className="fg-tag">{repository.language}</span>
                   ) : (
                     <span>no language reported</span>
                   )}
                   <span>
                     {repository.pushed_at ? `pushed ${repository.pushed_at}` : "never pushed"}
                   </span>
-                  {repository.archived ? (
-                    <span className="rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1.5 py-0.5">
-                      archived
-                    </span>
-                  ) : null}
+                  {repository.archived ? <span className="fg-tag">archived</span> : null}
                 </span>
               </button>
             </li>
@@ -193,27 +185,29 @@ export function RepositoryPicker({
 
       {pages > 1 ? (
         <div className="flex items-center justify-between pt-1 text-sm">
-          <button
+          <Button
             type="button"
             data-testid="repo-picker-prev"
             disabled={listing.page <= 1}
             onClick={() => setPage((current) => Math.max(1, current - 1))}
-            className="rounded-md border border-border px-3 py-1.5 text-xs font-medium disabled:opacity-50 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            variant="outline"
+            size="sm"
           >
             Previous
-          </button>
+          </Button>
           <span data-testid="repo-picker-page" className="text-xs text-muted-foreground">
             Page {listing.page} of {pages}
           </span>
-          <button
+          <Button
             type="button"
             data-testid="repo-picker-next"
             disabled={listing.page >= pages}
             onClick={() => setPage((current) => current + 1)}
-            className="rounded-md border border-border px-3 py-1.5 text-xs font-medium disabled:opacity-50 hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            variant="outline"
+            size="sm"
           >
             Next
-          </button>
+          </Button>
         </div>
       ) : null}
     </div>

@@ -15,9 +15,6 @@ const NOT_THERE = [403, 404, 422];
 
 /**
  * Notices that a project is not there any more: the one that was worked on last, or the one in the address.
- *
- * The server answers 403 for a deleted project, the same as for somebody else's, so that nobody can find out which ids
- * exist. Without this, every page kept asking for the deleted one and told its owner that they were not authorised.
  */
 export function ProjectGuard({ children }: { children: React.ReactNode }) {
   const here = projectIn(usePathname() ?? "/");
@@ -43,7 +40,6 @@ function Check({ projectId }: { projectId: string }) {
     if (error instanceof ApiProblemError && NOT_THERE.includes(error.problem.status))
       forget(projectId);
   }, [error, forget, projectId]);
-  // A refused change can mean that somebody else deleted it while this page was open.
   useEffect(
     () => onActivity(({ status }) => void (NOT_THERE.includes(status) && refetch())),
     [refetch],
@@ -53,9 +49,9 @@ function Check({ projectId }: { projectId: string }) {
 
 function Gone() {
   return (
-    <div className="mx-auto max-w-xl space-y-3 py-10" data-testid="project-gone">
-      <h1 className="text-2xl font-bold tracking-tight">This project is not here any more</h1>
-      <p className="text-sm text-muted-foreground">
+    <div className="mx-auto max-w-xl space-y-4 py-12" data-testid="project-gone">
+      <h1 className="fg-page-title">This project is not here any more</h1>
+      <p className="text-sm text-ink-2">
         It was probably deleted. If you added it again since then, it is a new project with a new
         address. Nothing is wrong with your account.
       </p>

@@ -95,7 +95,7 @@ export function UninstallDialog({
 
         {result ? (
           <div className="space-y-4 py-2" data-testid="uninstall-results">
-            <div className="flex items-center gap-2 rounded-md border border-green-500/30 bg-green-500/10 p-3 text-sm text-green-700 dark:text-green-300">
+            <div className="fg-note flex items-center gap-2">
               <CheckCircle2 className="h-5 w-5 shrink-0" />
               <div>
                 <p className="font-semibold">{result.message}</p>
@@ -125,14 +125,12 @@ export function UninstallDialog({
                   </li>
                 ) : null}
                 {result.skipped.length > 0 ? (
-                  <li className="text-amber-600 dark:text-amber-400">
-                    Skipped / Remaining: {result.skipped.length}
-                  </li>
+                  <li className="text-ink-2">Skipped / Remaining: {result.skipped.length}</li>
                 ) : null}
               </ul>
             </div>
 
-            <div className="rounded-md border border-border bg-muted/40 p-3 text-xs">
+            <div className="fg-note">
               <p className="font-medium text-foreground">Next step:</p>
               <p className="mt-1 text-muted-foreground">
                 Download and unpack the latest release from the Download section above, then run the
@@ -148,9 +146,9 @@ export function UninstallDialog({
           </div>
         ) : (
           <div className="space-y-4 py-2 text-xs">
-            <div className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-amber-800 dark:text-amber-200">
+            <div className="fg-note">
               <div className="flex items-start gap-2">
-                <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                <AlertTriangle className="h-4 w-4 shrink-0 text-ink-2" />
                 <div className="space-y-1">
                   <p className="font-medium">Scope &amp; Safety Notice</p>
                   <p className="text-muted-foreground">

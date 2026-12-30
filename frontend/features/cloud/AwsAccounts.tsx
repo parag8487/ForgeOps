@@ -25,7 +25,7 @@ export function AwsAccounts() {
   return (
     <Card data-testid="aws-accounts">
       <CardHeader>
-        <CardTitle className="text-lg font-semibold">Amazon Web Services</CardTitle>
+        <CardTitle>Amazon Web Services</CardTitle>
         <CardDescription>
           Connect the account your projects go to. ForgeOps works in it from your own computer,
           through the agent, and shows what something costs before it makes it.

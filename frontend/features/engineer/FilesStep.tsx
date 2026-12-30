@@ -86,7 +86,7 @@ export function FilesStep({
         {added.map((file) => (
           <li
             key={file.path}
-            className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-border p-4 text-sm"
+            className="flex items-center justify-between gap-3 border-t border-rule py-4 text-sm"
           >
             <span className="min-w-0">
               <code className="font-medium">{file.path}</code>
@@ -103,7 +103,7 @@ export function FilesStep({
         ))}
       </ul>
 
-      <details className="rounded-lg border border-border/70">
+      <details className="border-t border-rule pt-3">
         <summary className="cursor-pointer px-4 py-3 text-sm font-medium">Add another file</summary>
         <form
           className="space-y-3 px-4 pb-4"
@@ -144,7 +144,7 @@ export function FilesStep({
 
       {plan.left_out.length > 0 ? (
         <div className="space-y-2">
-          <h3 className="text-sm font-semibold">What I left out, and why</h3>
+          <h3 className="fg-h3">What I left out, and why</h3>
           <ul className="space-y-1.5 text-sm">
             {plan.left_out.map((item) => (
               <li key={item.what}>
@@ -181,14 +181,14 @@ function FileCard({
     <article
       data-testid={`file-${file.path}`}
       className={cn(
-        "space-y-3 rounded-lg border p-4 transition-opacity",
+        "space-y-3 border-t border-rule pt-4 transition-opacity",
         file.include ? "border-border" : "border-dashed border-border opacity-60",
       )}
     >
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="break-all font-mono text-sm font-semibold">{file.path}</h3>
+            <h3 className="fg-h3">{file.path}</h3>
             <Badge variant="outline">{file.action === "replace" ? "changes yours" : "new"}</Badge>
             {file.kind === "application" ? (
               <Badge variant="warning">your application&apos;s own code</Badge>
@@ -209,9 +209,7 @@ function FileCard({
         />
       </div>
       {file.needed && !file.include ? (
-        <p className="text-sm text-amber-700 dark:text-amber-400">
-          The deployment cannot work without this file.
-        </p>
+        <p className="text-sm text-ink-2">The deployment cannot work without this file.</p>
       ) : null}
       {file.include ? (
         <>
@@ -260,7 +258,7 @@ function Delivery({ plan, off }: { plan: Plan; off: ReadonlySet<string> }) {
   if (plan.delivery.length === 0) return null;
   return (
     <div className="space-y-2">
-      <h3 className="text-sm font-semibold">How it will be delivered</h3>
+      <h3 className="fg-h3">How it will be delivered</h3>
       <ol className="space-y-2 text-sm">
         {plan.delivery.map((step, index) => {
           const lost = step.files.filter((f) => off.has(f));
@@ -273,7 +271,7 @@ function Delivery({ plan, off }: { plan: Plan; off: ReadonlySet<string> }) {
                   <span className="block text-muted-foreground">{step.what_happens}</span>
                 ) : null}
                 {lost.length > 0 ? (
-                  <span className="block text-amber-700 dark:text-amber-400">
+                  <span className="block text-ink-2">
                     Cannot run while {lost.join(", ")} is off.
                   </span>
                 ) : null}

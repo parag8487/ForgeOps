@@ -17,6 +17,8 @@
  * trustworthy, and hiding the three would make the two look like the whole picture.
  */
 
+import { cn } from "@/lib/utils";
+import { ago } from "@/lib/when";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -86,9 +88,11 @@ const STATE_LABEL: Record<AnalysisState, string> = {
 
 export function IncidentList({
   projectId,
+  selected,
   onSelect,
 }: {
   projectId: string;
+  selected?: string | null;
   onSelect?: (incidentId: string) => void;
 }) {
   const [includeResolved, setIncludeResolved] = useState(false);
@@ -101,18 +105,19 @@ export function IncidentList({
 
   return (
     <section aria-labelledby="incidents-heading" data-testid="incident-list" className="space-y-4">
-      <h2 id="incidents-heading" className="text-lg font-semibold">
-        What happened
-      </h2>
-
-      <label className="flex items-center gap-2 text-sm">
-        <input
-          type="checkbox"
-          checked={includeResolved}
-          onChange={(event) => setIncludeResolved(event.target.checked)}
-        />{" "}
-        Include resolved
-      </label>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="incidents-heading" className="fg-h2">
+          What happened
+        </h2>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={includeResolved}
+            onChange={(event) => setIncludeResolved(event.target.checked)}
+          />{" "}
+          Include resolved
+        </label>
+      </div>
 
       {query.isLoading ? (
         <p role="status">Reading incidents.</p>
@@ -122,53 +127,53 @@ export function IncidentList({
           empty list is not being shown in its place.
         </p>
       ) : query.data && query.data.incidents.length > 0 ? (
-        <table className="w-full text-left text-sm [&_caption]:pb-2 [&_caption]:text-left [&_caption]:text-xs [&_caption]:text-muted-foreground [&_td]:border-t [&_td]:border-border [&_td]:py-2 [&_td]:pr-4 [&_td]:align-top [&_th]:py-2 [&_th]:pr-4 [&_th]:font-medium">
-          <caption>Most recently seen first.</caption>
-          <thead>
-            <tr>
-              <th scope="col">Severity</th>
-              <th scope="col">What happened</th>
-              <th scope="col">Seen</th>
-              <th scope="col">Cause</th>
-            </tr>
-          </thead>
-          <tbody>
-            {query.data.incidents.map((incident) => (
-              <tr key={incident.id} data-testid={`incident-row-${incident.id}`}>
-                <td>{incident.severity}</td>
-                <td>
-                  {onSelect ? (
-                    <button
-                      type="button"
-                      className="text-left font-medium underline underline-offset-4"
-                      onClick={() => onSelect(incident.id)}
-                    >
-                      {incident.title}
-                    </button>
-                  ) : (
-                    incident.title
-                  )}
-                  <span> ({incident.source.replace(/_/g, " ")})</span>
+        <ul aria-label="Most recently seen first" className="space-y-1">
+          {query.data.incidents.map((incident) => (
+            <li key={incident.id} data-testid={`incident-row-${incident.id}`}>
+              <button
+                type="button"
+                aria-label={incident.title}
+                aria-pressed={selected === incident.id}
+                aria-describedby={`incident-${incident.id}`}
+                onClick={() => onSelect?.(incident.id)}
+                className="fg-inbox-item"
+              >
+                <span className="flex items-start gap-2.5 font-medium">
+                  <i
+                    aria-hidden
+                    className={cn(
+                      "mt-[7px] size-2 shrink-0 rounded-full",
+                      incident.resolved_at
+                        ? "bg-rule-2"
+                        : incident.severity === "critical"
+                          ? "bg-bad"
+                          : "bg-ink",
+                    )}
+                  />
+                  {incident.title}
+                </span>
+                <span id={`incident-${incident.id}`} className="pl-[18px] text-sm text-ink-2">
+                  <span>
+                    {incident.severity} ({incident.source.replace(/_/g, " ")}), seen{" "}
+                  </span>
+                  {/* "47 times" rather than 47 rows. A count of one is stated as once, so that nobody reads a bare
+                      number whose unit they have to infer. */}
+                  <span data-testid={`incident-occurrences-${incident.id}`}>
+                    {incident.occurrences === 1 ? "once" : `${incident.occurrences} times`}
+                  </span>
+                  <span>, {ago(incident.last_seen_at)}</span>
                   {incident.resolved_at ? <span> &middot; over</span> : null}
-                </td>
-                <td data-testid={`incident-occurrences-${incident.id}`}>
-                  {/* "47 times" rather than 47 rows. A count of one is stated as once, so the column never
-                      reads as a bare number whose unit a reader has to infer. */}
-                  {incident.occurrences === 1 ? "once" : `${incident.occurrences} times`}
-                </td>
-                <td data-testid={`incident-analysis-${incident.id}`}>
-                  {STATE_LABEL[incident.analysis_state]}
-                  {incident.evidence_consulted ? (
-                    <span>
-                      {" "}
-                      ({incident.evidence_reachable} of {incident.evidence_consulted} sources)
-                    </span>
-                  ) : null}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                  <span className="block" data-testid={`incident-analysis-${incident.id}`}>
+                    {STATE_LABEL[incident.analysis_state]}
+                    {incident.evidence_consulted
+                      ? ` (${incident.evidence_reachable} of ${incident.evidence_consulted} sources)`
+                      : ""}
+                  </span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
       ) : (
         // Not an empty table. The backend's own sentence is rendered, which says that no incident has been
         // INGESTED -- not that nothing has failed.
@@ -212,9 +217,9 @@ export function IncidentDetail({
     <article
       aria-labelledby="incident-detail-heading"
       data-testid="incident-detail"
-      className="space-y-5 rounded-xl border border-border bg-card p-6"
+      className="space-y-7"
     >
-      <h2 id="incident-detail-heading" className="text-lg font-semibold">
+      <h2 id="incident-detail-heading" className="fg-h2">
         {incident.title}
       </h2>
       <p className="text-sm text-muted-foreground">
@@ -234,9 +239,9 @@ export function IncidentDetail({
       <section
         aria-labelledby="fix-heading"
         data-testid="incident-rca"
-        className="space-y-3 border-t border-border pt-5"
+        className="space-y-3 border-t border-rule pt-6"
       >
-        <h3 id="fix-heading" className="text-base font-semibold">
+        <h3 id="fix-heading" className="fg-h3">
           What caused it
         </h3>
         <EngineerFix
@@ -266,9 +271,9 @@ export function IncidentDetail({
       <section
         aria-labelledby="evidence-heading"
         data-testid="incident-evidence"
-        className="space-y-2 text-sm"
+        className="space-y-3 border-t border-rule pt-6"
       >
-        <h3 id="evidence-heading" className="text-base font-semibold">
+        <h3 id="evidence-heading" className="fg-h3">
           What was looked at
         </h3>
         {evidence.length === 0 ? (
@@ -276,8 +281,8 @@ export function IncidentDetail({
             Nothing yet. The incident itself was observed and recorded.
           </p>
         ) : (
-          <table className="w-full text-left text-sm [&_caption]:pb-2 [&_caption]:text-left [&_caption]:text-xs [&_caption]:text-muted-foreground [&_td]:border-t [&_td]:border-border [&_td]:py-2 [&_td]:pr-4 [&_td]:align-top [&_th]:py-2 [&_th]:pr-4 [&_th]:font-medium">
-            <caption>
+          <table className="fg-table">
+            <caption className="sr-only">
               With the sources that did not answer, because a conclusion was drawn without them.
             </caption>
             <thead>

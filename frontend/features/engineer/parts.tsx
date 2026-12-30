@@ -36,44 +36,34 @@ export function Section({
       aria-labelledby={headingId}
       data-testid={`step-${number}`}
       data-state={state}
-      className={cn(
-        "rounded-xl border bg-card transition-colors",
-        state === "open" ? "border-border shadow-sm" : "border-border/60",
-      )}
+      className="fg-step"
     >
-      <header className="flex items-start gap-4 p-5">
-        <span
-          aria-hidden
-          className={cn(
-            "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold",
-            state === "done" && "bg-emerald-600 text-white",
-            state === "open" && "bg-primary text-primary-foreground",
-            state === "waiting" && "border border-border text-muted-foreground",
-          )}
-        >
-          {state === "done" ? <Check className="size-4" /> : number}
-        </span>
-        <div className="min-w-0 flex-1">
-          <h2
-            id={headingId}
-            className={cn(
-              "text-base font-semibold",
-              state === "waiting" && "text-muted-foreground",
-            )}
-          >
-            {title}
-          </h2>
-          {state !== "open" && summary ? (
-            <div className="mt-1 text-sm text-muted-foreground">{summary}</div>
+      <span className="fg-step-mark" aria-hidden>
+        {state === "done" ? <Check className="size-3.5" /> : null}
+      </span>
+      <div className="min-w-0">
+        <header className="flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <h2
+              id={headingId}
+              className={
+                state === "open" ? "fg-h2" : cn("fg-h3", state === "waiting" && "text-ink-2")
+              }
+            >
+              {title}
+            </h2>
+            {state !== "open" && summary ? (
+              <div className="mt-1 text-sm text-ink-2">{summary}</div>
+            ) : null}
+          </div>
+          {state === "done" && onChange ? (
+            <Button type="button" variant="ghost" size="sm" className="-my-1" onClick={onChange}>
+              {changeLabel}
+            </Button>
           ) : null}
-        </div>
-        {state === "done" && onChange ? (
-          <Button type="button" variant="ghost" size="sm" onClick={onChange}>
-            {changeLabel}
-          </Button>
-        ) : null}
-      </header>
-      {state === "open" ? <div className="space-y-5 px-5 pb-6 sm:pl-16">{children}</div> : null}
+        </header>
+        {state === "open" ? <div className="mt-5 space-y-5 pb-3">{children}</div> : null}
+      </div>
     </section>
   );
 }
@@ -92,9 +82,7 @@ export function EngineerSays({
         aria-hidden
         className={cn(
           "flex size-8 shrink-0 items-center justify-center rounded-full",
-          tone === "warning"
-            ? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
-            : "bg-sky-500/15 text-sky-700 dark:text-sky-400",
+          tone === "warning" ? "border border-rule-2 bg-surface text-ink" : "bg-sunk text-ink",
         )}
       >
         <HardHat className="size-4" />
@@ -135,7 +123,7 @@ export function Thinking({ stream, idle }: { stream: StreamState; idle?: string 
     <div className="space-y-3" data-testid="engineer-working">
       {stream.running ? (
         <div role="status" aria-live="polite" className="flex items-center gap-2.5 text-sm">
-          <Loader2 className="size-4 shrink-0 animate-spin text-sky-600" />
+          <Loader2 className="size-4 shrink-0 animate-spin text-hot-ink" />
           <span className="font-medium">{current}</span>
           {seconds >= 5 ? (
             <span aria-hidden className="text-xs tabular-nums text-muted-foreground">
@@ -154,13 +142,13 @@ export function Thinking({ stream, idle }: { stream: StreamState; idle?: string 
         <ul className="space-y-1 pl-6 text-xs text-muted-foreground">
           {stream.notes.slice(0, -1).map((note, index) => (
             <li key={`${index}-${note}`} className="flex gap-1.5">
-              <Check className="mt-0.5 size-3 shrink-0 text-emerald-600" /> {note}
+              <Check className="mt-0.5 size-3 shrink-0 text-ink" /> {note}
             </li>
           ))}
         </ul>
       ) : null}
       {stream.running && stream.thinking ? (
-        <details open className="rounded-lg border border-border/70 bg-muted/30">
+        <details open className="border-l-2 border-rule-2 pl-4">
           <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-muted-foreground">
             What it is thinking
           </summary>
@@ -189,10 +177,7 @@ export function Problem({ text }: { text: string }) {
           ? { href: "/settings/integrations", label: "Open the AWS account" }
           : null;
   return (
-    <div
-      role="alert"
-      className="flex gap-2.5 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm"
-    >
+    <div role="alert" className="flex gap-2.5 border-l-2 border-bad pl-4 py-1 text-sm text-bad">
       <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
       <div className="min-w-0 space-y-1">
         <p className="whitespace-pre-wrap break-words">{text}</p>
@@ -214,10 +199,7 @@ export function Seen({ evidence }: { evidence: readonly Evidence[] }) {
     <ul className="flex flex-wrap gap-1.5" aria-label="Seen in">
       {found.map((item) => (
         <li key={`${item.path}:${item.line}`}>
-          <code
-            title={item.quote}
-            className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"
-          >
+          <code title={item.quote} className="fg-tag">
             {item.path}:{item.line}
           </code>
         </li>
@@ -248,13 +230,13 @@ export function Switch({
       className={cn(
         "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50",
-        checked ? "bg-emerald-600" : "bg-muted-foreground/30",
+        checked ? "bg-ink" : "bg-rule-2",
       )}
     >
       <span
         aria-hidden
         className={cn(
-          "inline-block size-4 rounded-full bg-white shadow transition-transform",
+          "inline-block size-4 rounded-full bg-paper transition-transform",
           checked ? "translate-x-[18px]" : "translate-x-0.5",
         )}
       />
@@ -293,8 +275,8 @@ export function ModelSelect({
   const models = useModels();
   const chosen = models.data?.find((m) => (m.endpoint_id ?? "") === value);
   return (
-    <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-sm font-medium">
+    <div>
+      <label htmlFor={id} className="fg-label">
         AI model
       </label>
       <select
@@ -302,7 +284,7 @@ export function ModelSelect({
         value={value}
         disabled={disabled || !models.data}
         onChange={(event) => onChange(event.target.value)}
-        className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="fg-field"
       >
         {(models.data ?? []).map((model) => (
           <option key={model.endpoint_id ?? ""} value={model.endpoint_id ?? ""}>
@@ -312,7 +294,7 @@ export function ModelSelect({
         ))}
       </select>
       {chosen && !chosen.available ? (
-        <p className="text-xs text-amber-700 dark:text-amber-400">
+        <p className="text-xs text-ink-2">
           {chosen.reason ?? "This model is not ready."}{" "}
           <Link href="/models" className="underline underline-offset-2">
             Add its key

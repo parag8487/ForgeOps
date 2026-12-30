@@ -106,28 +106,25 @@ export function DeploymentDashboard({ projectId }: { projectId: string }) {
         <p
           role="alert"
           data-testid="deployments-error"
-          className="rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm"
+          className="border-l-2 border-bad pl-4 text-sm text-bad"
         >
           The history could not be loaded. That does not mean that nothing was deployed.
         </p>
       ) : deployments.isPending ? (
-        <p data-testid="deployments-loading" className="text-sm text-muted-foreground">
+        <p data-testid="deployments-loading" className="text-sm text-ink-2">
           Loading…
         </p>
       ) : list.length === 0 ? (
-        <p
-          data-testid="deployments-empty"
-          className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground"
-        >
+        <p data-testid="deployments-empty" className="border-t border-rule py-6 text-sm text-ink-2">
           Nothing has been deployed for this project yet.
         </p>
       ) : (
-        <ol data-testid="deployment-history" className="space-y-4">
+        <ol data-testid="deployment-history" className="divide-y divide-rule border-t border-rule">
           {list.map((deployment) => (
             <li
               key={deployment.id}
               data-testid={`deployment-${deployment.id}`}
-              className="space-y-3 rounded-lg border border-border bg-card p-4"
+              className="space-y-3 py-5"
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
@@ -151,7 +148,11 @@ export function DeploymentDashboard({ projectId }: { projectId: string }) {
                   ) : null}
                 </div>
                 {deployment.created_at ? (
-                  <time dateTime={deployment.created_at} className="text-xs text-muted-foreground">
+                  <time
+                    dateTime={deployment.created_at}
+                    title={deployment.created_at}
+                    className="fg-mono text-ink-2"
+                  >
                     {onDay(deployment.created_at)}
                   </time>
                 ) : null}
@@ -219,14 +220,14 @@ export function RollbackTargetPanel({
 
   if (target.isPending) {
     return (
-      <div className="rounded-md border border-border p-3 text-sm text-muted-foreground">
+      <div className="fg-note">
         <p data-testid="rollback-loading">Looking for a stable state…</p>
       </div>
     );
   }
   if (target.isError) {
     return (
-      <div className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
+      <div className="fg-note is-bad">
         <p role="alert" data-testid="rollback-error">
           The rollback target could not be read, so no rollback is offered. Nothing has been
           changed.
@@ -238,7 +239,7 @@ export function RollbackTargetPanel({
   const data = target.data;
   if (!data?.target) {
     return (
-      <div className="rounded-md border border-border bg-muted/20 p-3 text-sm text-muted-foreground">
+      <div className="fg-note">
         <p data-testid="rollback-none">
           {data?.reason || "No stable state recorded to roll back to."}
         </p>
@@ -247,10 +248,7 @@ export function RollbackTargetPanel({
   }
 
   return (
-    <div
-      data-testid="rollback-target"
-      className="flex items-center justify-between rounded-md border border-border bg-card p-3 text-sm"
-    >
+    <div data-testid="rollback-target" className="fg-note flex items-center justify-between">
       <div>
         <span className="font-semibold">{data.target.status}</span>
         <span className="ml-2 text-muted-foreground">

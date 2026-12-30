@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { BackLink, Section } from "@/components/ui/page";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
@@ -90,21 +91,21 @@ export function DeploymentPage({
   const retry = () => again.mutate(deployment, { onSuccess: open });
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-8 pb-24" data-testid="deployment-page">
-      <header className="space-y-4">
-        <nav aria-label="Breadcrumb" className="flex gap-2 text-xs text-muted-foreground">
-          <Link href="/deployments" className="underline-offset-4 hover:underline">
-            Deployments
-          </Link>
-          <span aria-hidden>/</span>
-          <Link href={`/projects/${projectId}`} className="underline-offset-4 hover:underline">
-            {projectName}
-          </Link>
-        </nav>
+    <div className="fg-page" data-testid="deployment-page">
+      <header className="fg-head space-y-4">
+        <BackLink href="/deployments" label="All deployments" />
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1.5">
-            <h1 className="flex flex-wrap items-center gap-3 text-2xl font-bold tracking-tight">
-              {projectName} in {environment}
+            <h1 className="fg-page-title flex flex-wrap items-center gap-3">
+              <span>
+                <Link
+                  href={`/projects/${projectId}`}
+                  className="underline-offset-[6px] hover:underline"
+                >
+                  {projectName}
+                </Link>{" "}
+                in {environment}
+              </span>
               <Badge variant={state.variant} data-testid="deployment-state">
                 {state.label}
               </Badge>
@@ -144,7 +145,7 @@ export function DeploymentPage({
           ) : null}
         </div>
         {!isCurrent && current && !NOT_ENDED.includes(deployment.status) ? (
-          <p className="rounded-lg border border-border bg-muted/30 p-3 text-sm">
+          <p className="border-l-2 border-rule-2 pl-4 text-sm text-ink-2">
             This is an earlier one.{" "}
             <Link
               className="font-medium underline underline-offset-4"
@@ -173,7 +174,7 @@ export function DeploymentPage({
         />
       ) : null}
       {failed ? (
-        <section aria-label="The failure" className="space-y-4">
+        <section aria-label="The failure" className="mb-10 space-y-4">
           {halfMade(deployment) && !removes ? (
             <Problem text="Part of it was made before it stopped. That part exists, and costs, until it is corrected or taken down." />
           ) : null}
@@ -193,36 +194,32 @@ export function DeploymentPage({
       ) : null}
 
       {inAws && report.estimate && !removes && deployment.status !== "planned" ? (
-        <section aria-labelledby="costs" className="space-y-4">
-          <h2 id="costs" className="text-base font-semibold">
-            What it costs
-          </h2>
-          <Costs estimate={report.estimate} />
-          {isCurrent ? <RealCosts projectId={projectId} deployment={deployment} /> : null}
-        </section>
+        <Section title="What it costs">
+          <div className="space-y-4">
+            <Costs estimate={report.estimate} />
+            {isCurrent ? <RealCosts projectId={projectId} deployment={deployment} /> : null}
+          </div>
+        </Section>
       ) : null}
 
       {isCurrent && deployment.status === "applied" && !onVercel ? (
-        <section aria-labelledby="change" className="space-y-3">
-          <h2 id="change" className="text-base font-semibold">
-            Change it
-          </h2>
+        <Section
+          title="Change it"
+          about="Say what should be different, and the engineer works out how."
+        >
           <EngineerImprove
             projectId={projectId}
             deploymentId={deployment.id}
             inAws={inAws}
             onDeploy={retry}
           />
-        </section>
+        </Section>
       ) : null}
 
       {(report.actions ?? []).length > 0 && deployment.status !== "planned" ? (
-        <details>
-          <summary className="cursor-pointer text-base font-semibold">What it changed</summary>
-          <div className="mt-3 text-sm">
-            <Actions actions={report.actions ?? []} />
-          </div>
-        </details>
+        <Section title="What it changed">
+          <Actions actions={report.actions ?? []} />
+        </Section>
       ) : null}
 
       <History
@@ -234,14 +231,16 @@ export function DeploymentPage({
       />
       <Events projectId={projectId} deployment={deployment} />
       {isCurrent ? (
-        <TakeDown
-          projectId={projectId}
-          deployment={deployment}
-          environment={environment}
-          inAws={inAws}
-          kind={deployment.delivery?.kind}
-          onStarted={open}
-        />
+        <Section title="Take it down" about="Ends it. Your project and its files stay as they are.">
+          <TakeDown
+            projectId={projectId}
+            deployment={deployment}
+            environment={environment}
+            inAws={inAws}
+            kind={deployment.delivery?.kind}
+            onStarted={open}
+          />
+        </Section>
       ) : null}
     </div>
   );

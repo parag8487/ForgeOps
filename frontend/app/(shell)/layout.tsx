@@ -1,35 +1,35 @@
-import { AppSidebar } from "@/components/layout/app-sidebar";
+// SPDX-License-Identifier: Apache-2.0
 import { AuthBoundary } from "@/components/layout/auth-boundary";
-import { AppHeader } from "@/components/layout/app-header";
+import { BottomBar } from "@/components/layout/app-header";
+import { SectionFrame } from "@/components/layout/section-nav";
+import { ShellHeader } from "@/components/layout/shell-bars";
 import { ProjectGuard } from "@/components/layout/project-guard";
 import { RoleNotice } from "@/components/layout/role-notice";
+import { CommandFinder } from "@/components/forge/CommandFinder";
+import { RunSignal } from "@/components/forge/RunSignal";
 import { EngineerPanel } from "@/features/engineer/EngineerPanel";
 import { LiveUpdates } from "@/features/live/LiveUpdates";
 import { AiLimitNotice } from "@/features/models/AiLimitNotice";
 
 export default function ShellLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex h-dvh overflow-hidden">
-      <a
-        href="#main"
-        className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:p-2 focus:bg-background focus:text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
-      >
+    <div className="flex min-h-dvh flex-col overflow-x-clip">
+      <a href="#main" className="fg-skip">
         Skip to main content
       </a>
-      <AppSidebar />
-      <div className="flex min-w-0 flex-1 flex-col h-full overflow-hidden">
-        <AppHeader />
-        <main id="main" tabIndex={-1} className="flex-1 overflow-y-auto overscroll-y-contain p-6">
-          {/* Inside <main> rather than around the whole shell, so the sidebar and header stay
-              rendered while the session is being restored -- the chrome is not what needs
-              guarding, the panels that fetch are. */}
-          <AuthBoundary>
-            <RoleNotice />
-            <AiLimitNotice />
-            <ProjectGuard>{children}</ProjectGuard>
-          </AuthBoundary>
-        </main>
-      </div>
+      <ShellHeader />
+      <main id="main" tabIndex={-1} className="fg-main">
+        <AuthBoundary>
+          <RoleNotice />
+          <AiLimitNotice />
+          <ProjectGuard>
+            <SectionFrame>{children}</SectionFrame>
+          </ProjectGuard>
+        </AuthBoundary>
+      </main>
+      <BottomBar />
+      <RunSignal />
+      <CommandFinder />
       <LiveUpdates />
       <EngineerPanel />
     </div>

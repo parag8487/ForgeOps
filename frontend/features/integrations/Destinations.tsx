@@ -119,7 +119,7 @@ export function GitHubDestination({
   const [picked, setPicked] = useState<RepositoryItem | null>(null);
   if (link.data && !link.data.connected) {
     return (
-      <p className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
+      <p className="fg-note">
         No GitHub account is connected yet, so nothing can be sent there.{" "}
         <Link href="/settings/integrations" className="font-medium underline underline-offset-4">
           Connect GitHub
@@ -206,7 +206,7 @@ export function GitHubDestination({
                     .value as GitHubConfig["repository_visibility"],
                 })
               }
-              className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+              className="fg-field"
             >
               <option value="private">Only you (private)</option>
               <option value="public">Everybody (public)</option>
@@ -259,7 +259,7 @@ export function VercelDestination({
   const link = useVercelLink();
   if (link.data && !link.data.connected) {
     return (
-      <p className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
+      <p className="fg-note">
         No Vercel token is stored yet, so nothing can be deployed there.{" "}
         <Link href="/settings/integrations" className="font-medium underline underline-offset-4">
           Connect Vercel
@@ -283,7 +283,7 @@ export function VercelDestination({
           onChange={(event) =>
             onChange({ ...value, production_deploy: event.target.value === "production" })
           }
-          className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+          className="fg-field"
         >
           <option value="preview">Preview, on an address of its own</option>
           <option value="production">Production</option>

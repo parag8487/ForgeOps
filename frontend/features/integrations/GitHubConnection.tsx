@@ -22,6 +22,7 @@
  * form gives: no route returns it, and a reveal affordance is the one that ends up in a screenshot.
  */
 
+import { onDay } from "@/lib/when";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -123,7 +124,7 @@ export function GitHubConnection() {
 
   if (status.isPending) {
     return (
-      <div className="flex items-center gap-2 rounded-lg border border-border p-4 text-sm text-muted-foreground">
+      <div className="flex items-center gap-2 py-4 text-sm text-ink-2">
         <p data-testid="github-link-loading">Checking the GitHub connection…</p>
       </div>
     );
@@ -132,7 +133,7 @@ export function GitHubConnection() {
     // A session that ended is ordinary, and nothing a screen reader has to interrupt anybody for.
     const ended = status.error instanceof ApiProblemError && status.error.problem.status === 401;
     return (
-      <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-4 text-sm text-destructive">
+      <div className="border-l-2 border-bad pl-4 text-sm text-bad">
         <p data-testid="github-link-error" role={ended ? undefined : "alert"}>
           The GitHub connection status could not be read: {describe(status.error)}
         </p>
@@ -146,11 +147,9 @@ export function GitHubConnection() {
     return (
       <Card data-testid="github-link-disconnected" aria-labelledby="github-connect-heading">
         <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle id="github-connect-heading" className="text-lg font-semibold">
-              Connect a GitHub account
-            </CardTitle>
-            <Badge variant="outline">Not Connected</Badge>
+          <CardTitle id="github-connect-heading">GitHub</CardTitle>
+          <div>
+            <Badge variant="outline">Not connected</Badge>
           </div>
           <CardDescription>
             Linking GitHub lets you pick a repository to clone onto your machine. It does not change
@@ -163,14 +162,14 @@ export function GitHubConnection() {
           */}
           <form
             data-testid="github-token-form"
-            className="space-y-4 rounded-lg border border-border bg-muted/20 p-4"
+            className="space-y-4"
             onSubmit={(event) => {
               event.preventDefault();
               linkWithToken.mutate();
             }}
           >
-            <div className="space-y-1.5">
-              <label htmlFor="github-token" className="block text-sm font-medium">
+            <div>
+              <label htmlFor="github-token" className="fg-label">
                 GitHub token
               </label>
               <input
@@ -182,18 +181,16 @@ export function GitHubConnection() {
                 value={token}
                 onChange={(event) => setToken(event.target.value)}
                 placeholder="Paste a token from GitHub → Settings → Developer settings"
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="fg-field font-mono"
               />
             </div>
 
-            <div className="rounded-md border border-border/60 bg-background/50 p-3 text-xs text-muted-foreground space-y-1.5">
-              <p>
-                This stays on this page — no GitHub sign-in and no account-selection screen. A
-                fine-grained token needs <strong>Contents: read</strong> and{" "}
-                <strong>Metadata: read</strong> on the repositories you want. It is encrypted before
-                it is stored and is never shown again.
-              </p>
-            </div>
+            <p className="fg-hint">
+              This stays on this page — no GitHub sign-in and no account-selection screen. A
+              fine-grained token needs <strong>Contents: read</strong> and{" "}
+              <strong>Metadata: read</strong> on the repositories you want. It is encrypted before
+              it is stored and is never shown again.
+            </p>
 
             <Button
               type="submit"
@@ -208,7 +205,7 @@ export function GitHubConnection() {
           {link.configured ? (
             <details
               data-testid="github-oauth-alternative"
-              className="rounded-lg border border-border p-4 text-sm"
+              className="border-t border-rule pt-4 text-sm"
             >
               <summary className="cursor-pointer font-medium text-foreground hover:underline">
                 Or authorise through the GitHub App
@@ -232,7 +229,7 @@ export function GitHubConnection() {
           ) : (
             <div
               data-testid="github-link-hint"
-              className="rounded-lg border border-border/80 bg-muted/40 p-3 text-xs text-muted-foreground"
+              className="border-l-2 border-rule-2 pl-4 text-xs text-ink-2"
             >
               The GitHub App route is not set up on this server, so the token above is the way to
               connect. An administrator can enable it as well: {link.configuration_hint}
@@ -240,11 +237,7 @@ export function GitHubConnection() {
           )}
 
           {error ? (
-            <div
-              data-testid="github-link-problem"
-              role="alert"
-              className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
-            >
+            <div data-testid="github-link-problem" role="alert" className="fg-note is-bad">
               {error}
             </div>
           ) : null}
@@ -256,27 +249,25 @@ export function GitHubConnection() {
   return (
     <Card data-testid="github-link-connected" aria-labelledby="github-connected-heading">
       <CardHeader>
-        <div className="flex items-center justify-between">
-          <CardTitle id="github-connected-heading" className="text-lg font-semibold">
-            Connected as {link.login}
-          </CardTitle>
+        <CardTitle id="github-connected-heading">GitHub</CardTitle>
+        <div>
           <Badge variant="success">Connected</Badge>
         </div>
         <CardDescription>
-          Your account is linked to GitHub. Repositories can be selected for project imports.
+          Connected as {link.login}. Its repositories can be chosen for a project.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 rounded-lg border border-border bg-muted/20 p-4">
+        <dl className="grid grid-cols-1 gap-4 border-t border-rule pt-4 sm:grid-cols-2">
           <div>
-            <dt className="text-xs uppercase tracking-wide text-muted-foreground">Connected</dt>
-            <dd data-testid="github-connected-at" className="mt-1 font-mono text-xs">
-              {link.connected_at ?? "unknown"}
+            <dt className="text-sm text-ink-2">Connected</dt>
+            <dd data-testid="github-connected-at" className="mt-1">
+              {link.connected_at ? onDay(link.connected_at) : "unknown"}
             </dd>
           </div>
           <div>
-            <dt className="text-xs uppercase tracking-wide text-muted-foreground">Last used</dt>
-            <dd data-testid="github-last-use" className="mt-1 text-xs">
+            <dt className="text-sm text-ink-2">Last used</dt>
+            <dd data-testid="github-last-use" className="mt-1">
               {describeLastUse(link)}
             </dd>
           </div>
@@ -284,7 +275,7 @@ export function GitHubConnection() {
 
         <Button
           type="button"
-          variant="destructive"
+          variant="outline"
           data-testid="github-disconnect"
           disabled={disconnect.isPending}
           onClick={() => disconnect.mutate()}
@@ -293,11 +284,7 @@ export function GitHubConnection() {
         </Button>
 
         {error ? (
-          <div
-            data-testid="github-link-problem"
-            role="alert"
-            className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
-          >
+          <div data-testid="github-link-problem" role="alert" className="fg-note is-bad">
             {error}
           </div>
         ) : null}
@@ -314,7 +301,7 @@ export function describeLastUse(link: GitHubLinkStatus): string {
   if (link.last_use_ok === null) {
     return "never used — the link has not made a GitHub call yet";
   }
-  const when = link.last_used_at ?? "an unknown time";
+  const when = link.last_used_at ? onDay(link.last_used_at) : "an unknown time";
   return link.last_use_ok
     ? `worked at ${when}${link.last_use_detail ? ` — ${link.last_use_detail}` : ""}`
     : `failed at ${when}${link.last_use_detail ? ` — ${link.last_use_detail}` : ""}`;

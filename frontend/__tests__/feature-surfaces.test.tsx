@@ -4,7 +4,7 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ProjectList } from "../features/projects/ProjectList";
-import { ReadinessRadarChart } from "../features/readiness/RadarChart";
+import { ReadinessBreakdown } from "../features/readiness/ReadinessBreakdown";
 import { SecretVault } from "../features/vault/SecretVault";
 import { AuditViewer } from "../features/audit/AuditViewer";
 import type { ProjectResponse } from "../features/projects/types";
@@ -94,10 +94,24 @@ describe("Frontend Feature Surfaces", () => {
     expect(screen.getByTestId("favourite-p1")).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("renders readiness radar chart component", () => {
-    const scores = [{ category: "Security", score: 90 }];
-    render(<ReadinessRadarChart scores={scores} />);
+  it("renders every category with its score", () => {
+    render(
+      <ReadinessBreakdown
+        report={{
+          project_id: "p-1",
+          score: 90,
+          level: "ready",
+          summary_report: "",
+          recommendations: [],
+          categories: { security_score: 90 },
+          indexed: true,
+          evaluated_paths: 3,
+          checks: [],
+        }}
+      />,
+    );
     expect(screen.getByText("Security")).toBeInTheDocument();
+    expect(screen.getByTestId("category-score-security")).toHaveTextContent("90/100");
   });
 
   // These two components took no props until they were converted to render real data. Both used

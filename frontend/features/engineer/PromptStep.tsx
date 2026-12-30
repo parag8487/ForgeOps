@@ -70,7 +70,7 @@ export function PromptStep({
       ) : (
         <>
           <div className="space-y-2">
-            <label htmlFor="plan-prompt" className="block text-sm font-medium">
+            <label htmlFor="plan-prompt" className="fg-label">
               This is exactly what the files will be written from
             </label>
             <Textarea

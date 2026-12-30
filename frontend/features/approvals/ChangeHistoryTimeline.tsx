@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { api, queryKeys } from "@/lib/api";
 import { AsyncState } from "@/components/ui/async-state";
+import { onDay } from "@/lib/when";
 
 /**
  * Change sets for one project, over time, with what each status MEANS — phases.md §1.6.
@@ -102,41 +103,41 @@ export function ChangeHistoryTimeline({ projectId }: { projectId: string }) {
       emptyMessage="No change set has ever been submitted for this project. Generation is what creates one."
       label="change history"
     >
-      <ol className="relative space-y-4 border-l border-border pl-6" data-testid="change-history">
+      <ol className="relative space-y-6 border-l border-rule pl-6" data-testid="change-history">
         {history.data?.change_sets.map((changeSet) => (
           <li key={changeSet.id} className="relative">
-            {/* Decorative only — the status is stated in text below, so the marker carries no
-                information a sighted user gets and a screen-reader user does not. */}
+            {/* Decorative only — the status is stated in text below. */}
             <span
               aria-hidden="true"
               className={
                 TERMINAL.has(changeSet.status)
-                  ? "absolute -left-[1.6rem] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-border bg-background"
-                  : "absolute -left-[1.6rem] top-1.5 h-2.5 w-2.5 rounded-full bg-primary"
+                  ? "absolute -left-[1.6rem] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-rule-2 bg-paper"
+                  : "absolute -left-[1.6rem] top-1.5 h-2.5 w-2.5 rounded-full bg-ink"
               }
             />
-            <div className="rounded-lg border border-border bg-background p-3 text-sm">
+            <div className="border-b border-rule pb-5 text-sm">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <p className="font-medium">
+                <p className="font-medium text-ink">
                   <span data-testid={`status-${changeSet.id}`}>{changeSet.status}</span>
-                  <span className="ml-2 text-xs font-normal text-muted-foreground">
+                  <span className="ml-2 text-xs font-normal text-ink-2">
                     from {changeSet.origin}
                   </span>
                 </p>
                 <time
-                  className="font-mono text-xs text-muted-foreground"
+                  className="fg-mono text-ink-2"
                   dateTime={changeSet.created_at}
+                  title={changeSet.created_at}
                 >
-                  {changeSet.created_at}
+                  {onDay(changeSet.created_at)}
                 </time>
               </div>
 
-              <p className="mt-1 text-muted-foreground">
+              <p className="mt-1 max-w-[65ch] text-ink-2">
                 {CHANGE_SET_STATUS_MEANING[changeSet.status] ??
                   "This status has no description in the UI, so only the stored value is shown rather than a guess at its meaning."}
               </p>
 
-              <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted-foreground">
+              <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-xs text-ink-2">
                 <div className="flex gap-1.5">
                   <dt className="font-medium">Blast radius</dt>
                   <dd>
@@ -147,7 +148,9 @@ export function ChangeHistoryTimeline({ projectId }: { projectId: string }) {
                   <div className="flex gap-1.5">
                     <dt className="font-medium">Applied</dt>
                     <dd>
-                      <time dateTime={changeSet.applied_at}>{changeSet.applied_at}</time>
+                      <time dateTime={changeSet.applied_at} title={changeSet.applied_at}>
+                        {onDay(changeSet.applied_at)}
+                      </time>
                     </dd>
                   </div>
                 ) : null}

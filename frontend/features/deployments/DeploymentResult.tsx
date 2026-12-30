@@ -250,9 +250,9 @@ export function DeploymentLogStream({
   return (
     <div
       data-testid="deployment-log"
-      className="rounded-lg border border-zinc-800 bg-zinc-950 p-3 text-xs text-zinc-200"
+      className="rounded-xl border border-stage-rule bg-stage p-3 text-xs text-stage-ink"
     >
-      <p data-testid="deployment-log-state" className="pb-2 text-zinc-400">
+      <p data-testid="deployment-log-state" className="pb-2 text-stage-ink-2">
         {state === "open"
           ? "Live from the agent"
           : state === "closed"
@@ -260,7 +260,7 @@ export function DeploymentLogStream({
             : "The connection was lost and is being restored. The deployment goes on."}
       </p>
       {lines.length === 0 ? (
-        <p data-testid="deployment-log-empty" className="font-mono text-zinc-500">
+        <p data-testid="deployment-log-empty" className="font-mono text-stage-ink-2">
           Nothing yet.
         </p>
       ) : (

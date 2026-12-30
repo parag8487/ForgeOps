@@ -3,7 +3,7 @@ import { test, expect } from "@playwright/test";
 /**
  * WHY THIS FILE FULFILS ONE REQUEST, AND EXACTLY ONE
  *
- * These tests assert the authenticated shell: the sidebar, its nine entries, the skip link, the
+ * These tests assert the authenticated shell: the bar, its six areas and their pages, the skip link, the
  * theme toggle, and one `h1` per route. Reaching that shell needs a session, and this job runs with
  * no backend at all -- that is the point of it, it is the fast gate.
  *
@@ -54,8 +54,10 @@ test.describe("Shell layout", () => {
     await expect(skipLink).toHaveText("Skip to main content");
   });
 
-  test("Home link is keyboard activatable and has aria-current=page at /", async ({ page }) => {
-    const homeLink = page.getByRole("link", { name: "Home" });
+  test("Dashboard link is keyboard activatable and has aria-current=page at /", async ({
+    page,
+  }) => {
+    const homeLink = page.getByRole("link", { name: "Dashboard", exact: true });
     await expect(homeLink).toBeVisible();
     await expect(homeLink).toHaveAttribute("aria-current", "page");
     await expect(homeLink).toHaveAttribute("href", "/");
@@ -66,9 +68,10 @@ test.describe("Shell layout", () => {
     await expect(page).toHaveURL("/");
   });
 
-  test("active styling is applied to Home at /", async ({ page }) => {
-    const homeLink = page.getByRole("link", { name: "Home" });
-    await expect(homeLink).toHaveClass(/bg-sidebar-accent/);
+  test("active styling is applied to Dashboard at /", async ({ page }) => {
+    const homeLink = page.getByRole("link", { name: "Dashboard", exact: true });
+    await expect(homeLink).toHaveAttribute("aria-current", "page");
+    await expect(homeLink).toHaveClass(/fg-nav-item/);
   });
 
   test("landmarks are correct: nav[Primary], main[#main]", async ({ page }) => {
@@ -87,24 +90,30 @@ test.describe("Shell layout", () => {
     const themeToggle = page.getByRole("button", { name: /theme/i });
     await expect(themeToggle).toBeVisible();
 
-    // Click to change theme
-    await themeToggle.click();
+    const html = page.locator("html");
+    const wasDark = ((await html.getAttribute("class")) ?? "").includes("dark");
 
-    // Verify the html element has dark class
-    const htmlClass = await page.locator("html").getAttribute("class");
-    const isDark = htmlClass?.includes("dark");
+    // Click to change theme; wait for the View Transition callback to flip the html class.
+    await themeToggle.click();
+    if (wasDark) {
+      await expect(html).not.toHaveClass(/\bdark\b/);
+    } else {
+      await expect(html).toHaveClass(/\bdark\b/);
+    }
 
     // Reload and check persistence
     await page.reload();
-    const htmlClassAfterReload = await page.locator("html").getAttribute("class");
-    const isDarkAfterReload = htmlClassAfterReload?.includes("dark");
-    expect(isDarkAfterReload).toBe(isDark);
+    if (wasDark) {
+      await expect(html).not.toHaveClass(/\bdark\b/);
+    } else {
+      await expect(html).toHaveClass(/\bdark\b/);
+    }
   });
 
   test("no placeholder or disabled navigation items", async ({ page }) => {
     const nav = page.getByRole("navigation", { name: "Primary" });
     // Exact rather than `>= 1`, so that an entry without a page behind it fails here.
-    await expect(nav.locator("a")).toHaveCount(ROUTES.length);
+    await expect(nav.locator("a")).toHaveCount(AREAS.length);
     // No disabled elements
     const disabled = nav.locator('[aria-disabled="true"], [disabled]');
     await expect(disabled).toHaveCount(0);
@@ -119,7 +128,7 @@ test.describe("Shell layout", () => {
 /**
  * The routes, and the honesty rule they exist to enforce.
  *
- * Every sidebar entry must reach a real page with exactly one `h1`, and no page may render
+ * Every entry of the navigation must reach a real page with exactly one `h1`, and no page may render
  * fabricated data. The second half is what these tests are really for: the dashboard used to
  * render a hardcoded project with a readiness score of 95 that no backend had computed, and three
  * feature modules shipped invented content. So `sampleProjects` must not come back, and the
@@ -129,42 +138,55 @@ test.describe("Shell layout", () => {
  * a Problem Details panel, never a fallback fixture.
  */
 const ROUTES = [
-  { path: "/", nav: "Home" },
-  { path: "/onboarding", nav: "Getting started" },
-  { path: "/projects", nav: "Projects" },
-  { path: "/readiness", nav: "Readiness" },
-  { path: "/deploy", nav: "Deploy" },
-  { path: "/deployments", nav: "Deployments" },
-  { path: "/approvals", nav: "Approvals" },
-  { path: "/policies", nav: "Policies" },
-  { path: "/lessons", nav: "Lessons" },
-  { path: "/vault", nav: "Vault" },
-  { path: "/monitoring", nav: "Monitoring" },
-  { path: "/incidents", nav: "Incidents" },
-  { path: "/pairing", nav: "Pairing" },
-  { path: "/analysis", nav: "Plan analysis" },
-  { path: "/models", nav: "AI models" },
-  { path: "/audit", nav: "Audit" },
-  { path: "/settings/integrations", nav: "Integrations" },
+  { path: "/", nav: "Dashboard", area: "Dashboard" },
+  { path: "/deploy", nav: "Deploy", area: "Deploy" },
+  { path: "/deployments", nav: "Deployments", area: "Deployments" },
+  { path: "/incidents", nav: "Incidents", area: "Deployments" },
+  { path: "/monitoring", nav: "Monitoring", area: "Deployments" },
+  { path: "/projects", nav: "Projects", area: "Projects" },
+  { path: "/readiness", nav: "Readiness", area: "Projects" },
+  { path: "/vault", nav: "Vault", area: "Projects" },
+  { path: "/approvals", nav: "Approvals", area: "Approvals" },
+  { path: "/settings", nav: "Overview", area: "Settings" },
+  { path: "/onboarding", nav: "Getting started", area: "Settings" },
+  { path: "/models", nav: "AI models", area: "Settings" },
+  { path: "/pairing", nav: "Pairing", area: "Settings" },
+  { path: "/settings/integrations", nav: "Integrations", area: "Settings" },
+  { path: "/policies", nav: "Policies", area: "Settings" },
+  { path: "/lessons", nav: "Lessons", area: "Settings" },
+  { path: "/analysis", nav: "Plan analysis", area: "Settings" },
+  { path: "/audit", nav: "Audit", area: "Settings" },
 ] as const;
+const AREAS = [...new Set(ROUTES.map((one) => one.area))];
 
 test.describe("Feature routes", () => {
-  for (const { path, nav } of ROUTES) {
+  for (const { path, nav, area } of ROUTES) {
     test(`${path} renders, has one h1, and marks its nav item current`, async ({ page }) => {
       const response = await page.goto(path);
       expect(response?.status()).toBeLessThan(400);
-
       await expect(page.locator("h1")).toHaveCount(1);
 
-      const link = page.getByRole("link", { name: nav, exact: true });
-      await expect(link).toHaveAttribute("aria-current", "page");
+      const primary = page.getByRole("navigation", { name: "Primary" });
+      await expect(primary.locator("[aria-current]")).toHaveText(new RegExp(`^${area}`));
+      const own =
+        nav === area
+          ? primary.getByRole("link", { name: nav, exact: true })
+          : page.getByRole("navigation", { name: area }).getByRole("link", { name: nav });
+      await expect(own).toHaveAttribute("aria-current", "page");
     });
   }
 
-  test("every sidebar entry navigates to a live route", async ({ page }) => {
+  test("every navigation entry navigates to a live route", async ({ page }) => {
     await page.goto("/");
-    for (const { path, nav } of ROUTES.slice(1)) {
-      await page.getByRole("link", { name: nav, exact: true }).click();
+    const primaryNav = page.getByRole("navigation", { name: "Primary" });
+    for (const { path, nav, area } of ROUTES) {
+      await primaryNav.getByRole("link", { name: area }).first().click();
+      if (nav !== area) {
+        await page
+          .getByRole("navigation", { name: area })
+          .getByRole("link", { name: nav, exact: true })
+          .click();
+      }
       await expect(page).toHaveURL(path);
       await expect(page.locator("h1")).toHaveCount(1);
     }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { PageHead, Section } from "@/components/ui/page";
 import { useQuery } from "@tanstack/react-query";
 import { api, queryKeys } from "@/lib/api";
 import { AsyncState } from "@/components/ui/async-state";
@@ -22,7 +23,7 @@ export default function LessonsPage() {
   const offered = lessons.filter((one) => one.rule_state === "offered");
   const others = lessons.filter((one) => one.rule_state !== "offered");
   const list = (ones: Lesson[], id: string) => (
-    <ul className="space-y-3" data-testid={id}>
+    <ul className="fg-rows" data-testid={id}>
       {ones.map((one) => (
         <LessonCard key={one.id} lesson={one} mayChange={mayChange} mayDecide={mayDecide} />
       ))}
@@ -30,15 +31,12 @@ export default function LessonsPage() {
   );
 
   return (
-    <div className="max-w-4xl space-y-8">
-      <div className="max-w-2xl">
-        <h1 className="text-2xl font-bold tracking-tight">Lessons</h1>
-        <p className="mt-1 text-muted-foreground">
-          When a deployment fails, the engineer finds the cause and corrects it. If it then really
-          runs, what it learned is kept here and used for your other projects.
-        </p>
-        {reason ? <p className="mt-2 text-sm text-muted-foreground">{reason}</p> : null}
-      </div>
+    <div className="fg-page">
+      <PageHead title="Lessons">
+        When a deployment fails, the engineer finds the cause and corrects it. When it then runs,
+        what was learned is kept here for your other projects.{" "}
+        {reason ? <p className="mt-2 text-sm text-ink-2">{reason}</p> : null}
+      </PageHead>
 
       <AsyncState
         isPending={learned.isPending}
@@ -48,40 +46,29 @@ export default function LessonsPage() {
         label="lessons"
       >
         {learned.data ? (
-          <div className="space-y-8">
-            <section className="space-y-3" aria-labelledby="better">
-              <h2 id="better" className="text-lg font-semibold">
-                Is it getting better?
-              </h2>
+          <div>
+            <Section title="Is it getting better?">
               <Measured values={learned.data.measured} />
-            </section>
+            </Section>
 
             {offered.length > 0 ? (
-              <section className="space-y-3" aria-labelledby="offered">
-                <h2 id="offered" className="text-lg font-semibold">
-                  Could become a rule
-                </h2>
-                {list(offered, "offered-list")}
-              </section>
+              <Section title="Could become a rule">{list(offered, "offered-list")}</Section>
             ) : null}
 
-            <section className="space-y-3" aria-labelledby="learned">
-              <h2 id="learned" className="text-lg font-semibold">
-                What it has learned
-              </h2>
+            <Section title="What it has learned">
               {others.length > 0 ? (
                 list(others, "lesson-list")
               ) : (
-                <p className="text-sm text-muted-foreground" data-testid="no-lessons">
+                <p className="max-w-[65ch] text-sm text-ink-2" data-testid="no-lessons">
                   {offered.length > 0
                     ? "Nothing else so far."
                     : "Nothing so far. The first lesson comes with the first deployment that fails, is repaired and then runs."}
                 </p>
               )}
-              <p className="text-xs text-muted-foreground">
+              <p className="max-w-[65ch] text-xs text-ink-2">
                 Lessons stay inside your organisation. They hold no code, no names and no passwords.
               </p>
-            </section>
+            </Section>
           </div>
         ) : null}
       </AsyncState>

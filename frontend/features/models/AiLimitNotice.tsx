@@ -40,8 +40,8 @@ export function AiLimitNotice() {
       className={cn(
         "mb-6 flex items-start gap-2.5 rounded-lg border px-4 py-3 text-sm",
         data.nothing_left
-          ? "border-rose-500/50 bg-rose-500/10"
-          : "border-amber-500/40 bg-amber-500/10",
+          ? "border-bad/50 bg-bad-soft text-ink"
+          : "border-rule-2 bg-surface text-ink",
       )}
     >
       <Gauge className="mt-0.5 size-4 shrink-0" aria-hidden />

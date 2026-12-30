@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { Section } from "@/components/ui/page";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Undo2 } from "lucide-react";
@@ -68,15 +69,9 @@ export function History({
     onSettled: () => client.invalidateQueries({ queryKey: queryKeys.deployments.all }),
   });
   return (
-    <section aria-labelledby="history" className="space-y-3">
-      <h2 id="history" className="text-base font-semibold">
-        History
-      </h2>
+    <Section title="History" about="Everything that was delivered here, and the way back to it.">
       {goBack.error ? <Problem text={problemText(goBack.error)} /> : null}
-      <ol
-        data-testid="place-history"
-        className="divide-y divide-border rounded-lg border border-border"
-      >
+      <ol data-testid="place-history" className="fg-rows">
         {all.map((one) => {
           const removes = Boolean(one.delivery?.destroy);
           const state = stateOf(one.status, removes);
@@ -89,7 +84,7 @@ export function History({
               key={one.id}
               data-testid={`history-${one.id}`}
               aria-current={one.id === shown.id ? "true" : undefined}
-              className="flex flex-wrap items-center justify-between gap-3 p-3 text-sm aria-[current]:bg-muted/40"
+              className="fg-row justify-between"
             >
               <div className="min-w-0 space-y-0.5">
                 <p className="flex flex-wrap items-center gap-2">
@@ -119,7 +114,7 @@ export function History({
           );
         })}
       </ol>
-    </section>
+    </Section>
   );
 }
 
@@ -163,25 +158,23 @@ export function Events({ projectId, deployment }: { projectId: string; deploymen
   const list = events.data?.events ?? [];
   if (list.length === 0) return null;
   return (
-    <section aria-labelledby="events" className="space-y-3">
-      <h2 id="events" className="text-base font-semibold">
-        Who did what
-      </h2>
-      <ol className="space-y-2 text-sm" data-testid="deployment-events">
-        {list.map((one) => (
-          <li key={one.id}>
-            <span className="font-medium">{one.by ?? "ForgeOps"}</span> {DID[one.what] ?? one.what}{" "}
-            {CAME_OF_IT[one.status] ? `(${CAME_OF_IT[one.status]}) ` : ""}
-            <span className="text-muted-foreground" title={onDay(one.at)}>
-              {ago(one.at)}.
-            </span>
-            {one.said ? <span className="block text-muted-foreground">{one.said}</span> : null}
-            {one.error ? (
-              <span className="block text-rose-700 dark:text-rose-400">{one.error}</span>
-            ) : null}
-          </li>
-        ))}
-      </ol>
-    </section>
+    <Section title="Who did what">
+      <div className="space-y-3">
+        <ol className="space-y-2 text-sm" data-testid="deployment-events">
+          {list.map((one) => (
+            <li key={one.id}>
+              <span className="font-medium">{one.by ?? "ForgeOps"}</span>{" "}
+              {DID[one.what] ?? one.what}{" "}
+              {CAME_OF_IT[one.status] ? `(${CAME_OF_IT[one.status]}) ` : ""}
+              <span className="text-muted-foreground" title={onDay(one.at)}>
+                {ago(one.at)}.
+              </span>
+              {one.said ? <span className="block text-muted-foreground">{one.said}</span> : null}
+              {one.error ? <span className="block text-bad">{one.error}</span> : null}
+            </li>
+          ))}
+        </ol>
+      </div>
+    </Section>
   );
 }

@@ -8,6 +8,7 @@ import { useCurrentProjectStore } from "@/lib/current-project";
 import { getAccessToken } from "@/lib/session";
 import { readSSEResponse } from "@/lib/sse-reader";
 import { tellUser, type Remark } from "@/lib/told";
+import { useLiveRunsStore } from "./live-runs-store";
 
 interface Change {
   topic: string;
@@ -42,6 +43,8 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export function LiveUpdates() {
   const queryClient = useQueryClient();
   const forget = useCurrentProjectStore((state) => state.forget);
+  const recordRun = useLiveRunsStore((state) => state.record);
+  const removeRun = useLiveRunsStore((state) => state.remove);
 
   useEffect(() => {
     let over = false;
@@ -52,6 +55,10 @@ export function LiveUpdates() {
       const keys = new Map<string, QueryKey>();
       for (const change of changes) {
         if (change.topic === "projects" && change.gone) forget(change.id);
+        if (change.topic === "runs") {
+          if (change.gone) removeRun(change.id);
+          else if (change.project_id) recordRun(change.project_id, change.id);
+        }
         for (const key of SHOWN_OF[change.topic]?.(change.project_id ?? "") ?? []) {
           keys.set(JSON.stringify(key), key);
         }
@@ -104,6 +111,6 @@ export function LiveUpdates() {
       document.removeEventListener("visibilitychange", hide);
       window.removeEventListener("storage", follow);
     };
-  }, [queryClient, forget]);
+  }, [queryClient, forget, recordRun, removeRun]);
   return null;
 }

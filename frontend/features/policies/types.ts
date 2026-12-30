@@ -53,22 +53,22 @@ export interface Change {
 export const ANSWERS: Record<string, { label: string; tone: string }> = {
   allow: {
     label: "Allowed",
-    tone: "border-emerald-600/40 bg-emerald-600/10 text-emerald-700 dark:text-emerald-400",
+    tone: "border-rule-2 bg-sunk text-ink",
   },
   deny: {
     label: "Refused",
-    tone: "border-red-600/40 bg-red-600/10 text-red-700 dark:text-red-400",
+    tone: "border-bad/40 bg-bad-soft text-bad",
   },
   require_approval: {
     label: "Needs a yes",
-    tone: "border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-400",
+    tone: "border-rule-2 bg-surface text-ink",
   },
   require_second_person: {
     label: "Needs a second person",
-    tone: "border-amber-500/50 bg-amber-500/10 text-amber-800 dark:text-amber-400",
+    tone: "border-rule-2 bg-surface text-ink",
   },
   none: {
     label: "No answer, so refused",
-    tone: "border-red-600/40 bg-red-600/10 text-red-700 dark:text-red-400",
+    tone: "border-bad/40 bg-bad-soft text-bad",
   },
 };

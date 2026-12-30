@@ -124,8 +124,8 @@ export function CustomEndpointForm() {
   });
 
   return (
-    <section className="rounded-lg border border-border bg-background p-4">
-      <h2 className="text-sm font-semibold">Add your own model</h2>
+    <section className="fg-panel">
+      <h2 className="fg-h2">Add your own model</h2>
       <p className="mt-1 text-xs text-muted-foreground">
         Any server speaking the OpenAI-compatible <code>/chat/completions</code> API — another
         Ollama or vLLM host, a gateway, or a provider this release does not ship a tier for. It
@@ -143,7 +143,7 @@ export function CustomEndpointForm() {
             value={id}
             onChange={(event) => setId(event.target.value)}
             placeholder="my-local-qwen"
-            className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1 text-xs"
+            className="fg-field"
             data-testid="custom-id"
           />
           <p className="mt-1 text-xs text-muted-foreground">
@@ -160,7 +160,7 @@ export function CustomEndpointForm() {
             value={model}
             onChange={(event) => setModel(event.target.value)}
             placeholder="qwen2.5-coder:7b"
-            className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1 text-xs"
+            className="fg-field"
             data-testid="custom-model"
           />
           <p className="mt-1 text-xs text-muted-foreground">
@@ -178,7 +178,7 @@ export function CustomEndpointForm() {
             value={baseUrl}
             onChange={(event) => setBaseUrl(event.target.value)}
             placeholder="http://host.docker.internal:11434/v1"
-            className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1 text-xs"
+            className="fg-field"
             data-testid="custom-base-url"
           />
           <p className="mt-1 text-xs text-muted-foreground">
@@ -194,7 +194,7 @@ export function CustomEndpointForm() {
             id="custom-tier"
             value={tier}
             onChange={(event) => setTier(event.target.value)}
-            className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1 text-xs"
+            className="fg-field"
             data-testid="custom-tier"
           >
             {TIERS.map((name) => (
@@ -219,7 +219,7 @@ export function CustomEndpointForm() {
             spellCheck={false}
             value={credential}
             onChange={(event) => setCredential(event.target.value)}
-            className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1 text-xs"
+            className="fg-field"
             data-testid="custom-credential"
           />
           <p className="mt-1 text-xs text-muted-foreground">
@@ -257,7 +257,7 @@ export function CustomEndpointForm() {
 
       {probe !== null ? (
         <div
-          className={probe.ok ? "mt-2 text-xs text-emerald-600" : "mt-2 text-xs text-destructive"}
+          className={probe.ok ? "mt-2 text-xs text-ink font-medium" : "mt-2 text-xs text-bad"}
           data-testid="custom-probe-result"
         >
           <p className="font-medium">
@@ -275,22 +275,18 @@ export function CustomEndpointForm() {
       ) : null}
 
       {saved !== null ? (
-        <p className="mt-2 text-xs text-amber-600" data-testid="custom-saved">
+        <p className="mt-2 text-xs text-ink-2" data-testid="custom-saved">
           Saved <code>{saved}</code>. It will not serve traffic until the backend restarts — the
           router and the circuit breakers are built from the tier configuration at start-up.
         </p>
       ) : null}
 
       <div className="mt-4">
-        <h3 className="text-xs font-semibold">Endpoints you have added</h3>
+        <h3 className="fg-h3">Endpoints you have added</h3>
         {existing.data && existing.data.length > 0 ? (
           <ul className="mt-2 space-y-1" data-testid="custom-list">
             {existing.data.map((endpoint) => (
-              <li
-                key={endpoint.id}
-                className="flex flex-wrap items-baseline justify-between gap-2 rounded-md border border-border px-2 py-1 text-xs"
-                data-testid={`custom-row-${endpoint.id}`}
-              >
+              <li key={endpoint.id} className="fg-tag" data-testid={`custom-row-${endpoint.id}`}>
                 <span>
                   <code>{endpoint.id}</code> → <code>{endpoint.model}</code> at{" "}
                   <code>{endpoint.base_url}</code>

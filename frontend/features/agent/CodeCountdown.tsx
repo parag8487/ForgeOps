@@ -13,6 +13,7 @@
  * So: seconds remaining, updated every second, and a re-mint button in place the moment it expires.
  */
 
+import { Button } from "@/components/ui/button";
 import { useEffect, useState } from "react";
 
 /** Below this, the code is nearly gone and the display says so more loudly. */
@@ -77,20 +78,20 @@ export function CodeCountdown({
         data-testid="code-expired"
         role="status"
         aria-live="polite"
-        className="space-y-2 rounded-md border border-destructive/40 bg-destructive/5 p-2"
+        className="fg-note is-bad space-y-2"
       >
         <p className="text-xs font-semibold">
           This code has expired. Codes last five minutes and cannot be extended.
         </p>
-        <button
+        <Button
           type="button"
           onClick={onRemint}
           disabled={isReminting}
           data-testid="remint-code"
-          className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          size="sm"
         >
           {isReminting ? "Minting…" : "Mint a new code"}
-        </button>
+        </Button>
       </div>
     );
   }

@@ -12,9 +12,9 @@ export function RoleNotice() {
     <p
       role="note"
       data-testid="role-notice"
-      className="mb-6 flex items-start gap-2.5 rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm"
+      className="mb-6 flex items-start gap-2.5 rounded-xl border border-rule-2 bg-surface px-4 py-3 text-sm text-ink"
     >
-      <Eye className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <Eye className="mt-0.5 size-4 shrink-0 text-ink-2" aria-hidden />
       <span>
         You are signed in as a viewer. You can look at everything and ask the engineer about it, and
         you cannot change anything. An administrator can give you another role.

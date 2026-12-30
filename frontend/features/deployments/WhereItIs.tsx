@@ -18,38 +18,29 @@ export function WhereItIs({ places }: { places: DeliveredPlace[] }) {
   if (places.length === 0) return null;
   const there = places.filter((one) => one.state === "online" || one.state === "sent").length;
   return (
-    <section
-      aria-labelledby="where-it-is"
-      data-testid="run-places"
-      className="overflow-hidden rounded-xl border border-border bg-card"
-    >
-      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border px-5 py-3">
-        <h2 id="where-it-is" className="text-base font-semibold">
+    <section aria-labelledby="where-it-is" data-testid="run-places" className="space-y-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="where-it-is" className="fg-h2">
           Where it is
         </h2>
-        <p className="text-sm tabular-nums text-muted-foreground">
+        <p className="fg-mono text-ink-2">
           {there} of {places.length} {places.length === 1 ? "place" : "places"} done
         </p>
       </div>
-      <ul>
+      <ul className="divide-y divide-rule border-t border-rule">
         {places.map((place) => (
           <li
             key={place.stage}
             data-testid={`place-${place.kind}`}
             data-status={place.state === "working" ? "running" : place.state}
-            className="flex items-start gap-3 border-b border-border px-5 py-3.5 last:border-b-0"
+            className="flex items-start gap-3 py-3.5"
           >
             <Mark state={place.state} />
             <div className="min-w-0 flex-1 space-y-1">
               <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
                 <span className="font-medium first-letter:uppercase">{place.place}</span>
                 <span
-                  className={cn(
-                    "text-xs",
-                    place.state === "failed"
-                      ? "text-rose-700 dark:text-rose-400"
-                      : "text-muted-foreground",
-                  )}
+                  className={cn("text-xs", place.state === "failed" ? "text-bad" : "text-ink-2")}
                 >
                   {STATES[place.state]}
                 </span>
@@ -70,7 +61,7 @@ export function WhereItIs({ places }: { places: DeliveredPlace[] }) {
                 </p>
               ) : null}
               {place.error ? (
-                <p className="line-clamp-3 whitespace-pre-wrap break-words text-xs text-muted-foreground">
+                <p className="line-clamp-3 whitespace-pre-wrap break-words text-xs text-ink-2">
                   {place.error}
                 </p>
               ) : null}
@@ -85,11 +76,10 @@ export function WhereItIs({ places }: { places: DeliveredPlace[] }) {
 function Mark({ state }: { state: DeliveredPlace["state"] }) {
   const look = "mt-0.5 size-4 shrink-0";
   if (state === "online" || state === "sent")
-    return <CircleCheck aria-hidden className={cn(look, "text-emerald-600")} />;
-  if (state === "failed") return <CircleX aria-hidden className={cn(look, "text-rose-600")} />;
+    return <CircleCheck aria-hidden className={cn(look, "text-ink")} />;
+  if (state === "failed") return <CircleX aria-hidden className={cn(look, "text-bad")} />;
   if (state === "working")
-    return <Loader2 aria-hidden className={cn(look, "animate-spin text-sky-600")} />;
-  if (state === "waiting")
-    return <Circle aria-hidden className={cn(look, "text-muted-foreground/50")} />;
-  return <Minus aria-hidden className={cn(look, "text-muted-foreground")} />;
+    return <Loader2 aria-hidden className={cn(look, "animate-spin text-hot-ink")} />;
+  if (state === "waiting") return <Circle aria-hidden className={cn(look, "text-rule-2")} />;
+  return <Minus aria-hidden className={cn(look, "text-ink-2")} />;
 }

@@ -55,7 +55,7 @@ export default defineConfig({
         },
         {
           name: "smoke",
-          testMatch: /shell\.spec\.ts/,
+          testMatch: /(shell|forge-light)\.spec\.ts/,
           use: { ...devices["Desktop Chrome"] },
         },
         {
@@ -130,7 +130,7 @@ export default defineConfig({
     : [
         {
           name: "smoke",
-          testMatch: /shell\.spec\.ts/,
+          testMatch: /(shell|forge-light)\.spec\.ts/,
           use: { ...devices["Desktop Chrome"] },
         },
       ],

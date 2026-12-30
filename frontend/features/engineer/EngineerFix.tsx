@@ -124,11 +124,7 @@ function Found({ diagnosis }: { diagnosis: Diagnosis }) {
         {diagnosis.cause}{" "}
         <span className="text-muted-foreground">{SURE[diagnosis.sure] ?? ""}</span>
       </p>
-      {diagnosis.log_quote ? (
-        <pre className="overflow-x-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-mono text-xs">
-          {diagnosis.log_quote}
-        </pre>
-      ) : null}
+      {diagnosis.log_quote ? <pre className="fg-code">{diagnosis.log_quote}</pre> : null}
       <Seen evidence={diagnosis.evidence} />
       {diagnosis.user_must.length > 0 ? (
         <div>

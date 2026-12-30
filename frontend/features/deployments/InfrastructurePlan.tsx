@@ -19,10 +19,10 @@ import {
 } from "./states";
 
 const WHAT = {
-  create: { word: "New", icon: Plus, look: "text-emerald-600" },
-  update: { word: "Changed", icon: Pencil, look: "text-sky-600" },
-  replace: { word: "Replaced by a new one", icon: RefreshCw, look: "text-amber-600" },
-  delete: { word: "Deleted", icon: Minus, look: "text-rose-600" },
+  create: { word: "New", icon: Plus, look: "text-ink" },
+  update: { word: "Changed", icon: Pencil, look: "text-ink-2" },
+  replace: { word: "Replaced by a new one", icon: RefreshCw, look: "text-ink" },
+  delete: { word: "Deleted", icon: Minus, look: "text-bad" },
 } as const;
 
 /**
@@ -66,10 +66,7 @@ export function InfrastructurePlan({
       ? `Make it${month ? ` for about ${month} a month` : ""}`
       : `Change it${month ? `, for about ${month} a month from then on` : ""}`;
   return (
-    <div
-      data-testid="infrastructure-plan"
-      className="space-y-4 rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 text-sm"
-    >
+    <div data-testid="infrastructure-plan" className="fg-panel space-y-4">
       <p className="font-medium">
         {report.destroys
           ? "This would delete everything the environment runs on. Nothing is deleted yet."
@@ -87,12 +84,8 @@ export function InfrastructurePlan({
         <p>You no longer pay about {dollars(report.monthly_now)} a month for it.</p>
       ) : null}
       {lost.length > 0 ? (
-        <p
-          role="alert"
-          data-testid="loses-data"
-          className="flex gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3"
-        >
-          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-rose-600 dark:text-rose-400" />
+        <p role="alert" data-testid="loses-data" className="fg-note is-bad flex gap-2">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-bad" />
           <span>
             What is stored in{" "}
             {lost.map((one) => `the ${thing(one.type)} ${one.address}`).join(", ")} is gone
@@ -181,15 +174,15 @@ export function Costs({ estimate, now }: { estimate: Estimate; now?: number }) {
         .
       </p>
       {costs.length > 0 ? (
-        <table className="w-full max-w-xl text-xs">
+        <table className="fg-table">
           <tbody>
             {costs.map((one, index) => (
-              <tr key={`${one.address}-${index}`} className="border-t border-border/60">
-                <td className="py-1 pr-3">{one.what}</td>
-                <td className="py-1 pr-3 text-muted-foreground">
+              <tr key={`${one.address}-${index}`}>
+                <td>{one.what}</td>
+                <td className="text-muted-foreground">
                   <code>{one.address}</code>
                 </td>
-                <td className="py-1 text-right tabular-nums">{dollars(one.dollars)}</td>
+                <td className="text-right">{dollars(one.dollars)}</td>
               </tr>
             ))}
           </tbody>

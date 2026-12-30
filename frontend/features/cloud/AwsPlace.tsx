@@ -66,12 +66,8 @@ export function AwsPlace({
   const list = at.accounts.data.accounts;
   const has = at.computer.data;
   return (
-    <section
-      aria-label="In AWS"
-      data-testid="aws-place"
-      className="space-y-4 rounded-lg border border-border p-4"
-    >
-      <h3 className="flex items-center gap-2 text-sm font-semibold">
+    <section aria-label="In AWS" data-testid="aws-place" className="fg-panel space-y-4">
+      <h3 className="fg-h3 flex items-center gap-2">
         <Cloud className="size-4" /> In AWS
       </h3>
       {list.length === 0 ? (
@@ -172,7 +168,7 @@ function Chooser({
             data-testid="aws-account"
             value={account.id}
             onChange={(event) => setPicked({ account: event.target.value, region: "" })}
-            className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="fg-field"
           >
             {accounts.map((one) => (
               <option key={one.id} value={one.id}>

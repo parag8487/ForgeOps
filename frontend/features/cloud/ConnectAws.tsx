@@ -99,7 +99,7 @@ export function ConnectAws({
         go();
       }}
     >
-      <fieldset className="grid gap-2 md:grid-cols-3" disabled={busy}>
+      <fieldset className="fg-options" disabled={busy}>
         <legend className="mb-2 text-sm font-medium">How should ForgeOps sign in to AWS?</legend>
         <WayCard
           way="browser"
@@ -132,7 +132,7 @@ export function ConnectAws({
       </fieldset>
 
       {way === "browser" && !has.logins.can_sign_in ? (
-        <div className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
+        <div className="fg-note space-y-2">
           <p>
             {has.logins.cli
               ? `The AWS command line on your computer is ${has.logins.cli}. Signing in with the browser came with 2.32.`
@@ -152,7 +152,7 @@ export function ConnectAws({
             data-testid="aws-profile"
             value={profile || profiles[0].name}
             onChange={(event) => setProfile(event.target.value)}
-            className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="fg-field"
           >
             {profiles.map((one) => (
               <option key={one.name} value={one.name}>

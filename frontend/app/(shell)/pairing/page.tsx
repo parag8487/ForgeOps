@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { Button } from "@/components/ui/button";
+import { More, PageHead, Section } from "@/components/ui/page";
 import { Suspense, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, queryKeys } from "@/lib/api";
@@ -13,6 +15,7 @@ import { AgentConnectPanel } from "@/features/agent/AgentConnectPanel";
 import type { ProjectPage } from "@/features/projects/types";
 import { CodeCountdown } from "@/features/agent/CodeCountdown";
 import { usePairingCodes } from "@/features/agent/pairing-code";
+import { onDay } from "@/lib/when";
 
 /**
  * Mirrors `DeviceRead` in `backend/src/auth/device_read_routes.py`.
@@ -81,142 +84,149 @@ export default function PairingPage() {
   const revoke = useCapability("revoke_device");
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Agent pairing</h1>
-        <p className="mt-1 text-muted-foreground">
-          The ForgeOps agent runs on the computer where your project is. Connect it once, and see
-          here when it was last heard from.
-        </p>
-      </div>
+    <div className="fg-page">
+      <PageHead title="Agent pairing">
+        The ForgeOps agent runs on the computer where your project lives. Connect it once and check
+        here when it was last heard from.
+      </PageHead>
 
       <Suspense fallback={null}>
         <MintPairingCode />
       </Suspense>
 
-      <AsyncState
-        isPending={devices.isPending}
-        error={devices.error}
-        isEmpty={devices.data?.devices.length === 0}
-        emptyMessage="No agent devices exist for this tenant. Mint a pairing code above; the panel beneath it prints the exact command to run on the machine that holds the working tree."
-        label="agent devices"
+      <Section
+        title="Devices"
+        about="Every computer that was ever paired, and when it was last heard from."
       >
-        <ul className="space-y-4">
-          {devices.data?.devices.map((device) => (
-            <li
-              key={device.id}
-              className="rounded-lg border border-border bg-background p-4 text-sm"
-            >
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="font-semibold">
-                  {device.platform} · {device.agent_version}
-                </h2>
-                <code className="text-xs text-muted-foreground">{device.id}</code>
-              </div>
+        <AsyncState
+          isPending={devices.isPending}
+          error={devices.error}
+          isEmpty={devices.data?.devices.length === 0}
+          emptyMessage="No agent devices exist for this tenant yet. Mint a pairing code above to connect one."
+          label="agent devices"
+        >
+          <ul className="fg-rows">
+            {devices.data?.devices.map((device) => (
+              <li key={device.id} className="py-6">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h3 className="fg-h3">
+                    {device.platform} · {device.agent_version}
+                  </h3>
+                  <code className="text-xs text-muted-foreground">{device.id}</code>
+                </div>
 
-              <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-                <dt className="font-medium">Status</dt>
-                <dd>
-                  <span data-testid={`status-${device.id}`}>{device.status}</span>
-                  <span className="ml-2 text-muted-foreground">
-                    {STATUS_MEANING[device.status]}
-                  </span>
-                </dd>
+                <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                  <dt className="font-medium">Status</dt>
+                  <dd>
+                    <span data-testid={`status-${device.id}`}>{device.status}</span>
+                    <span className="ml-2 text-muted-foreground">
+                      {STATUS_MEANING[device.status]}
+                    </span>
+                  </dd>
 
-                <dt className="font-medium">Heartbeat</dt>
-                <dd data-testid={`heartbeat-${device.id}`}>
-                  {device.heartbeat_fresh === null ? (
-                    // The case the old component could not express. Not "disconnected" — unobserved.
-                    <span>
-                      Never reported. This device has no recorded heartbeat, so nothing is known
-                      about whether it is running.
-                    </span>
-                  ) : device.heartbeat_fresh ? (
-                    <span>
-                      Heartbeating — last seen {device.seconds_since_last_seen}s ago, within the{" "}
-                      {device.heartbeat_timeout_seconds}s timeout.
-                    </span>
-                  ) : (
-                    <span>
-                      Stale — last seen {device.seconds_since_last_seen}s ago, beyond the{" "}
-                      {device.heartbeat_timeout_seconds}s timeout.
-                    </span>
-                  )}
-                </dd>
+                  <dt className="font-medium">Heartbeat</dt>
+                  <dd data-testid={`heartbeat-${device.id}`}>
+                    {device.heartbeat_fresh === null ? (
+                      // The case the old component could not express. Not "disconnected" — unobserved.
+                      <span>
+                        Never reported. This device has no recorded heartbeat, so nothing is known
+                        about whether it is running.
+                      </span>
+                    ) : device.heartbeat_fresh ? (
+                      <span>
+                        Heartbeating — last seen {device.seconds_since_last_seen}s ago, within the{" "}
+                        {device.heartbeat_timeout_seconds}s timeout.
+                      </span>
+                    ) : (
+                      <span>
+                        Stale — last seen {device.seconds_since_last_seen}s ago, beyond the{" "}
+                        {device.heartbeat_timeout_seconds}s timeout.
+                      </span>
+                    )}
+                  </dd>
 
-                <dt className="font-medium">Certificate</dt>
-                <dd>
-                  {device.cert_fingerprint ? (
+                  <dt className="font-medium">Certificate</dt>
+                  <dd>
+                    {device.cert_fingerprint ? (
+                      <>
+                        <code className="break-all text-xs">{device.cert_fingerprint}</code>
+                        {device.cert_not_after ? (
+                          <span className="ml-2 text-ink-2">
+                            expires{" "}
+                            <time dateTime={device.cert_not_after} title={device.cert_not_after}>
+                              {onDay(device.cert_not_after)}
+                            </time>
+                          </span>
+                        ) : null}
+                      </>
+                    ) : (
+                      <span className="text-muted-foreground">
+                        No certificate has been issued to this device.
+                      </span>
+                    )}
+                  </dd>
+
+                  <dt className="font-medium">Envelope sequence</dt>
+                  <dd>
+                    {device.last_seq}
+                    <span className="ml-2 text-muted-foreground">
+                      Evidence only — Redis is the authority for replay rejection.
+                    </span>
+                  </dd>
+
+                  {device.revoked_at ? (
                     <>
-                      <code className="break-all text-xs">{device.cert_fingerprint}</code>
-                      {device.cert_not_after ? (
-                        <span className="ml-2 text-muted-foreground">
-                          expires <time>{device.cert_not_after}</time>
-                        </span>
-                      ) : null}
+                      <dt className="font-medium">Revoked</dt>
+                      <dd>
+                        <time dateTime={device.revoked_at} title={device.revoked_at}>
+                          {onDay(device.revoked_at)}
+                        </time>
+                      </dd>
                     </>
-                  ) : (
-                    <span className="text-muted-foreground">
-                      No certificate has been issued to this device.
-                    </span>
-                  )}
-                </dd>
+                  ) : null}
+                </dl>
 
-                <dt className="font-medium">Envelope sequence</dt>
-                <dd>
-                  {device.last_seq}
-                  <span className="ml-2 text-muted-foreground">
-                    Evidence only — Redis is the authority for replay rejection.
-                  </span>
-                </dd>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    aria-expanded={detailId === device.id}
+                    onClick={() => setDetailId((c) => (c === device.id ? null : device.id))}
+                    data-testid={`device-detail-${device.id}`}
+                    variant="outline"
+                    size="sm"
+                  >
+                    {detailId === device.id ? "Hide detail" : "Re-read from the API"}
+                  </Button>
 
-                {device.revoked_at ? (
-                  <>
-                    <dt className="font-medium">Revoked</dt>
-                    <dd>
-                      <time>{device.revoked_at}</time>
-                    </dd>
-                  </>
-                ) : null}
-              </dl>
-
-              <div className="mt-3 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  aria-expanded={detailId === device.id}
-                  onClick={() => setDetailId((c) => (c === device.id ? null : device.id))}
-                  data-testid={`device-detail-${device.id}`}
-                  className="rounded-md border border-border px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {detailId === device.id ? "Hide detail" : "Re-read from the API"}
-                </button>
-
-                {/*
+                  {/*
                   Removed entirely for a viewer rather than disabled, because there is nothing useful
                   a viewer can do with a revoke control — and a permanently greyed button on every row
                   is visual noise that teaches people to ignore disabled states. The reason is stated
                   once below the list instead of once per row.
                 */}
-                {device.revoked_at === null && revoke.allowed ? (
-                  <button
-                    type="button"
-                    onClick={() => setRevoking(device)}
-                    data-testid={`revoke-${device.id}`}
-                    className="rounded-md border border-destructive/50 px-2 py-1 text-xs text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    Revoke
-                  </button>
-                ) : null}
-              </div>
+                  {device.revoked_at === null && revoke.allowed ? (
+                    <Button
+                      type="button"
+                      onClick={() => setRevoking(device)}
+                      data-testid={`revoke-${device.id}`}
+                      variant="outline"
+                      size="sm"
+                      className="text-bad"
+                    >
+                      Revoke
+                    </Button>
+                  ) : null}
+                </div>
 
-              {detailId === device.id ? <DeviceDetail deviceId={device.id} /> : null}
-            </li>
-          ))}
-        </ul>
-      </AsyncState>
+                {detailId === device.id ? <DeviceDetail deviceId={device.id} /> : null}
+              </li>
+            ))}
+          </ul>
+        </AsyncState>
+      </Section>
 
       {!revoke.allowed && revoke.reason ? (
-        <p role="status" className="text-xs text-muted-foreground">
+        <p role="status" className="text-xs text-ink-2">
           {revoke.reason} Revocation is not offered here rather than offered and refused.
         </p>
       ) : null}
@@ -229,24 +239,13 @@ export default function PairingPage() {
         />
       ) : null}
 
-      <aside className="rounded-lg border border-border bg-muted/30 p-4 text-xs text-muted-foreground">
-        <p className="font-medium text-foreground">
-          Why this screen reports absence rather than status.
+      <More title="How this works">
+        <p>
+          The heartbeat field separates three cases: <strong>Never reported</strong> (unobserved),{" "}
+          <strong>Stale</strong> (past timeout), and <strong>Heartbeating</strong> (fresh). A
+          pairing code is shown once and stored only as an HMAC.
         </p>
-        <p className="mt-2">
-          Until recently the pairing routes were write-only — mint a code, exchange it, revoke a
-          device — with <strong>no GET</strong>, so a paired agent could not be observed at all. The
-          component that used to be here filled that gap by asserting{" "}
-          <em>Connected &amp; Attested</em> and a fixed SPIFFE trust domain with no props and no
-          fetch: a security control reported as passing by something that could not check it.
-        </p>
-        <p className="mt-2">
-          So the heartbeat field distinguishes three cases, not two. <strong>Never reported</strong>{" "}
-          is not the same as stale, and neither is the same as heartbeating. Attestation is not
-          shown because there is no attestation surface to read; when one exists it will be a field
-          here rather than a word in a heading.
-        </p>
-      </aside>
+      </More>
     </div>
   );
 }
@@ -297,75 +296,64 @@ function MintPairingCode() {
 
   if (!allowed) {
     return (
-      <section
-        aria-labelledby="mint-heading"
-        className="rounded-lg border border-border bg-background p-4"
-      >
-        <h2 id="mint-heading" className="text-sm font-semibold">
-          Pair an agent
-        </h2>
-        <p className="mt-2 text-xs text-muted-foreground">{reason}</p>
-      </section>
+      <Section title="Pair an agent" first>
+        <p className="text-sm text-ink-2">{reason}</p>
+      </Section>
     );
   }
 
   return (
-    <section
-      aria-labelledby="mint-heading"
-      className="space-y-3 rounded-lg border border-border bg-background p-4"
-    >
-      <h2 id="mint-heading" className="text-sm font-semibold">
-        Pair an agent
-      </h2>
-      <p className="text-xs text-muted-foreground">
-        A code pairs one device to one project and expires in five minutes. Minting a new code for a
-        project revokes any code already live for it, so there is never more than one usable code
-        per project.
-      </p>
-
-      <ProjectPicker value={projectId} onChange={setProjectId} id="pairing-project" />
-
-      <button
-        type="button"
-        onClick={() => mint.mutate()}
-        disabled={projectId === "" || mint.isPending}
-        data-testid="mint-code"
-        className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    <>
+      <Section
+        title="Pair an agent"
+        about="A code pairs one device to one project and expires in five minutes."
+        first
       >
-        {mint.isPending ? "Minting…" : "Mint a pairing code"}
-      </button>
+        <div className="space-y-5">
+          <ProjectPicker value={projectId} onChange={setProjectId} id="pairing-project" />
 
-      {issued ? (
-        <div
-          // `role="alert"` and `aria-live="assertive"`: this is shown once and cannot be recovered, so
-          // a screen-reader user must hear it now rather than on next focus.
-          role="alert"
-          aria-live="assertive"
-          data-testid="pairing-code"
-          className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/5 p-3"
-        >
-          <p className="text-sm font-semibold">Copy this now — it is not recoverable.</p>
-          <p className="font-mono text-2xl tracking-widest" data-testid="pairing-code-value">
-            {issued.code}
-          </p>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-            <dt className="font-medium">Device</dt>
-            <dd>
-              <code>{issued.device_id}</code>
-            </dd>
-          </dl>
-          <p className="text-xs text-muted-foreground">
-            This code exists in the clear only in the response you are reading. It is in no log, no
-            audit record and no database column — only its HMAC is stored — so there is no way to
-            show it again, and nothing here has saved it. If you lose it, mint another.
-          </p>
-          <CodeCountdown
-            expiresAt={issued.expires_at}
-            onRemint={() => mint.mutate()}
-            isReminting={mint.isPending}
-          />
+          <Button
+            type="button"
+            onClick={() => mint.mutate()}
+            disabled={projectId === "" || mint.isPending}
+            data-testid="mint-code"
+          >
+            {mint.isPending ? "Minting…" : "Mint a pairing code"}
+          </Button>
+
+          {issued ? (
+            <div
+              // `role="alert"` and `aria-live="assertive"`: this is shown once and cannot be recovered, so
+              // a screen-reader user must hear it now rather than on next focus.
+              role="alert"
+              aria-live="assertive"
+              data-testid="pairing-code"
+              className="fg-note space-y-2"
+            >
+              <p className="text-sm font-semibold">Copy this now — it is not recoverable.</p>
+              <p className="font-mono text-2xl tracking-widest" data-testid="pairing-code-value">
+                {issued.code}
+              </p>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                <dt className="font-medium">Device</dt>
+                <dd>
+                  <code>{issued.device_id}</code>
+                </dd>
+              </dl>
+              <p className="text-xs text-muted-foreground">
+                This code exists in the clear only in the response you are reading. It is in no log,
+                no audit record and no database column — only its HMAC is stored — so there is no
+                way to show it again, and nothing here has saved it. If you lose it, mint another.
+              </p>
+              <CodeCountdown
+                expiresAt={issued.expires_at}
+                onRemint={() => mint.mutate()}
+                isReminting={mint.isPending}
+              />
+            </div>
+          ) : null}
         </div>
-      ) : null}
+      </Section>
 
       {/* The whole connect flow, with every command correct for the reader's platform.
        *
@@ -379,7 +367,7 @@ function MintPairingCode() {
       />
 
       <GovernanceRefusal error={codes.error} action="mint a pairing code" />
-    </section>
+    </>
   );
 }
 
@@ -416,14 +404,27 @@ function DeviceDetail({ deviceId }: { deviceId: string }) {
             </dd>
             <dt className="font-medium">Created</dt>
             <dd>
-              <time dateTime={device.data.created_at}>{device.data.created_at}</time>
+              <time dateTime={device.data.created_at} title={device.data.created_at}>
+                {onDay(device.data.created_at)}
+              </time>
             </dd>
             <dt className="font-medium">Certificate serial</dt>
             <dd>
               <code>{device.data.cert_serial ?? "none issued"}</code>
             </dd>
             <dt className="font-medium">Pairing code expires</dt>
-            <dd>{device.data.pairing_expires_at ?? "not pending"}</dd>
+            <dd>
+              {device.data.pairing_expires_at ? (
+                <time
+                  dateTime={device.data.pairing_expires_at}
+                  title={device.data.pairing_expires_at}
+                >
+                  {onDay(device.data.pairing_expires_at)}
+                </time>
+              ) : (
+                "not pending"
+              )}
+            </dd>
             <dt className="font-medium">Last envelope sequence</dt>
             <dd>{device.data.last_seq}</dd>
           </dl>
@@ -460,11 +461,8 @@ function RevokeDialog({
   });
 
   return (
-    <section
-      aria-labelledby="revoke-heading"
-      className="space-y-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
-    >
-      <h2 id="revoke-heading" className="font-semibold">
+    <section aria-labelledby="revoke-heading" className="fg-note is-bad space-y-3">
+      <h2 id="revoke-heading" className="fg-h2">
         Revoke {device.platform} · {device.agent_version}
       </h2>
       <p className="text-xs text-muted-foreground">
@@ -474,7 +472,7 @@ function RevokeDialog({
         Idempotent: a second revoke succeeds and writes no second audit row.
       </p>
       <div>
-        <label htmlFor="revoke-reason" className="block text-sm font-medium">
+        <label htmlFor="revoke-reason" className="fg-label">
           Reason
         </label>
         <input
@@ -484,7 +482,7 @@ function RevokeDialog({
           required
           maxLength={500}
           aria-describedby="revoke-reason-help"
-          className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="fg-field"
         />
         <p id="revoke-reason-help" className="mt-1 text-xs text-muted-foreground">
           Required by the endpoint and written to the audit log. A revocation with no stated reason
@@ -492,22 +490,19 @@ function RevokeDialog({
         </p>
       </div>
       <div className="flex gap-3">
-        <button
+        <Button
           type="button"
           onClick={() => revoke.mutate()}
           disabled={reason.trim() === "" || revoke.isPending}
           data-testid="confirm-revoke"
-          className="rounded-md bg-destructive px-3 py-1.5 text-xs font-medium text-destructive-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          variant="destructive"
+          size="sm"
         >
           {revoke.isPending ? "Revoking…" : "Revoke device"}
-        </button>
-        <button
-          type="button"
-          onClick={onCancel}
-          className="rounded-md border border-border px-3 py-1.5 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
+        </Button>
+        <Button type="button" onClick={onCancel} variant="outline" size="sm">
           Cancel
-        </button>
+        </Button>
       </div>
       <GovernanceRefusal error={revoke.error} action="revoke this device" />
     </section>

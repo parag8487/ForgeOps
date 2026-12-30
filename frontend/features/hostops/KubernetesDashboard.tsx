@@ -29,6 +29,7 @@
  * the commonest outcome on production is "waiting for a human", and the button says so.
  */
 
+import { Button } from "@/components/ui/button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
@@ -148,28 +149,18 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
 
   if (inventory.isError) {
     return (
-      <section
-        aria-label="Kubernetes"
-        data-testid="k8s-dashboard"
-        className="rounded-lg border border-border bg-card p-5 space-y-3"
-      >
+      <section aria-label="Kubernetes" data-testid="k8s-dashboard" className="fg-panel space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="font-semibold text-base">Cluster status</h3>
-          <span className="rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 text-xs px-2 py-0.5 font-medium">
-            Agent Disconnected
-          </span>
+          <h3 className="fg-h3">Cluster status</h3>
+          <span className="fg-tag">Agent Disconnected</span>
         </div>
         <p data-testid="k8s-error" role="alert" className="text-sm text-muted-foreground">
           The agent did not report the cluster: {inventory.error.message}. This is not the same as
           an empty cluster.
         </p>
-        <button
-          type="button"
-          onClick={() => void inventory.refetch()}
-          className="inline-flex items-center justify-center rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
+        <Button type="button" onClick={() => void inventory.refetch()} variant="outline" size="sm">
           Ask again
-        </button>
+        </Button>
       </section>
     );
   }
@@ -191,12 +182,12 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
   const freshness = freshnessOf(data.observed_at);
 
   return (
-    <section aria-label="Kubernetes" data-testid="k8s-dashboard" className="space-y-6">
-      <Card className="p-5">
+    <section aria-label="Kubernetes" data-testid="k8s-dashboard">
+      <Card>
         <header className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-xl font-semibold tracking-tight">Cluster</h2>
+              <h2 className="fg-h2">Cluster</h2>
               <p className="flex items-center gap-2 pt-1 font-mono text-xs text-muted-foreground">
                 <span data-testid="k8s-context" className="font-semibold text-foreground">
                   {data.cluster_context}
@@ -226,7 +217,7 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
                   data-testid="k8s-namespace-select"
                   value={namespace ?? ""}
                   onChange={(event) => setNamespace(event.target.value || null)}
-                  className="h-8 rounded-md border border-border bg-background px-2.5 text-xs focus:outline-none focus:ring-1 focus:ring-primary"
+                  className="fg-field"
                 >
                   <option value="">Every namespace</option>
                   {data.namespaces.map((name) => (
@@ -246,11 +237,7 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
 
           {/* UNREADABLE IS NOT EMPTY, and this is where that promise is kept. */}
           {data.partial_reasons.length > 0 && (
-            <div
-              data-testid="k8s-partial"
-              role="alert"
-              className="rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-700 dark:text-amber-300"
-            >
+            <div data-testid="k8s-partial" role="alert" className="fg-note">
               <p className="font-semibold">
                 Some of this cluster could not be read, so the panels below are incomplete rather
                 than empty:
@@ -265,11 +252,7 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
         </header>
 
         {lastOutcome && (
-          <p
-            data-testid="k8s-last-outcome"
-            role="status"
-            className="mt-3 rounded-md border border-primary/20 bg-primary/10 p-2.5 text-xs text-foreground font-medium"
-          >
+          <p data-testid="k8s-last-outcome" role="status" className="fg-note mt-3">
             {lastOutcome === "applying"
               ? "Sent to the agent."
               : lastOutcome === "approval-required"
@@ -279,52 +262,37 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
         )}
       </Card>
 
-      <Card className="p-5 space-y-3">
+      <Card>
         <div className="flex items-center justify-between">
-          <h3 className="text-base font-semibold tracking-tight">Nodes</h3>
+          <h3 className="fg-h3">Nodes</h3>
           <Badge variant="outline">{data.nodes.length} nodes</Badge>
         </div>
         {data.nodes.length === 0 ? (
-          <p
-            data-testid="k8s-nodes-empty"
-            className="text-sm text-muted-foreground py-4 text-center"
-          >
+          <p data-testid="k8s-nodes-empty" className="text-ink-2">
             No nodes were reported. A cluster that answered has at least one, so check the warning
             above.
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-md border border-border">
-            <table data-testid="k8s-nodes" className="w-full text-left border-collapse text-xs">
+          <div className="fg-table-wrap">
+            <table data-testid="k8s-nodes" className="fg-table">
               <thead>
-                <tr className="border-b border-border bg-muted/40 font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
-                  <th scope="col" className="p-2.5">
-                    Node
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Ready
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Kubelet
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Allocatable CPU / memory
-                  </th>
+                <tr>
+                  <th scope="col">Node</th>
+                  <th scope="col">Ready</th>
+                  <th scope="col">Kubelet</th>
+                  <th scope="col">Allocatable CPU / memory</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/60">
+              <tbody>
                 {data.nodes.map((node) => (
-                  <tr
-                    key={node.name}
-                    data-testid={`k8s-node-${node.name}`}
-                    className="hover:bg-muted/20 transition-colors"
-                  >
-                    <td className="p-2.5 font-medium font-mono text-foreground">{node.name}</td>
-                    <td data-testid={`k8s-node-ready-${node.name}`} className="p-2.5">
+                  <tr key={node.name} data-testid={`k8s-node-${node.name}`}>
+                    <td className="font-medium font-mono">{node.name}</td>
+                    <td data-testid={`k8s-node-ready-${node.name}`}>
                       <Badge
                         variant={
                           node.ready === null ? "outline" : node.ready ? "success" : "destructive"
                         }
-                        className="text-[10px] uppercase font-mono tracking-wider"
+                        className="text-xs"
                       >
                         {node.ready === null
                           ? "has not reported"
@@ -333,10 +301,8 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
                             : "NotReady"}
                       </Badge>
                     </td>
-                    <td className="p-2.5 font-mono text-muted-foreground">
-                      {node.kubelet_version}
-                    </td>
-                    <td className="p-2.5 font-mono text-muted-foreground">
+                    <td className="font-mono text-muted-foreground">{node.kubelet_version}</td>
+                    <td className="font-mono text-muted-foreground">
                       {node.allocatable.cpu || "not reported"} /{" "}
                       {node.allocatable.memory || "not reported"}
                     </td>
@@ -348,70 +314,53 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
         )}
       </Card>
 
-      <Card className="p-5 space-y-3">
+      <Card>
         <div className="flex items-center justify-between">
-          <h3 className="text-base font-semibold tracking-tight">Workloads</h3>
+          <h3 className="fg-h3">Workloads</h3>
           <Badge variant="outline">{data.workloads.length} workloads</Badge>
         </div>
         {data.workloads.length === 0 ? (
-          <p
-            data-testid="k8s-workloads-empty"
-            className="text-sm text-muted-foreground py-4 text-center"
-          >
+          <p data-testid="k8s-workloads-empty" className="text-ink-2">
             {namespace
               ? `No deployments, stateful sets or daemon sets in ${namespace}.`
               : "No deployments, stateful sets or daemon sets in any namespace."}
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-md border border-border">
-            <table data-testid="k8s-workloads" className="w-full text-left border-collapse text-xs">
+          <div className="fg-table-wrap">
+            <table data-testid="k8s-workloads" className="fg-table">
               <thead>
-                <tr className="border-b border-border bg-muted/40 font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
-                  <th scope="col" className="p-2.5">
-                    Workload
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Namespace
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Ready / desired
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Image
-                  </th>
-                  <th scope="col" className="p-2.5 text-right">
+                <tr>
+                  <th scope="col">Workload</th>
+                  <th scope="col">Namespace</th>
+                  <th scope="col">Ready / desired</th>
+                  <th scope="col">Image</th>
+                  <th scope="col" className="text-right">
                     Actions
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/60">
+              <tbody>
                 {data.workloads.map((workload) => {
                   const key = `${workload.namespace}/${workload.kind}/${workload.name}`;
                   return (
-                    <tr
-                      key={key}
-                      data-testid={`k8s-workload-${workload.name}`}
-                      className="hover:bg-muted/20 transition-colors"
-                    >
-                      <td className="p-2.5 font-medium font-mono text-foreground">
+                    <tr key={key} data-testid={`k8s-workload-${workload.name}`}>
+                      <td className="font-medium font-mono">
                         {workload.kind}/{workload.name}
                       </td>
-                      <td className="p-2.5 font-mono text-muted-foreground">
-                        {workload.namespace}
-                      </td>
+                      <td className="font-mono text-muted-foreground">{workload.namespace}</td>
                       <td
                         data-testid={`k8s-replicas-${workload.name}`}
-                        className="p-2.5 font-mono font-medium"
+                        className="font-mono font-medium"
                       >
                         {count(workload.ready_replicas)} / {count(workload.desired_replicas)}
                       </td>
                       <td
-                        className="p-2.5 font-mono text-muted-foreground truncate max-w-[200px]"
+                        className="font-mono text-muted-foreground truncate max-w-[200px]"
                         title={workload.images.join(", ")}
                       >
                         {workload.images.join(", ") || "not reported"}
                       </td>
-                      <td className="p-2.5 text-right">
+                      <td className="text-right">
                         <div className="flex flex-wrap items-center justify-end gap-1.5">
                           <label htmlFor={`k8s-scale-${workload.name}`} className="sr-only">
                             Replicas for {workload.name}
@@ -426,9 +375,9 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
                             onChange={(event) =>
                               setScaleTo({ ...scaleTo, [key]: Number(event.target.value) })
                             }
-                            className="h-7 w-14 px-1.5 text-xs rounded border border-border bg-background font-mono text-center"
+                            className="fg-field w-14 font-mono text-center"
                           />
-                          <button
+                          <Button
                             type="button"
                             data-testid={`k8s-scale-${workload.name}`}
                             disabled={action.isPending}
@@ -441,11 +390,12 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
                                 replicas: scaleTo[key] ?? workload.desired_replicas ?? 0,
                               })
                             }
-                            className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-border bg-background hover:bg-muted text-foreground transition-colors disabled:opacity-40"
+                            variant="outline"
+                            size="sm"
                           >
                             scale
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
                             data-testid={`k8s-restart-${workload.name}`}
                             disabled={action.isPending}
@@ -457,11 +407,12 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
                                 namespace: workload.namespace,
                               })
                             }
-                            className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-border bg-background hover:bg-muted text-foreground transition-colors disabled:opacity-40"
+                            variant="outline"
+                            size="sm"
                           >
                             restart
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
                             data-testid={`k8s-rollback-${workload.name}`}
                             disabled={action.isPending}
@@ -473,10 +424,11 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
                                 namespace: workload.namespace,
                               })
                             }
-                            className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-border bg-background hover:bg-muted text-foreground transition-colors disabled:opacity-40"
+                            variant="outline"
+                            size="sm"
                           >
                             roll back
-                          </button>
+                          </Button>
                         </div>
                       </td>
                     </tr>
@@ -488,89 +440,71 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
         )}
       </Card>
 
-      <Card className="p-5 space-y-3">
+      <Card>
         <div className="flex items-center justify-between">
-          <h3 className="text-base font-semibold tracking-tight">Pods</h3>
+          <h3 className="fg-h3">Pods</h3>
           <Badge variant="outline">{data.pods.length} pods</Badge>
         </div>
         {data.pods.length === 0 ? (
-          <p
-            data-testid="k8s-pods-empty"
-            className="text-sm text-muted-foreground py-4 text-center"
-          >
+          <p data-testid="k8s-pods-empty" className="text-ink-2">
             No pods in this scope.
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-md border border-border">
-            <table data-testid="k8s-pods" className="w-full text-left border-collapse text-xs">
+          <div className="fg-table-wrap">
+            <table data-testid="k8s-pods" className="fg-table">
               <thead>
-                <tr className="border-b border-border bg-muted/40 font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
-                  <th scope="col" className="p-2.5">
-                    Pod
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Phase
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Containers ready
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Restarts
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Node
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Waiting because
-                  </th>
-                  <th scope="col" className="p-2.5 text-right">
+                <tr>
+                  <th scope="col">Pod</th>
+                  <th scope="col">Phase</th>
+                  <th scope="col">Containers ready</th>
+                  <th scope="col">Restarts</th>
+                  <th scope="col">Node</th>
+                  <th scope="col">Waiting because</th>
+                  <th scope="col" className="text-right">
                     Output
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/60">
+              <tbody>
                 {data.pods.map((pod) => (
-                  <tr
-                    key={`${pod.namespace}/${pod.name}`}
-                    data-testid={`k8s-pod-${pod.name}`}
-                    className="hover:bg-muted/20 transition-colors"
-                  >
-                    <td className="p-2.5 font-medium font-mono text-foreground">{pod.name}</td>
-                    <td className="p-2.5">
+                  <tr key={`${pod.namespace}/${pod.name}`} data-testid={`k8s-pod-${pod.name}`}>
+                    <td className="font-medium font-mono">{pod.name}</td>
+                    <td>
                       <Badge
                         variant={pod.phase === "Running" ? "success" : "outline"}
-                        className="text-[10px] uppercase font-mono tracking-wider"
+                        className="text-xs"
                       >
                         {pod.phase}
                       </Badge>
                     </td>
-                    <td data-testid={`k8s-pod-ready-${pod.name}`} className="p-2.5 font-mono">
+                    <td data-testid={`k8s-pod-ready-${pod.name}`} className="font-mono">
                       {pod.ready_containers}/{pod.total_containers}
                     </td>
                     <td
                       data-testid={`k8s-pod-restarts-${pod.name}`}
-                      className="p-2.5 font-mono text-muted-foreground"
+                      className="font-mono text-muted-foreground"
                     >
                       {pod.restarts}
                     </td>
-                    <td className="p-2.5 font-mono text-muted-foreground">
+                    <td className="font-mono text-muted-foreground">
                       {pod.node || "not scheduled"}
                     </td>
                     <td
                       data-testid={`k8s-pod-reason-${pod.name}`}
-                      className="p-2.5 font-mono text-muted-foreground"
+                      className="font-mono text-muted-foreground"
                     >
                       {pod.reason || "—"}
                     </td>
-                    <td className="p-2.5 text-right">
-                      <button
+                    <td className="text-right">
+                      <Button
                         type="button"
                         data-testid={`k8s-pod-logs-${pod.name}`}
                         onClick={() => setOpenPod(openPod === pod.name ? null : pod.name)}
-                        className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-border bg-background hover:bg-muted text-foreground transition-colors"
+                        variant="outline"
+                        size="sm"
                       >
                         {openPod === pod.name ? "hide logs and events" : "logs and events"}
-                      </button>
+                      </Button>
                       {openPod === pod.name && (
                         <div className="w-full mt-2 text-left">
                           <PodDetail
@@ -589,10 +523,10 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
         )}
       </Card>
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card className="p-4 space-y-2">
+      <div className="grid gap-x-12 md:grid-cols-2">
+        <Card>
           <div className="flex items-center justify-between">
-            <h3 className="font-semibold text-sm">Services and ingresses</h3>
+            <h3 className="fg-h3">Services and ingresses</h3>
             <Badge variant="outline">{data.services.length + data.ingresses.length}</Badge>
           </div>
           <div className="space-y-3">
@@ -600,17 +534,14 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
               <p className="text-xs font-medium text-muted-foreground mb-1 uppercase tracking-wider font-mono">
                 Services
               </p>
-              <ul
-                data-testid="k8s-services"
-                className="space-y-1 font-mono text-xs max-h-40 overflow-y-auto rounded border border-border bg-muted/10 p-2"
-              >
+              <ul data-testid="k8s-services" className="fg-note space-y-1 max-h-40 overflow-y-auto">
                 {data.services.length === 0 ? (
                   <li className="text-muted-foreground">No services in this scope.</li>
                 ) : (
                   data.services.map((service) => (
                     <li
                       key={`${service.namespace}/${service.name}`}
-                      className="p-1 rounded bg-card border border-border/40 text-[11px] flex justify-between"
+                      className="flex justify-between gap-3 py-1.5"
                     >
                       <span className="font-medium text-foreground">{service.name}</span>
                       <span className="text-muted-foreground">
@@ -627,7 +558,7 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
               </p>
               <ul
                 data-testid="k8s-ingresses"
-                className="space-y-1 font-mono text-xs max-h-40 overflow-y-auto rounded border border-border bg-muted/10 p-2"
+                className="fg-note space-y-1 max-h-40 overflow-y-auto"
               >
                 {data.ingresses.length === 0 ? (
                   <li className="text-muted-foreground">No ingresses in this scope.</li>
@@ -635,7 +566,7 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
                   data.ingresses.map((ingress) => (
                     <li
                       key={`${ingress.namespace}/${ingress.name}`}
-                      className="p-1 rounded bg-card border border-border/40 text-[11px] flex justify-between"
+                      className="flex justify-between gap-3 py-1.5"
                     >
                       <span className="font-medium text-foreground">{ingress.name}</span>
                       <span className="text-muted-foreground">
@@ -649,20 +580,20 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
           </div>
         </Card>
 
-        <Card className="p-4 space-y-2">
+        <Card>
           <div className="flex items-center justify-between">
-            <h3 className="font-semibold text-sm">Config maps</h3>
+            <h3 className="fg-h3">Config maps</h3>
             <Badge variant="outline">{data.config_maps.length}</Badge>
           </div>
-          <div className="max-h-56 overflow-y-auto rounded-md border border-border bg-muted/10 p-2">
-            <ul data-testid="k8s-configmaps" className="space-y-1 font-mono text-xs">
+          <div className="max-h-56 overflow-y-auto">
+            <ul data-testid="k8s-configmaps" className="divide-y divide-rule">
               {data.config_maps.length === 0 ? (
                 <li className="text-muted-foreground p-1">No config maps in this scope.</li>
               ) : (
                 data.config_maps.map((configMap) => (
                   <li
                     key={`${configMap.namespace}/${configMap.name}`}
-                    className="p-1.5 rounded bg-card border border-border/40 text-[11px]"
+                    className="flex justify-between gap-3 py-1.5"
                   >
                     <span className="font-medium text-foreground">{configMap.name}</span>
                     <span className="text-muted-foreground ml-2">
@@ -676,9 +607,9 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
         </Card>
       </div>
 
-      <Card className="p-5 space-y-3">
+      <Card>
         <div className="flex items-center justify-between">
-          <h3 className="text-base font-semibold tracking-tight">Horizontal pod autoscalers</h3>
+          <h3 className="fg-h3">Horizontal pod autoscalers</h3>
           <Badge variant="outline">{data.horizontal_pod_autoscalers.length}</Badge>
         </div>
         {data.horizontal_pod_autoscalers.length === 0 ? (
@@ -686,39 +617,29 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
             No autoscalers in this scope.
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-md border border-border">
-            <table data-testid="k8s-hpa" className="w-full text-left border-collapse text-xs">
+          <div className="fg-table-wrap">
+            <table data-testid="k8s-hpa" className="fg-table">
               <thead>
-                <tr className="border-b border-border bg-muted/40 font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
-                  <th scope="col" className="p-2.5">
-                    Autoscaler
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Target
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Min / max
-                  </th>
-                  <th scope="col" className="p-2.5 text-right">
+                <tr>
+                  <th scope="col">Autoscaler</th>
+                  <th scope="col">Target</th>
+                  <th scope="col">Min / max</th>
+                  <th scope="col" className="text-right">
                     Current
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/60">
+              <tbody>
                 {data.horizontal_pod_autoscalers.map((hpa) => (
-                  <tr
-                    key={`${hpa.namespace}/${hpa.name}`}
-                    data-testid={`k8s-hpa-${hpa.name}`}
-                    className="hover:bg-muted/20 transition-colors"
-                  >
-                    <td className="p-2.5 font-medium font-mono text-foreground">{hpa.name}</td>
-                    <td className="p-2.5 font-mono text-muted-foreground">{hpa.target}</td>
-                    <td className="p-2.5 font-mono text-muted-foreground">
+                  <tr key={`${hpa.namespace}/${hpa.name}`} data-testid={`k8s-hpa-${hpa.name}`}>
+                    <td className="font-medium font-mono">{hpa.name}</td>
+                    <td className="font-mono text-muted-foreground">{hpa.target}</td>
+                    <td className="font-mono text-muted-foreground">
                       {count(hpa.min_replicas)} / {count(hpa.max_replicas)}
                     </td>
                     <td
                       data-testid={`k8s-hpa-current-${hpa.name}`}
-                      className="p-2.5 font-mono font-medium text-right"
+                      className="font-mono font-medium text-right"
                     >
                       {count(hpa.current_replicas)}
                     </td>

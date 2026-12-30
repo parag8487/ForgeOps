@@ -131,6 +131,7 @@ describe("a project that was deleted", () => {
       audit_events_retained: 3,
     });
     const user = show(<ProjectsPage />);
+    await user.click(await screen.findByTestId(`more-${HERE}`));
     await user.click(await screen.findByTestId(`delete-${HERE}`));
     await user.type(screen.getByLabelText("Reason"), "not needed any more");
     await user.type(screen.getByLabelText("Type the project name to confirm"), "Portfolio");

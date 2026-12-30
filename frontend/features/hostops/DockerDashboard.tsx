@@ -34,6 +34,7 @@
  * irreversible action only, because a confirmation on everything is a dialog people learn to dismiss.
  */
 
+import { Button } from "@/components/ui/button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 
@@ -140,20 +141,20 @@ function FreshnessBadge({ freshness }: { freshness: Freshness }) {
   // different shade would not survive a screenshot, a colour-blind reader, or a screen reader.
   if (freshness.kind === "never-reported") {
     return (
-      <span data-testid="docker-freshness" className="text-sm text-slate-500">
+      <span data-testid="docker-freshness" className="text-sm text-ink-2">
         never reported
       </span>
     );
   }
   if (freshness.kind === "stale") {
     return (
-      <span data-testid="docker-freshness" className="text-sm text-amber-700">
+      <span data-testid="docker-freshness" className="text-sm text-ink-2">
         stale — last reported {freshness.ageSeconds}s ago
       </span>
     );
   }
   return (
-    <span data-testid="docker-freshness" className="text-sm text-emerald-700">
+    <span data-testid="docker-freshness" className="text-sm text-ink">
       reported {freshness.ageSeconds}s ago
     </span>
   );
@@ -223,28 +224,18 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
     // AND AN ERROR IS NOT EMPTY EITHER. The message says what failed, because "no containers" and "the
     // agent did not answer" send an operator to completely different places.
     return (
-      <section
-        aria-label="Docker"
-        data-testid="docker-dashboard"
-        className="rounded-lg border border-border bg-card p-5 space-y-3"
-      >
+      <section aria-label="Docker" data-testid="docker-dashboard" className="fg-panel space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="font-semibold text-base">Host containers</h3>
-          <span className="rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 text-xs px-2 py-0.5 font-medium">
-            Agent Disconnected
-          </span>
+          <h3 className="fg-h3">Host containers</h3>
+          <span className="fg-tag">Agent Disconnected</span>
         </div>
         <p data-testid="docker-error" role="alert" className="text-sm text-muted-foreground">
           The agent did not report this host&apos;s containers: {inventory.error.message}. This is
           not the same as the host running nothing.
         </p>
-        <button
-          type="button"
-          onClick={() => void inventory.refetch()}
-          className="inline-flex items-center justify-center rounded-md border border-border bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
+        <Button type="button" onClick={() => void inventory.refetch()} variant="outline" size="sm">
           Ask again
-        </button>
+        </Button>
       </section>
     );
   }
@@ -261,25 +252,24 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
   const freshness = freshnessOf(data.observed_at);
 
   return (
-    <section aria-label="Docker" data-testid="docker-dashboard" className="space-y-6">
-      <Card className="p-5">
+    <section aria-label="Docker" data-testid="docker-dashboard">
+      <Card>
         <header className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-xl font-semibold tracking-tight">Containers on this machine</h2>
+              <h2 className="fg-h2">Containers on this machine</h2>
               <p className="flex items-center gap-2 pt-1 font-mono text-xs text-muted-foreground">
                 <span data-testid="docker-version">Docker {data.docker_version}</span>
                 <span>•</span>
                 <FreshnessBadge freshness={freshness} />
               </p>
             </div>
-            <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground cursor-pointer select-none rounded-md border border-border bg-muted/20 px-3 py-1.5 hover:bg-muted/40 transition-colors">
+            <label className="flex items-center gap-2 text-sm">
               <input
                 type="checkbox"
                 checked={withStats}
                 onChange={(event) => setWithStats(event.target.checked)}
                 data-testid="docker-stats-toggle"
-                className="h-3.5 w-3.5 rounded border-border"
               />
               Sample CPU, memory and network (adds about a second)
             </label>
@@ -293,11 +283,7 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
         </header>
 
         {lastOutcome && (
-          <p
-            data-testid="docker-last-outcome"
-            role="status"
-            className="mt-3 rounded-md border border-primary/20 bg-primary/10 p-2.5 text-xs text-foreground font-medium"
-          >
+          <p data-testid="docker-last-outcome" role="status" className="fg-note mt-3">
             {lastOutcome === "applying"
               ? "Sent to the agent."
               : lastOutcome === "approval-required"
@@ -307,53 +293,33 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
         )}
       </Card>
 
-      <Card className="p-5 space-y-3">
+      <Card>
         <div className="flex items-center justify-between">
-          <h3 className="text-base font-semibold tracking-tight">Containers</h3>
+          <h3 className="fg-h3">Containers</h3>
           <Badge variant="outline">{data.containers.length} total</Badge>
         </div>
         {data.containers.length === 0 ? (
-          <p
-            data-testid="docker-containers-empty"
-            className="text-sm text-muted-foreground py-4 text-center"
-          >
+          <p data-testid="docker-containers-empty" className="text-ink-2">
             The agent reached the daemon and it is running no containers.
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-md border border-border">
-            <table
-              data-testid="docker-containers"
-              className="w-full text-left border-collapse text-xs"
-            >
+          <div className="fg-table-wrap">
+            <table data-testid="docker-containers" className="fg-table">
               <thead>
-                <tr className="border-b border-border bg-muted/40 font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
-                  <th scope="col" className="p-2.5">
-                    Name
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    State
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Image
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Ports
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    CPU
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Memory
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Network in / out
-                  </th>
-                  <th scope="col" className="p-2.5 text-right">
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">State</th>
+                  <th scope="col">Image</th>
+                  <th scope="col">Ports</th>
+                  <th scope="col">CPU</th>
+                  <th scope="col">Memory</th>
+                  <th scope="col">Network in / out</th>
+                  <th scope="col" className="text-right">
                     Actions
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/60">
+              <tbody>
                 {Object.entries(
                   data.containers.reduce<Record<string, DockerContainer[]>>((acc, c) => {
                     const low = c.name.toLowerCase();
@@ -371,13 +337,13 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
                   }, {}),
                 ).map(([groupName, groupContainers]) => (
                   <Fragment key={groupName}>
-                    <tr className="bg-muted/50 border-y border-border">
-                      <td colSpan={8} className="p-2 font-semibold text-xs text-foreground">
+                    <tr>
+                      <td colSpan={8}>
                         <div className="flex items-center gap-2">
                           <span className="font-mono text-xs font-bold text-foreground">
                             {groupName}
                           </span>
-                          <Badge variant="outline" className="text-[10px]">
+                          <Badge variant="outline" className="text-xs">
                             {groupContainers.length} container
                             {groupContainers.length === 1 ? "" : "s"}
                           </Badge>
@@ -393,29 +359,23 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
                         new Set(matches.map((m) => m.replace(/[^0-9]/g, "")).filter(Boolean)),
                       );
                       return (
-                        <tr
-                          key={container.id}
-                          data-testid={`docker-container-${container.name}`}
-                          className="hover:bg-muted/20 transition-colors"
-                        >
-                          <td className="p-2.5 font-medium font-mono text-foreground">
-                            {container.name}
-                          </td>
-                          <td data-testid={`docker-state-${container.name}`} className="p-2.5">
+                        <tr key={container.id} data-testid={`docker-container-${container.name}`}>
+                          <td className="font-medium font-mono">{container.name}</td>
+                          <td data-testid={`docker-state-${container.name}`}>
                             <Badge
                               variant={container.state === "running" ? "success" : "outline"}
-                              className="text-[10px] uppercase font-mono tracking-wider"
+                              className="text-xs"
                             >
                               {container.state}
                             </Badge>
                           </td>
                           <td
-                            className="p-2.5 font-mono text-muted-foreground truncate max-w-[180px]"
+                            className="font-mono text-muted-foreground truncate max-w-[180px]"
                             title={container.image}
                           >
                             {container.image}
                           </td>
-                          <td data-testid={`docker-ports-${container.name}`} className="p-2.5">
+                          <td data-testid={`docker-ports-${container.name}`}>
                             {hostPorts.length > 0 ? (
                               <div className="flex flex-wrap gap-1 items-center">
                                 {hostPorts.map((port) => (
@@ -424,7 +384,7 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
                                     href={`http://localhost:${port}`}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-primary/10 text-primary hover:bg-primary/20 font-semibold font-mono text-[11px] transition-colors"
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-primary/10 text-primary hover:bg-primary/20 font-semibold font-mono text-xs transition-colors"
                                     title={`Open http://localhost:${port}`}
                                   >
                                     :{port} ↗
@@ -440,15 +400,12 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
                               </span>
                             )}
                           </td>
-                          <td
-                            data-testid={`docker-cpu-${container.name}`}
-                            className="p-2.5 font-mono"
-                          >
+                          <td data-testid={`docker-cpu-${container.name}`} className="font-mono">
                             {measurement(container.cpu_percent, (value) => `${value.toFixed(2)}%`)}
                           </td>
                           <td
                             data-testid={`docker-memory-${container.name}`}
-                            className="p-2.5 font-mono text-muted-foreground"
+                            className="font-mono text-muted-foreground"
                           >
                             {measurement(container.memory_bytes, (value) =>
                               container.memory_limit_bytes === null
@@ -458,15 +415,15 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
                           </td>
                           <td
                             data-testid={`docker-network-${container.name}`}
-                            className="p-2.5 font-mono text-muted-foreground"
+                            className="font-mono text-muted-foreground"
                           >
                             {measurement(container.network_rx_bytes, bytes)} /{" "}
                             {measurement(container.network_tx_bytes, bytes)}
                           </td>
-                          <td className="p-2.5 text-right">
+                          <td className="text-right">
                             <div className="flex flex-wrap items-center justify-end gap-1.5">
                               {(["start", "stop", "restart"] as const).map((action) => (
-                                <button
+                                <Button
                                   key={action}
                                   type="button"
                                   data-testid={`docker-${action}-${container.name}`}
@@ -474,29 +431,31 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
                                   onClick={() =>
                                     containerAction.mutate({ action, container: container.name })
                                   }
-                                  className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-border bg-background hover:bg-muted text-foreground transition-colors disabled:opacity-40"
+                                  variant="outline"
+                                  size="sm"
                                 >
                                   {action}
-                                </button>
+                                </Button>
                               ))}
                               {/* The irreversible one, and the only one that asks. */}
-                              <button
+                              <Button
                                 type="button"
                                 data-testid={`docker-logs-${container.name}`}
                                 onClick={() =>
                                   setShowLogs(showLogs === container.name ? null : container.name)
                                 }
-                                className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-border bg-background hover:bg-muted text-foreground transition-colors"
+                                variant="outline"
+                                size="sm"
                               >
                                 {showLogs === container.name ? "hide logs" : "logs"}
-                              </button>
+                              </Button>
                               {showLogs === container.name && (
                                 <div className="w-full mt-2 text-left">
                                   <ContainerLogs projectId={projectId} container={container.name} />
                                 </div>
                               )}
                               {pendingRemoval === container.name ? (
-                                <div className="flex items-center gap-1.5 p-1 rounded border border-destructive/30 bg-destructive/10 text-xs">
+                                <div className="fg-note is-bad flex items-center gap-1.5">
                                   <span
                                     data-testid={`docker-remove-confirm-${container.name}`}
                                     className="text-destructive font-medium px-1"
@@ -504,7 +463,7 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
                                     Remove {container.name}? Anything it holds that is not in a
                                     volume is lost.
                                   </span>
-                                  <button
+                                  <Button
                                     type="button"
                                     data-testid={`docker-remove-yes-${container.name}`}
                                     onClick={() =>
@@ -513,27 +472,29 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
                                         container: container.name,
                                       })
                                     }
-                                    className="px-2 py-0.5 rounded bg-destructive text-destructive-foreground font-semibold hover:bg-destructive/90 transition-colors"
+                                    variant="destructive"
                                   >
                                     Remove it
-                                  </button>
-                                  <button
+                                  </Button>
+                                  <Button
                                     type="button"
                                     onClick={() => setPendingRemoval(null)}
-                                    className="px-2 py-0.5 rounded border border-border hover:bg-background transition-colors"
+                                    variant="outline"
                                   >
                                     Keep it
-                                  </button>
+                                  </Button>
                                 </div>
                               ) : (
-                                <button
+                                <Button
                                   type="button"
                                   data-testid={`docker-remove-${container.name}`}
                                   onClick={() => setPendingRemoval(container.name)}
-                                  className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/20 transition-colors"
+                                  variant="outline"
+                                  size="sm"
+                                  className="text-bad"
                                 >
                                   remove
-                                </button>
+                                </Button>
                               )}
                             </div>
                           </td>
@@ -548,79 +509,68 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
         )}
       </Card>
 
-      <Card className="p-5 space-y-3">
+      <Card>
         <div className="flex items-center justify-between">
-          <h3 className="text-base font-semibold tracking-tight">Images</h3>
+          <h3 className="fg-h3">Images</h3>
           <Badge variant="outline">{data.images.length} images</Badge>
         </div>
         {data.images.length === 0 ? (
-          <p
-            data-testid="docker-images-empty"
-            className="text-sm text-muted-foreground py-4 text-center"
-          >
+          <p data-testid="docker-images-empty" className="text-ink-2">
             The daemon holds no images.
           </p>
         ) : (
-          <div className="overflow-x-auto rounded-md border border-border">
-            <table data-testid="docker-images" className="w-full text-left border-collapse text-xs">
+          <div className="fg-table-wrap">
+            <table data-testid="docker-images" className="fg-table">
               <thead>
-                <tr className="border-b border-border bg-muted/40 font-mono text-[11px] text-muted-foreground uppercase tracking-wider">
-                  <th scope="col" className="p-2.5">
-                    Repository
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Tag
-                  </th>
-                  <th scope="col" className="p-2.5">
-                    Size
-                  </th>
-                  <th scope="col" className="p-2.5 text-right">
+                <tr>
+                  <th scope="col">Repository</th>
+                  <th scope="col">Tag</th>
+                  <th scope="col">Size</th>
+                  <th scope="col" className="text-right">
                     Actions
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-border/60">
+              <tbody>
                 {data.images.map((image) => {
                   const reference = `${image.repository}:${image.tag}`;
                   return (
-                    <tr
-                      key={image.id}
-                      data-testid={`docker-image-${image.repository}`}
-                      className="hover:bg-muted/20 transition-colors"
-                    >
-                      <td className="p-2.5 font-medium font-mono text-foreground">
-                        {image.repository}
-                      </td>
-                      <td className="p-2.5 font-mono text-muted-foreground">{image.tag}</td>
-                      <td className="p-2.5 font-mono text-muted-foreground">{image.size}</td>
-                      <td className="p-2.5 text-right">
+                    <tr key={image.id} data-testid={`docker-image-${image.repository}`}>
+                      <td className="font-medium font-mono">{image.repository}</td>
+                      <td className="font-mono text-muted-foreground">{image.tag}</td>
+                      <td className="font-mono text-muted-foreground">{image.size}</td>
+                      <td className="text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          <button
+                          <Button
                             type="button"
                             data-testid={`docker-pull-${image.repository}`}
                             onClick={() => imageAction.mutate({ action: "pull", image: reference })}
-                            className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-border bg-background hover:bg-muted text-foreground transition-colors"
+                            variant="outline"
+                            size="sm"
                           >
                             pull
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
                             data-testid={`docker-push-${image.repository}`}
                             onClick={() => imageAction.mutate({ action: "push", image: reference })}
-                            className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-border bg-background hover:bg-muted text-foreground transition-colors"
+                            variant="outline"
+                            size="sm"
                           >
                             push
-                          </button>
-                          <button
+                          </Button>
+                          <Button
                             type="button"
                             data-testid={`docker-rmi-${image.repository}`}
                             onClick={() =>
                               imageAction.mutate({ action: "remove", image: reference })
                             }
-                            className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded border border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/20 transition-colors"
+                            variant="outline"
+                            size="sm"
+                            className="text-bad"
                           >
                             remove
-                          </button>
+                          </Button>
                         </div>
                       </td>
                     </tr>
@@ -632,9 +582,9 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
         )}
       </Card>
 
-      <Card className="p-5 space-y-3">
+      <Card>
         <div>
-          <h3 className="text-base font-semibold tracking-tight">Build an image</h3>
+          <h3 className="fg-h3">Build an image</h3>
           <p className="text-xs text-muted-foreground">
             A build takes a tag and paths contained in the workspace root.
           </p>
@@ -656,11 +606,8 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
           className="space-y-4 pt-1"
         >
           <div className="grid gap-3 sm:grid-cols-3">
-            <div className="space-y-1">
-              <label
-                htmlFor="docker-build-tag"
-                className="block text-xs font-medium text-foreground"
-              >
+            <div>
+              <label htmlFor="docker-build-tag" className="fg-label">
                 Tag <span className="text-destructive">*</span>
               </label>
               <input
@@ -669,14 +616,11 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
                 value={buildTag}
                 onChange={(event) => setBuildTag(event.target.value)}
                 placeholder="registry.example.com/app:v1"
-                className="w-full h-8 px-2.5 text-xs rounded-md border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+                className="fg-field"
               />
             </div>
-            <div className="space-y-1">
-              <label
-                htmlFor="docker-build-context"
-                className="block text-xs font-medium text-foreground"
-              >
+            <div>
+              <label htmlFor="docker-build-context" className="fg-label">
                 Context (optional, relative to root)
               </label>
               <input
@@ -684,14 +628,11 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
                 data-testid="docker-build-context"
                 value={buildContext}
                 onChange={(event) => setBuildContext(event.target.value)}
-                className="w-full h-8 px-2.5 text-xs rounded-md border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+                className="fg-field"
               />
             </div>
-            <div className="space-y-1">
-              <label
-                htmlFor="docker-build-dockerfile"
-                className="block text-xs font-medium text-foreground"
-              >
+            <div>
+              <label htmlFor="docker-build-dockerfile" className="fg-label">
                 Dockerfile (optional, relative to context)
               </label>
               <input
@@ -699,41 +640,38 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
                 data-testid="docker-build-dockerfile"
                 value={buildDockerfile}
                 onChange={(event) => setBuildDockerfile(event.target.value)}
-                className="w-full h-8 px-2.5 text-xs rounded-md border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary"
+                className="fg-field"
               />
             </div>
           </div>
-          <button
+          <Button
             type="submit"
             data-testid="docker-build-submit"
             disabled={buildTag.trim() === ""}
-            className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50"
+            size="sm"
           >
             build
-          </button>
+          </Button>
         </form>
       </Card>
 
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card className="p-4 space-y-2">
+      <div className="grid gap-x-12 md:grid-cols-2">
+        <Card>
           <div className="flex items-center justify-between">
-            <h3 className="font-semibold text-sm">Volumes</h3>
+            <h3 className="fg-h3">Volumes</h3>
             <Badge variant="outline">{data.volumes.length}</Badge>
           </div>
-          <div className="max-h-56 overflow-y-auto rounded-md border border-border bg-muted/10 p-2">
-            <ul data-testid="docker-volumes" className="space-y-1 font-mono text-xs">
+          <div className="max-h-56 overflow-y-auto">
+            <ul data-testid="docker-volumes" className="divide-y divide-rule">
               {data.volumes.length === 0 ? (
                 <li className="text-muted-foreground p-1">No volumes.</li>
               ) : (
                 data.volumes.map((volume) => (
-                  <li
-                    key={volume.name}
-                    className="flex items-center justify-between py-1 px-2 rounded bg-card border border-border/40 text-[11px] hover:bg-muted/30 transition-colors"
-                  >
+                  <li key={volume.name} className="flex items-center justify-between gap-3 py-1.5">
                     <span className="truncate max-w-[240px]" title={volume.name}>
                       {volume.name}
                     </span>
-                    <span className="text-[10px] text-muted-foreground ml-2 shrink-0">
+                    <span className="text-xs text-muted-foreground ml-2 shrink-0">
                       ({volume.driver})
                     </span>
                   </li>
@@ -743,23 +681,20 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
           </div>
         </Card>
 
-        <Card className="p-4 space-y-2">
+        <Card>
           <div className="flex items-center justify-between">
-            <h3 className="font-semibold text-sm">Networks</h3>
+            <h3 className="fg-h3">Networks</h3>
             <Badge variant="outline">{data.networks.length}</Badge>
           </div>
-          <div className="max-h-56 overflow-y-auto rounded-md border border-border bg-muted/10 p-2">
-            <ul data-testid="docker-networks" className="space-y-1 font-mono text-xs">
+          <div className="max-h-56 overflow-y-auto">
+            <ul data-testid="docker-networks" className="divide-y divide-rule">
               {data.networks.length === 0 ? (
                 <li className="text-muted-foreground p-1">No networks.</li>
               ) : (
                 data.networks.map((network) => (
-                  <li
-                    key={network.name}
-                    className="flex items-center justify-between py-1 px-2 rounded bg-card border border-border/40 text-[11px] hover:bg-muted/30 transition-colors"
-                  >
+                  <li key={network.name} className="flex items-center justify-between gap-3 py-1.5">
                     <span className="font-medium text-foreground">{network.name}</span>
-                    <span className="text-[10px] text-muted-foreground ml-2 shrink-0">
+                    <span className="text-xs text-muted-foreground ml-2 shrink-0">
                       ({network.driver})
                     </span>
                   </li>

@@ -49,8 +49,8 @@ export function CloudflareConnection() {
   return (
     <Card data-testid="cloudflare-connection">
       <CardHeader>
-        <div className="flex items-center justify-between">
-          <CardTitle className="text-lg font-semibold">Cloudflare Pages</CardTitle>
+        <CardTitle>Cloudflare Pages</CardTitle>
+        <div>
           <Badge variant={connected ? "success" : "outline"}>
             {connected ? "Connected" : "Not connected"}
           </Badge>

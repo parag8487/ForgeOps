@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { Button } from "@/components/ui/button";
+import { More, PageHead, Section } from "@/components/ui/page";
 import { useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
@@ -41,55 +43,41 @@ export default function AuditPageRoute() {
   });
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Audit log</h1>
-        <p className="mt-1 text-muted-foreground">
-          Who did what, and when. Entries are chained together, so one that was changed or removed
-          afterwards can be proven.
-        </p>
-      </div>
-
-      <ChainVerificationPanel />
+    <div className="fg-page">
+      <PageHead title="Audit log">
+        Who did what, and when. Entries are hash-chained so tampering can be proven.
+      </PageHead>
 
       <AsyncState
         isPending={audit.isPending}
         error={audit.error}
         isEmpty={audit.data?.events.length === 0}
-        emptyMessage="The audit table is empty. Nothing has been recorded yet, which is a valid state rather than a failure."
+        emptyMessage="The audit table is empty. Nothing has been recorded yet."
         label="audit events"
       >
         <AuditViewer events={audit.data?.events ?? []} />
       </AsyncState>
 
-      <aside className="rounded-lg border border-border bg-muted/30 p-4 text-xs text-muted-foreground">
+      <ChainVerificationPanel />
+
+      <More title="How this works">
         <p>
-          This endpoint reads a database rather than returning a fixture, so an empty table means
-          nothing has happened yet — not that the screen is unfinished. The records carry{" "}
-          <code>prev_hash</code> and <code>hash</code>, letting a caller recompute the chain
-          independently, and the panel above is that recomputation — run by the server over its own
-          rows, which is why the verdict below is a starting point for an investigation rather than
-          the end of one.
+          Records carry <code className="fg-mono">prev_hash</code> and{" "}
+          <code className="fg-mono">hash</code>, letting callers recompute the chain. An empty table
+          means nothing has been recorded yet.
         </p>
-        <p className="mt-2">
-          <strong className="text-foreground">
+        <p>
+          <strong className="text-ink">
             This log records authorisation decisions, not outcomes.
           </strong>{" "}
-          Every action it can carry is something the platform itself decided at a named stage — a
-          mutation refused, a policy deny, a blast radius blocked, a human approving or rejecting, a
-          revert authorised. There is deliberately no <code>applied</code> action, so{" "}
-          <em>was this change actually applied?</em> is not a question to ask here. Application is
-          reported afterwards by the agent about a machine this server does not control, and
-          recording that alongside the decisions would make &ldquo;the log says so&rdquo; ambiguous
-          at exactly the point after an incident where it must not be. The authoritative answer is
-          the change set&apos;s own status: see{" "}
-          <Link href="/approvals" className="underline hover:no-underline">
+          Every action is something the platform decided at a named stage (refused mutation, policy
+          deny, approval decision, revert). To see whether a change was actually applied, check{" "}
+          <Link href="/approvals" className="text-ink underline underline-offset-4">
             Approvals
-          </Link>
-          , which lists applied, pending, rejected and failed change sets as separate queues, and
-          the change history on each project&apos;s page.
+          </Link>{" "}
+          and each project&apos;s change history.
         </p>
-      </aside>
+      </More>
     </div>
   );
 }
@@ -132,128 +120,101 @@ function ChainVerificationPanel() {
 
   if (!allowed) {
     return (
-      <section
-        aria-labelledby="verify-heading"
-        className="rounded-lg border border-border bg-background p-4"
-      >
-        <h2 id="verify-heading" className="text-sm font-semibold">
-          Verify the hash chain
-        </h2>
-        <p className="mt-2 text-xs text-muted-foreground">
-          {reason} The verification is not offered here rather than offered and refused.
+      <Section title="Verify the hash chain">
+        <p className="max-w-[65ch] text-sm text-ink-2">
+          {reason} Verification is not offered here rather than offered and refused.
         </p>
-      </section>
+      </Section>
     );
   }
 
   return (
-    <section
-      aria-labelledby="verify-heading"
-      className="space-y-3 rounded-lg border border-border bg-background p-4"
+    <Section
+      title="Verify the hash chain"
+      about="Recomputes every record from the one before it and reports the first that does not fit."
     >
-      <h2 id="verify-heading" className="text-sm font-semibold">
-        Verify the hash chain
-      </h2>
-      <p className="text-xs text-muted-foreground">
-        Recomputes every record&apos;s hash from its own fields and its predecessor&apos;s hash, and
-        reports the first row where the stored value disagrees. This is what makes the log
-        tamper-evident rather than merely append-only: the table also refuses UPDATE and DELETE from
-        the application role, so a divergence means something reached the database another way.
-      </p>
-
-      <form
-        className="flex flex-wrap items-end gap-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          setRequested(sinceSeq);
-        }}
-      >
-        <div>
-          <label htmlFor="since-seq" className="block text-sm font-medium">
-            From sequence
-          </label>
-          <input
-            id="since-seq"
-            type="number"
-            min={0}
-            value={sinceSeq}
-            onChange={(event) => setSinceSeq(Number(event.target.value) || 0)}
-            aria-describedby="since-seq-help"
-            className="mt-1 w-32 rounded-md border border-border bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-          <p id="since-seq-help" className="mt-1 text-xs text-muted-foreground">
+      <div className="space-y-5">
+        <form
+          className="flex flex-wrap items-end gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setRequested(sinceSeq);
+          }}
+        >
+          <div>
+            <label htmlFor="since-seq" className="fg-label">
+              From sequence
+            </label>
+            <input
+              id="since-seq"
+              type="number"
+              min={0}
+              value={sinceSeq}
+              onChange={(event) => setSinceSeq(Number(event.target.value) || 0)}
+              aria-describedby="since-seq-help"
+              className="fg-field w-32"
+            />
+          </div>
+          <Button type="submit" disabled={verification.isFetching} data-testid="verify-chain">
+            {verification.isFetching ? "Recomputing…" : "Verify"}
+          </Button>
+          <p id="since-seq-help" className="fg-hint mt-0 basis-full">
             0 checks the whole chain. A higher value checks incrementally, which is what makes this
             usable on a large table.
           </p>
-        </div>
-        <button
-          type="submit"
-          disabled={verification.isFetching}
-          data-testid="verify-chain"
-          className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {verification.isFetching ? "Recomputing…" : "Verify"}
-        </button>
-      </form>
+        </form>
 
-      {verification.data ? (
-        verification.data.ok ? (
-          <div
-            role="status"
-            data-testid="verification-ok"
-            className="rounded-md border border-emerald-500/40 bg-emerald-500/5 p-3 text-sm"
-          >
-            <p className="font-semibold">The chain is intact.</p>
-            <p className="mt-1 text-muted-foreground">
-              {verification.data.rows_checked} record
-              {verification.data.rows_checked === 1 ? "" : "s"} recomputed from sequence{" "}
-              {verification.data.from_seq} onward, and every stored hash matched the value derived
-              from its own fields and its predecessor.
-            </p>
-            {verification.data.rows_checked === 0 ? (
+        {verification.data ? (
+          verification.data.ok ? (
+            <div role="status" data-testid="verification-ok" className="fg-note">
+              <p className="font-semibold">The chain is intact.</p>
               <p className="mt-1 text-muted-foreground">
-                <strong>Nothing was checked.</strong> Zero rows in range is not evidence of
-                integrity — it means the chain is empty or `since_seq` is past its end.
+                {verification.data.rows_checked} record
+                {verification.data.rows_checked === 1 ? "" : "s"} recomputed from sequence{" "}
+                {verification.data.from_seq} onward, and every stored hash matched the value derived
+                from its own fields and its predecessor.
               </p>
-            ) : null}
-          </div>
-        ) : (
-          <div
-            role="alert"
-            data-testid="verification-divergence"
-            className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm"
-          >
-            <p className="font-semibold">
-              The chain diverges at sequence {verification.data.divergence?.seq}.
-            </p>
-            <p className="mt-1 text-muted-foreground">
-              A record&apos;s stored hash does not match the value recomputed from its contents. The
-              application role cannot UPDATE or DELETE this table and a trigger raises on either, so
-              this was not written through the API — it means something modified the database
-              directly, or the row was written by a build whose hashing differed. Treat it as an
-              incident.
-            </p>
-            <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
-              <dt className="font-medium">Kind</dt>
-              <dd>{verification.data.divergence?.kind}</dd>
-              <dt className="font-medium">Detail</dt>
-              <dd>{verification.data.divergence?.detail}</dd>
-              <dt className="font-medium">Expected</dt>
-              <dd>
-                <code className="break-all">{verification.data.divergence?.expected_hash}</code>
-              </dd>
-              <dt className="font-medium">Stored</dt>
-              <dd>
-                <code className="break-all">{verification.data.divergence?.stored_hash}</code>
-              </dd>
-              <dt className="font-medium">Rows checked</dt>
-              <dd>{verification.data.rows_checked}</dd>
-            </dl>
-          </div>
-        )
-      ) : null}
+              {verification.data.rows_checked === 0 ? (
+                <p className="mt-1 text-muted-foreground">
+                  <strong>Nothing was checked.</strong> Zero rows in range is not evidence of
+                  integrity — it means the chain is empty or `since_seq` is past its end.
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            <div role="alert" data-testid="verification-divergence" className="fg-note is-bad">
+              <p className="font-semibold">
+                The chain diverges at sequence {verification.data.divergence?.seq}.
+              </p>
+              <p className="mt-1 text-muted-foreground">
+                A record&apos;s stored hash does not match the value recomputed from its contents.
+                The application role cannot UPDATE or DELETE this table and a trigger raises on
+                either, so this was not written through the API — it means something modified the
+                database directly, or the row was written by a build whose hashing differed. Treat
+                it as an incident.
+              </p>
+              <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+                <dt className="font-medium">Kind</dt>
+                <dd>{verification.data.divergence?.kind}</dd>
+                <dt className="font-medium">Detail</dt>
+                <dd>{verification.data.divergence?.detail}</dd>
+                <dt className="font-medium">Expected</dt>
+                <dd>
+                  <code className="break-all">{verification.data.divergence?.expected_hash}</code>
+                </dd>
+                <dt className="font-medium">Stored</dt>
+                <dd>
+                  <code className="break-all">{verification.data.divergence?.stored_hash}</code>
+                </dd>
+                <dt className="font-medium">Rows checked</dt>
+                <dd>{verification.data.rows_checked}</dd>
+              </dl>
+            </div>
+          )
+        ) : null}
 
-      <GovernanceRefusal error={verification.error} action="verify the audit chain" />
-    </section>
+        <GovernanceRefusal error={verification.error} action="verify the audit chain" />
+      </div>
+    </Section>
   );
 }

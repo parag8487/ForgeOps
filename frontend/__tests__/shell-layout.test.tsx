@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { AppSidebar } from "@/components/layout/app-sidebar";
-import { AppHeader } from "@/components/layout/app-header";
+import { AppHeader, BottomBar } from "@/components/layout/app-header";
+import { SectionFrame } from "@/components/layout/section-nav";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { ThemeProvider } from "@/components/providers/theme-provider";
 
@@ -37,117 +37,151 @@ vi.mock("next/link", () => ({
   ),
 }));
 
-describe("AppSidebar", () => {
-  // Home, the onboarding path, and every feature route. These two tests asserted exactly one link,
-  // which was accurate and was the problem: eight feature modules existed and the sidebar reached
-  // none of them. The counts stay exact so a nav entry added without a page behind it fails here.
-  //
-  // The ORDER is asserted, and it is the onboarding order rather than alphabetical or historical:
-  // getting started, then the project you are setting up, then what you do to it, then the surfaces
-  // that observe the result. A user who works down the sidebar works through the path.
-  const EXPECTED_LINKS = [
-    ["/", "Home"],
-    ["/onboarding", "Getting started"],
+// The areas in the order somebody works through them, and every page of each. The lists stay exact, so that an entry
+// without a page behind it, or a page that nobody can get to, fails here. Eight feature modules once existed that no link
+// led to.
+const AREAS = [
+  ["/", "Dashboard"],
+  ["/deploy", "Deploy"],
+  ["/deployments", "Deployments"],
+  ["/projects", "Projects"],
+  ["/approvals", "Approvals"],
+  ["/settings", "Settings"],
+] as const;
+const PAGES: Record<string, readonly (readonly [string, string])[]> = {
+  "/deployments": [
+    ["/deployments", "Deployments"],
+    ["/incidents", "Incidents"],
+    ["/monitoring", "Monitoring"],
+  ],
+  "/projects": [
     ["/projects", "Projects"],
     ["/readiness", "Readiness"],
-    ["/deploy", "Deploy"],
-    ["/deployments", "Deployments"],
-    ["/approvals", "Approvals"],
+    ["/vault", "Vault"],
+  ],
+  "/settings": [
+    ["/settings", "Overview"],
+    ["/onboarding", "Getting started"],
+    ["/models", "AI models"],
+    ["/pairing", "Pairing"],
+    ["/settings/integrations", "Integrations"],
     ["/policies", "Policies"],
     ["/lessons", "Lessons"],
-    ["/vault", "Vault"],
-    // Both existed for months without a link to them, so nobody could get there.
-    ["/monitoring", "Monitoring"],
-    ["/incidents", "Incidents"],
-    ["/pairing", "Pairing"],
     ["/analysis", "Plan analysis"],
-    ["/models", "AI models"],
     ["/audit", "Audit"],
-    // Settings rather than a feature: a GitHub link belongs to the person and outlives every project
-    // made with it, so it is inspected and revoked from here.
-    ["/settings/integrations", "Integrations"],
-  ] as const;
+  ],
+};
+const linksOf = (nav: HTMLElement) =>
+  [...nav.querySelectorAll("a")].map((a) => [a.getAttribute("href"), a.textContent?.trim()]);
 
-  it("renders one navigation link per route, in order", () => {
-    render(<AppSidebar />);
-    const nav = screen.getByRole("navigation", { name: "Primary" });
-    const links = nav.querySelectorAll("a");
-    expect(links).toHaveLength(EXPECTED_LINKS.length);
-    EXPECTED_LINKS.forEach(([href, label], i) => {
-      expect(links[i]).toHaveAttribute("href", href);
-      expect(links[i]).toHaveTextContent(label);
-    });
-  });
-
-  it("has no disabled or placeholder future links", () => {
-    render(<AppSidebar />);
-    const nav = screen.getByRole("navigation", { name: "Primary" });
-    const disabledLinks = nav.querySelectorAll('[aria-disabled="true"], [disabled]');
-    expect(disabledLinks).toHaveLength(0);
-    // Every link points somewhere real: no `#`, and no empty href.
-    const allLinks = nav.querySelectorAll("a");
-    expect(allLinks).toHaveLength(EXPECTED_LINKS.length);
-    allLinks.forEach((a) => {
-      const href = a.getAttribute("href");
-      expect(href).toBeTruthy();
-      expect(href).not.toBe("#");
-    });
-  });
-
-  it("sets aria-current=page at / pathname", () => {
+describe("the navigation", () => {
+  it("has the six areas in the bar, in order", () => {
     mockPathname = "/";
-    render(<AppSidebar />);
-    const link = screen.getByRole("link", { name: /Home/i });
-    expect(link).toHaveAttribute("aria-current", "page");
+    render(<AppHeader />);
+    const nav = screen.getByRole("navigation", { name: "Primary" });
+    expect(linksOf(nav)).toEqual(AREAS.map((one) => [...one]));
   });
 
-  it("does NOT set aria-current=page at other pathnames", () => {
-    mockPathname = "/other";
-    render(<AppSidebar />);
-    const link = screen.getByRole("link", { name: /Home/i });
-    expect(link).not.toHaveAttribute("aria-current");
+  it.each([
+    ["/deployments", "Deployments"],
+    ["/projects", "Projects"],
+    ["/settings", "Settings"],
+  ])("shows every page of %s beside the page", (area, name) => {
+    for (const [pathname] of PAGES[area]) {
+      mockPathname = pathname;
+      const { unmount } = render(<SectionFrame>the page</SectionFrame>);
+      const nav = screen.getByRole("navigation", { name });
+      expect(linksOf(nav)).toEqual(PAGES[area].map((one) => [...one]));
+      const current = [...nav.querySelectorAll('[aria-current="page"]')];
+      expect(current.map((a) => a.getAttribute("href"))).toEqual([pathname]);
+      expect(screen.getByText("the page")).toBeInTheDocument();
+      unmount();
+    }
   });
 
-  it("applies active styling at / pathname", () => {
-    mockPathname = "/";
-    render(<AppSidebar />);
-    const link = screen.getByRole("link", { name: /Home/i });
-    expect(link.className).toContain("bg-sidebar-accent");
-  });
+  it("has every page once in the menu of a phone", async () => {
+    mockPathname = "/audit";
+    render(<AppHeader />);
+    const button = screen.getByRole("button", { name: "Open the menu" });
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("navigation", { name: "All pages" })).toBeNull();
 
-  it("link has focus-visible ring classes for keyboard accessibility", () => {
-    render(<AppSidebar />);
-    const link = screen.getByRole("link", { name: /Home/i });
-    expect(link.className).toContain("focus-visible:ring-2");
-  });
-
-  it("link is keyboard reachable and activatable", async () => {
-    render(<AppSidebar />);
     const user = userEvent.setup();
-    const link = screen.getByRole("link", { name: /Home/i });
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    const nav = screen.getByRole("navigation", { name: "All pages" });
+    const hrefs = [...nav.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+    const all = new Set([...AREAS, ...Object.values(PAGES).flat()].map(([href]) => href));
+    expect(all.size).toBe(18);
+    expect(hrefs).toHaveLength(all.size);
+    expect(new Set(hrefs)).toEqual(all);
+    expect(nav.querySelector('[aria-current="page"]')).toHaveAttribute("href", "/audit");
 
-    await user.tab();
-    expect(link).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(button).toHaveFocus();
   });
 
-  it("renders nav landmark with aria-label Primary", () => {
-    render(<AppSidebar />);
-    const nav = screen.getByRole("navigation", { name: "Primary" });
-    expect(nav).toBeInTheDocument();
+  it("has no disabled or placeholder links", () => {
+    mockPathname = "/settings";
+    const { container } = render(
+      <>
+        <AppHeader />
+        <SectionFrame>the page</SectionFrame>
+        <BottomBar />
+      </>,
+    );
+    expect(container.querySelectorAll('a[aria-disabled="true"], a[disabled]')).toHaveLength(0);
+    for (const a of container.querySelectorAll("a")) {
+      expect(a.getAttribute("href")).toBeTruthy();
+      expect(a.getAttribute("href")).not.toBe("#");
+    }
+  });
+
+  it("marks the open page, and the area of a page further down as such", () => {
+    mockPathname = "/";
+    const { unmount } = render(<AppHeader />);
+    const dashboard = () => screen.getByRole("link", { name: "Dashboard" });
+    expect(dashboard()).toHaveAttribute("aria-current", "page");
+    unmount();
+    mockPathname = "/audit";
+    render(<AppHeader />);
+    expect(dashboard()).not.toHaveAttribute("aria-current");
+    // Not "page": the page is Audit, and the list beside it says so.
+    expect(screen.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "true");
+  });
+
+  it("marks nothing at an address that is nowhere", () => {
+    mockPathname = "/other";
+    const { container } = render(<AppHeader />);
+    expect(container.querySelectorAll("[aria-current]")).toHaveLength(0);
+  });
+
+  it("is reached with the keyboard, area after area", async () => {
+    mockPathname = "/";
+    render(<AppHeader />);
+    const user = userEvent.setup();
+    await user.tab(); // the mark
+    for (const [, label] of AREAS) {
+      await user.tab();
+      expect(screen.getByRole("link", { name: label })).toHaveFocus();
+    }
+  });
+
+  it("says how many changes wait for a decision", () => {
+    mockPathname = "/";
+    render(<AppHeader waiting={3} />);
+    expect(screen.getByLabelText("3 waiting")).toHaveTextContent("3");
   });
 });
 
 describe("AppHeader", () => {
-  it("renders the header", () => {
+  it("contains the theme toggle and Find anything trigger", async () => {
     render(<AppHeader />);
-    const header = screen.getByRole("banner");
-    expect(header).toBeInTheDocument();
-  });
-
-  it("contains the theme toggle button", () => {
-    render(<AppHeader />);
-    const button = screen.getByRole("button", { name: /theme/i });
-    expect(button).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /theme/i })).toBeInTheDocument();
+    const findBtn = screen.getByRole("button", { name: "Find anything" });
+    await userEvent.click(findBtn);
+    expect(findBtn).toBeInTheDocument();
   });
 });
 

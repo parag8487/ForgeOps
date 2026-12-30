@@ -4,7 +4,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, queryKeys } from "@/lib/api";
-import { cn } from "@/lib/utils";
 import { AutomaticStep, ManualStep, type ProjectBrief } from "./DeliverStep";
 import { FilesStep, type FileDecision } from "./FilesStep";
 import { Obstacles } from "./Obstacles";
@@ -79,7 +78,8 @@ export function PlanFlow({
       <div
         role="radiogroup"
         aria-label="How it is carried out"
-        className="grid gap-3 sm:grid-cols-2"
+        data-side={mode === "automatic" ? "right" : "left"}
+        className="fg-choice max-w-xl"
       >
         {MODES.map((one) => (
           <button
@@ -89,13 +89,10 @@ export function PlanFlow({
             aria-checked={mode === one.id}
             data-testid={`mode-${one.id}`}
             onClick={() => setPicked(one.id)}
-            className={cn(
-              "rounded-xl border p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              mode === one.id ? "border-primary bg-primary/5" : "border-border hover:bg-muted/40",
-            )}
+            className="text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <span className="block text-sm font-semibold">{one.title}</span>
-            <span className="block text-sm text-muted-foreground">{one.detail}</span>
+            <span className="block text-sm font-medium">{one.title}</span>
+            <span className="mt-0.5 block text-xs text-ink-2">{one.detail}</span>
           </button>
         ))}
       </div>
@@ -246,7 +243,7 @@ const AT_WORK: Record<string, string> = {
 
 function StillWorking({ on }: { on: string }) {
   return (
-    <p role="status" className="rounded-lg border border-border p-3 text-sm">
+    <p role="status" className="border-l-2 border-ink pl-4 text-sm">
       The engineer is still {AT_WORK[on] ?? "at work"}. This page picks it up by itself.
     </p>
   );
@@ -319,7 +316,7 @@ function Planned({
       {/* Said right after the answers, before anything is written for a place that cannot be used. */}
       {reached(plan, "answered") && at !== "deliver" ? <Obstacles planId={plan.id} early /> : null}
       {plan.stale && !stream.running ? (
-        <p className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
+        <p className="border-l-2 border-rule-2 pl-4 text-sm">
           Your project changed after this plan was made. It may still be right, and you can{" "}
           <button
             type="button"

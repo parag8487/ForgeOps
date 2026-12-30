@@ -45,9 +45,12 @@ vi.mock("@/lib/api", async () => {
   };
 });
 
+/** The open part of the project page, as its address has it. */
+let part = "";
 vi.mock("next/navigation", () => ({
   usePathname: () => "/projects",
   useParams: () => ({ projectId: "p-1" }),
+  useSearchParams: () => new URLSearchParams(part ? { part } : {}),
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
 }));
 
@@ -165,6 +168,12 @@ function repositoryRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
+/** What a project's own menu has. */
+async function choose(what: "archive" | "delete") {
+  await userEvent.click(await screen.findByTestId("more-p-1"));
+  await userEvent.click(await screen.findByTestId(`${what}-p-1`));
+}
+
 /** The query string of the most recent list request. */
 function lastListQuery(): string {
   const calls = mockGet.mock.calls
@@ -177,17 +186,34 @@ beforeEach(() => {
   for (const m of [mockGet, mockPost, mockPut, mockPatch, mockDelete, mockDeleteWith])
     m.mockReset();
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  part = "";
+});
 
 // ── PRD FR-01: create ────────────────────────────────────────────────────────────────────────────
 
 describe("creating a project", () => {
+  it("shows the form when there is no project, and behind a button when there are some", async () => {
+    serve([project()]);
+    renderPage(<ProjectsPage />);
+    await screen.findByTestId("project-list");
+    expect(screen.queryByRole("button", { name: /create project/i })).toBeNull();
+    await userEvent.click(screen.getByTestId("add-project"));
+    expect(screen.getByRole("button", { name: /create project/i })).toBeInTheDocument();
+
+    cleanup();
+    serve([]);
+    renderPage(<ProjectsPage />);
+    expect(await screen.findByRole("button", { name: /create project/i })).toBeInTheDocument();
+  });
+
   it("posts the name, the path and a null repo url when none was given", async () => {
     serve([]);
     mockPost.mockResolvedValue(project());
     renderPage(<ProjectsPage />);
 
-    await userEvent.click(screen.getByLabelText(/in a folder on my computer/i));
+    await userEvent.click(await screen.findByLabelText(/in a folder on my computer/i));
     await userEvent.type(screen.getByLabelText("Name"), "Checkout Service");
     await userEvent.type(screen.getByLabelText(/^folder$/i), "/srv/checkout");
     await userEvent.click(screen.getByRole("button", { name: /create project/i }));
@@ -312,7 +338,7 @@ describe("creating a project", () => {
     serve([]);
     renderPage(<ProjectsPage />);
     // Only on the local branch now, which is the only branch that has a path at all.
-    await userEvent.click(screen.getByLabelText(/in a folder on my computer/i));
+    await userEvent.click(await screen.findByLabelText(/in a folder on my computer/i));
     // Without the reason the form looks lazy: no control in a browser could fill this in.
     expect(screen.getByText(/a browser cannot look it up for you/i)).toBeInTheDocument();
   });
@@ -320,7 +346,7 @@ describe("creating a project", () => {
   it("will not submit without both required fields", async () => {
     serve([]);
     renderPage(<ProjectsPage />);
-    await userEvent.click(screen.getByLabelText(/in a folder on my computer/i));
+    await userEvent.click(await screen.findByLabelText(/in a folder on my computer/i));
     const submit = screen.getByRole("button", { name: /create project/i });
     expect(submit).toBeDisabled();
 
@@ -370,7 +396,7 @@ describe("creating a project", () => {
     );
     renderPage(<ProjectsPage />);
 
-    await userEvent.click(screen.getByLabelText(/in a folder on my computer/i));
+    await userEvent.click(await screen.findByLabelText(/in a folder on my computer/i));
     await userEvent.type(screen.getByLabelText("Name"), "X");
     await userEvent.type(screen.getByLabelText(/^folder$/i), "/x");
     await userEvent.click(screen.getByRole("button", { name: /create project/i }));
@@ -525,7 +551,7 @@ describe("archiving a project", () => {
   it("requires a reason before the control is usable", async () => {
     serve([project()]);
     renderPage(<ProjectsPage />);
-    await userEvent.click(await screen.findByTestId("archive-p-1"));
+    await choose("archive");
 
     const confirm = screen.getByTestId("archive-confirm");
     // NFR-14 makes "why" one of the six fields every governance record carries, and the endpoint
@@ -540,7 +566,7 @@ describe("archiving a project", () => {
     mockPost.mockResolvedValue(project({ archived_at: "2026-08-28T00:00:00Z" }));
     renderPage(<ProjectsPage />);
 
-    await userEvent.click(await screen.findByTestId("archive-p-1"));
+    await choose("archive");
     await userEvent.type(screen.getByLabelText("Reason"), "work concluded");
     await userEvent.click(screen.getByTestId("archive-confirm"));
 
@@ -555,7 +581,8 @@ describe("archiving a project", () => {
     renderPage(<ProjectsPage />);
 
     // The same control, labelled for what it will do.
-    await userEvent.click(await screen.findByRole("button", { name: "Restore" }));
+    await userEvent.click(await screen.findByTestId("more-p-1"));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Restore" }));
     await userEvent.type(screen.getByLabelText("Reason"), "resumed");
     await userEvent.click(screen.getByTestId("archive-confirm"));
 
@@ -567,7 +594,7 @@ describe("archiving a project", () => {
   it("says plainly that nothing is destroyed", async () => {
     serve([project()]);
     renderPage(<ProjectsPage />);
-    await userEvent.click(await screen.findByTestId("archive-p-1"));
+    await choose("archive");
     expect(screen.getByText(/nothing is deleted, nothing is unindexed/i)).toBeInTheDocument();
   });
 });
@@ -576,7 +603,7 @@ describe("deleting a project", () => {
   it("states the cascade before it happens, including what survives", async () => {
     serve([project()]);
     renderPage(<ProjectsPage />);
-    await userEvent.click(await screen.findByTestId("delete-p-1"));
+    await choose("delete");
 
     expect(screen.getByText(/not reversible/i)).toBeInTheDocument();
     expect(screen.getByText(/both vector tables/i)).toBeInTheDocument();
@@ -587,7 +614,7 @@ describe("deleting a project", () => {
   it("requires the project's exact name to be typed back", async () => {
     serve([project()]);
     renderPage(<ProjectsPage />);
-    await userEvent.click(await screen.findByTestId("delete-p-1"));
+    await choose("delete");
     await userEvent.type(screen.getByLabelText("Reason"), "no longer needed");
 
     const confirm = screen.getByTestId("delete-confirm-button");
@@ -609,7 +636,7 @@ describe("deleting a project", () => {
     });
     renderPage(<ProjectsPage />);
 
-    await userEvent.click(await screen.findByTestId("delete-p-1"));
+    await choose("delete");
     await userEvent.type(screen.getByLabelText("Reason"), "no longer needed");
     await userEvent.type(screen.getByLabelText(/type the project name/i), "Checkout Service");
     await userEvent.click(screen.getByTestId("delete-confirm-button"));
@@ -631,7 +658,7 @@ describe("deleting a project", () => {
     });
     renderPage(<ProjectsPage />);
 
-    await userEvent.click(await screen.findByTestId("delete-p-1"));
+    await choose("delete");
     await userEvent.type(screen.getByLabelText("Reason"), "r");
     await userEvent.type(screen.getByLabelText(/type the project name/i), "Checkout Service");
     await userEvent.click(screen.getByTestId("delete-confirm-button"));
@@ -696,19 +723,41 @@ describe("the project detail page", () => {
     ).toBeInTheDocument();
   });
 
-  it("gathers the facts that were previously spread across five id-driven screens", async () => {
+  it("gathers in its parts what was previously spread across five id-driven screens", async () => {
+    const PARTS: Record<string, string[]> = {
+      "": ["Deployments", "Readiness", "About it", "Tags", "Activity"],
+      files: ["Change history", "Codebase index"],
+      values: ["Stored secrets", "Add a secret"],
+    };
+    for (const [open, headings] of Object.entries(PARTS)) {
+      part = open;
+      serveDetail();
+      renderPage(<ProjectDetailPage />);
+      for (const heading of headings) {
+        expect(await screen.findByRole("heading", { level: 2, name: heading })).toBeInTheDocument();
+      }
+      cleanup();
+    }
+  });
+
+  it("has a link to each part, and asks only for what the open one shows", async () => {
+    part = "values";
     serveDetail();
     renderPage(<ProjectDetailPage />);
-    for (const heading of [
-      "Codebase index",
-      "Readiness",
-      "Change history",
-      "Secrets",
-      "Activity",
-      "Tags",
-    ]) {
-      expect(await screen.findByRole("heading", { level: 2, name: heading })).toBeInTheDocument();
-    }
+    const parts = await screen.findByRole("navigation", { name: "Parts of this project" });
+    expect([...parts.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual([
+      "/projects/p-1",
+      "/projects/p-1?part=environments",
+      "/projects/p-1?part=values",
+      "/projects/p-1?part=files",
+      "/projects/p-1?part=computer",
+      "/projects/p-1?part=notifications",
+    ]);
+    expect(screen.getByRole("link", { name: "Values" })).toHaveAttribute("aria-current", "page");
+    await waitFor(() =>
+      expect(mockGet).toHaveBeenCalledWith(expect.stringContaining("/secrets?project_id=p-1")),
+    );
+    expect(mockGet).not.toHaveBeenCalledWith(expect.stringContaining("/analysis/codebase/"));
   });
 
   it("says an unscanned project has no score rather than showing it a zero", async () => {

@@ -40,7 +40,7 @@ function InWords({ text }: { text: string }) {
     <span className="font-medium">
       {text.split("`").map((part, n) =>
         n % 2 ? (
-          <code key={n} className="rounded bg-muted px-1 py-0.5 text-xs">
+          <code key={n} className="fg-tag">
             {part}
           </code>
         ) : (
@@ -80,10 +80,7 @@ export function LessonCard({
   const failed = turn.error ?? forget.error ?? decide.error;
   const offered = lesson.rule_state === "offered";
   return (
-    <li
-      className="space-y-3 rounded-xl border border-border bg-card p-4"
-      data-testid={`lesson-${lesson.id}`}
-    >
+    <li className="space-y-3 py-5" data-testid={`lesson-${lesson.id}`}>
       <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
         <div className="flex min-w-0 flex-1 gap-3">
           <span className="pt-0.5">
@@ -95,7 +92,7 @@ export function LessonCard({
             />
           </span>
           <div className="min-w-0 space-y-1">
-            <h3 className="text-sm font-semibold">{lesson.rule}</h3>
+            <h3 className="fg-h3">{lesson.rule}</h3>
             <p className="text-sm text-muted-foreground">
               For projects with {lesson.for_projects_with.join(" and ")}
             </p>
@@ -136,7 +133,7 @@ export function LessonCard({
       </div>
       {offered ? (
         <div
-          className="space-y-3 rounded-lg border border-border bg-muted/40 p-3 text-sm"
+          className="space-y-3 border-l-2 border-ink pl-4 text-sm"
           data-testid={`offer-${lesson.id}`}
         >
           <p>

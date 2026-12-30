@@ -44,7 +44,7 @@ export function ProjectIdField({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           spellCheck={false}
-          className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="fg-field mt-1 font-mono"
         />
       </div>
     </div>

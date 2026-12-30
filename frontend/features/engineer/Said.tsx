@@ -32,10 +32,7 @@ export function Said({ text }: { text: string }) {
     <div className="space-y-2.5 text-sm leading-relaxed">
       {parts.map((part, index) =>
         part.code ? (
-          <pre
-            key={index}
-            className="overflow-x-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-mono text-xs"
-          >
+          <pre key={index} className="fg-code">
             {part.text}
           </pre>
         ) : (
@@ -74,7 +71,7 @@ function Inline({ text }: { text: string }) {
       {text.split(PART).map((part, index) => {
         if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
           return (
-            <code key={index} className="rounded bg-muted px-1 py-0.5 text-xs">
+            <code key={index} className="fg-tag">
               {part.slice(1, -1)}
             </code>
           );

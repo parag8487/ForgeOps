@@ -24,7 +24,7 @@ export function Measured({ values }: { values: Values }) {
   }
   return (
     <div className="space-y-4" data-testid="measured">
-      <dl className="grid gap-3 sm:grid-cols-3">
+      <dl className="grid gap-6 border-t border-rule pt-5 sm:grid-cols-3">
         <Figure
           name="Ran at the first attempt"
           value={`${percent(all)} %`}
@@ -45,23 +45,23 @@ export function Measured({ values }: { values: Values }) {
         {verdict(values)}
       </p>
       {values.months.length > 1 ? (
-        <table className="w-full text-sm">
+        <table className="fg-table">
           <caption className="sr-only">Deployments that ran at the first attempt, by month</caption>
-          <thead className="text-left text-xs text-muted-foreground">
+          <thead>
             <tr>
-              <th className="py-1 font-medium">Month</th>
-              <th className="py-1 font-medium">Deployments</th>
-              <th className="py-1 font-medium">Ran at the first attempt</th>
-              <th className="py-1 font-medium">Repairs for each</th>
+              <th>Month</th>
+              <th>Deployments</th>
+              <th>Ran at the first attempt</th>
+              <th>Repairs for each</th>
             </tr>
           </thead>
           <tbody>
             {values.months.map((one) => (
-              <tr key={one.month} className="border-t border-border">
-                <td className="py-1.5">{month(one.month)}</td>
-                <td className="py-1.5 tabular-nums">{one.deployments}</td>
-                <td className="py-1.5 tabular-nums">{percent(one)} %</td>
-                <td className="py-1.5 tabular-nums">{one.repairs_each ?? "–"}</td>
+              <tr key={one.month}>
+                <td>{month(one.month)}</td>
+                <td>{one.deployments}</td>
+                <td>{percent(one)} %</td>
+                <td>{one.repairs_each ?? "–"}</td>
               </tr>
             ))}
           </tbody>
@@ -99,10 +99,10 @@ function repairs(figures: Figures) {
 
 function Figure({ name, value, detail }: { name: string; value: string; detail: string }) {
   return (
-    <div className="rounded-xl border border-border bg-card p-4">
-      <dt className="text-xs text-muted-foreground">{name}</dt>
-      <dd className="mt-1 text-2xl font-semibold tabular-nums">{value}</dd>
-      <dd className="mt-1 text-xs text-muted-foreground">{detail}</dd>
+    <div>
+      <dt className="text-xs text-ink-2">{name}</dt>
+      <dd className="mt-1 text-3xl font-medium tracking-tight tabular-nums text-ink">{value}</dd>
+      <dd className="mt-1 text-xs text-ink-2">{detail}</dd>
     </div>
   );
 }

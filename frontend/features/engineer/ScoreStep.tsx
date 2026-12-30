@@ -14,8 +14,8 @@ import { problemText, type StreamState } from "./useEngineerStream";
 import type { Plan } from "./types";
 
 export function scoreTone(score: number): string {
-  if (score >= 80) return "text-emerald-600 dark:text-emerald-400";
-  return score >= 50 ? "text-amber-600 dark:text-amber-400" : "text-rose-600 dark:text-rose-400";
+  if (score >= 80) return "text-ink";
+  return score >= 50 ? "text-ink-2" : "text-bad";
 }
 
 /** Where everything starts: the score, and what it is made of. Nothing can be asked or written before it exists. */
@@ -105,8 +105,8 @@ export function ScoreStep({
             </p>
           </div>
 
-          <div className="space-y-1.5">
-            <label htmlFor="plan-wish" className="block text-sm font-medium">
+          <div>
+            <label htmlFor="plan-wish" className="fg-label">
               Anything I should know before I ask?{" "}
               <span className="font-normal text-muted-foreground">(optional)</span>
             </label>

@@ -194,11 +194,7 @@ export function GovernanceRefusal({
   const explanation = explanationFor(error);
 
   return (
-    <div
-      role="alert"
-      data-testid="governance-refusal"
-      className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-4 text-sm"
-    >
+    <div role="alert" data-testid="governance-refusal" className="fg-panel">
       <p className="font-semibold">{explanation ? explanation.headline : `Could not ${action}.`}</p>
 
       {explanation ? (

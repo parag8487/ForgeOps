@@ -35,12 +35,11 @@ export function AsyncState({
 }) {
   if (isPending) {
     return (
-      <div
-        role="status"
-        aria-live="polite"
-        className="rounded-lg border border-border bg-background p-6 text-sm text-muted-foreground"
-      >
-        Loading {label}…
+      <div role="status" aria-live="polite" className="fg-loading">
+        <span>Loading {label}…</span>
+        <i aria-hidden />
+        <i aria-hidden />
+        <i aria-hidden />
       </div>
     );
   }
@@ -49,10 +48,7 @@ export function AsyncState({
 
   if (isEmpty) {
     return (
-      <div
-        role="status"
-        className="rounded-lg border border-border bg-background p-6 text-sm text-muted-foreground"
-      >
+      <div role="status" className="max-w-[65ch] py-2 text-ink-2">
         {emptyMessage ?? `The backend returned no ${label}.`}
       </div>
     );
@@ -83,7 +79,7 @@ function ProblemPanel({ error, label }: { error: unknown; label: string }) {
 
   if (status === 401) {
     return (
-      <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-6 text-sm">
+      <div className="fg-panel">
         <p className="font-semibold">Not authenticated to read {label}.</p>
         <p className="mt-2 text-muted-foreground">
           The backend answered <code>401</code>, and renewing from the session cookie did not
@@ -120,7 +116,7 @@ function ProblemPanel({ error, label }: { error: unknown; label: string }) {
 
   if (status === 403) {
     return (
-      <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-6 text-sm">
+      <div className="fg-panel">
         <p className="font-semibold">There is no {label} to show you here.</p>
         <p className="mt-2 text-muted-foreground">
           Either it does not exist any more, for example because the project was deleted, or your
@@ -138,10 +134,7 @@ function ProblemPanel({ error, label }: { error: unknown; label: string }) {
   }
 
   return (
-    <div
-      role="alert"
-      className="rounded-lg border border-destructive/40 bg-destructive/5 p-6 text-sm"
-    >
+    <div role="alert" className="fg-note is-bad">
       <p className="font-semibold">Could not load {label}.</p>
       {problem ? (
         <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-muted-foreground">

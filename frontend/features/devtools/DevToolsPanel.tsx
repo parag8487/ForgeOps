@@ -47,19 +47,16 @@ export function DevToolsPanel({ projectId }: { projectId: string }) {
       className="border border-border"
     >
       <CardHeader>
-        <CardTitle className="text-base font-semibold">Repository developer tools</CardTitle>
+        <CardTitle>Developer tools</CardTitle>
         <CardDescription data-testid="devtools-warning">
           Each of these runs a command this repository defines, on the machine your agent runs on.
           They are mutations and go through the same approval path as a deployment.
         </CardDescription>
       </CardHeader>
       <CardContent>
-        <ul className="space-y-3">
+        <ul className="fg-rows">
           {KINDS.map((kind) => (
-            <li
-              key={kind}
-              className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-border bg-card p-3 shadow-sm"
-            >
+            <li key={kind} className="fg-row justify-between">
               <div className="flex flex-wrap items-center gap-3">
                 <Button
                   type="button"
@@ -68,7 +65,7 @@ export function DevToolsPanel({ projectId }: { projectId: string }) {
                   data-testid={`devtools-run-${kind}`}
                   disabled={run.isPending}
                   onClick={() => run.mutate({ kind })}
-                  className="font-mono font-semibold min-w-28 uppercase text-xs"
+                  className="min-w-24"
                 >
                   {kind}
                 </Button>

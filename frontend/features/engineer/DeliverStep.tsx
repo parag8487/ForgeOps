@@ -106,13 +106,13 @@ function Preparation({
       />
       {to.needsGitHub ? (
         <div className="space-y-3">
-          <h3 className="text-sm font-semibold">On GitHub</h3>
+          <h3 className="fg-h3">On GitHub</h3>
           <GitHubDestination value={to.github} onChange={to.setGithub} />
         </div>
       ) : null}
       {to.needsVercel ? (
         <div className="space-y-3">
-          <h3 className="text-sm font-semibold">On Vercel</h3>
+          <h3 className="fg-h3">On Vercel</h3>
           <VercelDestination value={to.vercel} onChange={to.setVercel} />
         </div>
       ) : null}
@@ -296,17 +296,14 @@ function StepCard({
     to.values.lacks(step.settings.environment ?? []) || (goesToAws(step) && !to.aws.ready);
   const go = () => start.mutate();
   return (
-    <article
-      className="space-y-3 rounded-lg border border-border p-4"
-      data-testid={`deliver-${index}`}
-    >
+    <article className="space-y-3 border-t border-rule pt-4" data-testid={`deliver-${index}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
-          <h3 className="flex items-center gap-2 text-sm font-semibold">
+          <h3 className="fg-h3 flex items-center gap-2">
             {deployment?.healthy === true ? (
-              <CircleCheck className="size-4 text-emerald-600" aria-label="Running" />
+              <CircleCheck className="size-4 text-ink" aria-label="Running" />
             ) : failed ? (
-              <CircleX className="size-4 text-rose-600" aria-label="Failed" />
+              <CircleX className="size-4 text-bad" aria-label="Failed" />
             ) : running ? (
               <Loader2 className="size-4 animate-spin" aria-label="In progress" />
             ) : null}
@@ -343,7 +340,7 @@ function StepCard({
         </ul>
       ) : null}
       {blocked ? (
-        <p className="text-sm text-amber-700 dark:text-amber-400">
+        <p className="text-sm text-ink-2">
           It needs {step.missing.join(", ")}, which you switched off.
         </p>
       ) : null}

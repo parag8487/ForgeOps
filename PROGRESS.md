@@ -8,6 +8,21 @@ commit as the work it describes, so a fresh clone answers "where are we?" withou
 history. Task statuses are exactly `done`, `in-progress` or `pending`; phase statuses are
 exactly `completed`, `in-progress`, `not-started` or `blocked`.
 
+### 2026-12-31: the whole interface, built again
+
+- **Six areas instead of a list of seventeen pages** (`components/layout/nav-routes.ts`): Dashboard, Deploy, Deployments, Projects,
+  Approvals, Settings. The pages of an area are tabs, those of the settings a list beside the page, and `/settings` says what is set up.
+  On a phone the areas are at the bottom with the engineer in the middle. The engineer sits beside the page instead of over it.
+- **Every page is made of the same parts** (`components/ui/page.tsx`): a head with the one main action, then sections with their topic at
+  the left. No boxes inside boxes, one look for everything somebody fills in, nothing to read below 13 px except in the phone bar.
+- **Another order on the pages:** a project has parts (`?part=environments`, `values`, `files`, `computer`, `notifications`) that ask the
+  server only when they are open; approvals and incidents show the list and the chosen one side by side; the log of a run has the room;
+  the form for a new project is behind a button once there is one; archiving and deleting ask in a dialog.
+- **One line that splits to its places** stands for a deployment everywhere (`components/forge/`). Orange is only where work happens now.
+- **Fixed on the way:** the finder's open state was stored, so a page came up with the finder over it.
+- **Proved** with 1,005 unit tests, 31 walks through the built site, and every page looked at from 320 to 1920 px. **Not yet proved** with
+  the new pages: the long walks against the real server (`journey`, `onboarding`, `paint`, `self-healing`), whose steps were adapted.
+
 ### 2026-12-28: two rules that contradicted each other, and an agent that can deliver to Cloudflare
 
 - **No Dockerfile could pass for an application whose folder the root lists as a workspace.** One check asked for the folder's

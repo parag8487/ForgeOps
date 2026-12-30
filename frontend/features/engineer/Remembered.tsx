@@ -59,7 +59,7 @@ export function Remembered({ projectId }: { projectId: string }) {
   const used = known.filter((one) => one.active).length;
 
   return (
-    <details className="rounded-xl border border-border bg-card" data-testid="remembered">
+    <details className="border-t border-rule pt-4" data-testid="remembered">
       <summary className="cursor-pointer px-5 py-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         What I remember about this project
         {list.data ? (
@@ -74,7 +74,7 @@ export function Remembered({ projectId }: { projectId: string }) {
           your last plan I remember by myself.
         </p>
         {known.length > 0 ? (
-          <ul className="divide-y divide-border rounded-lg border border-border">
+          <ul className="divide-y divide-rule border-t border-rule">
             {known.map((one) => (
               <li key={one.id} className="flex items-start gap-3 px-3 py-2.5 text-sm">
                 <Switch

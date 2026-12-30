@@ -13,6 +13,21 @@ function clock(at: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? "" : date.toTimeString().slice(0, 8);
 }
 
+/** Commands and raw tool output read in mono; plain sentences from the engineer read in sans. */
+function isTechnicalLine(message: string, level: string): boolean {
+  if (level === "ERROR") return true;
+  const t = message.trim();
+  if (
+    /^(\$|>|#|\[|\/|\+|-|\||\{|\}|Step \d|Traceback|Error:|npm |pnpm |docker |kubectl |tofu |git )/i.test(
+      t,
+    )
+  ) {
+    return true;
+  }
+  if (/(--[a-z]+|\bexit code\b|\bstdout\b|\bstderr\b|:\d+:\d+)/i.test(t)) return true;
+  return false;
+}
+
 /** Everything the run said, of one step or of all. It follows the newest line until the reader scrolls up. */
 export function RunLog({
   lines,
@@ -59,9 +74,9 @@ export function RunLog({
   return (
     <section aria-labelledby="run-log" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="run-log" className="text-base font-semibold">
+        <h2 id="run-log" className="fg-h2">
           Log{" "}
-          <span className="text-sm font-normal tabular-nums text-muted-foreground">
+          <span className="fg-mono ml-1.5 font-normal tabular-nums text-ink-2">
             {shown.length} {shown.length === 1 ? "line" : "lines"}
           </span>
         </h2>
@@ -70,7 +85,7 @@ export function RunLog({
             aria-label="Step"
             value={stage ?? ""}
             onChange={(event) => onStage(event.target.value || null)}
-            className="h-9 max-w-56 rounded-md border border-input bg-background px-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="fg-field w-44"
           >
             <option value="">All steps</option>
             {stages.map((name) => (
@@ -84,7 +99,7 @@ export function RunLog({
             placeholder="Search"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            className="h-9 w-40"
+            className="w-40"
           />
           <Button
             variant="outline"
@@ -96,7 +111,7 @@ export function RunLog({
           </Button>
         </div>
       </div>
-      <div className="relative">
+      <div className="relative border-t border-rule">
         <div
           ref={box}
           data-testid="run-log"
@@ -108,43 +123,47 @@ export function RunLog({
             const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
             setFollow(scrollHeight - scrollTop - clientHeight < 40);
           }}
-          className="h-96 overflow-y-auto rounded-lg border border-zinc-800 bg-zinc-950 p-3 font-mono text-xs leading-relaxed text-zinc-200"
+          className="max-h-[38rem] min-h-40 overflow-y-auto py-2 text-sm leading-relaxed text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {shown.length === 0 ? (
-            <p className="text-zinc-500">
+            <p className="py-2 text-sm text-ink-2">
               {lines.length === 0 ? "Nothing yet." : "No line matches that."}
             </p>
           ) : (
-            shown.map((line) => (
-              // The browser skips drawing what is out of sight, so a long build stays quick to scroll.
-              <div
-                key={line.log_seq}
-                className="flex gap-3 [contain-intrinsic-size:auto_1.25rem] [content-visibility:auto]"
-              >
-                <span className="shrink-0 select-none tabular-nums text-zinc-500">
-                  {clock(line.created_at)}
-                </span>
-                <span
-                  className={cn(
-                    "min-w-0 whitespace-pre-wrap break-words",
-                    line.level === "ERROR" && "text-rose-300",
-                    line.level === "WARN" && "text-amber-300",
-                  )}
+            shown.map((line) => {
+              const mono = isTechnicalLine(line.message, line.level);
+              return (
+                <div
+                  key={line.log_seq}
+                  className="grid grid-cols-[68px_minmax(0,1fr)] items-baseline gap-3 border-b border-rule/60 py-1.5 [contain-intrinsic-size:auto_1.75rem] [content-visibility:auto]"
                 >
-                  {line.level === "ERROR" || line.level === "WARN" ? (
-                    <span className="font-semibold">{line.level} </span>
-                  ) : null}
-                  {line.message}
-                </span>
-              </div>
-            ))
+                  <span className="fg-mono shrink-0 select-none tabular-nums text-ink-2">
+                    {clock(line.created_at)}
+                  </span>
+                  <span
+                    className={cn(
+                      "min-w-0 whitespace-pre-wrap break-words",
+                      mono ? "fg-mono leading-relaxed" : "font-sans text-[0.9rem]",
+                      line.level === "ERROR" && "text-bad",
+                      line.level === "WARN" &&
+                        "text-ink underline decoration-rule-2 underline-offset-2",
+                    )}
+                  >
+                    {line.level === "ERROR" || line.level === "WARN" ? (
+                      <span className="font-semibold">{line.level} </span>
+                    ) : null}
+                    {line.message}
+                  </span>
+                </div>
+              );
+            })
           )}
         </div>
         {follow ? null : (
           <Button
             size="sm"
             variant="secondary"
-            className="absolute bottom-3 right-5 shadow-lg"
+            className="absolute bottom-3 right-3 border border-rule-2 shadow-sm"
             onClick={() => setFollow(true)}
           >
             <ArrowDownToLine /> Newest

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { Empty } from "@/components/ui/page";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -73,18 +74,22 @@ export function Everywhere() {
   const places = everything.data.places;
   if (places.length === 0) {
     return (
-      <div className="space-y-4 rounded-lg border border-dashed border-border p-8 text-center text-sm">
-        <p className="text-muted-foreground">Nothing has been deployed yet.</p>
-        <Button asChild>
-          <Link href="/deploy">Deploy a project</Link>
-        </Button>
-      </div>
+      <Empty
+        title="Nothing has been deployed yet."
+        action={
+          <Button asChild>
+            <Link href="/deploy">Deploy a project</Link>
+          </Button>
+        }
+      >
+        What you deploy is listed here with its address, its state and what it costs.
+      </Empty>
     );
   }
   const monthly = places.reduce((sum, one) => sum + (one.running?.monthly ?? 0), 0);
   const projects = [...new Set(places.map((one) => one.project_id))];
   return (
-    <div className="space-y-8">
+    <div className="space-y-12">
       {monthly > 0 ? (
         <p className="text-sm" data-testid="all-costs">
           Together they cost about{" "}
@@ -95,13 +100,13 @@ export function Everywhere() {
       {projects.map((id) => {
         const mine = places.filter((one) => one.project_id === id);
         return (
-          <section key={id} aria-label={mine[0].project} className="space-y-3">
-            <h2 className="text-base font-semibold">
+          <section key={id} aria-label={mine[0].project}>
+            <h2 className="fg-h2 mb-3">
               <Link href={`/projects/${id}`} className="underline-offset-4 hover:underline">
                 {mine[0].project}
               </Link>
             </h2>
-            <ul className="divide-y divide-border rounded-xl border border-border bg-card">
+            <ul className="fg-rows">
               {mine.map((one) => (
                 <PlaceRow
                   key={`${one.environment_id}-${(one.running ?? one.newest)?.id}`}
@@ -129,32 +134,30 @@ function PlaceRow({ place }: { place: Place }) {
       ? `in ${place.region ?? "AWS"}${place.account ? ` of ${place.account}` : ""}`
       : (WHERE[main.kind ?? ""] ?? "");
   return (
-    <li
-      className="flex flex-wrap items-start justify-between gap-4 p-4 text-sm"
-      data-testid={`place-${place.project}-${place.environment}`}
-    >
+    <li className="fg-place" data-testid={`place-${place.project}-${place.environment}`}>
+      <div className="flex flex-wrap items-center gap-2 self-start">
+        <Link href={href(main)} className="font-medium underline-offset-4 hover:underline">
+          {place.environment}
+        </Link>
+        <Badge variant={state.variant}>{state.label}</Badge>
+      </div>
       <div className="min-w-0 space-y-1">
-        <p className="flex flex-wrap items-center gap-2">
-          <Link href={href(main)} className="font-medium underline-offset-4 hover:underline">
-            {place.environment}
-          </Link>
-          <Badge variant={state.variant}>{state.label}</Badge>
-        </p>
-        <p className="text-muted-foreground">
-          {[main.title, removed ? "" : where].filter(Boolean).join(", ")}
-        </p>
         {main.address && !removed ? (
           <a
             href={main.address}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 underline underline-offset-4"
+            className="inline-flex max-w-full items-center gap-1.5 font-medium underline underline-offset-4"
           >
-            {main.address} <ExternalLink className="size-3" />
+            <span className="truncate">{main.address}</span>
+            <ExternalLink className="size-3.5 shrink-0" />
           </a>
         ) : null}
+        <p className="text-ink-2">
+          {[main.title, removed ? "" : where].filter(Boolean).join(", ")}
+        </p>
         {main.status === "failed" || main.status === "degraded" ? (
-          <p className="text-rose-700 dark:text-rose-400">{main.error?.split("\n")[0]}</p>
+          <p className="text-bad">{main.error?.split("\n")[0]}</p>
         ) : null}
         {other ? (
           <p>
@@ -165,17 +168,17 @@ function PlaceRow({ place }: { place: Place }) {
             {other.error ? `. ${other.error.split("\n")[0].slice(0, 200)}` : ""}
           </p>
         ) : null}
+        <PlaceActions place={place} main={main} />
       </div>
-      <div className="shrink-0 space-y-1 text-right">
+      <div className="space-y-1 md:text-right">
         {main.monthly && !removed ? (
           <p className="font-medium tabular-nums">{dollars(main.monthly)} a month</p>
         ) : null}
-        <p className="text-xs text-muted-foreground">
+        <p className="text-sm text-ink-2">
           {ago(main.completed_at ?? main.created_at)}
           {place.deployments > 1 ? `, ${place.deployments} deployments` : ""}
         </p>
       </div>
-      <PlaceActions place={place} main={main} />
     </li>
   );
 }
@@ -190,7 +193,7 @@ function PlaceActions({ place, main }: { place: Place; main: One }) {
   });
   if ([main, place.newest].some((one) => NOT_ENDED.includes(one?.status ?? ""))) return null;
   return (
-    <div className="flex basis-full flex-wrap items-center gap-3">
+    <div className="flex flex-wrap items-center gap-3 pt-2">
       {place.running ? (
         <TakeDown
           projectId={place.project_id}

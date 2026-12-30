@@ -228,7 +228,7 @@ function IdeaCard({
     </span>
   );
   return (
-    <li className="rounded-lg border border-border p-3 text-sm" data-testid={`idea-${idea.id}`}>
+    <li className="border-t border-rule py-4 text-sm" data-testid={`idea-${idea.id}`}>
       {idea.new_plan ? (
         <div className="space-y-2">
           {text}

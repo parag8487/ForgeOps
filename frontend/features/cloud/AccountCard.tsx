@@ -56,7 +56,7 @@ export function RegionSelect({
         value={value}
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
-        className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="fg-field"
       >
         {value === "" ? <option value="">Choose one</option> : null}
         {value !== "" && !known ? <option value={value}>{value}</option> : null}
@@ -93,12 +93,12 @@ export function AccountCard({ account, projectId }: { account: CloudAccount; pro
     account.not_allowed.includes("networks") && account.may_not.includes("ec2:CreateSecurityGroup");
   return (
     <article
-      className="space-y-4 rounded-lg border border-border p-4"
+      className="space-y-4 border-t border-rule pt-5"
       data-testid={`aws-account-${account.account}`}
     >
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold">
+          <h3 className="fg-h3 flex flex-wrap items-center gap-2">
             {name === null ? (
               account.name
             ) : (
@@ -181,7 +181,7 @@ export function AccountCard({ account, projectId }: { account: CloudAccount; pro
         </Warning>
       ) : null}
       {forgetting ? (
-        <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-3 text-sm">
+        <div className="space-y-3 border-l-2 border-rule-2 pl-4 text-sm">
           <p>
             {used.length > 0
               ? `${used.join(", ")} run in this account. They go on running, and costing, and ForgeOps can neither show nor change them any more.`
@@ -230,7 +230,7 @@ export function AccountCard({ account, projectId }: { account: CloudAccount; pro
             </>
           ) : account.state_bucket ? (
             <p className="flex items-start gap-2 text-muted-foreground">
-              <Check className="mt-0.5 size-4 shrink-0 text-emerald-600" />
+              <Check className="mt-0.5 size-4 shrink-0 text-ink" />
               ForgeOps remembers what it makes in the private bucket {account.state_bucket}.
             </p>
           ) : (
@@ -244,7 +244,7 @@ export function AccountCard({ account, projectId }: { account: CloudAccount; pro
 }
 
 const Warning = ({ children }: { children: React.ReactNode }) => (
-  <p className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm">{children}</p>
+  <p className="border-l-2 border-ink pl-4 text-sm">{children}</p>
 );
 
 /** Where most of the account is, or else the closest one, for a login that names no region itself. */
@@ -343,19 +343,19 @@ function Inside({ account, projectId }: { account: CloudAccount; projectId: stri
         {whole.isPending ? (
           <p className="text-muted-foreground">Loading…</p>
         ) : (
-          <div className="max-h-80 overflow-auto rounded-md border border-border">
-            <table className="w-full text-left text-xs">
-              <thead className="sticky top-0 bg-muted">
+          <div className="fg-table-wrap max-h-80 overflow-auto">
+            <table className="fg-table">
+              <thead>
                 <tr>
-                  <th className="px-3 py-2 font-medium">Name</th>
-                  <th className="px-3 py-2 font-medium">Kind</th>
-                  <th className="px-3 py-2 font-medium">Region</th>
+                  <th>Name</th>
+                  <th>Kind</th>
+                  <th>Region</th>
                 </tr>
               </thead>
               <tbody>
                 {found.slice(0, SHOWN).map((one) => (
-                  <tr key={one.arn} className="border-t border-border" title={one.arn}>
-                    <td className="px-3 py-1.5">
+                  <tr key={one.arn} title={one.arn}>
+                    <td>
                       {one.name}
                       {one.project ? (
                         <Badge variant="outline" className="ml-2">
@@ -363,8 +363,8 @@ function Inside({ account, projectId }: { account: CloudAccount; projectId: stri
                         </Badge>
                       ) : null}
                     </td>
-                    <td className="px-3 py-1.5 text-muted-foreground">{one.type}</td>
-                    <td className="px-3 py-1.5 text-muted-foreground">{one.region}</td>
+                    <td className="text-muted-foreground">{one.type}</td>
+                    <td className="text-muted-foreground">{one.region}</td>
                   </tr>
                 ))}
               </tbody>

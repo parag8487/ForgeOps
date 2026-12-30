@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { Section } from "@/components/ui/page";
 import React from "react";
 
 /**
@@ -30,50 +31,37 @@ export interface AuditEventUI {
  */
 export function AuditViewer({ events }: { events: AuditEventUI[] }) {
   return (
-    <div className="rounded-lg border border-border bg-background p-6">
-      <h2 className="mb-4 text-xl font-bold">Audit event log</h2>
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-xs">
+    <Section title="Audit event log" about="The newest first." wide first>
+      <div className="fg-table-wrap">
+        <table className="fg-table">
           <caption className="sr-only">Audit events, newest first</caption>
-          <thead className="text-muted-foreground">
-            <tr className="border-b border-border">
-              <th scope="col" className="py-2 pr-3 font-medium">
-                Seq
-              </th>
-              <th scope="col" className="py-2 pr-3 font-medium">
-                Action
-              </th>
-              <th scope="col" className="py-2 pr-3 font-medium">
-                Actor
-              </th>
-              <th scope="col" className="py-2 pr-3 font-medium">
-                Resource
-              </th>
-              <th scope="col" className="py-2 pr-3 font-medium">
-                Outcome
-              </th>
-              <th scope="col" className="py-2 font-medium">
-                Reason
-              </th>
+          <thead>
+            <tr>
+              <th scope="col">Seq</th>
+              <th scope="col">Action</th>
+              <th scope="col">Actor</th>
+              <th scope="col">Resource</th>
+              <th scope="col">Outcome</th>
+              <th scope="col">Reason</th>
             </tr>
           </thead>
-          <tbody className="font-mono">
+          <tbody>
             {events.map((e) => (
-              <tr key={e.id} className="border-b border-border/50 last:border-0">
-                <td className="py-2 pr-3">{e.seq}</td>
-                <td className="py-2 pr-3">{e.action}</td>
-                <td className="py-2 pr-3">{e.actor_kind}</td>
-                <td className="py-2 pr-3">
+              <tr key={e.id}>
+                <td>{e.seq}</td>
+                <td>{e.action}</td>
+                <td>{e.actor_kind}</td>
+                <td>
                   {e.resource_kind}
                   {e.resource_id ? `/${e.resource_id}` : ""}
                 </td>
-                <td className="py-2 pr-3">{e.outcome}</td>
-                <td className="py-2 font-sans">{e.reason}</td>
+                <td>{e.outcome}</td>
+                <td>{e.reason}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-    </div>
+    </Section>
   );
 }

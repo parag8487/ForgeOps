@@ -12,6 +12,7 @@
  * command to connect. Each is rendered for the user's shell and copied with a button.
  */
 
+import { Section } from "@/components/ui/page";
 import { useQuery } from "@tanstack/react-query";
 import { useState, useSyncExternalStore } from "react";
 
@@ -167,154 +168,146 @@ export function AgentConnectPanel({
   const [uninstallOpen, setUninstallOpen] = useState(false);
 
   return (
-    <section
-      aria-labelledby="connect-heading"
+    <Section
+      title="Connect an agent"
+      about="Three steps. Every command is right for your computer and can be pasted as it is."
       data-testid="agent-connect-panel"
-      className="space-y-4 rounded-lg border border-border bg-background p-4"
     >
-      <div>
-        <h2 id="connect-heading" className="text-sm font-semibold">
-          Connect an agent
-        </h2>
-        <p className="text-xs text-muted-foreground">
-          Three steps, and every command below is correct for your platform and can be pasted
-          without editing it. You do not need Go, and you do not need to build anything.
-        </p>
-      </div>
-
-      <div className="flex flex-wrap items-end gap-3">
-        <label className="flex flex-col gap-1 text-xs">
-          <span className="font-medium">Platform</span>
-          <select
-            value={active}
-            onChange={(event) => {
-              setPicked(event.target.value as Platform);
-              setShell(undefined);
-            }}
-            data-testid="platform-picker"
-            className="rounded-md border border-border bg-background px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {PLATFORMS.map((p) => (
-              <option key={p} value={p}>
-                {PLATFORM_LABELS[p]}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        {shells.length > 1 ? (
-          <label className="flex flex-col gap-1 text-xs">
-            <span className="font-medium">Shell</span>
+      <div className="space-y-7">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="block min-w-40">
+            <span className="fg-label">Platform</span>
             <select
-              value={activeShell}
-              onChange={(event) => setShell(event.target.value as Shell)}
-              data-testid="shell-picker"
-              className="rounded-md border border-border bg-background px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              value={active}
+              onChange={(event) => {
+                setPicked(event.target.value as Platform);
+                setShell(undefined);
+              }}
+              data-testid="platform-picker"
+              className="fg-field"
             >
-              {shells.map((s) => (
-                <option key={s} value={s}>
-                  {SHELL_LABELS[s]}
+              {PLATFORMS.map((p) => (
+                <option key={p} value={p}>
+                  {PLATFORM_LABELS[p]}
                 </option>
               ))}
             </select>
           </label>
-        ) : null}
-      </div>
 
-      <ol className="space-y-3 text-xs">
-        <li className="space-y-1">
-          <p className="font-medium">1. Download the agent</p>
-          <DownloadOffer info={info.data} platform={active} isPending={info.isPending} />
-        </li>
-
-        <li className="space-y-1">
-          <p className="font-medium">2. Unpack it and put it on your PATH</p>
-          <CommandBlock
-            command={installOnPathCommand(active, activeShell)}
-            caption="Run this anywhere — it finds the archive in this folder or your Downloads folder, installs the binary and adds it to PATH. After this, the bare command works from any terminal."
-            testId="install-command"
-          />
-        </li>
-
-        <li className="space-y-1">
-          <p className="font-medium">3. Connect</p>
-          <CommandBlock
-            command={connecting}
-            caption="Pairs, indexes this machine's working tree, and stays running to apply approved change sets."
-            testId="connect-command"
-          />
-          {code === undefined ? (
-            <p className="text-xs text-muted-foreground">
-              Mint a pairing code above and this command will carry it.
-            </p>
+          {shells.length > 1 ? (
+            <label className="block min-w-40">
+              <span className="fg-label">Shell</span>
+              <select
+                value={activeShell}
+                onChange={(event) => setShell(event.target.value as Shell)}
+                data-testid="shell-picker"
+                className="fg-field"
+              >
+                {shells.map((s) => (
+                  <option key={s} value={s}>
+                    {SHELL_LABELS[s]}
+                  </option>
+                ))}
+              </select>
+            </label>
           ) : null}
-        </li>
-      </ol>
-
-      <details className="text-xs">
-        <summary className="cursor-pointer font-medium">Something went wrong?</summary>
-        <div className="mt-2 space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/20 p-2">
-            <span className="text-xs text-muted-foreground">Agent Command Menu:</span>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  data-testid="agent-commands-dropdown"
-                  className="h-7 text-xs"
-                >
-                  Agent Commands ▾
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={noop} data-testid="dropdown-cmd-help">
-                  Help
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={noop} data-testid="dropdown-cmd-doctor">
-                  Doctor
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={noop} data-testid="dropdown-cmd-wipe">
-                  Wipe
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => setUninstallOpen(true)}
-                  data-testid="dropdown-cmd-uninstall"
-                  className="text-destructive focus:text-destructive font-medium"
-                >
-                  Uninstall All ForgeOps Agents
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-
-          <CommandBlock
-            command={doctorCommand}
-            caption="Reports Docker, Kubernetes, OpenTofu, the credential store — including whether a device credential will fit in it — and the pairing state."
-            testId="doctor-command"
-          />
-          <CommandBlock
-            command={wipeCommand}
-            caption="Wipes stored device credentials from this machine if previously paired to another project or encountering unauthenticated errors."
-            testId="wipe-command"
-          />
-          <CommandBlock
-            command={uninstallCommand}
-            caption="Uninstalls all verified ForgeOps agents from this machine and cleans user PATH registrations."
-            testId="uninstall-command"
-          />
         </div>
-      </details>
 
-      <UninstallDialog
-        open={uninstallOpen}
-        onOpenChange={setUninstallOpen}
-        platform={active}
-        shell={activeShell}
-        projectId={projectId}
-      />
-    </section>
+        <ol className="space-y-7">
+          <li className="space-y-2">
+            <p className="fg-h3">1. Download the agent</p>
+            <DownloadOffer info={info.data} platform={active} isPending={info.isPending} />
+          </li>
+
+          <li className="space-y-2">
+            <p className="fg-h3">2. Unpack it and put it on your PATH</p>
+            <CommandBlock
+              command={installOnPathCommand(active, activeShell)}
+              caption="Run this anywhere. It finds the archive in this folder or in your Downloads, installs it and adds it to your PATH."
+              testId="install-command"
+            />
+          </li>
+
+          <li className="space-y-2">
+            <p className="fg-h3">3. Connect</p>
+            <CommandBlock
+              command={connecting}
+              caption="Pairs, indexes this machine's working tree, and stays running to apply approved change sets."
+              testId="connect-command"
+            />
+            {code === undefined ? (
+              <p className="text-xs text-muted-foreground">
+                Mint a pairing code above and this command will carry it.
+              </p>
+            ) : null}
+          </li>
+        </ol>
+
+        <details>
+          <summary className="cursor-pointer font-medium">Something went wrong?</summary>
+          <div className="mt-2 space-y-2">
+            <div className="fg-note flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs text-muted-foreground">Agent Command Menu:</span>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-testid="agent-commands-dropdown"
+                    className="h-7 text-xs"
+                  >
+                    Agent Commands ▾
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={noop} data-testid="dropdown-cmd-help">
+                    Help
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={noop} data-testid="dropdown-cmd-doctor">
+                    Doctor
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onSelect={noop} data-testid="dropdown-cmd-wipe">
+                    Wipe
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => setUninstallOpen(true)}
+                    data-testid="dropdown-cmd-uninstall"
+                    className="text-destructive focus:text-destructive font-medium"
+                  >
+                    Uninstall All ForgeOps Agents
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+
+            <CommandBlock
+              command={doctorCommand}
+              caption="Reports Docker, Kubernetes, OpenTofu, the credential store — including whether a device credential will fit in it — and the pairing state."
+              testId="doctor-command"
+            />
+            <CommandBlock
+              command={wipeCommand}
+              caption="Wipes stored device credentials from this machine if previously paired to another project or encountering unauthenticated errors."
+              testId="wipe-command"
+            />
+            <CommandBlock
+              command={uninstallCommand}
+              caption="Uninstalls all verified ForgeOps agents from this machine and cleans user PATH registrations."
+              testId="uninstall-command"
+            />
+          </div>
+        </details>
+
+        <UninstallDialog
+          open={uninstallOpen}
+          onOpenChange={setUninstallOpen}
+          platform={active}
+          shell={activeShell}
+          projectId={projectId}
+        />
+      </div>
+    </Section>
   );
 }
 

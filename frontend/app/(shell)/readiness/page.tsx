@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { More, PageHead, Section } from "@/components/ui/page";
 import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -8,7 +9,6 @@ import { api, ApiProblemError, queryKeys } from "@/lib/api";
 import { AsyncState } from "@/components/ui/async-state";
 import { Button } from "@/components/ui/button";
 import { ProjectPicker } from "@/components/ui/project-picker";
-import { ReadinessRadarChart } from "@/features/readiness/RadarChart";
 import { ReadinessBreakdown } from "@/features/readiness/ReadinessBreakdown";
 import { ProjectSource, useProjectSource } from "@/features/projects/ProjectSource";
 import { categoryLabel, type ReadinessReport } from "@/features/projects/types";
@@ -70,52 +70,46 @@ function Readiness() {
   });
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Deployment readiness</h1>
-          <p className="mt-1 max-w-prose text-muted-foreground">
-            How ready this project is to be deployed, measured from its own files. A deployment plan
-            starts from here.
-          </p>
-        </div>
-        {projectId && readiness.data?.indexed ? (
-          <Button disabled={scan.isPending} onClick={() => scan.mutate()} variant="outline">
-            {scan.isPending ? "Reading the project…" : "Read the project again"}
-          </Button>
-        ) : null}
+    <div className="fg-page">
+      <PageHead
+        title="Deployment readiness"
+        actions={
+          projectId && readiness.data?.indexed ? (
+            <Button disabled={scan.isPending} onClick={() => scan.mutate()} variant="outline">
+              {scan.isPending ? "Reading the project…" : "Read the project again"}
+            </Button>
+          ) : null
+        }
+      >
+        How ready this project is to be deployed, measured from its own files.
+      </PageHead>
+
+      <div>
+        <ProjectPicker
+          value={projectId}
+          onChange={(id) => {
+            setProjectId(id);
+            setScanMessage(null);
+            setScanError(null);
+          }}
+          id="readiness-project"
+        />
       </div>
 
-      <ProjectPicker
-        value={projectId}
-        onChange={(id) => {
-          setProjectId(id);
-          setScanMessage(null);
-          setScanError(null);
-        }}
-        id="readiness-project"
-      />
-
       {scanMessage ? (
-        <div
-          role="status"
-          className="rounded-md border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-600 dark:text-emerald-400"
-        >
+        <div role="status" className="border-l-2 border-ink pl-4 text-sm text-ink">
           {scanMessage}
         </div>
       ) : null}
 
       {scanError ? (
-        <div
-          role="alert"
-          className="rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
-        >
+        <div role="alert" className="border-l-2 border-bad pl-4 text-sm text-bad">
           {scanError}
         </div>
       ) : null}
 
       {projectId && readiness.data && (!readiness.data.indexed || missing) ? (
-        <div className="rounded-xl border border-border bg-card p-5">
+        <div className="border-t border-rule pt-6">
           <ProjectSource projectId={projectId} />
         </div>
       ) : null}
@@ -127,67 +121,45 @@ function Readiness() {
         label="readiness report"
       >
         {readiness.data ? (
-          <div className="space-y-6">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div className="rounded-lg border border-border bg-background p-4">
-                <p className="text-xs uppercase tracking-wide text-muted-foreground">Score</p>
-                <p className="mt-1 text-3xl font-bold" data-testid="readiness-score">
-                  {readiness.data.score}
-                  <span className="text-base font-normal text-muted-foreground">/100</span>
-                </p>
-              </div>
-              <div className="rounded-lg border border-border bg-background p-4">
-                <p className="text-xs uppercase tracking-wide text-muted-foreground">Level</p>
-                <p className="mt-1 text-lg font-semibold">{readiness.data.level}</p>
-              </div>
-              {/*
-                Scanned-or-not, on the face of the panel rather than only in the summary sentence.
-                A score of zero from a real evaluation and a score of zero because nothing was
-                measured are completely different facts, and the number alone cannot carry the
-                difference.
-              */}
-              <div className="rounded-lg border border-border bg-background p-4">
-                <p className="text-xs uppercase tracking-wide text-muted-foreground">
-                  Measured from
-                </p>
-                <p className="mt-1 text-sm font-semibold" data-testid="readiness-provenance">
-                  {readiness.data.indexed
-                    ? `${readiness.data.evaluated_paths} indexed path${
-                        readiness.data.evaluated_paths === 1 ? "" : "s"
-                      }`
-                    : "Nothing — never scanned"}
-                </p>
-              </div>
-            </div>
-
-            <ReadinessRadarChart
-              scores={Object.entries(readiness.data.categories).map(([key, score]) => ({
-                category: categoryLabel(key),
-                score,
-              }))}
-            />
-
-            <section aria-labelledby="breakdown-heading" className="space-y-3">
-              <h2 id="breakdown-heading" className="text-lg font-semibold">
-                Category breakdown
-              </h2>
-              <p className="text-sm text-muted-foreground">
-                Each category expands into the individual checks behind its score, with the indexed
-                path that satisfied it and why the check exists.
+          <div>
+            <div className="fg-score">
+              <p className="fg-score-figure" data-testid="readiness-score">
+                {readiness.data.score}
+                <span>/100</span>
               </p>
-              <ReadinessBreakdown report={readiness.data} />
-            </section>
-
-            <div className="rounded-lg border border-border bg-background p-4">
-              <h2 className="text-sm font-semibold">Summary</h2>
-              <p className="mt-2 text-sm text-muted-foreground">{readiness.data.summary_report}</p>
+              <div className="min-w-0 flex-1 basis-64">
+                <p className="fg-h2">{readiness.data.level}</p>
+                <p className="mt-1 text-ink-2">
+                  Measured from{" "}
+                  <span data-testid="readiness-provenance">
+                    {readiness.data.indexed
+                      ? `${readiness.data.evaluated_paths} indexed path${
+                          readiness.data.evaluated_paths === 1 ? "" : "s"
+                        }`
+                      : "Nothing — never scanned"}
+                  </span>
+                </p>
+                <div className="fg-meter mt-4" aria-hidden>
+                  <i style={{ width: `${readiness.data.score}%` }} />
+                </div>
+              </div>
             </div>
+
+            <Section
+              title="Category breakdown"
+              about="Open one to see each check, the file behind it and why it matters."
+            >
+              <ReadinessBreakdown report={readiness.data} />
+            </Section>
+
+            <Section title="Summary">
+              <p className="max-w-[65ch] text-sm text-ink-2">{readiness.data.summary_report}</p>
+            </Section>
 
             {readiness.data.indexed ? (
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card p-5">
-                <p className="max-w-prose text-sm">
-                  The engineer turns this score into a plan: it asks where you want to run it and
-                  how, and writes only the files that needs. Not every finding has to be fixed.
+              <div className="flex flex-wrap items-center justify-between gap-4 border-t border-rule pt-6">
+                <p className="max-w-[65ch] text-sm text-ink-2">
+                  The engineer turns this score into a plan and writes only the files it needs.
                 </p>
                 <Button asChild data-testid="plan-from-readiness">
                   <Link href={`/projects/${projectId}/deploy`}>Plan the deployment</Link>
@@ -198,15 +170,12 @@ function Readiness() {
         ) : null}
       </AsyncState>
 
-      <aside className="rounded-lg border border-border bg-muted/30 p-4 text-xs leading-relaxed text-muted-foreground">
-        <p className="font-medium text-foreground">Where the score comes from</p>
-        <p className="mt-1.5 max-w-prose">
-          From the files the agent read, and from nothing else. Each check names the file it was
-          answered by. Once a deployment is planned, what that plan does not need stops costing
-          points, and says why. Paths you ignore in the project&apos;s settings are left out, and a
-          setting can never add a point.
+      <More title="How this works">
+        <p>
+          Measured strictly from the files the agent read. Once a deployment is planned, checks the
+          plan does not need stop costing points. Ignored paths are left out and never add points.
         </p>
-      </aside>
+      </More>
     </div>
   );
 }

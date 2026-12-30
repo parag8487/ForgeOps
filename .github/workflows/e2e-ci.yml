@@ -112,7 +112,7 @@ jobs:
       # Only shell.spec.ts. FORGEOPS_E2E_EXTERNAL_STACK is unset, so playwright.config.ts excludes
       # the journey project entirely rather than attempting thirteen steps against no backend.
       - name: Run the shell smoke spec
-        run: cd frontend && npx playwright test e2e/shell.spec.ts
+        run: cd frontend && npx playwright test e2e/shell.spec.ts e2e/forge-light.spec.ts
 
   # ── apply, driven from a HOST binary ──────────────────────────────────────
   #

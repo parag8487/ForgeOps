@@ -69,7 +69,7 @@ export function NotificationBell({ projectId }: { projectId: string }) {
   const unread = list.data?.unread ?? 0;
 
   return (
-    <div data-testid="notification-bell" className="space-y-3">
+    <div data-testid="notification-bell" className="mb-8 space-y-4">
       <Button
         type="button"
         variant="outline"
@@ -80,35 +80,26 @@ export function NotificationBell({ projectId }: { projectId: string }) {
       >
         <span>Notifications</span>
         {list.isLoading ? (
-          <span
-            data-testid="bell-count-unknown"
-            className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
-          >
+          <span data-testid="bell-count-unknown" className="fg-tag">
             checking
           </span>
         ) : list.isError ? (
-          <span
-            data-testid="bell-count-error"
-            className="rounded-full bg-destructive/10 px-2 py-0.5 text-xs text-destructive"
-          >
+          <span data-testid="bell-count-error" className="fg-tag">
             error
           </span>
         ) : (
-          <span
-            data-testid="bell-count"
-            className="rounded-full bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary"
-          >
+          <span data-testid="bell-count" className="fg-tag">
             {unread} unread
           </span>
         )}
       </Button>
 
       {open && (
-        <Card data-testid="bell-dropdown" className="border border-border shadow-md">
-          <CardHeader className="py-3 px-4 border-b border-border">
-            <CardTitle className="text-sm font-semibold">Project Notifications</CardTitle>
+        <Card data-testid="bell-dropdown">
+          <CardHeader>
+            <CardTitle>Project Notifications</CardTitle>
           </CardHeader>
-          <CardContent className="p-4">
+          <CardContent>
             {list.isError ? (
               <p data-testid="bell-error" role="alert" className="text-sm text-destructive">
                 The notifications could not be read. This is not the same as there being none.
@@ -185,26 +176,19 @@ export function NotificationPreferences({ projectId }: { projectId: string }) {
   });
 
   return (
-    <Card
-      aria-label="Notification preferences"
-      data-testid="notification-preferences"
-      className="border border-border"
-    >
+    <Card aria-label="Notification preferences" data-testid="notification-preferences">
       <CardHeader>
-        <CardTitle className="text-base font-semibold">Notification channels</CardTitle>
+        <CardTitle>Notification channels</CardTitle>
         <CardDescription data-testid="preferences-credential-note">
           A webhook URL is a credential, so it is never shown again after it is saved — only whether
           one is set.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        <form
-          className="space-y-4 rounded-lg border border-border bg-muted/20 p-4"
-          onSubmit={(event) => event.preventDefault()}
-        >
+        <form className="space-y-4" onSubmit={(event) => event.preventDefault()}>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <label htmlFor="pref-channel" className="block text-sm font-medium">
+            <div>
+              <label htmlFor="pref-channel" className="fg-label">
                 Channel
               </label>
               <select
@@ -212,7 +196,7 @@ export function NotificationPreferences({ projectId }: { projectId: string }) {
                 data-testid="pref-channel"
                 value={channel}
                 onChange={(event) => setChannel(event.target.value)}
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="fg-field"
               >
                 {(preferences.data?.channels ?? ["in_app", "slack", "discord", "email"]).map(
                   (name) => (
@@ -224,8 +208,8 @@ export function NotificationPreferences({ projectId }: { projectId: string }) {
               </select>
             </div>
 
-            <div className="space-y-1.5">
-              <label htmlFor="pref-kind" className="block text-sm font-medium">
+            <div>
+              <label htmlFor="pref-kind" className="fg-label">
                 When
               </label>
               <select
@@ -233,7 +217,7 @@ export function NotificationPreferences({ projectId }: { projectId: string }) {
                 data-testid="pref-kind"
                 value={kind}
                 onChange={(event) => setKind(event.target.value)}
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="fg-field"
               >
                 {(preferences.data?.kinds ?? []).map((name) => (
                   <option key={name} value={name}>
@@ -245,8 +229,8 @@ export function NotificationPreferences({ projectId }: { projectId: string }) {
           </div>
 
           {channel !== "in_app" && (
-            <div className="space-y-1.5">
-              <label htmlFor="pref-target" className="block text-sm font-medium">
+            <div>
+              <label htmlFor="pref-target" className="fg-label">
                 Webhook URL or address
               </label>
               <input
@@ -255,7 +239,7 @@ export function NotificationPreferences({ projectId }: { projectId: string }) {
                 value={target}
                 onChange={(event) => setTarget(event.target.value)}
                 placeholder="https://hooks.slack.com/services/..."
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="fg-field font-mono"
               />
             </div>
           )}
@@ -276,21 +260,15 @@ export function NotificationPreferences({ projectId }: { projectId: string }) {
               }
               className="px-4 py-2 font-medium"
             >
-              {save.isPending ? "Saving…" : "enable"}
+              {save.isPending ? "Saving…" : "Enable"}
             </Button>
             {channel !== "in_app" && target.trim() === "" && (
-              <span
-                data-testid="pref-target-required"
-                className="text-xs text-amber-600 dark:text-amber-400"
-              >
+              <span data-testid="pref-target-required" className="text-xs text-ink-2">
                 this channel needs somewhere to deliver
               </span>
             )}
             {message && (
-              <span
-                data-testid="pref-message"
-                className="rounded bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-600 dark:text-emerald-400"
-              >
+              <span data-testid="pref-message" className="fg-tag">
                 {message}
               </span>
             )}
@@ -298,20 +276,18 @@ export function NotificationPreferences({ projectId }: { projectId: string }) {
         </form>
 
         <div className="space-y-3">
-          <h4 className="text-xs uppercase tracking-wide text-muted-foreground font-semibold">
-            Configured Channels
-          </h4>
+          <h3 className="fg-h3">Configured channels</h3>
           {preferences.data && (
-            <ul data-testid="pref-list" className="space-y-2">
+            <ul data-testid="pref-list" className="fg-rows">
               {preferences.data.preferences.length === 0 ? (
-                <li className="rounded-md border border-dashed border-border p-4 text-xs text-muted-foreground text-center">
+                <li className="py-3 text-ink-2">
                   No channels are configured, so notifications are recorded here only.
                 </li>
               ) : (
                 preferences.data.preferences.map((preference) => (
                   <li
                     key={`${preference.channel}-${preference.kind}`}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-card p-3 text-sm shadow-sm"
+                    className="fg-row justify-between"
                   >
                     <div className="flex items-center gap-2">
                       <strong className="font-mono">{preference.channel}</strong>
@@ -323,7 +299,7 @@ export function NotificationPreferences({ projectId }: { projectId: string }) {
                       </Badge>
                       <span
                         data-testid={`pref-target-${preference.channel}-${preference.kind}`}
-                        className="rounded bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground"
+                        className="fg-tag"
                       >
                         {preference.target_configured ? "target configured" : "no target set"}
                       </span>

@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Star, MoreHorizontal } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, queryKeys } from "@/lib/api";
+import { onDay } from "@/lib/when";
 import { indexSummary, type ProjectResponse } from "./types";
 
 /**
@@ -48,106 +57,103 @@ export function ProjectList({
   });
 
   return (
-    <ul className="space-y-3" data-testid="project-list">
+    <ul className="fg-rows" data-testid="project-list">
       {projects.map((project) => (
-        <li
-          key={project.id}
-          className="rounded-lg border border-border bg-background p-4"
-          data-testid={`project-${project.id}`}
-        >
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h3 className="text-sm font-semibold">
-                <Link
-                  href={`/projects/${project.id}`}
-                  className="underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {project.name}
-                </Link>
-              </h3>
-              <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
-                {project.repo_url ?? project.path}
-              </p>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                // `aria-pressed` rather than two labels: this is one toggle in two states, and a
-                // screen reader should hear the state rather than infer it from a changing name.
-                aria-pressed={project.favourite}
-                aria-label={`${project.favourite ? "Remove" : "Add"} ${project.name} ${
-                  project.favourite ? "from" : "to"
-                } your favourites`}
-                onClick={() => favourite.mutate({ id: project.id, next: !project.favourite })}
-                disabled={favourite.isPending}
-                data-testid={`favourite-${project.id}`}
-                className="rounded-md border border-border px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+        <li key={project.id} className="fg-row" data-testid={`project-${project.id}`}>
+          <button
+            type="button"
+            // `aria-pressed` rather than two labels: this is one toggle in two states, and a screen reader should hear
+            // the state rather than infer it from a changing name.
+            aria-pressed={project.favourite}
+            aria-label={`${project.favourite ? "Remove" : "Add"} ${project.name} ${
+              project.favourite ? "from" : "to"
+            } your favourites`}
+            onClick={() => favourite.mutate({ id: project.id, next: !project.favourite })}
+            disabled={favourite.isPending}
+            data-testid={`favourite-${project.id}`}
+            className="fg-star"
+          >
+            <Star className="size-[18px]" aria-hidden />
+          </button>
+          <div className="min-w-0 flex-1 basis-64">
+            <h3 className="fg-row-title">
+              <Link
+                href={`/projects/${project.id}`}
+                className="underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                {project.favourite ? "★ Favourite" : "☆ Favourite"}
-              </button>
-
-              {onArchive ? (
-                <button
-                  type="button"
-                  onClick={() => onArchive(project)}
-                  data-testid={`archive-${project.id}`}
-                  className="rounded-md border border-border px-2 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {project.archived_at ? "Restore" : "Archive"}
-                </button>
-              ) : null}
-
-              {onDelete ? (
-                <button
-                  type="button"
-                  onClick={() => onDelete(project)}
-                  data-testid={`delete-${project.id}`}
-                  className="rounded-md border border-destructive/50 px-2 py-1 text-xs text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  Delete
-                </button>
-              ) : null}
-            </div>
-          </div>
-
-          <dl className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-1 text-xs">
-            <div className="flex items-center gap-1.5">
-              <dt className="font-medium">Index</dt>
-              <dd
-                data-testid={`index-${project.id}`}
-                className={project.indexed_file_count === 0 ? "text-muted-foreground" : undefined}
+                {project.name}
+              </Link>
+              <span
+                data-testid={`tags-${project.id}`}
+                className="flex flex-wrap gap-1 font-normal tracking-normal"
               >
-                {indexSummary(project.indexed_file_count)}
-              </dd>
-            </div>
-
-            <div className="flex items-center gap-1.5">
-              <dt className="font-medium">Tags</dt>
-              <dd data-testid={`tags-${project.id}`}>
                 {project.tags.length === 0 ? (
-                  <span className="text-muted-foreground">none</span>
+                  <span className="sr-only">none</span>
                 ) : (
-                  <span className="flex flex-wrap gap-1">
-                    {project.tags.map((tag) => (
-                      <span key={tag} className="rounded bg-muted px-1.5 py-0.5">
-                        {tag}
-                      </span>
-                    ))}
-                  </span>
+                  project.tags.map((tag) => (
+                    <span key={tag} className="fg-tag">
+                      {tag}
+                    </span>
+                  ))
                 )}
-              </dd>
-            </div>
-
+              </span>
+            </h3>
+            <p className="fg-row-text truncate">{project.repo_url ?? project.path}</p>
+          </div>
+          <p className="fg-row-meta">
+            <span data-testid={`index-${project.id}`}>
+              {indexSummary(project.indexed_file_count)}
+            </span>
             {project.archived_at ? (
-              <div className="flex items-center gap-1.5">
-                <dt className="font-medium">Archived</dt>
-                <dd>
-                  <time dateTime={project.archived_at}>{project.archived_at}</time>
-                </dd>
-              </div>
+              <>
+                {", archived "}
+                <time dateTime={project.archived_at} title={project.archived_at}>
+                  {onDay(project.archived_at)}
+                </time>
+              </>
             ) : null}
-          </dl>
+          </p>
+          <div className="flex items-center gap-1">
+            <Button asChild variant="outline" size="sm">
+              <Link href={`/projects/${project.id}/deploy`} aria-label={`Deploy ${project.name}`}>
+                Deploy
+              </Link>
+            </Button>
+            {onArchive || onDelete ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={`More for ${project.name}`}
+                    data-testid={`more-${project.id}`}
+                  >
+                    <MoreHorizontal />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  {onArchive ? (
+                    <DropdownMenuItem
+                      onSelect={() => onArchive(project)}
+                      data-testid={`archive-${project.id}`}
+                    >
+                      {project.archived_at ? "Restore" : "Archive"}
+                    </DropdownMenuItem>
+                  ) : null}
+                  {onDelete ? (
+                    <DropdownMenuItem
+                      onSelect={() => onDelete(project)}
+                      data-testid={`delete-${project.id}`}
+                      className="text-bad focus:text-bad"
+                    >
+                      Delete
+                    </DropdownMenuItem>
+                  ) : null}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+          </div>
         </li>
       ))}
     </ul>

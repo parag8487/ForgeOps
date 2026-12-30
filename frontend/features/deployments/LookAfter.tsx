@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { Section } from "@/components/ui/page";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Loader2, Pause, Play, RefreshCw, RotateCw } from "lucide-react";
@@ -118,11 +119,8 @@ export function LookAfter({
   // A website on a platform has no container to restart, and nothing to pause.
   const hosted = ["vercel", "cloudflare"].includes(String(deployment.delivery?.kind));
   return (
-    <section aria-labelledby="now" className="space-y-4" data-testid="deployment-now">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="now" className="text-base font-semibold">
-          How it is doing
-        </h2>
+    <Section title="How it is doing" data-testid="deployment-now">
+      <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
@@ -155,59 +153,59 @@ export function LookAfter({
             </Button>
           )}
         </div>
+        {act.isPending ? (
+          <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" />{" "}
+            {act.variables === "pause"
+              ? "Stopping it. What is stored stays."
+              : "Starting it, and waiting until it runs. That can take some minutes."}
+          </p>
+        ) : null}
+        {act.error ? <Problem text={problemText(act.error)} /> : null}
+        {unconfirmed.map((id) => (
+          <Confirm key={id} changeSetId={id} projectId={projectId} paid={false} />
+        ))}
+        {now.isPending ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            Asking the agent…
+          </p>
+        ) : now.error ? (
+          <Problem text={problemText(now.error)} />
+        ) : (
+          <>
+            {now.data.silent ? (
+              <Problem text={`${now.data.address} does not answer: ${now.data.silent}`} />
+            ) : null}
+            <Parts parts={parts} onLog={cluster ? undefined : setLogOf} />
+            {cluster ? (
+              <p className="text-xs text-muted-foreground">
+                This is how it was when it was delivered. The project&apos;s Kubernetes section
+                shows the cluster live.
+              </p>
+            ) : null}
+            {(now.data.notes ?? []).map((note) => (
+              <p key={note} className="text-xs text-muted-foreground">
+                {note}
+              </p>
+            ))}
+            {now.data.observed_at ? (
+              <p className="text-xs text-muted-foreground">
+                Looked at {ago(now.data.observed_at)}
+                {now.data.answers ? `. ${now.data.address} answers with ${now.data.answers}` : ""}.
+              </p>
+            ) : null}
+          </>
+        )}
+        {logOf ? (
+          <PartLog
+            key={logOf.address ?? logOf.name}
+            base={base}
+            part={logOf}
+            onClose={() => setLogOf(null)}
+          />
+        ) : null}
       </div>
-      {act.isPending ? (
-        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" />{" "}
-          {act.variables === "pause"
-            ? "Stopping it. What is stored stays."
-            : "Starting it, and waiting until it runs. That can take some minutes."}
-        </p>
-      ) : null}
-      {act.error ? <Problem text={problemText(act.error)} /> : null}
-      {unconfirmed.map((id) => (
-        <Confirm key={id} changeSetId={id} projectId={projectId} paid={false} />
-      ))}
-      {now.isPending ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          Asking the agent…
-        </p>
-      ) : now.error ? (
-        <Problem text={problemText(now.error)} />
-      ) : (
-        <>
-          {now.data.silent ? (
-            <Problem text={`${now.data.address} does not answer: ${now.data.silent}`} />
-          ) : null}
-          <Parts parts={parts} onLog={cluster ? undefined : setLogOf} />
-          {cluster ? (
-            <p className="text-xs text-muted-foreground">
-              This is how it was when it was delivered. The project&apos;s Kubernetes section shows
-              the cluster live.
-            </p>
-          ) : null}
-          {(now.data.notes ?? []).map((note) => (
-            <p key={note} className="text-xs text-muted-foreground">
-              {note}
-            </p>
-          ))}
-          {now.data.observed_at ? (
-            <p className="text-xs text-muted-foreground">
-              Looked at {ago(now.data.observed_at)}
-              {now.data.answers ? `. ${now.data.address} answers with ${now.data.answers}` : ""}.
-            </p>
-          ) : null}
-        </>
-      )}
-      {logOf ? (
-        <PartLog
-          key={logOf.address ?? logOf.name}
-          base={base}
-          part={logOf}
-          onClose={() => setLogOf(null)}
-        />
-      ) : null}
-    </section>
+    </Section>
   );
 }
 
@@ -220,7 +218,7 @@ function Parts({ parts, onLog }: { parts: Part[]; onLog?: (part: Part) => void }
     );
   }
   return (
-    <ul className="divide-y divide-border rounded-lg border border-border">
+    <ul className="fg-rows">
       {parts.map((part) => {
         const busy = busyness(part.figures);
         const paused = STOPPED.test(part.state);
@@ -319,7 +317,7 @@ function PartLog({ base, part, onClose }: { base: string; part: Part; onClose: (
       {log.error ? (
         <Problem text={problemText(log.error)} />
       ) : (
-        <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-lg border border-zinc-800 bg-zinc-950 p-3 font-mono text-xs text-zinc-200">
+        <pre className="max-h-96 overflow-auto whitespace-pre-wrap rounded-xl border border-stage-rule bg-stage p-3 font-mono text-xs text-stage-ink">
           {log.isPending ? "Reading…" : log.data.log || "It has written nothing."}
         </pre>
       )}
@@ -364,7 +362,7 @@ export function RealCosts({
       {bill && !bill.waiting ? (
         <ul className="grid gap-3 sm:grid-cols-3">
           {bill.months.map((month) => (
-            <li key={month.from} className="rounded-lg border border-border p-3">
+            <li key={month.from} className="fg-note">
               <p className="text-xs text-muted-foreground">
                 {new Date(`${month.from}T00:00:00Z`).toLocaleDateString(undefined, {
                   month: "long",
@@ -422,7 +420,7 @@ export function TakeDown({
         size="sm"
         variant="outline"
         data-testid="take-down"
-        className="text-rose-700 dark:text-rose-400"
+        className="text-bad"
         onClick={() => setOpen(true)}
       >
         Take it down
@@ -431,7 +429,7 @@ export function TakeDown({
   }
   return (
     <form
-      className="w-full space-y-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
+      className="fg-note is-bad w-full space-y-3"
       onSubmit={(event) => {
         event.preventDefault();
         go.mutate();

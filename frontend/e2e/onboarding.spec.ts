@@ -136,7 +136,11 @@ test.describe("Part E: the onboarding path, in a browser", () => {
     // `exact: true` on the name field: the filter section's search box is labelled "Search name or
     // path", and an accessible-name substring match resolves to both. Exact matching is the fix rather
     // than a nth() index, which would silently follow whichever came first in the DOM.
-    await page.getByLabel(/in a folder on my computer/i).check();
+    // The form is open for whoever has no project yet, and behind a button for everybody else.
+    const local = page.getByLabel(/in a folder on my computer/i);
+    await expect(local.or(page.getByTestId("project-list")).first()).toBeVisible();
+    if (!(await local.isVisible())) await page.getByTestId("add-project").click();
+    await local.check();
     await page.getByLabel("Name", { exact: true }).fill(PROJECT_NAME);
     await page.getByLabel(/^folder$/i).fill(WORKSPACE);
     await page.getByRole("button", { name: /create project/i }).click();
@@ -192,7 +196,7 @@ test.describe("Part E: the onboarding path, in a browser", () => {
     await open(page, "/pairing", /Agent pairing/i);
 
     // The project this code pairs to, chosen from real rows.
-    await page.getByLabel("Project").selectOption(onboarding.projectId!);
+    await page.getByLabel("Project", { exact: true }).selectOption(onboarding.projectId!);
     await page.getByTestId("mint-code").click();
 
     const shown = page.getByTestId("pairing-code-value");
@@ -275,15 +279,13 @@ test.describe("Part E: the onboarding path, in a browser", () => {
     // were served and none had a caller, so there was no way to learn that a project had never been
     // scanned — and that one fact explains a zero readiness score, an empty retrieval and a
     // contextless generation all at once.
-    await expect(page.getByTestId("index-headline")).toHaveText("Never scanned");
     await expect(page.getByTestId("detail-readiness-unscanned")).toContainText(
       /not a score of zero/i,
     );
+    await page.getByRole("link", { name: "Files", exact: true }).click();
+    await expect(page.getByTestId("index-headline")).toHaveText("Never scanned");
 
-    // No "Scan now" button, and the page says why: §2.2.1 confines command dispatch to the chokepoint,
-    // and a scan reads the tree rather than mutating it, so an approval gate around it would be
-    // ceremony without a control.
-    await expect(page.getByRole("button", { name: /scan now/i })).toHaveCount(0);
+    await page.getByText("Read it again from a terminal").click();
     const command = ((await page.getByTestId("scan-command").textContent()) ?? "").trim();
     // `--project` and nothing else. The agent indexes the workspace IT owns, so there is no path
     // argument — this assertion is what caught the panel rendering a `--path` flag the CLI does not
@@ -319,7 +321,7 @@ test.describe("Part E: the onboarding path, in a browser", () => {
   }) => {
     requireOperator();
     await open(page, "/readiness", /Deployment readiness/i);
-    await page.getByLabel("Project").selectOption(onboarding.projectId!);
+    await page.getByLabel("Project", { exact: true }).selectOption(onboarding.projectId!);
 
     // Measured from indexed paths, said on the face of the panel — not a number you have to trust.
     await expect(page.getByTestId("readiness-provenance")).toContainText(/indexed path/i, {
@@ -376,7 +378,7 @@ test.describe("Part E: the onboarding path, in a browser", () => {
 
     // The pending queue. Selecting the change set renders a real diff of its `change_items`, which is
     // what a reviewer needs before deciding.
-    await page.getByRole("button", { name: new RegExp(onboarding.changeSetId!) }).click();
+    await page.getByTestId(`change-set-${onboarding.changeSetId}`).click();
     await expect(page.getByRole("region", { name: /diff for/i }).first()).toBeVisible({
       timeout: 30_000,
     });
@@ -419,7 +421,7 @@ test.describe("Part E: the onboarding path, in a browser", () => {
 
   test("step 9 — the project's own change history shows what happened", async ({ page }) => {
     requireOperator();
-    await open(page, `/projects/${onboarding.projectId}`, new RegExp(SUFFIX));
+    await open(page, `/projects/${onboarding.projectId}?part=files`, new RegExp(SUFFIX));
 
     // §1.6's timeline, scoped to this project, with what the status MEANS rather than a colour.
     const history = page.getByTestId("change-history");

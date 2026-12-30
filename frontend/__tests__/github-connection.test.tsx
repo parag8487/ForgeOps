@@ -15,6 +15,7 @@
  *   a later field cannot carry one past this test.
  */
 
+import { onDay } from "@/lib/when";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -238,7 +239,7 @@ describe("describeLastUse", () => {
         last_used_at: "2026-09-19T11:00:00+00:00",
         last_use_detail: "listed 2 repository(ies)",
       }),
-    ).toContain("worked at 2026-09-19T11:00:00+00:00");
+    ).toContain(`worked at ${onDay("2026-09-19T11:00:00+00:00")}`);
     expect(
       describeLastUse({
         ...CONNECTED,

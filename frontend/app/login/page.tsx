@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { AppMark } from "@/components/layout/app-mark";
+import { DeployLine } from "@/components/forge/DeployLine";
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { env } from "@/lib/env";
@@ -52,25 +54,22 @@ function SignInPanel() {
   }, []);
 
   return (
-    <div className="w-full max-w-md space-y-6 rounded-lg border border-border bg-background p-8">
+    <div className="w-full max-w-sm space-y-7">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Sign in to {env.NEXT_PUBLIC_APP_NAME}</h1>
-        <p className="mt-2 text-sm text-muted-foreground">
+        <h1 className="fg-page-title">Sign in to {env.NEXT_PUBLIC_APP_NAME}</h1>
+        <p className="mt-2 text-ink-2">
           Authentication is delegated to the identity provider. This screen collects nothing.
         </p>
       </div>
 
       {reason === "expired" ? (
-        <div
-          role="status"
-          className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm"
-        >
+        <div role="status" className="fg-note">
           Your session ended and could not be renewed. Signing in again will restore it.
         </div>
       ) : null}
 
       <Button
-        className="w-full"
+        className="h-12 w-full text-base"
         disabled={signingIn}
         onClick={() => {
           setSigningIn(true);
@@ -82,7 +81,7 @@ function SignInPanel() {
         {signingIn ? "Redirecting to the identity provider…" : "Continue with single sign-on"}
       </Button>
 
-      <p className="text-xs text-muted-foreground">
+      <p className="text-sm text-ink-2">
         You will be returned to <code>{next}</code> once the identity provider has verified you. No
         secret is ever sent to this application: it receives an authorization code, exchanges it
         server-side, and never sees your credentials.
@@ -91,18 +90,41 @@ function SignInPanel() {
   );
 }
 
+/** What ForgeOps does, as the line everything in it is made of. Nothing runs here, so nothing is hot. */
+const STEPS = [
+  { id: "read", name: "Read" },
+  { id: "ask", name: "Ask" },
+  { id: "files", name: "Files" },
+  { id: "checks", name: "Checks" },
+];
+const PLACES = [
+  { id: "computer", name: "Your computer" },
+  { id: "cloud", name: "Your cloud" },
+  { id: "platform", name: "A platform" },
+];
+
 export default function LoginPage() {
   return (
-    <main className="flex min-h-dvh items-center justify-center p-6">
-      <Suspense
-        fallback={
-          <div role="status" aria-live="polite" className="text-sm text-muted-foreground">
-            Preparing sign-in…
-          </div>
-        }
-      >
-        <SignInPanel />
-      </Suspense>
+    <main className="fg-door">
+      <div className="fg-door-panel">
+        <p className="fg-mark">
+          <AppMark /> {env.NEXT_PUBLIC_APP_NAME}
+        </p>
+        <Suspense
+          fallback={
+            <div role="status" aria-live="polite" className="text-sm text-ink-2">
+              Preparing sign-in…
+            </div>
+          }
+        >
+          <SignInPanel />
+        </Suspense>
+        <span aria-hidden />
+      </div>
+      <div className="stage fg-door-stage" aria-hidden inert>
+        <p>Say what should run, and where.</p>
+        <DeployLine steps={STEPS} places={PLACES} states={{}} height={260} />
+      </div>
     </main>
   );
 }

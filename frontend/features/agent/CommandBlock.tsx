@@ -15,6 +15,7 @@
  * `scripts/check-rendered-commands.py` checks that flag list against the Go source.
  */
 
+import { Button } from "@/components/ui/button";
 import { useCallback, useState } from "react";
 
 /** A copy button that reports what it did, because a silent copy is indistinguishable from a dead one. */
@@ -40,16 +41,18 @@ function CopyButton({ value, label }: { value: string; label: string }) {
   }, [value]);
 
   return (
-    <button
+    <Button
       type="button"
       onClick={copy}
       data-testid={`copy-${label}`}
       aria-label={`Copy ${label} to the clipboard`}
-      className="shrink-0 rounded border border-border px-2 py-1 text-xs font-medium hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      variant="outline"
+      size="sm"
+      className="shrink-0"
     >
       {/* `aria-live` so a screen reader hears the outcome; the visual label changes for everyone else. */}
       <span aria-live="polite">{copied ? "Copied" : failed ? "Copy failed" : "Copy"}</span>
-    </button>
+    </Button>
   );
 }
 
@@ -71,13 +74,10 @@ export interface CommandBlockProps {
  */
 export function CommandBlock({ command, caption, testId }: CommandBlockProps) {
   return (
-    <div className="space-y-1">
-      {caption ? <p className="text-xs text-muted-foreground">{caption}</p> : null}
-      <div className="flex items-start gap-2 rounded-md border border-border bg-muted/40 p-2">
-        <code
-          data-testid={testId}
-          className="min-w-0 flex-1 whitespace-pre-wrap break-all font-mono text-xs"
-        >
+    <div className="space-y-2">
+      {caption ? <p className="max-w-[65ch] text-sm text-ink-2">{caption}</p> : null}
+      <div className="flex items-start gap-3">
+        <code data-testid={testId} className="fg-code max-h-44 min-w-0 flex-1">
           {command}
         </code>
         <CopyButton value={command} label={testId} />

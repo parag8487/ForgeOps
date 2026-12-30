@@ -26,11 +26,8 @@ export function NotImplemented({
   detail?: React.ReactNode;
 }) {
   return (
-    <section
-      aria-labelledby="not-implemented-heading"
-      className="rounded-lg border border-dashed border-border bg-muted/30 p-6"
-    >
-      <h2 id="not-implemented-heading" className="text-lg font-semibold">
+    <section aria-labelledby="not-implemented-heading" className="fg-panel">
+      <h2 id="not-implemented-heading" className="fg-h2">
         {feature} is not implemented in Phase 1
       </h2>
       <dl className="mt-4 space-y-3 text-sm">

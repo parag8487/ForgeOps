@@ -94,7 +94,7 @@ export function QuestionsStep({
       {plan.understanding ? <Understood understanding={plan.understanding} /> : null}
 
       {plan.settled.length > 0 ? (
-        <details className="rounded-lg border border-border/70 bg-muted/20">
+        <details className="border-t border-rule pt-3">
           <summary className="cursor-pointer px-4 py-3 text-sm font-medium">
             {plan.settled.length} {plan.settled.length === 1 ? "thing" : "things"} your project
             already answers, so I will not ask
@@ -163,7 +163,7 @@ function Understood({ understanding }: { understanding: Understanding }) {
             {understanding.services.map((service) => (
               <li
                 key={`${service.path}-${service.name}`}
-                className="rounded-md border border-border px-2.5 py-1 text-xs"
+                className="fg-tag"
                 title={service.runs_with || undefined}
               >
                 <span className="font-medium">{service.name}</span>{" "}
@@ -179,8 +179,8 @@ function Understood({ understanding }: { understanding: Understanding }) {
       </EngineerSays>
       {understanding.concerns.length > 0 ? (
         <div className="space-y-2">
-          <h3 className="text-sm font-semibold">What I noticed in the code</h3>
-          <ul className="divide-y divide-border rounded-lg border border-border">
+          <h3 className="fg-h3">What I noticed in the code</h3>
+          <ul className="divide-y divide-rule border-t border-rule">
             {understanding.concerns.map((concern) => (
               <li key={concern.title} className="space-y-1.5 p-4 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
@@ -258,7 +258,7 @@ function QuestionCard({
                   <span className="flex flex-wrap items-center gap-2 font-medium">
                     {option.label}
                     {recommended ? (
-                      <span className="inline-flex items-center gap-1 text-xs font-medium text-sky-700 dark:text-sky-400">
+                      <span className="inline-flex items-center gap-1 text-xs font-medium text-ink">
                         <Star className="size-3" /> I recommend this
                       </span>
                     ) : null}

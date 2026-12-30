@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { askEngineer } from "@/features/engineer/EngineerPanel";
@@ -77,10 +78,7 @@ export function ReadinessBreakdown({ report }: { report: ReadinessReport }) {
 
   if (!report.indexed) {
     return (
-      <div
-        role="status"
-        className="rounded-lg border border-border bg-background p-4 text-sm text-muted-foreground"
-      >
+      <div role="status" className="border-l-2 border-rule-2 pl-4 text-sm text-ink-2">
         There is nothing to break down: this project has no indexed files, so no check has been
         evaluated. Every category reads zero because nothing was measured, not because everything
         failed. Scan the project and the breakdown appears here.
@@ -89,7 +87,7 @@ export function ReadinessBreakdown({ report }: { report: ReadinessReport }) {
   }
 
   return (
-    <div className="space-y-2" data-testid="readiness-breakdown">
+    <div className="fg-rows" data-testid="readiness-breakdown">
       {categories.map((key) => {
         const checks = byCategory.get(key) ?? [];
         const score = scoreByCategory.get(key);
@@ -99,7 +97,7 @@ export function ReadinessBreakdown({ report }: { report: ReadinessReport }) {
         const panelId = `readiness-checks-${key}`;
 
         return (
-          <div key={key} className="rounded-lg border border-border bg-background">
+          <div key={key}>
             <h3>
               <button
                 type="button"
@@ -116,29 +114,36 @@ export function ReadinessBreakdown({ report }: { report: ReadinessReport }) {
                     return next;
                   })
                 }
-                className="flex w-full items-center justify-between gap-4 p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="group flex w-full items-center justify-between gap-4 py-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <span className="flex items-baseline gap-3">
-                  <span className="text-sm font-semibold">{categoryLabel(key)}</span>
+                <span className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+                  <span className="font-medium">{categoryLabel(key)}</span>
                   <span className="text-xs text-muted-foreground">
                     {checks.length === 0
                       ? "no checks recorded"
                       : `${passed} of ${checks.length - waived} check${checks.length - waived === 1 ? "" : "s"} passing${waived > 0 ? `, ${waived} not needed here` : ""}`}
                   </span>
                 </span>
-                <span className="flex items-center gap-3">
-                  <span className="text-sm font-medium" data-testid={`category-score-${key}`}>
+                <span className="flex shrink-0 items-center gap-4">
+                  <span className="fg-meter hidden w-32 sm:block" aria-hidden>
+                    <i style={{ width: `${score ?? 0}%` }} />
+                  </span>
+                  <span
+                    className="w-16 text-right tabular-nums"
+                    data-testid={`category-score-${key}`}
+                  >
                     {score === undefined ? "—" : `${score}/100`}
                   </span>
-                  <span aria-hidden="true" className="text-xs text-muted-foreground">
-                    {isOpen ? "▲" : "▼"}
-                  </span>
+                  <ChevronDown
+                    aria-hidden
+                    className={`size-4 text-ink-2 transition-transform ${isOpen ? "rotate-180" : ""}`}
+                  />
                 </span>
               </button>
             </h3>
 
             {isOpen ? (
-              <div id={panelId} className="border-t border-border p-4">
+              <div id={panelId} className="pb-6">
                 {checks.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
                     This category has a score but the report carried no individual checks for it, so
@@ -146,7 +151,7 @@ export function ReadinessBreakdown({ report }: { report: ReadinessReport }) {
                     category, and it is stated rather than filled in.
                   </p>
                 ) : (
-                  <ul className="space-y-3">
+                  <ul className="space-y-6">
                     {checks.map((check) => (
                       <li key={check.id} className="text-sm" data-testid={`check-${check.id}`}>
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -156,10 +161,10 @@ export function ReadinessBreakdown({ report }: { report: ReadinessReport }) {
                             <span
                               className={
                                 check.passed
-                                  ? "text-emerald-600"
+                                  ? "text-ink"
                                   : check.needed === false
                                     ? "text-muted-foreground"
-                                    : "text-amber-600"
+                                    : "text-ink-2"
                               }
                             >
                               {check.passed

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { PageHead, Section } from "@/components/ui/page";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
@@ -36,21 +37,20 @@ export default function PoliciesPage() {
   const nameOf = (id: string) => known.find((one) => one.id === id)?.name ?? "one project";
 
   return (
-    <div className="max-w-4xl space-y-8">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="max-w-2xl">
-          <h1 className="text-2xl font-bold tracking-tight">Policies</h1>
-          <p className="mt-1 text-muted-foreground">
-            What may be changed, by whom and when. Every change and every deployment is checked
-            against these rules before it starts, whoever asks for it and also in automatic mode.
-          </p>
-        </div>
-        {editing === null && mayWrite ? (
-          <Button data-testid="new-rule" onClick={() => setEditing({ rule: null })}>
-            <Plus /> New rule
-          </Button>
-        ) : null}
-      </div>
+    <div className="fg-page">
+      <PageHead
+        title="Policies"
+        actions={
+          editing === null && mayWrite ? (
+            <Button data-testid="new-rule" onClick={() => setEditing({ rule: null })}>
+              <Plus /> New rule
+            </Button>
+          ) : null
+        }
+      >
+        What may be changed, by whom and when. Every change and deployment is checked against these
+        rules before it starts, including in automatic mode.
+      </PageHead>
 
       {editing ? (
         <RuleEditor
@@ -62,11 +62,8 @@ export default function PoliciesPage() {
         />
       ) : null}
 
-      <section className="space-y-3" aria-labelledby="own-rules">
-        <h2 id="own-rules" className="text-lg font-semibold">
-          Your rules
-        </h2>
-        {reason ? <p className="text-sm text-muted-foreground">{reason}</p> : null}
+      <Section title="Your rules">
+        {reason ? <p className="text-sm text-ink-2">{reason}</p> : null}
         <AsyncState
           isPending={rules.isPending}
           error={rules.error}
@@ -74,7 +71,7 @@ export default function PoliciesPage() {
           emptyMessage="You have not written any. Say what a rule should do, in your own words, and the engineer writes it."
           label="policies"
         >
-          <ul className="space-y-3" data-testid="rule-list">
+          <ul className="fg-rows" data-testid="rule-list">
             {rules.data?.policies.map((rule) => (
               <RuleCard
                 key={rule.id}
@@ -89,7 +86,7 @@ export default function PoliciesPage() {
             ))}
           </ul>
         </AsyncState>
-      </section>
+      </Section>
 
       <OwnRules />
     </div>
@@ -119,10 +116,7 @@ function RuleCard({
   });
   const values = Object.keys(rule.parameters ?? {}).length > 0;
   return (
-    <li
-      className="space-y-3 rounded-xl border border-border bg-card p-4"
-      data-testid={`rule-${rule.id}`}
-    >
+    <li className="space-y-3 py-5" data-testid={`rule-${rule.id}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 gap-3">
           <span className="pt-0.5">
@@ -134,7 +128,7 @@ function RuleCard({
             />
           </span>
           <div className="min-w-0 space-y-1">
-            <h3 className="text-sm font-semibold">{rule.name}</h3>
+            <h3 className="fg-h3">{rule.name}</h3>
             {rule.description ? (
               <p className="text-sm text-muted-foreground">{rule.description}</p>
             ) : (
@@ -174,7 +168,7 @@ function RuleCard({
       </div>
       {turn.error ? <Problem text={problemText(turn.error)} /> : null}
       {removing ? (
-        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm">
+        <div className="flex flex-wrap items-center gap-3 border-l-2 border-bad pl-4 text-sm">
           <span className="min-w-0 flex-1">
             Delete it? What it stops now is possible again. That it was there stays in the audit
             log.
@@ -200,7 +194,7 @@ function RuleCard({
           <summary className="cursor-pointer text-xs text-muted-foreground">
             The rule itself, in Rego
           </summary>
-          <pre className="mt-2 max-h-56 overflow-auto rounded-lg bg-muted p-3 text-xs">
+          <pre className="fg-code mt-2 max-h-56">
             <code>{rule.rego_rules}</code>
           </pre>
         </details>
@@ -221,12 +215,9 @@ function OwnRules() {
     mutationFn: () => api.post<{ digest: string }>("/policies/publish"),
   });
   return (
-    <section className="space-y-3" aria-labelledby="forgeops-rules">
-      <h2 id="forgeops-rules" className="text-lg font-semibold">
-        What ForgeOps insists on
-      </h2>
-      <p className="text-sm text-muted-foreground">None of your rules can loosen these.</p>
-      <ul className="list-disc space-y-1.5 pl-5 text-sm">
+    <Section title="What ForgeOps insists on">
+      <p className="max-w-[65ch] text-sm text-ink-2">None of your rules can loosen these.</p>
+      <ul className="max-w-[65ch] list-disc space-y-1.5 pl-5 text-sm">
         <li>An environment that asks for a confirmation always gets one.</li>
         <li>
           Files are written into your project only after a yes. Starting an automatic run is that
@@ -239,14 +230,14 @@ function OwnRules() {
         <li>Your agent checks every command against these a second time, on your own computer.</li>
       </ul>
       <details className="text-sm">
-        <summary className="cursor-pointer text-muted-foreground">
+        <summary className="cursor-pointer text-ink-2 underline-offset-4 hover:text-ink hover:underline">
           You run ForgeOps yourself and changed the files of its own rules?
         </summary>
-        <div className="mt-3 space-y-3 rounded-lg border border-border p-3">
-          <p className="text-muted-foreground">
-            They are in <code>policies/agent</code>. ForgeOps gives them to your agents when it
-            starts. To do that now, publish them. An agent takes them when it connects the next
-            time, and until then nothing is sent to it.
+        <div className="mt-3 max-w-[65ch] space-y-3 border-t border-rule pt-3">
+          <p className="text-ink-2">
+            Built-in rules live in <code className="fg-mono">policies/agent</code>. ForgeOps sends
+            them to agents on startup. To send updates now, publish them. Each agent picks them up
+            on its next connection.
           </p>
           <Button
             type="button"
@@ -266,6 +257,6 @@ function OwnRules() {
           {publish.error ? <Problem text={problemText(publish.error)} /> : null}
         </div>
       </details>
-    </section>
+    </Section>
   );
 }

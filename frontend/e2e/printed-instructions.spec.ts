@@ -132,7 +132,11 @@ test.describe("Part F: the printed instructions, run verbatim", () => {
     );
 
     await open(page, "/projects", /Projects/i);
-    await page.getByLabel(/in a folder on my computer/i).check();
+    // The form is open for whoever has no project yet, and behind a button for everybody else.
+    const local = page.getByLabel(/in a folder on my computer/i);
+    await expect(local.or(page.getByTestId("project-list")).first()).toBeVisible();
+    if (!(await local.isVisible())) await page.getByTestId("add-project").click();
+    await local.check();
     await page.getByLabel("Name", { exact: true }).fill(PROJECT_NAME);
     await page.getByLabel(/^folder$/i).fill(printed.workspace);
     // `getByRole`, not a testid. `create-project` was an invented `data-testid` that exists nowhere
@@ -150,7 +154,7 @@ test.describe("Part F: the printed instructions, run verbatim", () => {
   test("step 2 — the onboarding screen prints a runnable install command", async ({ page }) => {
     requireOperator();
     await open(page, "/onboarding", /Getting started/i);
-    await page.getByLabel("Project").selectOption(printed.projectId!);
+    await page.getByLabel("Project", { exact: true }).selectOption(printed.projectId!);
 
     const panel = page.getByTestId("agent-connect-panel");
     await expect(panel).toBeVisible();
@@ -265,10 +269,10 @@ test.describe("Part F: the printed instructions, run verbatim", () => {
   }) => {
     requireOperator();
     await open(page, "/onboarding", /Getting started/i);
-    await page.getByLabel("Project").selectOption(printed.projectId!);
+    await page.getByLabel("Project", { exact: true }).selectOption(printed.projectId!);
 
     await open(page, "/pairing", /Agent pairing/i);
-    await page.getByLabel("Project").selectOption(printed.projectId!);
+    await page.getByLabel("Project", { exact: true }).selectOption(printed.projectId!);
     await page.getByTestId("mint-code").click();
 
     const code = (await page.getByTestId("pairing-code-value").innerText()).trim();

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { PageHead } from "@/components/ui/page";
 import { Suspense } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api, queryKeys } from "@/lib/api";
@@ -27,17 +28,16 @@ function Vault() {
     retry: false,
   });
   return (
-    <div className="space-y-6">
+    <div className="fg-page">
+      <PageHead title="Vault">
+        Passwords, tokens and keys your project needs when it runs. Values can be stored, replaced
+        and deleted here, never read back.
+      </PageHead>
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Vault</h1>
-        <p className="mt-1 max-w-prose text-muted-foreground">
-          Passwords, tokens and keys your project needs when it runs. A deployment gets the ones
-          that are stored for its environment. Nobody can read a value back, and neither can you.
-        </p>
+        <ProjectPicker value={projectId} onChange={setProjectId} id="vault-project" />
       </div>
-      <ProjectPicker value={projectId} onChange={setProjectId} id="vault-project" />
       {projectId === "" ? (
-        <p className="text-sm text-muted-foreground">Choose a project to see what it has stored.</p>
+        <p className="text-sm text-ink-2">Choose a project to see what it has stored.</p>
       ) : (
         <AsyncState isPending={secrets.isPending} error={secrets.error} label="secrets">
           <SecretVault secrets={secrets.data ?? []} projectId={projectId} />

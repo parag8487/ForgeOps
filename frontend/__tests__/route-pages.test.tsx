@@ -93,7 +93,8 @@ vi.mock("next/link", () => ({
 }));
 
 import { ApiProblemError } from "@/lib/api";
-import { AppSidebar } from "@/components/layout/app-sidebar";
+import { AppHeader } from "@/components/layout/app-header";
+import { SectionFrame } from "@/components/layout/section-nav";
 import { useCurrentProjectStore } from "@/lib/current-project";
 import HomePage from "@/app/(shell)/page";
 import ProjectsPage from "@/app/(shell)/projects/page";
@@ -190,7 +191,7 @@ const LIVE_PAGES = [
           },
     shows: ["Checkout Service"],
     empty: { projects: [], next_cursor: null },
-    emptyText: /no projects are stored for this tenant yet/i,
+    emptyText: /there are no projects yet/i,
   },
   {
     name: "Readiness",
@@ -496,15 +497,26 @@ describe.each(LIVE_PAGES)(
     it(`is the current nav item at its own pathname (${name})`, () => {
       const href = ROUTE_HREFS[name];
       mockPathname = href;
-      render(<AppSidebar />);
-      const current = screen
-        .getAllByRole("link")
-        .filter((a) => a.getAttribute("aria-current") === "page");
-      expect(current).toHaveLength(1);
-      expect(current[0]).toHaveAttribute("href", href);
+      expect(markedCurrent()).toEqual(new Set([href]));
     });
   },
 );
+
+/** What the bar and the list beside the page call the open page. The two must never name different ones. */
+function markedCurrent() {
+  render(
+    <>
+      <AppHeader />
+      <SectionFrame>the page</SectionFrame>
+    </>,
+  );
+  const links = screen.getAllByRole("link");
+  return new Set(
+    links
+      .filter((a) => a.getAttribute("aria-current") === "page")
+      .map((a) => a.getAttribute("href")),
+  );
+}
 
 const ROUTE_HREFS: Record<string, string> = {
   Projects: "/projects",
@@ -599,7 +611,7 @@ describe("Approvals renders a real diff and submits a real decision", () => {
   it("lists change sets awaiting a decision", async () => {
     serve();
     renderPage(<ApprovalsPage />);
-    expect(await screen.findByText("cs-1")).toBeInTheDocument();
+    expect(await screen.findByTestId("change-set-cs-1")).toBeInTheDocument();
     // The list request is filtered server-side to the one state a decision is legal from.
     expect(mockGet).toHaveBeenCalledWith(expect.stringContaining("status=pending_approval"));
   });
@@ -607,7 +619,7 @@ describe("Approvals renders a real diff and submits a real decision", () => {
   it("shows no diff until a change set is chosen", async () => {
     serve();
     renderPage(<ApprovalsPage />);
-    await screen.findByText("cs-1");
+    await screen.findByTestId("change-set-cs-1");
     // Nothing selected by default, so one change set's diff is never shown under another's heading.
     expect(screen.queryByRole("region", { name: /diff for/i })).not.toBeInTheDocument();
     expect(screen.getByText(/select a change set to review/i)).toBeInTheDocument();
@@ -625,7 +637,7 @@ describe("Approvals renders a real diff and submits a real decision", () => {
       deployment_id: "d-1",
     });
     renderPage(<ApprovalsPage />);
-    await userEvent.click(await screen.findByRole("button", { name: /cs-1/ }));
+    await userEvent.click(await screen.findByTestId("change-set-cs-1"));
     const about = await screen.findByTestId("about");
     expect(about).toHaveTextContent(
       "Asked for bySamEnvironmentproductionIt waits becauseTwo people: it is production",
@@ -643,7 +655,7 @@ describe("Approvals renders a real diff and submits a real decision", () => {
   it("renders the diff of the change items, not a pre-flattened string", async () => {
     serve();
     renderPage(<ApprovalsPage />);
-    await userEvent.click(await screen.findByRole("button", { name: /cs-1/ }));
+    await userEvent.click(await screen.findByTestId("change-set-cs-1"));
 
     const region = await screen.findByRole("region", { name: /diff for Dockerfile/i });
     // Both sides present: the removed line and the added line, which is what makes it a diff rather
@@ -657,7 +669,7 @@ describe("Approvals renders a real diff and submits a real decision", () => {
   it("offers both view modes and switches between them", async () => {
     serve();
     renderPage(<ApprovalsPage />);
-    await userEvent.click(await screen.findByRole("button", { name: /cs-1/ }));
+    await userEvent.click(await screen.findByTestId("change-set-cs-1"));
 
     const unified = await screen.findByRole("button", { name: "Unified" });
     const split = screen.getByRole("button", { name: "Side by side" });
@@ -674,7 +686,7 @@ describe("Approvals renders a real diff and submits a real decision", () => {
   it("has no field for the approver anywhere on the screen", async () => {
     serve();
     renderPage(<ApprovalsPage />);
-    await userEvent.click(await screen.findByRole("button", { name: /cs-1/ }));
+    await userEvent.click(await screen.findByTestId("change-set-cs-1"));
     await screen.findByRole("region", { name: /diff for/i });
 
     // THE defect that kept this router unmounted was `approver: str = "admin"` as a query
@@ -690,7 +702,7 @@ describe("Approvals renders a real diff and submits a real decision", () => {
     serve();
     mockPost.mockResolvedValue({});
     renderPage(<ApprovalsPage />);
-    await userEvent.click(await screen.findByRole("button", { name: /cs-1/ }));
+    await userEvent.click(await screen.findByTestId("change-set-cs-1"));
     await screen.findByRole("region", { name: /diff for/i });
 
     await userEvent.type(screen.getByLabelText(/reason/i), "looks right");
@@ -715,7 +727,7 @@ describe("Approvals renders a real diff and submits a real decision", () => {
     serve();
     mockPost.mockResolvedValue({});
     renderPage(<ApprovalsPage />);
-    await userEvent.click(await screen.findByRole("button", { name: /cs-1/ }));
+    await userEvent.click(await screen.findByTestId("change-set-cs-1"));
     await screen.findByRole("region", { name: /diff for/i });
 
     await userEvent.click(screen.getByRole("button", { name: "Reject" }));
@@ -749,7 +761,7 @@ describe("Approvals renders a real diff and submits a real decision", () => {
       }),
     );
     renderPage(<ApprovalsPage />);
-    await userEvent.click(await screen.findByRole("button", { name: /cs-1/ }));
+    await userEvent.click(await screen.findByTestId("change-set-cs-1"));
     await screen.findByRole("region", { name: /diff for/i });
 
     await userEvent.click(screen.getByRole("button", { name: "Approve" }));
@@ -771,7 +783,7 @@ describe("Approvals renders a real diff and submits a real decision", () => {
       }),
     );
     renderPage(<ApprovalsPage />);
-    await userEvent.click(await screen.findByRole("button", { name: /cs-1/ }));
+    await userEvent.click(await screen.findByTestId("change-set-cs-1"));
     await screen.findByRole("region", { name: /diff for/i });
 
     await userEvent.click(screen.getByRole("button", { name: "Approve" }));
@@ -798,7 +810,7 @@ describe("Approvals renders a real diff and submits a real decision", () => {
     renderPage(<ApprovalsPage />);
     // The screen opens on "Awaiting decision"; an approved change set lives in its own queue.
     await userEvent.click(await screen.findByTestId("queue-approved"));
-    await userEvent.click(await screen.findByRole("button", { name: /cs-1/ }));
+    await userEvent.click(await screen.findByTestId("change-set-cs-1"));
 
     const deliver = await screen.findByTestId("deliver-button");
     await userEvent.click(deliver);
@@ -815,7 +827,7 @@ describe("Approvals renders a real diff and submits a real decision", () => {
     serve({ status: "approved" }, "approved");
     renderPage(<ApprovalsPage />);
     await userEvent.click(await screen.findByTestId("queue-approved"));
-    await userEvent.click(await screen.findByRole("button", { name: /cs-1/ }));
+    await userEvent.click(await screen.findByTestId("change-set-cs-1"));
     await screen.findByTestId("deliver-panel");
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
@@ -825,7 +837,7 @@ describe("Approvals renders a real diff and submits a real decision", () => {
     serve();
     mockPost.mockRejectedValue(problem(409, "Change set conflict"));
     renderPage(<ApprovalsPage />);
-    await userEvent.click(await screen.findByRole("button", { name: /cs-1/ }));
+    await userEvent.click(await screen.findByTestId("change-set-cs-1"));
     await screen.findByRole("region", { name: /diff for/i });
 
     await userEvent.click(screen.getByRole("button", { name: "Approve" }));
@@ -837,7 +849,7 @@ describe("Approvals renders a real diff and submits a real decision", () => {
     serve({ status: "rejected" }, "rejected");
     renderPage(<ApprovalsPage />);
     await userEvent.click(await screen.findByTestId("queue-rejected"));
-    await userEvent.click(await screen.findByRole("button", { name: /cs-1/ }));
+    await userEvent.click(await screen.findByTestId("change-set-cs-1"));
     await screen.findByRole("region", { name: /diff for/i });
 
     // Not offered and refused by the server: not offered at all.
@@ -873,7 +885,7 @@ describe("Approvals renders a real diff and submits a real decision", () => {
     renderPage(<ApprovalsPage />);
 
     await userEvent.click(await screen.findByTestId("queue-applied"));
-    await userEvent.click(await screen.findByRole("button", { name: /cs-1/ }));
+    await userEvent.click(await screen.findByTestId("change-set-cs-1"));
 
     await userEvent.click(await screen.findByTestId("revert-change-set"));
     await waitFor(() => expect(mockPost).toHaveBeenCalledWith("/approvals/cs-1/revert", undefined));
@@ -901,7 +913,7 @@ describe("Approvals renders a real diff and submits a real decision", () => {
     renderPage(<ApprovalsPage />);
 
     await userEvent.click(await screen.findByTestId("queue-applied"));
-    await userEvent.click(await screen.findByRole("button", { name: /cs-1/ }));
+    await userEvent.click(await screen.findByTestId("change-set-cs-1"));
     await userEvent.click(await screen.findByTestId("revert-change-set"));
 
     const escalated = await screen.findByTestId("revert-escalated");
@@ -924,20 +936,15 @@ describe("addresses from before deployments were planned", () => {
 
 describe("every route marks its own nav item current", () => {
   it.each([
-    ["Home", "/", "/"],
+    ["Dashboard", "/", "/"],
     ["Approvals", "/approvals", "/approvals"],
     ["Deploy", "/deploy", "/deploy"],
     ["a project's own page", "/projects/p-1", "/projects"],
     ["a project's plan", "/projects/p-1/deploy", "/deploy"],
-    ["an automatic run", "/projects/p-1/autonomous-deploy/r-1", "/deploy"],
+    ["an automatic run", "/projects/p-1/autonomous-deploy/r-1", "/deployments"],
   ])("%s", (_name, pathname, href) => {
     mockPathname = pathname;
-    render(<AppSidebar />);
-    const current = screen
-      .getAllByRole("link")
-      .filter((a) => a.getAttribute("aria-current") === "page");
-    expect(current).toHaveLength(1);
-    expect(current[0]).toHaveAttribute("href", href);
+    expect(markedCurrent()).toEqual(new Set([href]));
   });
 });
 
@@ -1292,7 +1299,7 @@ describe("Home says what is missing, from what was asked for", () => {
     renderPage(<HomePage />);
     expect(await screen.findByTestId("next-step")).toHaveAttribute("href", "/models");
     expect(screen.getByTestId("need-model")).toHaveAttribute("data-done", "false");
-    expect(screen.getByTestId("need-project")).toHaveAttribute("data-done", "true");
+    expect(screen.queryByTestId("need-project")).toBeNull();
     expect(screen.getByTestId("need-agent")).toHaveAttribute("data-done", "false");
   });
 

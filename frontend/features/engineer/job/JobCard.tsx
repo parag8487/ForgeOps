@@ -23,17 +23,15 @@ const STATES: Record<Job["status"], string> = {
 
 function Mark({ step, active }: { step: JobStep; active: boolean }) {
   const size = "mt-0.5 size-4 shrink-0";
-  if (step.state === "done")
-    return <Check aria-label="Done" className={cn(size, "text-emerald-600")} />;
-  if (step.state === "failed")
-    return <X aria-label="Failed" className={cn(size, "text-destructive")} />;
+  if (step.state === "done") return <Check aria-label="Done" className={cn(size, "text-ink")} />;
+  if (step.state === "failed") return <X aria-label="Failed" className={cn(size, "text-bad")} />;
   if (step.state === "changed")
-    return <Wrench aria-label="Solved in another way" className={cn(size, "text-amber-600")} />;
+    return <Wrench aria-label="Solved in another way" className={cn(size, "text-ink-2")} />;
   if (step.state === "skipped")
-    return <Minus aria-label="Left out" className={cn(size, "text-muted-foreground")} />;
+    return <Minus aria-label="Left out" className={cn(size, "text-ink-2")} />;
   if (active)
-    return <Loader2 aria-label="In progress" className={cn(size, "animate-spin text-sky-600")} />;
-  return <CircleDashed aria-label="To come" className={cn(size, "text-muted-foreground/60")} />;
+    return <Loader2 aria-label="In progress" className={cn(size, "animate-spin text-hot-ink")} />;
+  return <CircleDashed aria-label="To come" className={cn(size, "text-rule-2")} />;
 }
 
 /** A job of the engineer: what is to be reached, each step with what came of it, and the buttons to steer it. */
@@ -61,10 +59,10 @@ export function JobCard({ job }: { job: Job }) {
       data-engineer
       className={cn(
         "space-y-3 rounded-xl border bg-card p-4 text-sm",
-        asks || job.status === "proposed" ? "border-sky-500/60" : "border-border",
+        asks || job.status === "proposed" ? "border-hot/60" : "border-rule",
       )}
     >
-      <h3 className="font-semibold">{job.goal}</h3>
+      <h3 className="fg-h3">{job.goal}</h3>
       <ol className="space-y-2">
         {job.steps.map((step, index) => {
           const active = index === job.at && running;
@@ -80,7 +78,7 @@ export function JobCard({ job }: { job: Job }) {
                 >
                   {step.label}
                   {step.care === "alone" && step.state === "todo" ? (
-                    <span className="ml-1.5 whitespace-nowrap rounded bg-amber-500/15 px-1.5 text-xs text-amber-700 dark:text-amber-400">
+                    <span className="ml-1.5 whitespace-nowrap rounded bg-sunk px-1.5 text-xs text-ink">
                       I ask you first
                     </span>
                   ) : null}

@@ -103,7 +103,7 @@ export function HealingActivityLog({ incidentId }: { incidentId: string }) {
       data-testid="healing-log"
       className="space-y-2 border-t border-border pt-5 text-sm"
     >
-      <h3 id="healing-heading" className="text-base font-semibold">
+      <h3 id="healing-heading" className="fg-h3">
         What ForgeOps did by itself
       </h3>
 
@@ -123,7 +123,7 @@ export function HealingActivityLog({ incidentId }: { incidentId: string }) {
           </p>
 
           {query.data.actions.length === 0 ? null : (
-            <table className="w-full text-left text-sm [&_caption]:pb-2 [&_caption]:text-left [&_caption]:text-xs [&_caption]:text-muted-foreground [&_td]:border-t [&_td]:border-border [&_td]:py-2 [&_td]:pr-4 [&_td]:align-top [&_th]:py-2 [&_th]:pr-4 [&_th]:font-medium">
+            <table className="fg-table">
               <caption>
                 Every action, including the ones a guard rail declined. A declined action is a
                 decision with a reason, not an absence.

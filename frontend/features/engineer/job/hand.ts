@@ -45,7 +45,7 @@ function theHand(): Hand {
   const mouse = make("div", "engineer-mouse", root);
   const arrow = make("div", "engineer-arrow", mouse);
   arrow.innerHTML =
-    '<svg width="30" height="30" viewBox="0 0 24 24"><path d="M4 2.5l15.5 8.7-6.7 1.8L9.3 20z" fill="#0284c7" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+    '<svg width="26" height="30" viewBox="0 0 26 30"><path d="M3 2.5v21l5.6-5.2 3.7 8.4 4.3-1.9-3.7-8.2 7.7-.6z" fill="var(--hot)" stroke="var(--stage)" stroke-width="1.6" stroke-linejoin="round"/></svg>';
   const label = make("span", "engineer-label", mouse);
   label.textContent = "Engineer";
   mouse.style.transform = `translate(${window.innerWidth / 2}px, ${window.innerHeight / 2}px)`;

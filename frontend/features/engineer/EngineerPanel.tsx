@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { createPortal } from "react-dom";
 import { usePathname } from "next/navigation";
 import { HardHat, Loader2, SendHorizontal, X } from "lucide-react";
 import { create } from "zustand";
@@ -228,12 +229,39 @@ export function EngineerPanel() {
     if (open) end.current?.scrollIntoView({ block: "end" });
   }, [open, entries, answer, job?.at, job?.status]);
 
+  const home = useOpenerPlace(open);
+  useEffect(() => {
+    document.body.toggleAttribute("data-engineer-open", open);
+    return () => document.body.removeAttribute("data-engineer-open");
+  }, [open]);
+
   const busy = looking || stream.running;
+  const opener = (
+    <button
+      type="button"
+      data-testid="engineer-open"
+      data-engineer
+      aria-label={
+        unread === 0
+          ? "Talk to the engineer"
+          : `Talk to the engineer, ${unread} ${unread === 1 ? "remark" : "remarks"} unread`
+      }
+      title={watching ? "Looks along while you work" : "Answers when you ask"}
+      onClick={show}
+      className="fg-engineer-open pointer-events-auto"
+    >
+      <span className={cn("fg-hat", busy && "is-busy")}>
+        {busy ? <Loader2 className="size-4 animate-spin" /> : <HardHat className="size-4" />}
+      </span>
+      <span>Engineer</span>
+      {unread > 0 && !bubble ? <span className="fg-count">{unread}</span> : null}
+    </button>
+  );
   if (!open) {
     return (
       <div
         data-engineer
-        className="pointer-events-none fixed bottom-5 right-5 z-40 flex max-w-sm flex-col items-end gap-3"
+        className="pointer-events-none fixed bottom-24 right-4 z-40 flex max-w-sm flex-col items-end gap-3 lg:bottom-6 lg:right-6"
       >
         <Stage job={job} />
         {job ? (
@@ -243,7 +271,7 @@ export function EngineerPanel() {
                 type="button"
                 aria-label="Close"
                 onClick={() => takeJob(null)}
-                className="absolute right-2 top-2 rounded p-1 text-muted-foreground hover:text-foreground"
+                className="absolute right-2 top-2 rounded p-1 text-ink-2 hover:text-foreground"
               >
                 <X className="size-4" />
               </button>
@@ -257,7 +285,7 @@ export function EngineerPanel() {
             data-testid="engineer-remark"
             className={cn(
               "pointer-events-auto w-80 max-w-[calc(100vw-2.5rem)] rounded-xl border bg-card p-4 text-sm shadow-lg",
-              bubble.kind === "warning" ? "border-amber-500/50" : "border-border",
+              bubble.kind === "warning" ? "border-rule-2" : "border-rule",
             )}
           >
             <div className="flex items-start justify-between gap-2">
@@ -266,7 +294,7 @@ export function EngineerPanel() {
                 type="button"
                 aria-label="Close"
                 onClick={() => setBubble(null)}
-                className="-mr-1 -mt-1 rounded p-1 text-muted-foreground hover:text-foreground"
+                className="-mr-1 -mt-1 rounded p-1 text-ink-2 hover:text-foreground"
               >
                 <X className="size-4" />
               </button>
@@ -283,7 +311,7 @@ export function EngineerPanel() {
               ) : null}
               <button
                 type="button"
-                className="text-muted-foreground underline underline-offset-4"
+                className="text-ink-2 underline underline-offset-4"
                 onClick={show}
               >
                 Why?
@@ -291,36 +319,7 @@ export function EngineerPanel() {
             </div>
           </div>
         ) : null}
-        <button
-          type="button"
-          data-testid="engineer-open"
-          aria-label={
-            unread === 0
-              ? "Talk to the engineer"
-              : `Talk to the engineer, ${unread} ${unread === 1 ? "remark" : "remarks"} unread`
-          }
-          onClick={show}
-          className="pointer-events-auto flex items-center gap-2 rounded-full border border-border bg-card py-2 pl-2 pr-4 text-sm font-medium shadow-lg transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <span className="flex size-7 items-center justify-center rounded-full bg-sky-600 text-white">
-            {busy ? <Loader2 className="size-4 animate-spin" /> : <HardHat className="size-4" />}
-          </span>
-          Engineer
-          {unread > 0 && !bubble ? (
-            <span className="rounded-full bg-sky-600 px-1.5 text-xs font-semibold tabular-nums text-white">
-              {unread}
-            </span>
-          ) : (
-            <span
-              aria-hidden
-              title={watching ? "Looking along" : "Only answers when asked"}
-              className={cn(
-                "size-2 rounded-full",
-                watching ? "bg-emerald-500" : "bg-muted-foreground/40",
-              )}
-            />
-          )}
-        </button>
+        {home ? createPortal(opener, home) : opener}
       </div>
     );
   }
@@ -330,17 +329,17 @@ export function EngineerPanel() {
       aria-label="The engineer"
       data-testid="engineer-panel"
       data-engineer
-      className="fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l border-border bg-card shadow-2xl"
+      className="fg-engineer"
     >
       <Stage job={job} />
-      <header className="flex items-center justify-between gap-3 border-b border-border px-5 py-3">
+      <header className="flex items-center justify-between gap-3 border-b border-rule px-5 py-3.5">
         <div className="flex items-center gap-3">
-          <span className="flex size-8 items-center justify-center rounded-full bg-sky-600 text-white">
-            <HardHat className="size-4" />
+          <span className={cn("fg-hat size-9 rounded-[10px]", busy && "is-busy")}>
+            <HardHat className="size-[18px]" />
           </span>
           <div>
-            <h2 className="text-sm font-semibold">Your DevOps engineer</h2>
-            <p className="text-xs text-muted-foreground">
+            <h2 className="fg-h3">Your DevOps engineer</h2>
+            <p className="text-sm text-ink-2">
               {silence === "no_model"
                 ? "Has no AI model to think with yet"
                 : watching
@@ -356,7 +355,7 @@ export function EngineerPanel() {
 
       <div className="flex-1 space-y-4 overflow-y-auto overscroll-contain p-5">
         {entries.length === 0 && !stream.running ? (
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm text-ink-2">
             {silence === "no_model" ? (
               <>
                 I need an AI model to think with. Add a Google Gemini key on the{" "}
@@ -382,7 +381,7 @@ export function EngineerPanel() {
             {answer ? (
               <Said text={answer} />
             ) : (
-              <p role="status" className="flex items-center gap-2 text-muted-foreground">
+              <p role="status" className="flex items-center gap-2 text-ink-2">
                 <Loader2 className="size-4 animate-spin" /> Thinking about it
               </p>
             )}
@@ -429,7 +428,7 @@ export function EngineerPanel() {
             <SendHorizontal />
           </Button>
         </div>
-        <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <div className="flex items-center justify-between text-sm text-ink-2">
           <span>Look along and speak up when something matters</span>
           <Switch checked={watching} onChange={setWatching} label="Look along while I work" />
         </div>
@@ -438,14 +437,28 @@ export function EngineerPanel() {
   );
 }
 
+/** Where the button that opens the engineer has its place: in the bar at the top, or in the one at the bottom of a phone. */
+function useOpenerPlace(open: boolean): HTMLElement | null {
+  const [place, setPlace] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    const wide = window.matchMedia?.("(min-width: 1024px)");
+    const find = () =>
+      setPlace(document.getElementById(wide?.matches ? "engineer-slot" : "engineer-slot-bottom"));
+    find();
+    wide?.addEventListener?.("change", find);
+    return () => wide?.removeEventListener?.("change", find);
+  }, [open]);
+  return place;
+}
+
 /** What the user said, and the offer to keep it in mind from now on. */
 function UserSaid({ text, projectId }: { text: string; projectId: string | null }) {
   const remember = useRemember(projectId ?? "");
   return (
     <div className="ml-8 space-y-1">
-      <p className="whitespace-pre-wrap rounded-lg bg-muted px-3 py-2 text-sm">{text}</p>
+      <p className="fg-code">{text}</p>
       {projectId && text.length <= 1000 ? (
-        <p className="text-right text-xs text-muted-foreground" aria-live="polite">
+        <p className="text-right text-sm text-ink-2" aria-live="polite">
           {remember.isSuccess ? (
             "I will keep that in mind for this project."
           ) : (
@@ -483,12 +496,12 @@ function Message({ entry, projectId }: { entry: Entry; projectId: string | null 
     <div
       className={cn(
         "space-y-1.5 border-l-2 pl-3 text-sm",
-        remark.kind === "warning" ? "border-amber-500" : "border-sky-500",
+        remark.kind === "warning" ? "border-rule-2" : "border-ink",
       )}
     >
       <Said text={remark.text} />
       {remark.because ? (
-        <div className="text-muted-foreground">
+        <div className="text-ink-2">
           <Said text={remark.because} />
         </div>
       ) : null}

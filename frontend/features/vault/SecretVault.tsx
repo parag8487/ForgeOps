@@ -64,11 +64,11 @@ export function SecretVault({
   });
 
   return (
-    <div className="space-y-6">
-      <Card className="border border-border">
+    <div>
+      <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
-            <CardTitle className="text-base font-semibold">Stored secrets</CardTitle>
+            <CardTitle>Stored secrets</CardTitle>
             <Badge variant="outline">{secrets.length} stored</Badge>
           </div>
           <CardDescription>
@@ -78,18 +78,16 @@ export function SecretVault({
         </CardHeader>
         <CardContent className="space-y-4">
           {secrets.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-border p-6 text-center text-sm text-muted-foreground">
-              <p>
-                Nothing is stored yet. Add what your project needs below, and the next deployment
-                gets it.
-              </p>
-            </div>
+            <p className="border-t border-rule py-6 text-sm text-ink-2">
+              Nothing is stored yet. Add what your project needs below, and the next deployment gets
+              it.
+            </p>
           ) : (
-            <ul className="divide-y divide-border rounded-lg border border-border bg-card">
+            <ul className="divide-y divide-rule border-t border-rule">
               {secrets.map((secret) => (
                 <li
                   key={secret.id}
-                  className="flex flex-wrap items-center justify-between gap-3 p-4"
+                  className="flex flex-wrap items-center justify-between gap-3 py-4"
                   data-testid={`secret-${secret.id}`}
                 >
                   <div className="min-w-0">
@@ -122,7 +120,8 @@ export function SecretVault({
                         {mayDelete ? (
                           <Button
                             type="button"
-                            variant="destructive"
+                            variant="outline"
+                            className="text-bad"
                             size="sm"
                             onClick={() => setDeleting(secret)}
                             data-testid={`delete-secret-${secret.id}`}
@@ -159,9 +158,9 @@ export function SecretVault({
         <div
           role="alertdialog"
           aria-labelledby="delete-secret-heading"
-          className="space-y-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
+          className="fg-note is-bad space-y-3"
         >
-          <h3 id="delete-secret-heading" className="font-semibold text-foreground">
+          <h3 id="delete-secret-heading" className="fg-h3">
             Delete the reference to {deleting.key}?
           </h3>
           <p className="text-xs text-muted-foreground leading-relaxed">
@@ -209,8 +208,8 @@ function SecretValueField({
   label: string;
 }) {
   return (
-    <div className="space-y-1.5">
-      <label htmlFor={id} className="block text-sm font-medium">
+    <div>
+      <label htmlFor={id} className="fg-label">
         {label}
       </label>
       <input
@@ -221,7 +220,7 @@ function SecretValueField({
         autoComplete="new-password"
         aria-describedby={`${id}-help`}
         placeholder="Paste or enter secret value"
-        className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="fg-field font-mono"
       />
       <p id={`${id}-help`} className="mt-1 text-xs text-muted-foreground">
         Write-only. This field is uncontrolled, so the value never enters application state, and it
@@ -255,11 +254,11 @@ function CreateSecretForm({ projectId, onDone }: { projectId: string; onDone: ()
   });
 
   return (
-    <Card className="border border-border">
+    <Card>
       <CardHeader>
-        <CardTitle className="text-base font-semibold">Add a secret reference</CardTitle>
+        <CardTitle>Add a secret</CardTitle>
         <CardDescription>
-          Enter the secret key name, target environment, and write-only value to store.
+          What the app reads it as, where it is needed, and its value.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -271,8 +270,8 @@ function CreateSecretForm({ projectId, onDone }: { projectId: string; onDone: ()
           }}
         >
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <label htmlFor="secret-key" className="block text-sm font-medium">
+            <div>
+              <label htmlFor="secret-key" className="fg-label">
                 Key
               </label>
               <input
@@ -281,18 +280,18 @@ function CreateSecretForm({ projectId, onDone }: { projectId: string; onDone: ()
                 onChange={(event) => setKey(event.target.value)}
                 required
                 placeholder="DATABASE_PASSWORD"
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="fg-field font-mono"
               />
             </div>
-            <div className="space-y-1.5">
-              <label htmlFor="secret-environment" className="block text-sm font-medium">
+            <div>
+              <label htmlFor="secret-environment" className="fg-label">
                 Environment
               </label>
               <select
                 id="secret-environment"
                 value={environment}
                 onChange={(event) => setEnvironment(event.target.value)}
-                className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="fg-field"
               >
                 {ENVIRONMENTS.map((one) => (
                   <option key={one.value} value={one.value}>
@@ -315,10 +314,7 @@ function CreateSecretForm({ projectId, onDone }: { projectId: string; onDone: ()
               {create.isPending ? "Storing…" : "Store secret"}
             </Button>
             {create.isSuccess ? (
-              <p
-                role="status"
-                className="text-sm text-emerald-600 dark:text-emerald-400 font-medium"
-              >
+              <p role="status" className="text-sm text-ink font-medium">
                 Stored. The reference is listed above; the value is not readable from here.
               </p>
             ) : null}
@@ -345,7 +341,7 @@ function RotateForm({ secret, onDone }: { secret: SecretRefUI; onDone: () => voi
 
   return (
     <form
-      className="space-y-3 rounded-lg border border-border bg-muted/30 p-4"
+      className="fg-panel space-y-3"
       onSubmit={(event) => {
         event.preventDefault();
         rotate.mutate();

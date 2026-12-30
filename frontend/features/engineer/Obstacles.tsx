@@ -41,10 +41,10 @@ export function Obstacles({
     <section
       aria-label="What would stop this"
       data-testid="obstacles"
-      className="space-y-3 rounded-lg border border-amber-500/50 bg-amber-500/5 p-4 text-sm"
+      className="space-y-3 border-l-2 border-rule-2 pl-4 text-sm"
     >
-      <h3 className="flex items-center gap-2 font-semibold">
-        <TriangleAlert className="size-4 text-amber-600" /> This would not work yet
+      <h3 className="fg-h3 flex items-center gap-2">
+        <TriangleAlert className="size-4 text-ink" /> This would not work yet
       </h3>
       <ul className="space-y-3">
         {found.map((one) => (

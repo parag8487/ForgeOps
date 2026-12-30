@@ -147,7 +147,7 @@ describe("Button", () => {
 });
 
 describe("Card", () => {
-  it("renders its title as a level-3 heading with the description and body", () => {
+  it("renders its title as a level-2 heading with the description and body", () => {
     render(
       <Card>
         <CardHeader>
@@ -161,7 +161,7 @@ describe("Card", () => {
       </Card>,
     );
     // The heading LEVEL is the accessibility contract a card carries, so it is asserted by role.
-    expect(screen.getByRole("heading", { level: 3, name: "Change-set cs-1" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Change-set cs-1" })).toBeInTheDocument();
     expect(screen.getByText("Two files, one deletion")).toBeInTheDocument();
     expect(screen.getByText("The diff body")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve" })).toBeInTheDocument();

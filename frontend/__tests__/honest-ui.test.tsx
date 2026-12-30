@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: Apache-2.0
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { act, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { buildRunLineModel } from "@/features/deployments/run-line";
+import type { AutonomousRunPublicResponse } from "@/features/deployments/run-types";
+import { useRunSignalStore } from "@/components/forge/RunSignal";
+import { useLiveRunsStore } from "@/features/live/live-runs-store";
+
+const mockGet = vi.fn();
+vi.mock("@/lib/api", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
+  return { ...actual, api: { ...actual.api, get: (path: string) => mockGet(path) } };
+});
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => "/",
+}));
+vi.mock("next/link", () => ({
+  default: ({
+    children,
+    href,
+    ...props
+  }: {
+    children: React.ReactNode;
+    href: string;
+  } & React.AnchorHTMLAttributes<HTMLAnchorElement>) => (
+    <a href={href} {...props}>
+      {children}
+    </a>
+  ),
+}));
+
+import HomePage from "@/app/(shell)/page";
+
+function renderWithClient(ui: React.ReactElement) {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(<QueryClientProvider client={qc}>{ui}</QueryClientProvider>);
+}
+
+const BASE_RUN: AutonomousRunPublicResponse = {
+  id: "r-1",
+  project_id: "p-1",
+  attempt_number: 1,
+  status: "running",
+  strategy: "automatic",
+  progress_pct: 42,
+  stages: [
+    {
+      id: "s-1",
+      run_id: "r-1",
+      stage_name: "G1_blueprint",
+      gate_id: "G1",
+      position: 0,
+      status: "succeeded",
+      progress_pct: 100,
+    },
+    {
+      id: "s-2",
+      run_id: "r-1",
+      stage_name: "G2_artifact",
+      gate_id: "G2",
+      position: 1,
+      status: "running",
+      progress_pct: 0,
+    },
+  ],
+  places: [
+    {
+      stage: "deliver_1",
+      kind: "vercel",
+      place: "Vercel",
+      title: "Deploy to Vercel",
+      state: "working",
+      links: [],
+      error: "",
+    },
+  ],
+  gates: [
+    { id: "G8", name: "Repair", what: "Repair", status: "skipped", note: "Not needed so far" },
+  ],
+};
+
+describe("buildRunLineModel (no invented progress or repairs)", () => {
+  it("never draws a repair loop when G8 is skipped, failed, or pending without repairs", () => {
+    for (const status of ["skipped", "failed", "pending"] as const) {
+      const model = buildRunLineModel(
+        {
+          ...BASE_RUN,
+          status: status === "failed" ? "failed" : "running",
+          gates: [{ id: "G8", name: "Repair", what: "Repair", status, note: "" }],
+        },
+        [],
+        Date.now(),
+      );
+      expect(model.loopState).toBeNull();
+    }
+  });
+
+  it("draws a repair loop only with the real count and starts at the stage that failed", () => {
+    const failedRun: AutonomousRunPublicResponse = {
+      ...BASE_RUN,
+      status: "failed",
+      stages: [
+        ...BASE_RUN.stages,
+        {
+          id: "s-3",
+          run_id: "r-1",
+          stage_name: "G3_consistency",
+          gate_id: "G3",
+          position: 2,
+          status: "failed",
+          progress_pct: 0,
+        },
+      ],
+      gates: [{ id: "G8", name: "Repair", what: "Repair", status: "failed", note: "" }],
+    };
+    const model = buildRunLineModel(
+      failedRun,
+      [
+        {
+          what_happened: "Syntax error",
+          cause: "Bad port",
+          log_quote: "",
+          evidence: [],
+          sure: "certain",
+          changes: [],
+          user_must: [],
+          phase: "check",
+          at: "2026-12-30T10:00:00Z",
+        },
+        {
+          what_happened: "Missing env",
+          cause: "Unset var",
+          log_quote: "",
+          evidence: [],
+          sure: "certain",
+          changes: [],
+          user_must: [],
+          phase: "check",
+          at: "2026-12-30T10:01:00Z",
+        },
+      ],
+      Date.now(),
+    );
+    expect(model.loopState).toEqual({
+      fromId: "G3_consistency",
+      toId: "G2_artifact",
+      p: 1,
+      text: "2 repairs",
+    });
+  });
+
+  it("uses p: 0 (glow at node) when a running stage reports 0% or a working place has no stage", () => {
+    const model = buildRunLineModel(BASE_RUN, [], Date.now());
+    expect(model.lineStates.G2_artifact.st).toBe("run");
+    expect(model.lineStates.G2_artifact.p).toBe(0);
+    expect(model.lineStates.G2_artifact.sub).not.toContain("%");
+    expect(model.lineStates.deliver_1.st).toBe("run");
+    expect(model.lineStates.deliver_1.p).toBe(0);
+  });
+
+  it("shows Repairing without fake count or progress bar while G8 is actively running", () => {
+    const repairingRun: AutonomousRunPublicResponse = {
+      ...BASE_RUN,
+      stages: [
+        BASE_RUN.stages[0],
+        { ...BASE_RUN.stages[1], status: "succeeded", progress_pct: 100 },
+        {
+          id: "s-3",
+          run_id: "r-1",
+          stage_name: "G3_consistency",
+          gate_id: "G3",
+          position: 2,
+          status: "failed",
+          progress_pct: 0,
+        },
+      ],
+      gates: [{ id: "G8", name: "Repair", what: "Repair", status: "running", note: "" }],
+    };
+    const model = buildRunLineModel(repairingRun, [], Date.now());
+    expect(model.loopState).toEqual({
+      fromId: "G3_consistency",
+      toId: "G2_artifact",
+      p: 0,
+      text: "Repairing",
+    });
+  });
+});
+
+describe("DashboardStage honesty", () => {
+  beforeEach(() => {
+    mockGet.mockReset();
+    act(() => {
+      useLiveRunsStore.getState().clear();
+      useRunSignalStore.getState().clear();
+    });
+  });
+
+  it("renders no invented Read/Plan/Checks/Deliver steps or fixed percentages when no run is known", async () => {
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/health")
+        return Promise.resolve({ status: "ok", version: "1.0", commit: "abc" });
+      if (path.startsWith("/projects?")) {
+        return Promise.resolve({
+          projects: [
+            {
+              id: "p-1",
+              name: "Billing",
+              path: "/srv/billing",
+              repo_url: null,
+              archived_at: null,
+              updated_at: "2026-12-30T10:00:00Z",
+              indexed_file_count: 10,
+              tags: [],
+              favourite: false,
+            },
+          ],
+        });
+      }
+      if (path.startsWith("/projects/p-1/deployments")) {
+        return Promise.resolve({ deployments: [] });
+      }
+      if (path === "/deployments") {
+        return Promise.resolve({
+          places: [
+            {
+              project_id: "p-1",
+              project: "Billing",
+              environment_id: "e-1",
+              environment: "production",
+              environment_kind: "production",
+              account: null,
+              region: null,
+              deployments: 1,
+              running: null,
+              newest: {
+                id: "d-1",
+                status: "applying",
+                healthy: null,
+                kind: "docker",
+                title: "Docker",
+                address: null,
+                monthly: null,
+                error: null,
+                created_at: "2026-12-30T10:00:00Z",
+                completed_at: null,
+              },
+            },
+          ],
+        });
+      }
+      if (path.startsWith("/agents/devices")) return Promise.resolve({ devices: [] });
+      if (path === "/generation/models") return Promise.resolve([{ available: true }]);
+      if (path.startsWith("/approvals")) return Promise.resolve({ change_sets: [] });
+      if (path === "/ai/limits")
+        return Promise.resolve({ reached: [], models: 1, nothing_left: false });
+      return Promise.resolve({});
+    });
+
+    renderWithClient(<HomePage />);
+    const stage = await screen.findByTestId("dashboard-stage");
+    await screen.findByText("production: Being delivered");
+    expect(stage).toHaveAttribute("data-source", "deployment");
+    expect(stage.querySelector('[data-id="read"]')).toBeNull();
+    expect(stage.querySelector('[data-id="plan"]')).toBeNull();
+    expect(stage.querySelector('[data-id="check"]')).toBeNull();
+    expect(stage.querySelector('[data-id="deliver"]')).toBeNull();
+    expect(stage.textContent).not.toMatch(/\b(Read|Plan|Checks|Deliver)\b/);
+    expect(stage).not.toHaveTextContent("%");
+    expect(useRunSignalStore.getState().progress).toBe(0);
+  });
+
+  it("loads and renders the real stages and progress when /live announces an automatic run", async () => {
+    act(() => {
+      useLiveRunsStore.getState().record("p-1", "r-1");
+    });
+    mockGet.mockImplementation((path: string) => {
+      if (path === "/projects/p-1/autonomous-deploy/r-1") return Promise.resolve(BASE_RUN);
+      if (path === "/health")
+        return Promise.resolve({ status: "ok", version: "1.0", commit: "abc" });
+      if (path.startsWith("/projects?")) {
+        return Promise.resolve({
+          projects: [
+            {
+              id: "p-1",
+              name: "Billing",
+              path: "/srv/billing",
+              repo_url: null,
+              archived_at: null,
+              updated_at: "2026-12-30T10:00:00Z",
+              indexed_file_count: 10,
+              tags: [],
+              favourite: false,
+            },
+          ],
+        });
+      }
+      if (path.startsWith("/projects/p-1/deployments")) return Promise.resolve({ deployments: [] });
+      if (path === "/deployments") return Promise.resolve({ places: [] });
+      if (path.startsWith("/agents/devices")) return Promise.resolve({ devices: [] });
+      if (path === "/generation/models") return Promise.resolve([{ available: true }]);
+      if (path.startsWith("/approvals")) return Promise.resolve({ change_sets: [] });
+      if (path === "/ai/limits")
+        return Promise.resolve({ reached: [], models: 1, nothing_left: false });
+      return Promise.resolve({});
+    });
+
+    renderWithClient(<HomePage />);
+    const stage = await screen.findByText("Automatic run · 42%");
+    expect(stage).toBeInTheDocument();
+    expect(screen.getByTestId("dashboard-stage")).toHaveAttribute("data-source", "run");
+    expect(screen.getByTestId("dashboard-stage")).toHaveTextContent("Read");
+    expect(screen.getByTestId("dashboard-stage")).toHaveTextContent("Files");
+    expect(screen.getByTestId("dashboard-stage")).toHaveTextContent("Vercel");
+    expect(useRunSignalStore.getState().progress).toBe(42);
+  });
+});

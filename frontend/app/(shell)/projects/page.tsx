@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
+import { Plus } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { PageHead } from "@/components/ui/page";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, queryKeys } from "@/lib/api";
@@ -77,107 +81,103 @@ export default function ProjectsPage() {
   });
 
   const filtersActive = search !== "" || selectedTags.length > 0 || favouritesOnly || showArchived;
+  // Whoever has no project yet came to add one. Everybody else came for a project they have.
+  const none = projects.isSuccess && projects.data.projects.length === 0;
+  const [adding, setAdding] = useState<boolean | null>(null);
+  const formOpen = adding ?? (none && !filtersActive);
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Projects</h1>
-        <p className="mt-1 text-muted-foreground">
-          Everything you deploy with ForgeOps. A project is a folder on your computer or a
-          repository on GitHub.
-        </p>
-      </div>
+    <div className="fg-page">
+      <PageHead
+        title="Projects"
+        actions={
+          <Button
+            aria-expanded={formOpen}
+            data-testid="add-project"
+            variant={formOpen ? "outline" : "default"}
+            onClick={() => setAdding(!formOpen)}
+          >
+            {formOpen ? "Close" : <Plus />}
+            {formOpen ? null : "Add a project"}
+          </Button>
+        }
+      >
+        Everything you deploy with ForgeOps. A project is a folder on your computer or a repository
+        on GitHub.
+      </PageHead>
 
-      <ProjectCreateForm />
+      {formOpen ? (
+        <div className="mb-10 border-b border-rule pb-10">
+          <ProjectCreateForm />
+        </div>
+      ) : null}
 
-      <section aria-labelledby="filters-heading" className="space-y-3">
-        <h2 id="filters-heading" className="text-lg font-semibold">
-          Find a project
-        </h2>
-
+      <section aria-label="Find a project" className="fg-toolbar">
         <form
-          className="flex flex-wrap items-end gap-3"
+          role="search"
+          className="flex min-w-0 flex-1 basis-72 gap-2"
           onSubmit={(event) => {
             event.preventDefault();
             setSearch(searchDraft.trim());
           }}
         >
-          <div className="min-w-[16rem] flex-1">
-            <label htmlFor="project-search" className="block text-sm font-medium">
-              Search name or path
-            </label>
-            <input
-              id="project-search"
-              type="search"
-              value={searchDraft}
-              onChange={(event) => setSearchDraft(event.target.value)}
-              className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            />
-          </div>
-          <button
-            type="submit"
-            className="rounded-md border border-border px-3 py-2 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
+          <input
+            id="project-search"
+            type="search"
+            aria-label="Search name or path"
+            placeholder="Search name or path"
+            value={searchDraft}
+            onChange={(event) => setSearchDraft(event.target.value)}
+            className="fg-field max-w-sm"
+          />
+          <Button type="submit" variant="outline" className="h-10">
             Search
-          </button>
+          </Button>
         </form>
-
-        <div className="flex flex-wrap items-center gap-4">
-          <label className="flex items-center gap-2 text-sm">
+        {tags.data && tags.data.length > 0 ? (
+          <div role="group" aria-label="Tags" className="flex flex-wrap gap-1.5">
+            <span className="sr-only">A project must carry every tag chosen.</span>
+            {tags.data.map((tag) => {
+              const on = selectedTags.includes(tag);
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  aria-pressed={on}
+                  data-testid={`tag-filter-${tag}`}
+                  onClick={() =>
+                    setSelectedTags((current) =>
+                      on ? current.filter((t) => t !== tag) : [...current, tag],
+                    )
+                  }
+                  className="fg-chip"
+                >
+                  {tag}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <label className="flex items-center gap-2">
             <input
               type="checkbox"
               checked={favouritesOnly}
               onChange={(event) => setFavouritesOnly(event.target.checked)}
               data-testid="filter-favourites"
-              className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
-            My favourites only
+            Favourites
           </label>
-          <label className="flex items-center gap-2 text-sm">
+          <label className="flex items-center gap-2">
             <input
               type="checkbox"
               checked={showArchived}
               onChange={(event) => setShowArchived(event.target.checked)}
               data-testid="filter-archived"
-              className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             />
-            Show archived instead of active
+            Archived
           </label>
         </div>
-
-        {tags.data && tags.data.length > 0 ? (
-          <fieldset>
-            <legend className="text-sm font-medium">Tags</legend>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Selecting more than one narrows: a project must carry every tag chosen.
-            </p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {tags.data.map((tag) => {
-                const on = selectedTags.includes(tag);
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    aria-pressed={on}
-                    data-testid={`tag-filter-${tag}`}
-                    onClick={() =>
-                      setSelectedTags((current) =>
-                        on ? current.filter((t) => t !== tag) : [...current, tag],
-                      )
-                    }
-                    className={
-                      on
-                        ? "rounded-full border border-primary bg-primary px-3 py-1 text-xs text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        : "rounded-full border border-border px-3 py-1 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    }
-                  >
-                    {tag}
-                  </button>
-                );
-              })}
-            </div>
-          </fieldset>
-        ) : null}
       </section>
 
       <AsyncState
@@ -186,8 +186,8 @@ export default function ProjectsPage() {
         isEmpty={projects.data?.projects.length === 0}
         emptyMessage={
           filtersActive
-            ? "No project matches these filters. The filters run server-side, so this is the whole tenant's answer rather than one page of it."
-            : "No projects are stored for this tenant yet. The form above creates one."
+            ? "No project matches these filters. The filters run server-side, so this is the whole answer."
+            : "There are no projects yet. The form above adds the first one."
         }
         label="projects"
       >
@@ -259,59 +259,53 @@ function ArchiveDialog({
   });
 
   return (
-    <section
-      aria-labelledby="archive-heading"
-      className="space-y-3 rounded-lg border border-border bg-background p-4"
-    >
-      <h2 id="archive-heading" className="text-sm font-semibold">
-        {restoring ? "Restore" : "Archive"} {project.name}
-      </h2>
-      <p className="text-xs text-muted-foreground">
-        {restoring
-          ? "Clears the archive date and returns the project to the active list."
-          : "Reversible. Nothing is deleted, nothing is unindexed, no device is unpaired — the project simply leaves the active list. Delete is the other operation."}
-      </p>
-      <div>
-        <label htmlFor="archive-reason" className="block text-sm font-medium">
-          Reason
-        </label>
-        <input
-          id="archive-reason"
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-          required
-          maxLength={500}
-          aria-describedby="archive-reason-help"
-          className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    <Dialog open onOpenChange={(open) => (open ? undefined : onCancel())}>
+      <DialogContent className="space-y-1">
+        <DialogTitle>
+          {restoring ? "Restore" : "Archive"} {project.name}
+        </DialogTitle>
+        <DialogDescription>
+          {restoring
+            ? "Clears the archive date and returns the project to the active list."
+            : "Reversible. Nothing is deleted, nothing is unindexed, no device is unpaired — the project simply leaves the active list. Delete is the other operation."}
+        </DialogDescription>
+        <div>
+          <label htmlFor="archive-reason" className="fg-label">
+            Reason
+          </label>
+          <input
+            id="archive-reason"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            required
+            maxLength={500}
+            aria-describedby="archive-reason-help"
+            className="fg-field"
+          />
+          <p id="archive-reason-help" className="mt-1 text-xs text-muted-foreground">
+            Written to the append-only audit log against your identity. Required, and not prefilled:
+            a default would satisfy the validator and tell a future reader nothing.
+          </p>
+        </div>
+        <div className="flex gap-3">
+          <Button
+            type="button"
+            onClick={() => submit.mutate()}
+            disabled={reason.trim() === "" || submit.isPending}
+            data-testid="archive-confirm"
+          >
+            {submit.isPending ? "Working…" : restoring ? "Restore" : "Archive"}
+          </Button>
+          <Button type="button" onClick={onCancel} variant="outline">
+            Cancel
+          </Button>
+        </div>
+        <GovernanceRefusal
+          error={submit.error}
+          action={restoring ? "restore this project" : "archive this project"}
         />
-        <p id="archive-reason-help" className="mt-1 text-xs text-muted-foreground">
-          Written to the append-only audit log against your identity. Required, and not prefilled: a
-          default would satisfy the validator and tell a future reader nothing.
-        </p>
-      </div>
-      <div className="flex gap-3">
-        <button
-          type="button"
-          onClick={() => submit.mutate()}
-          disabled={reason.trim() === "" || submit.isPending}
-          data-testid="archive-confirm"
-          className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {submit.isPending ? "Working…" : restoring ? "Restore" : "Archive"}
-        </button>
-        <button
-          type="button"
-          onClick={onCancel}
-          className="rounded-md border border-border px-4 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          Cancel
-        </button>
-      </div>
-      <GovernanceRefusal
-        error={submit.error}
-        action={restoring ? "restore this project" : "archive this project"}
-      />
-    </section>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -351,107 +345,93 @@ function DeleteDialog({
 
   if (report) {
     return (
-      <section
-        aria-labelledby="deleted-heading"
-        className="space-y-3 rounded-lg border border-border bg-background p-4"
-      >
-        <h2 id="deleted-heading" className="text-sm font-semibold">
-          {project.name} was deleted
-        </h2>
-        <p className="text-xs text-muted-foreground">
-          Counted before the row went, so this is what the cascade actually removed rather than an
-          estimate.
-        </p>
-        <dl
-          data-testid="deletion-report"
-          className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-xs"
-        >
-          {Object.entries(report.cascaded).map(([table, count]) => (
-            <div key={table} className="col-span-2 grid grid-cols-subgrid">
-              <dt className="font-mono">{table}</dt>
-              <dd>{count}</dd>
-            </div>
-          ))}
-        </dl>
-        <p className="text-xs text-muted-foreground">
-          <strong>{report.audit_events_retained}</strong> audit record
-          {report.audit_events_retained === 1 ? "" : "s"} about this project were{" "}
-          <strong>kept</strong>. The audit log is append-only and holds no foreign key to a project,
-          so the history outlives the thing it describes — the events happened, and deleting the
-          project does not unhappen them.
-        </p>
-        <button
-          type="button"
-          onClick={onDone}
-          className="rounded-md border border-border px-4 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          Close
-        </button>
-      </section>
+      <Dialog open onOpenChange={(open) => (open ? undefined : onDone())}>
+        <DialogContent className="space-y-1">
+          <DialogTitle>{project.name} was deleted</DialogTitle>
+          <DialogDescription>
+            Counted before the row went, so this is what the cascade actually removed rather than an
+            estimate.
+          </DialogDescription>
+          <dl
+            data-testid="deletion-report"
+            className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-0.5 text-xs"
+          >
+            {Object.entries(report.cascaded).map(([table, count]) => (
+              <div key={table} className="col-span-2 grid grid-cols-subgrid">
+                <dt className="font-mono">{table}</dt>
+                <dd>{count}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="text-xs text-muted-foreground">
+            <strong>{report.audit_events_retained}</strong> audit record
+            {report.audit_events_retained === 1 ? "" : "s"} about this project were{" "}
+            <strong>kept</strong>. The audit log is append-only and holds no foreign key to a
+            project, so the history outlives the thing it describes — the events happened, and
+            deleting the project does not unhappen them.
+          </p>
+          <Button type="button" onClick={onDone} variant="outline">
+            Close
+          </Button>
+        </DialogContent>
+      </Dialog>
     );
   }
 
   return (
-    <section
-      aria-labelledby="delete-heading"
-      className="space-y-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4"
-    >
-      <h2 id="delete-heading" className="text-sm font-semibold">
-        Delete {project.name}
-      </h2>
-      <p className="text-xs text-muted-foreground">
-        Not reversible. The codebase index, the file contents, the dependency graph, both vector
-        tables, every change set and generation run, any paired devices, the secret references, the
-        policies and policy bundles scoped to this project, its tags and its favourites all go with
-        it. The <strong>audit log does not</strong> — those records survive and keep this
-        project&apos;s id. Archive is the reversible option.
-      </p>
-      <div>
-        <label htmlFor="delete-reason" className="block text-sm font-medium">
-          Reason
-        </label>
-        <input
-          id="delete-reason"
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-          required
-          maxLength={500}
-          className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        />
-      </div>
-      <div>
-        <label htmlFor="delete-confirm" className="block text-sm font-medium">
-          Type the project name to confirm
-        </label>
-        <input
-          id="delete-confirm"
-          value={confirmName}
-          onChange={(event) => setConfirmName(event.target.value)}
-          autoComplete="off"
-          className="mt-1 w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        />
-      </div>
-      <div className="flex gap-3">
-        <button
-          type="button"
-          onClick={() => submit.mutate()}
-          // Checked here as well as server-side. The server is the authority; this is so the button
-          // does not offer an action it can already tell will be refused.
-          disabled={reason.trim() === "" || confirmName !== project.name || submit.isPending}
-          data-testid="delete-confirm-button"
-          className="rounded-md bg-destructive px-4 py-2 text-sm font-medium text-destructive-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          {submit.isPending ? "Deleting…" : "Delete permanently"}
-        </button>
-        <button
-          type="button"
-          onClick={onCancel}
-          className="rounded-md border border-border px-4 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          Cancel
-        </button>
-      </div>
-      <GovernanceRefusal error={submit.error} action="delete this project" />
-    </section>
+    <Dialog open onOpenChange={(open) => (open ? undefined : onCancel())}>
+      <DialogContent className="space-y-1">
+        <DialogTitle>Delete {project.name}</DialogTitle>
+        <DialogDescription>
+          Not reversible. The codebase index, the file contents, the dependency graph, both vector
+          tables, every change set and generation run, any paired devices, the secret references,
+          the policies and policy bundles scoped to this project, its tags and its favourites all go
+          with it. The <strong>audit log does not</strong> — those records survive and keep this
+          project&apos;s id. Archive is the reversible option.
+        </DialogDescription>
+        <div>
+          <label htmlFor="delete-reason" className="fg-label">
+            Reason
+          </label>
+          <input
+            id="delete-reason"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+            required
+            maxLength={500}
+            className="fg-field"
+          />
+        </div>
+        <div>
+          <label htmlFor="delete-confirm" className="fg-label">
+            Type the project name to confirm
+          </label>
+          <input
+            id="delete-confirm"
+            value={confirmName}
+            onChange={(event) => setConfirmName(event.target.value)}
+            autoComplete="off"
+            className="fg-field font-mono"
+          />
+        </div>
+        <div className="flex gap-3">
+          <Button
+            type="button"
+            onClick={() => submit.mutate()}
+            // Checked here as well as server-side. The server is the authority; this is so the button
+            // does not offer an action it can already tell will be refused.
+            disabled={reason.trim() === "" || confirmName !== project.name || submit.isPending}
+            data-testid="delete-confirm-button"
+            variant="destructive"
+          >
+            {submit.isPending ? "Deleting…" : "Delete permanently"}
+          </Button>
+          <Button type="button" onClick={onCancel} variant="outline">
+            Cancel
+          </Button>
+        </div>
+        <GovernanceRefusal error={submit.error} action="delete this project" />
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -204,7 +204,7 @@ export function WritingView({ writing }: { writing: Writing }) {
     <div className="space-y-4">
       <Thinking stream={working} idle="Starting" />
       {stream.running && findings.length > 0 ? (
-        <div className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
+        <div className="border-l-2 border-rule-2 pl-4 text-sm">
           <p className="font-medium">I found mistakes in my own files and am correcting them:</p>
           <ul className="mt-1.5 list-disc space-y-1 pl-5 text-muted-foreground">
             {findings.map((finding) => (
@@ -254,7 +254,7 @@ export function WritingView({ writing }: { writing: Writing }) {
         </p>
       ) : null}
       {status === "applied" ? (
-        <p role="status" className="text-sm font-medium text-emerald-700 dark:text-emerald-400">
+        <p role="status" className="text-sm font-medium text-ink">
           They are in your project.
         </p>
       ) : null}
@@ -318,7 +318,7 @@ function FileTabs({ files, live }: { files: Record<string, string>; live: boolea
 function ScoreMove({ change }: { change: NonNullable<WritingResult["readiness"]> }) {
   const words = (id: string) => id.replaceAll("_", " ");
   return (
-    <div className="space-y-2 rounded-lg border border-border p-4 text-sm" data-testid="score-move">
+    <div className="space-y-2 border-t border-rule pt-4 text-sm" data-testid="score-move">
       <p>
         With these files your readiness goes from{" "}
         <strong className="tabular-nums">{change.before}</strong> to{" "}
@@ -331,12 +331,12 @@ function ScoreMove({ change }: { change: NonNullable<WritingResult["readiness"]>
       <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
         {change.gained.map((move) => (
           <li key={move.id} className="flex items-center gap-1">
-            <ArrowUpRight className="size-3 text-emerald-600" /> {words(move.id)}
+            <ArrowUpRight className="size-3 text-add" /> {words(move.id)}
           </li>
         ))}
         {change.lost.map((move) => (
           <li key={move.id} className="flex items-center gap-1">
-            <ArrowDownRight className="size-3 text-rose-600" /> {words(move.id)}
+            <ArrowDownRight className="size-3 text-bad" /> {words(move.id)}
           </li>
         ))}
       </ul>

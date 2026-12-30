@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 "use client";
 
+import { Empty } from "@/components/ui/page";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -9,6 +10,7 @@ import { AsyncState } from "@/components/ui/async-state";
 import { GovernanceRefusal } from "@/components/ui/governance-refusal";
 import { Button } from "@/components/ui/button";
 import type { ProjectPage } from "@/features/projects/types";
+import { ago, onDay } from "@/lib/when";
 
 /**
  * The Change Approval Center (design.md §3.6, §12.6 steps 7–9).
@@ -185,7 +187,7 @@ function About({ changeSet }: { changeSet: ChangeSetDetail }) {
   ].filter((one): one is [string, string] => Boolean(one[1]));
   if (facts.length === 0 && !changeSet.deployment_id) return null;
   return (
-    <div className="space-y-3 rounded-lg border border-border p-4 text-sm" data-testid="about">
+    <div className="space-y-3 border-t border-rule pt-4 text-sm" data-testid="about">
       <dl className="grid gap-x-6 gap-y-1.5 sm:grid-cols-[auto_1fr]">
         {facts.map(([name, value]) => (
           <div key={name} className="contents">
@@ -268,8 +270,8 @@ export function diffLines(oldText: string, newText: string): DiffRow[] {
 
 const ROW_STYLE: Record<DiffRow["kind"], string> = {
   context: "",
-  added: "bg-emerald-500/10",
-  removed: "bg-destructive/10",
+  added: "bg-add-soft text-add",
+  removed: "bg-bad-soft text-bad",
 };
 
 /**
@@ -341,9 +343,9 @@ const ROW_SIGIL: Record<DiffRow["kind"], string> = { context: " ", added: "+", r
 
 function UnifiedDiff({ rows }: { rows: DiffRow[] }) {
   return (
-    <table className="w-full border-collapse font-mono text-xs">
+    <table className="fg-diff-table">
       <caption className="sr-only">Unified diff</caption>
-      <thead className="sr-only">
+      <thead>
         <tr>
           <th scope="col">Old line</th>
           <th scope="col">New line</th>
@@ -354,16 +356,12 @@ function UnifiedDiff({ rows }: { rows: DiffRow[] }) {
       <tbody>
         {rows.map((row, index) => (
           <tr key={index} className={ROW_STYLE[row.kind]}>
-            <td className="select-none px-2 text-right text-muted-foreground">
-              {row.oldLine ?? ""}
-            </td>
-            <td className="select-none px-2 text-right text-muted-foreground">
-              {row.newLine ?? ""}
-            </td>
+            <td className="ln">{row.oldLine ?? ""}</td>
+            <td className="ln">{row.newLine ?? ""}</td>
             {/* The sigil is text, not colour alone: colour is not available to every reader, and a
                 diff whose meaning is carried only by a background is unreadable without it. */}
-            <td className="select-none px-1">{ROW_SIGIL[row.kind]}</td>
-            <td className="whitespace-pre-wrap px-2">{row.text}</td>
+            <td>{ROW_SIGIL[row.kind]}</td>
+            <td className="whitespace-pre-wrap">{row.text}</td>
           </tr>
         ))}
       </tbody>
@@ -373,14 +371,14 @@ function UnifiedDiff({ rows }: { rows: DiffRow[] }) {
 
 function SplitDiff({ rows }: { rows: DiffRow[] }) {
   return (
-    <table className="w-full table-fixed border-collapse font-mono text-xs">
+    <table className="fg-diff-table">
       <caption className="sr-only">Side-by-side diff</caption>
       <thead>
-        <tr className="text-left text-muted-foreground">
-          <th scope="col" colSpan={2} className="px-2 font-medium">
+        <tr>
+          <th scope="col" colSpan={2}>
             Before
           </th>
-          <th scope="col" colSpan={2} className="px-2 font-medium">
+          <th scope="col" colSpan={2}>
             After
           </th>
         </tr>
@@ -388,17 +386,13 @@ function SplitDiff({ rows }: { rows: DiffRow[] }) {
       <tbody>
         {rows.map((row, index) => (
           <tr key={index}>
-            <td className="select-none px-2 text-right text-muted-foreground">
-              {row.oldLine ?? ""}
-            </td>
+            <td className="ln">{row.oldLine ?? ""}</td>
             <td
               className={`whitespace-pre-wrap px-2 ${row.kind === "added" ? "" : ROW_STYLE[row.kind]}`}
             >
               {row.kind === "added" ? "" : row.text}
             </td>
-            <td className="select-none px-2 text-right text-muted-foreground">
-              {row.newLine ?? ""}
-            </td>
+            <td className="ln">{row.newLine ?? ""}</td>
             <td
               className={`whitespace-pre-wrap px-2 ${row.kind === "removed" ? "" : ROW_STYLE[row.kind]}`}
             >
@@ -421,10 +415,10 @@ function ItemDiff({ item, mode }: { item: ChangeItemRead; mode: ViewMode }) {
   const removed = useMemo(() => rows.filter((row) => row.kind === "removed").length, [rows]);
 
   return (
-    <section className="rounded-md border border-border" aria-label={`Diff for ${item.file_path}`}>
-      <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-border px-3 py-2">
+    <section className="fg-diffs" aria-label={`Diff for ${item.file_path}`}>
+      <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-rule px-4 py-2.5">
         <code className="text-sm font-semibold">{item.file_path}</code>
-        <span className="flex items-baseline gap-3 text-xs">
+        <span className="flex items-baseline gap-3 text-sm">
           {/*
             THE SHAPE OF THE EDIT, before any of its content.
 
@@ -432,7 +426,7 @@ function ItemDiff({ item, mode }: { item: ChangeItemRead; mode: ViewMode }) {
             whether they are looking at a targeted patch or a rewrite, and it was not available at all
             while the viewer rendered one flat list of every line in the file.
           */}
-          <span className="text-emerald-600" data-testid={`added-count-${item.file_path}`}>
+          <span className="text-add" data-testid={`added-count-${item.file_path}`}>
             +{added}
           </span>
           <span className="text-destructive" data-testid={`removed-count-${item.file_path}`}>
@@ -443,7 +437,7 @@ function ItemDiff({ item, mode }: { item: ChangeItemRead; mode: ViewMode }) {
               {hunks.length} {hunks.length === 1 ? "hunk" : "hunks"}
             </span>
           ) : null}
-          <span className="uppercase tracking-wide text-muted-foreground">{item.action}</span>
+          <span className="text-ink-2">{item.action}</span>
         </span>
       </header>
       {hunks.length === 0 ? (
@@ -457,9 +451,7 @@ function ItemDiff({ item, mode }: { item: ChangeItemRead; mode: ViewMode }) {
             <div key={hunk.header} data-testid="diff-hunk">
               {/* The patch header, so somebody used to reading diffs can place the change immediately
                   and so each hunk is addressable in a review conversation. */}
-              <p className="bg-muted/50 px-3 py-1 font-mono text-xs text-muted-foreground">
-                {hunk.header}
-              </p>
+              <p className="fg-hunk">{hunk.header}</p>
               {mode === "unified" ? (
                 <UnifiedDiff rows={hunk.rows} />
               ) : (
@@ -683,13 +675,13 @@ export function ApprovalCenter() {
   const current = detail.data;
 
   return (
-    <div className="space-y-6">
-      <div role="group" aria-label="Change set queue" className="flex flex-wrap gap-2">
+    <div>
+      <div role="group" aria-label="Change set queue" className="mb-6 flex flex-wrap gap-1.5">
         {QUEUES.map((q) => (
-          <Button
+          <button
             key={q.status}
-            variant={queue === q.status ? "default" : "outline"}
-            size="sm"
+            type="button"
+            className="fg-chip"
             aria-pressed={queue === q.status}
             data-testid={`queue-${q.status}`}
             onClick={() => {
@@ -700,340 +692,313 @@ export function ApprovalCenter() {
             }}
           >
             {q.label}
-          </Button>
+          </button>
         ))}
       </div>
 
-      <AsyncState
-        isPending={list.isPending}
-        error={list.error}
-        isEmpty={list.data?.change_sets.length === 0}
-        emptyMessage={
-          queue === DECIDABLE
-            ? "No change sets are awaiting a decision. A generation run that passes validation and trips the approval rule will appear here."
-            : `No change set is currently ${queue}.`
-        }
-        label={`change sets with status ${queue}`}
-      >
-        <div className="space-y-2">
-          <h2 className="text-lg font-semibold">
-            {QUEUES.find((q) => q.status === queue)?.label ?? queue}
-          </h2>
-          <ul className="space-y-2">
-            {list.data?.change_sets.map((cs) => {
-              const projectName = projectNameMap.get(cs.project_id) ?? cs.project_id;
-              const opDescription = formatOperation(cs.operation, cs.origin);
-              return (
+      <div className="fg-inbox">
+        <AsyncState
+          isPending={list.isPending}
+          error={list.error}
+          isEmpty={list.data?.change_sets.length === 0}
+          emptyMessage={
+            queue === DECIDABLE
+              ? "No change sets are awaiting a decision. A generation run that passes validation and trips the approval rule will appear here."
+              : `No change set is currently ${queue}.`
+          }
+          label={`change sets with status ${queue}`}
+        >
+          <div>
+            <h2 className="sr-only">{QUEUES.find((q) => q.status === queue)?.label ?? queue}</h2>
+            <ul className="space-y-1">
+              {list.data?.change_sets.map((cs) => (
                 <li key={cs.id}>
                   <button
                     type="button"
                     aria-pressed={selected === cs.id}
+                    data-testid={`change-set-${cs.id}`}
                     onClick={() => {
                       setSelected(cs.id);
                       setDecisionError(null);
                     }}
-                    className={`w-full rounded-md border p-3 text-left text-sm transition-colors ${
-                      selected === cs.id
-                        ? "border-primary bg-primary/5"
-                        : "border-border hover:bg-muted/30"
-                    }`}
+                    className="fg-inbox-item"
                   >
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-semibold text-foreground">{opDescription}</span>
-                        <span className="rounded bg-muted px-2 py-0.5 text-xs font-medium text-foreground">
-                          {projectName}
-                        </span>
-                      </div>
-                      <span className="text-xs text-muted-foreground">
-                        {cs.origin} · blast radius {cs.blast_radius_score}
-                        {cs.blast_radius_verdict ? ` (${cs.blast_radius_verdict})` : ""} · v
-                        {cs.version}
-                      </span>
-                    </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                      <span>
-                        Change Set: <code className="text-xs">{cs.id}</code>
-                      </span>
-                      <span>
-                        Project ID: <code className="text-xs">{cs.project_id}</code>
-                      </span>
-                      <span className="capitalize">{cs.status.replace("_", " ")}</span>
-                    </div>
+                    <span className="font-medium">{formatOperation(cs.operation, cs.origin)}</span>
+                    <span className="text-sm text-ink-2">
+                      {projectNameMap.get(cs.project_id) ?? cs.project_id}, {ago(cs.created_at)}
+                    </span>
+                    <span className="text-sm text-ink-2">
+                      Blast radius {cs.blast_radius_score}
+                      {cs.blast_radius_verdict ? ` (${cs.blast_radius_verdict})` : ""}, version{" "}
+                      {cs.version}
+                    </span>
                   </button>
                 </li>
-              );
-            })}
-          </ul>
-        </div>
-      </AsyncState>
+              ))}
+            </ul>
+          </div>
+        </AsyncState>
 
-      {selected !== null ? (
-        <AsyncState
-          isPending={detail.isPending}
-          error={detail.error}
-          label={`change set ${selected}`}
-        >
-          {current ? (
-            <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-semibold">
-                    {formatOperation(current.operation, current.origin)}
-                  </h2>
-                  <p className="text-xs text-muted-foreground">
-                    Project:{" "}
-                    <span className="font-medium text-foreground">
-                      {projectNameMap.get(current.project_id) ?? current.project_id}
-                    </span>{" "}
-                    (<code className="text-xs">{current.project_id}</code>) · Change Set:{" "}
-                    <code className="text-xs">{current.id}</code>
-                  </p>
-                </div>
-                {current.items.length > 0 ? (
-                  <div role="group" aria-label="Diff view mode" className="flex gap-1">
-                    {(["unified", "split"] as const).map((option) => (
-                      <Button
-                        key={option}
-                        variant={mode === option ? "default" : "outline"}
-                        size="sm"
-                        aria-pressed={mode === option}
-                        onClick={() => setMode(option)}
-                      >
-                        {option === "unified" ? "Unified" : "Side by side"}
-                      </Button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-              <About changeSet={current} />
-
-              <div className="space-y-4">
-                {current.items
-                  .slice()
-                  .sort((x, y) => x.ordinal - y.ordinal)
-                  .map((item) => (
-                    <ItemDiff key={item.id} item={item} mode={mode} />
-                  ))}
-              </div>
-
-              {current.approvals.length > 0 ? (
-                <section aria-label="Decisions already recorded" className="text-sm">
-                  <h3 className="font-semibold">Decisions recorded</h3>
-                  <ul className="mt-2 space-y-1 text-muted-foreground">
-                    {current.approvals.map((a) => (
-                      <li key={a.id}>
-                        {a.status} by <code>{a.approver_id}</code> on <time>{a.created_at}</time>
-                        {a.comment ? ` — ${a.comment}` : ""}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ) : null}
-
-              {current.status === DECIDABLE ? (
-                <section
-                  aria-label="Record a decision"
-                  className="space-y-3 rounded-md border border-border p-4"
-                >
-                  <label className="block text-sm font-medium" htmlFor="decision-comment">
-                    Reason
-                  </label>
-                  <textarea
-                    id="decision-comment"
-                    value={comment}
-                    onChange={(event) => setComment(event.target.value)}
-                    rows={3}
-                    maxLength={4096}
-                    className="w-full rounded-md border border-border bg-background p-2 text-sm"
-                    placeholder="Why this change set is being approved or rejected."
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Recorded against your authenticated identity. There is no field for the
-                    approver: the server takes it from your session, so a decision cannot be
-                    attributed to anyone else.
-                  </p>
-
-                  {decisionError ? (
-                    <p role="alert" className="text-sm text-destructive">
-                      {decisionError}
+        {selected !== null ? (
+          <AsyncState
+            isPending={detail.isPending}
+            error={detail.error}
+            label={`change set ${selected}`}
+          >
+            {current ? (
+              <div className="space-y-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="fg-h2">{formatOperation(current.operation, current.origin)}</h2>
+                    <p className="text-xs text-muted-foreground">
+                      Project:{" "}
+                      <span className="font-medium text-foreground">
+                        {projectNameMap.get(current.project_id) ?? current.project_id}
+                      </span>{" "}
+                      (<code className="text-xs">{current.project_id}</code>) · Change Set:{" "}
+                      <code className="text-xs">{current.id}</code>
                     </p>
-                  ) : null}
-
-                  <div className="flex gap-2">
-                    <Button
-                      disabled={decide.isPending}
-                      onClick={() =>
-                        decide.mutate({
-                          id: current.id,
-                          action: "approve",
-                          version: current.version,
-                        })
-                      }
-                    >
-                      {decide.isPending ? "Recording…" : "Approve"}
-                    </Button>
-                    <Button
-                      variant="destructive"
-                      disabled={decide.isPending}
-                      onClick={() =>
-                        decide.mutate({
-                          id: current.id,
-                          action: "reject",
-                          version: current.version,
-                        })
-                      }
-                    >
-                      Reject
-                    </Button>
                   </div>
-                </section>
-              ) : current.status === REVERTABLE ? (
-                <section
-                  aria-label="Revert this change set"
-                  className="space-y-3 rounded-md border border-border p-4"
-                >
-                  <h3 className="text-sm font-semibold">Revert</h3>
-                  <p className="text-xs text-muted-foreground">
-                    Compiles the reverse of this change from the before-state it recorded, and puts
-                    that reverse change through{" "}
-                    <strong>all six governance stages with its own fresh authority</strong> —
-                    policy, approval gate, compilation, blast radius, audit, rollback handle. It
-                    does not reuse this change set&apos;s authority, because that would make undoing
-                    a change a privileged back door around the controls that permitted it.
-                  </p>
-                  <p className="text-xs text-muted-foreground">
-                    So a revert is frequently <em>escalated to approval rather than performed</em>,
-                    and that is the design working: §3.6&apos;s <code>applied → reverted</code> edge
-                    is only reachable because a blocked revert becomes something a human decides. An
-                    escalation is reported below as an outcome, not as an error.
-                  </p>
-                  <Button
-                    disabled={revert.isPending}
-                    data-testid="revert-change-set"
-                    onClick={() => revert.mutate(current.id)}
-                  >
-                    {revert.isPending ? "Submitting the reverse change…" : "Revert this change"}
-                  </Button>
-
-                  {revertEscalation ? (
-                    <div
-                      role="status"
-                      data-testid="revert-escalated"
-                      className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 text-sm"
-                    >
-                      <p className="font-semibold">Escalated to approval — not refused.</p>
-                      <p className="mt-1 text-muted-foreground">{revertEscalation}</p>
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        The reverse change set exists and is admitted. Switch to the{" "}
-                        <strong>Awaiting decision</strong> queue above to decide it; nothing has
-                        been written to the working tree yet.
-                      </p>
+                  {current.items.length > 0 ? (
+                    <div role="group" aria-label="Diff view mode" className="flex gap-1">
+                      {(["unified", "split"] as const).map((option) => (
+                        <Button
+                          key={option}
+                          variant={mode === option ? "default" : "outline"}
+                          size="sm"
+                          aria-pressed={mode === option}
+                          onClick={() => setMode(option)}
+                        >
+                          {option === "unified" ? "Unified" : "Side by side"}
+                        </Button>
+                      ))}
                     </div>
                   ) : null}
+                </div>
+                <About changeSet={current} />
 
-                  {revertOutcome ? (
-                    <div
-                      role="status"
-                      data-testid="revert-outcome"
-                      className="rounded-md border border-border bg-muted/30 p-3 text-sm"
-                    >
-                      <p className="font-semibold">
-                        Reverse change set {revertOutcome.status} ({revertOutcome.outcome})
+                <div className="space-y-4">
+                  {current.items
+                    .slice()
+                    .sort((x, y) => x.ordinal - y.ordinal)
+                    .map((item) => (
+                      <ItemDiff key={item.id} item={item} mode={mode} />
+                    ))}
+                </div>
+
+                {current.approvals.length > 0 ? (
+                  <section aria-label="Decisions already recorded" className="text-sm">
+                    <h3 className="fg-h3">Decisions recorded</h3>
+                    <ul className="mt-2 space-y-1 text-muted-foreground">
+                      {current.approvals.map((a) => (
+                        <li key={a.id}>
+                          {a.status} by <code className="fg-mono">{a.approver_id}</code> on{" "}
+                          <time dateTime={a.created_at} title={a.created_at}>
+                            {onDay(a.created_at)}
+                          </time>
+                          {a.comment ? ` — ${a.comment}` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : null}
+
+                {current.status === DECIDABLE ? (
+                  <section aria-label="Record a decision" className="fg-decide space-y-3">
+                    <div className="flex flex-wrap items-end gap-3">
+                      <div className="min-w-0 flex-1 basis-72">
+                        <label className="fg-label" htmlFor="decision-comment">
+                          Reason
+                        </label>
+                        <textarea
+                          id="decision-comment"
+                          value={comment}
+                          onChange={(event) => setComment(event.target.value)}
+                          rows={2}
+                          maxLength={4096}
+                          className="fg-field"
+                          placeholder="Why this change set is being approved or rejected."
+                        />
+                      </div>
+                      <div className="flex gap-2">
+                        <Button
+                          disabled={decide.isPending}
+                          onClick={() =>
+                            decide.mutate({
+                              id: current.id,
+                              action: "approve",
+                              version: current.version,
+                            })
+                          }
+                        >
+                          {decide.isPending ? "Recording…" : "Approve"}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          className="text-bad"
+                          disabled={decide.isPending}
+                          onClick={() =>
+                            decide.mutate({
+                              id: current.id,
+                              action: "reject",
+                              version: current.version,
+                            })
+                          }
+                        >
+                          Reject
+                        </Button>
+                      </div>
+                    </div>
+                    <p className="text-sm text-ink-2">
+                      Recorded with your name. The server takes it from your session, so nobody
+                      decides for somebody else.
+                    </p>
+                    {decisionError ? (
+                      <p role="alert" className="text-sm text-destructive">
+                        {decisionError}
                       </p>
-                      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-                        {revertOutcome.reverse_change_set_id ? (
-                          <>
-                            <dt className="font-medium">Reverse change set</dt>
-                            <dd>
-                              <code className="break-all">
-                                {revertOutcome.reverse_change_set_id}
-                              </code>
-                            </dd>
-                          </>
-                        ) : null}
-                        <dt className="font-medium">Blast radius</dt>
+                    ) : null}
+                  </section>
+                ) : current.status === REVERTABLE ? (
+                  <section aria-label="Revert this change set" className="fg-panel space-y-3">
+                    <h3 className="fg-h3">Revert</h3>
+                    <p className="text-xs text-muted-foreground">
+                      Compiles the reverse of this change from the before-state it recorded, and
+                      puts that reverse change through{" "}
+                      <strong>all six governance stages with its own fresh authority</strong> —
+                      policy, approval gate, compilation, blast radius, audit, rollback handle. It
+                      does not reuse this change set&apos;s authority, because that would make
+                      undoing a change a privileged back door around the controls that permitted it.
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      So a revert is frequently <em>escalated to approval rather than performed</em>
+                      , and that is the design working: §3.6&apos;s <code>applied → reverted</code>{" "}
+                      edge is only reachable because a blocked revert becomes something a human
+                      decides. An escalation is reported below as an outcome, not as an error.
+                    </p>
+                    <Button
+                      disabled={revert.isPending}
+                      data-testid="revert-change-set"
+                      onClick={() => revert.mutate(current.id)}
+                    >
+                      {revert.isPending ? "Submitting the reverse change…" : "Revert this change"}
+                    </Button>
+
+                    {revertEscalation ? (
+                      <div
+                        role="status"
+                        data-testid="revert-escalated"
+                        className="border-l-2 border-ink pl-4 text-sm"
+                      >
+                        <p className="font-semibold">Escalated to approval — not refused.</p>
+                        <p className="mt-1 text-muted-foreground">{revertEscalation}</p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          The reverse change set exists and is admitted. Switch to the{" "}
+                          <strong>Awaiting decision</strong> queue above to decide it; nothing has
+                          been written to the working tree yet.
+                        </p>
+                      </div>
+                    ) : null}
+
+                    {revertOutcome ? (
+                      <div role="status" data-testid="revert-outcome" className="fg-note">
+                        <p className="font-semibold">
+                          Reverse change set {revertOutcome.status} ({revertOutcome.outcome})
+                        </p>
+                        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                          {revertOutcome.reverse_change_set_id ? (
+                            <>
+                              <dt className="font-medium">Reverse change set</dt>
+                              <dd>
+                                <code className="break-all">
+                                  {revertOutcome.reverse_change_set_id}
+                                </code>
+                              </dd>
+                            </>
+                          ) : null}
+                          <dt className="font-medium">Blast radius</dt>
+                          <dd>
+                            {revertOutcome.blast_radius_score ?? "—"}
+                            {revertOutcome.blast_radius_verdict
+                              ? ` (${revertOutcome.blast_radius_verdict})`
+                              : ""}
+                          </dd>
+                          <dt className="font-medium">Command delivered to an agent</dt>
+                          <dd>{revertOutcome.command_delivered ? "yes" : "no"}</dd>
+                          {revertOutcome.audit_seq !== null ? (
+                            <>
+                              <dt className="font-medium">Audit sequence</dt>
+                              <dd>{revertOutcome.audit_seq}</dd>
+                            </>
+                          ) : null}
+                        </dl>
+                        <p className="mt-2 text-xs text-muted-foreground">
+                          The envelope itself is not shown: a signed command carries an authority
+                          token and a nonce, and echoing those to a browser would hand a reviewer
+                          material only the agent should hold. Whether one was delivered is the part
+                          a reviewer needs.
+                        </p>
+                      </div>
+                    ) : null}
+
+                    {revert.error ? (
+                      <GovernanceRefusal error={revert.error} action="revert this change set" />
+                    ) : null}
+                  </section>
+                ) : current.status === DELIVERABLE ? (
+                  <section className="space-y-3" data-testid="deliver-panel">
+                    <p className="text-sm text-muted-foreground">
+                      This change set is approved and has not reached an agent. That is what happens
+                      when a decision is recorded while no agent is connected: the approval is
+                      committed and durable, and only the send failed. Approving again is neither
+                      needed nor possible — §3.6 has no second <code>pending_approval</code> to
+                      return to.
+                    </p>
+                    {deliverError ? (
+                      <p role="alert" className="text-sm text-destructive">
+                        {deliverError}
+                      </p>
+                    ) : null}
+
+                    <Button
+                      disabled={deliver.isPending}
+                      onClick={() => deliver.mutate(current.id)}
+                      data-testid="deliver-button"
+                    >
+                      {deliver.isPending ? "Sending…" : "Deliver to agent"}
+                    </Button>
+                    {deliverOutcome ? (
+                      <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+                        <dt className="font-medium">Status</dt>
                         <dd>
-                          {revertOutcome.blast_radius_score ?? "—"}
-                          {revertOutcome.blast_radius_verdict
-                            ? ` (${revertOutcome.blast_radius_verdict})`
-                            : ""}
+                          <code>{deliverOutcome.status}</code>
                         </dd>
                         <dt className="font-medium">Command delivered to an agent</dt>
-                        <dd>{revertOutcome.command_delivered ? "yes" : "no"}</dd>
-                        {revertOutcome.audit_seq !== null ? (
-                          <>
-                            <dt className="font-medium">Audit sequence</dt>
-                            <dd>{revertOutcome.audit_seq}</dd>
-                          </>
-                        ) : null}
+                        <dd>{deliverOutcome.command_delivered ? "yes" : "no"}</dd>
                       </dl>
-                      <p className="mt-2 text-xs text-muted-foreground">
-                        The envelope itself is not shown: a signed command carries an authority
-                        token and a nonce, and echoing those to a browser would hand a reviewer
-                        material only the agent should hold. Whether one was delivered is the part a
-                        reviewer needs.
-                      </p>
-                    </div>
-                  ) : null}
-
-                  {revert.error ? (
-                    <GovernanceRefusal error={revert.error} action="revert this change set" />
-                  ) : null}
-                </section>
-              ) : current.status === DELIVERABLE ? (
-                <section className="space-y-3" data-testid="deliver-panel">
+                    ) : null}
+                    {deliver.error ? (
+                      <GovernanceRefusal error={deliver.error} action="deliver this change set" />
+                    ) : null}
+                  </section>
+                ) : (
                   <p className="text-sm text-muted-foreground">
-                    This change set is approved and has not reached an agent. That is what happens
-                    when a decision is recorded while no agent is connected: the approval is
-                    committed and durable, and only the send failed. Approving again is neither
-                    needed nor possible — §3.6 has no second <code>pending_approval</code> to return
-                    to.
+                    This change set is <code>{current.status}</code>. §3.6 permits a decision only
+                    from <code>{DECIDABLE}</code>, a delivery only from <code>{DELIVERABLE}</code>{" "}
+                    and a revert only from <code>{REVERTABLE}</code>, so no control is offered here
+                    rather than offered and refused by the server.
                   </p>
-                  {deliverError ? (
-                    <p role="alert" className="text-sm text-destructive">
-                      {deliverError}
-                    </p>
-                  ) : null}
-
-                  <Button
-                    disabled={deliver.isPending}
-                    onClick={() => deliver.mutate(current.id)}
-                    data-testid="deliver-button"
-                  >
-                    {deliver.isPending ? "Sending…" : "Deliver to agent"}
-                  </Button>
-                  {deliverOutcome ? (
-                    <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
-                      <dt className="font-medium">Status</dt>
-                      <dd>
-                        <code>{deliverOutcome.status}</code>
-                      </dd>
-                      <dt className="font-medium">Command delivered to an agent</dt>
-                      <dd>{deliverOutcome.command_delivered ? "yes" : "no"}</dd>
-                    </dl>
-                  ) : null}
-                  {deliver.error ? (
-                    <GovernanceRefusal error={deliver.error} action="deliver this change set" />
-                  ) : null}
-                </section>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  This change set is <code>{current.status}</code>. §3.6 permits a decision only
-                  from <code>{DECIDABLE}</code>, a delivery only from <code>{DELIVERABLE}</code> and
-                  a revert only from <code>{REVERTABLE}</code>, so no control is offered here rather
-                  than offered and refused by the server.
-                </p>
-              )}
-            </div>
-          ) : null}
-        </AsyncState>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          Select a change set to review its diff. Nothing is selected by default, so one change
-          set&apos;s diff is never shown under another&apos;s heading.
-        </p>
-      )}
+                )}
+              </div>
+            ) : null}
+          </AsyncState>
+        ) : (list.data?.change_sets.length ?? 0) > 0 ? (
+          <Empty title="Select a change set to review it" className="hidden lg:block">
+            Nothing is chosen for you, so that you never decide about one change while reading
+            another.
+          </Empty>
+        ) : null}
+      </div>
     </div>
   );
 }

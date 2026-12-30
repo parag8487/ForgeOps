@@ -433,15 +433,9 @@ test.describe("Criterion 10: the end-to-end journey", () => {
 
     // The rendered breakdown must carry the SAME numbers the API returned.
     //
-    // There is no SVG and no `img` role to find: `features/readiness/RadarChart.tsx` exports
-    // `ReadinessRadarChart` but renders a labelled bar per category, and `features/README.md` calls
-    // the filename a misnomer for exactly this reason. The old assertion looked for
-    // `getByRole("img", {name:/readiness/i})` falling back to `page.locator("svg").first()`, so it
-    // resolved to the first decorative icon in the shell and failed with "Received: hidden" -- a
-    // result about a sidebar glyph, not about the chart.
-    await expect(
-      page.getByRole("heading", { name: /Production Readiness Breakdown/i }),
-    ).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByRole("heading", { name: "Category breakdown" })).toBeVisible({
+      timeout: 30_000,
+    });
 
     // Every category the API returned is rendered, with its own score. This is what "renders with a
     // category breakdown" means, and it fails if the response gains a category the screen drops.
@@ -543,7 +537,7 @@ test.describe("Criterion 10: the end-to-end journey", () => {
     expect(detail.status()).toBe(200);
 
     await gotoAsOperator(page, "/approvals");
-    await page.getByRole("button", { name: new RegExp(journey.changeSetId!) }).click();
+    await page.getByTestId(`change-set-${journey.changeSetId}`).click();
 
     const diff = page.getByRole("region", { name: /diff for Dockerfile/i });
     await expect(diff).toBeVisible({ timeout: 30_000 });
@@ -574,7 +568,7 @@ test.describe("Criterion 10: the end-to-end journey", () => {
 
   test("step 9 — approve with a comment", async ({ page }) => {
     await gotoAsOperator(page, "/approvals");
-    await page.getByRole("button", { name: new RegExp(journey.changeSetId!) }).click();
+    await page.getByTestId(`change-set-${journey.changeSetId}`).click();
     await page.getByLabel(/reason/i).fill("approved by the criterion-10 journey");
     await page.getByRole("button", { name: "Approve" }).click();
 
