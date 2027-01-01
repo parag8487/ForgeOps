@@ -36,9 +36,10 @@ exactly `completed`, `in-progress`, `not-started` or `blocked`.
     there. Eleven abilities opened the wrong one. The menu has areas instead of every page, the form for a new project is behind a
     button, and archiving is in a menu. `Ctx.part` names the part, `menuOf` asks the menu itself, and a test compares each place with
     what is written in the part that is opened.
-  - The coverage of the pages had fallen to 86 % of the functions. With 46 more tests it is 90.9 %.
+  - The coverage of the pages had fallen to 86 % of the functions. With 44 more tests it is 90.9 %.
   - A step of the journey looked for "0%" where the page says "0/100".
-- **Not yet proved:** what comes after that step of the journey, and `paint`, `self-healing` and `printed-instructions` with the new pages.
+- **Proved with the new pages against the real server**, on GitHub with `7e70bd6`: `journey`, `paint`, `self-healing` and
+  `printed-instructions`, and every other check is green. **Not yet proved:** `onboarding`, which GitHub does not run.
 
 ### 2026-12-28: two rules that contradicted each other, and an agent that can deliver to Cloudflare
 
