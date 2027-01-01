@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { areaOf } from "@/components/layout/nav-routes";
 import type { Spot } from "./types";
 
 /**
@@ -79,8 +80,8 @@ const seen = (element: Element | null | undefined) =>
 
 /**
  * The place a spot means: `testid:…`, `id:…`, `label:…` for the field with that label, `text:…` for a button, `menu:…` for
- * the entry of a page in the menu, `now:…` for what is being worked on in a list, `open:…` for a choice that shows other
- * fields, and `pick:…` for an option to choose, by its test id.
+ * the entry of a page in the menu, `now:…` for what is being worked on in a list, `open:…` for a choice or a button that shows
+ * other fields, and `pick:…` for an option to choose, by its test id.
  */
 export function find(at: string): HTMLElement | null {
   const kind = at.slice(0, at.indexOf(":"));
@@ -109,19 +110,18 @@ export function find(at: string): HTMLElement | null {
       label?.control ??
         [...document.querySelectorAll("[role=radio], [role=tab]")].find((one) =>
           words(one).startsWith(name),
+        ) ??
+        [...document.querySelectorAll('button[aria-expanded="false"]')].find((one) =>
+          words(one).startsWith(name),
         ),
     );
   }
   return seen([...document.querySelectorAll("button, a")].find((one) => words(one) === name));
 }
 
-/** The entry of the menu that a page belongs to. A plan and a run belong to Deploy, wherever they were started. */
+/** The entry of the menu that leads to a page: its area. The menu itself knows which one that is. */
 export function menuOf(path: string): string {
-  const plain = path.split("?")[0];
-  if (/^\/projects\/[^/]+\/(deploy|autonomous-deploy)(\/|$)/.test(plain)) return "/deploy";
-  if (/^\/projects\/[^/]+\/deployments\//.test(plain)) return "/deployments";
-  if (plain.startsWith("/settings/")) return plain;
-  return `/${plain.split("/")[1] ?? ""}`;
+  return areaOf(path.split("?")[0])?.href ?? "/";
 }
 
 async function appears(at: string, patience: number): Promise<HTMLElement | null> {

@@ -30,10 +30,15 @@ exactly `completed`, `in-progress`, `not-started` or `blocked`.
   real time, kept in that browser for a day. Nothing is drawn for the time in which nobody measured.
 - **The light on the stage was out** wherever React drew a page twice: its canvas was given back and used again.
 - **Proved** with 1,015 unit tests, 32 walks through the built site, 13 kinds of page change measured, and pages looked at from 320 to
-  1920 px. **Not yet proved:** the new part of `GET /deployments` against a database, and the long walks against the real server
-  (`journey`, `onboarding`, `paint`, `self-healing`), whose steps were adapted.
-- **On `main` since 2027-01-02, not released.** All 1,015 unit tests pass on GitHub, but the new pages took the coverage below its limit
-  (86 % of the functions, 90 % are demanded), so the `frontend` check is red until the missing tests are written.
+  1920 px. The new part of `GET /deployments` is proved against a real database on GitHub.
+- **On `main` since 2027-01-02, not released.** GitHub's first look at it found three things, which are put right:
+  - **The engineer pointed at places that are not on the screen any more.** A project's page has parts now, and only the open one is
+    there. Eleven abilities opened the wrong one. The menu has areas instead of every page, the form for a new project is behind a
+    button, and archiving is in a menu. `Ctx.part` names the part, `menuOf` asks the menu itself, and a test compares each place with
+    what is written in the part that is opened.
+  - The coverage of the pages had fallen to 86 % of the functions. With 46 more tests it is 90.9 %.
+  - A step of the journey looked for "0%" where the page says "0/100".
+- **Not yet proved:** what comes after that step of the journey, and `paint`, `self-healing` and `printed-instructions` with the new pages.
 
 ### 2026-12-28: two rules that contradicted each other, and an agent that can deliver to Cloudflare
 

@@ -232,6 +232,40 @@ def test_every_place_the_hand_points_at_is_on_the_website() -> None:
     assert not missing, f"not on any page: {missing}"
 
 
+def _parts_of_the_project_page() -> dict[str, str]:
+    """What is written in each part of a project's page. Only the open part is on the screen."""
+    page = (ROOT / "frontend/app/(shell)/projects/[projectId]/page.tsx").read_text(encoding="utf-8")
+    written = [p.read_text(encoding="utf-8") for p in (ROOT / "frontend/features").rglob("*.tsx")]
+    parts = {}
+    for name, block in re.findall(r'part\.id === "(\w+)" \? (.*?): null\}', page, re.DOTALL):
+        shown = set(re.findall(r"<([A-Z]\w+)", block))
+        parts[name] = "".join(w for w in written if any(f"export function {one}(" in w for one in shown))
+    parts["overview"] += page
+    return parts
+
+
+def test_the_hand_opens_the_part_of_a_project_where_its_place_is() -> None:
+    """The page of a project was divided into parts, and the engineer went on pointing at what no longer stood there."""
+    parts = _parts_of_the_project_page()
+    assert {"overview", "environments", "computer", "notifications"} <= parts.keys()
+    looked_at, lost = 0, []
+    for p in (ROOT / "backend/src/engineer/abilities").glob("*.py"):
+        for body in re.split(r"\n(?=async def |def )", p.read_text(encoding="utf-8")):
+            opened = set(re.findall(r'ctx\.part\("(\w+)"\)', body))
+            if re.search(r"Show\(ctx\.path[,)]", body):
+                opened.add("overview")
+            if not opened:
+                continue
+            assert opened <= parts.keys(), f"no such part: {opened - parts.keys()}"
+            there = "".join(parts[one] for one in opened)
+            for kind, name in re.findall(r'Spot\(f?"(testid|id|label|text):([^"{]+)', body):
+                looked_at += 1
+                if name not in there:
+                    lost.append(f"{body.split('(')[0].split()[-1]}: {kind}:{name}")
+    assert looked_at > 10
+    assert not lost, f"not in the part that is opened: {lost}"
+
+
 # ─── errors ───────────────────────────────────────────────────────────────────
 
 

@@ -6048,6 +6048,12 @@ nothing about a deployment.
 function that knows the order of the pages, with a test. Nothing called it, and every page just appeared. Found by looking at it. A
 walk now goes from page to page and fails when nothing moved.
 
+**Whoever points at a page depends on it.** The engineer shows the user where it works, by the names of places on the pages. When the page
+of a project was divided into parts, eleven of its abilities went on pointing at places in parts that were closed. The work was done all
+the same, so nobody would have got an error, only a hand that stood still. One test looked whether each name exists somewhere in the code.
+It found three of them, because only those names were gone. The new one asks the question that counts: is the place in the part that
+is opened?
+
 **Example data is a stand-in like any other.** The pages were drawn with a played server that said how far each step was. The real one
 says that for very few steps, and a dashboard opened in the middle of a run did not know about it at all. The server names the runs on
 their way now, and where nobody knows how far a step is, no figure is shown.

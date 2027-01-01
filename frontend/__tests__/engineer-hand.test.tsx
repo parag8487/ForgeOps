@@ -6,7 +6,8 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { QuestionsStep } from "@/features/engineer/QuestionsStep";
-import { point, putAway } from "@/features/engineer/job/hand";
+import { find, menuOf, point, putAway } from "@/features/engineer/job/hand";
+import { NAV_AREAS, ALL_NAV_ROUTES } from "@/components/layout/nav-routes";
 import type { Plan, Question } from "@/features/engineer/types";
 
 const option = (id: string) => ({ id, label: id, detail: "" });
@@ -92,5 +93,29 @@ describe("the hand on the questions", () => {
     await point(vercel, () => false, true);
     await point(vercel, () => true);
     expect(ticked()).toEqual(["option-target-computer", "option-target-cloudflare"]);
+  });
+});
+
+describe("the way of the hand to a page", () => {
+  it("is an entry that the menu really has, for every page", () => {
+    const entries = NAV_AREAS.map((area) => area.href);
+    for (const route of ALL_NAV_ROUTES) expect(entries).toContain(menuOf(route.href));
+    expect(menuOf("/vault?project=p-1")).toBe("/projects");
+    expect(menuOf("/policies")).toBe("/settings");
+    expect(menuOf("/projects/p-1?part=environments")).toBe("/projects");
+    expect(menuOf("/projects/p-1/deploy")).toBe("/deploy");
+    expect(menuOf("/projects/p-1/autonomous-deploy/r-1")).toBe("/deployments");
+  });
+
+  it("opens what is folded away, and leaves alone what is open", async () => {
+    const button = document.createElement("button");
+    button.textContent = "Add a project";
+    button.setAttribute("aria-expanded", "false");
+    button.onclick = () => button.setAttribute("aria-expanded", "true");
+    document.body.append(button);
+    await point([{ at: "open:Add a project", text: "" }], () => false);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(find("open:Add a project")).toBeNull();
+    button.remove();
   });
 });

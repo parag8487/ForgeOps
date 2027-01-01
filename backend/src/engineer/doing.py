@@ -44,7 +44,7 @@ class Call:
 @dataclass(frozen=True, slots=True)
 class Spot:
     """A field or button on a page: `testid:…`, `id:…`, `label:…` for the field with that label, `text:…` for a button,
-    `now:…` for what is being worked on in a list. Only `open:…` is really pressed: a choice that shows other fields and stores nothing."""
+    `now:…` for what is being worked on in a list. Only `open:…` is really pressed: a choice or a button that shows other fields and stores nothing."""
 
     at: str
     #: What appears in the field. Empty for a button, which is pressed.
@@ -137,6 +137,10 @@ class Ctx:
     @property
     def path(self) -> str:
         return f"/projects/{self.project}"
+
+    def part(self, name: str) -> str:
+        """One part of the project's page. The others are not on the screen, so nothing in them can be pointed at."""
+        return f"{self.path}?part={name}"
 
     async def named_project(self, name: str = "project") -> Any:
         """The project that was named, or the one the job is about."""

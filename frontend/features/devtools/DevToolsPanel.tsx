@@ -47,7 +47,7 @@ export function DevToolsPanel({ projectId }: { projectId: string }) {
       className="border border-border"
     >
       <CardHeader>
-        <CardTitle>Developer tools</CardTitle>
+        <CardTitle id="devtools-heading">Developer tools</CardTitle>
         <CardDescription data-testid="devtools-warning">
           Each of these runs a command this repository defines, on the machine your agent runs on.
           They are mutations and go through the same approval path as a deployment.

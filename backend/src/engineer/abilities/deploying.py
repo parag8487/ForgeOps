@@ -121,7 +121,9 @@ async def _environment(ctx: Ctx) -> Any:
     return Now(
         "do",
         f"Adding the environment '{name}'.",
-        Show(ctx.path, (Spot("label:Name", name), Spot("label:Kind", kind), Spot("text:Add environment"))),
+        Show(
+            ctx.part("environments"), (Spot("label:Name", name), Spot("label:Kind", kind), Spot("text:Add environment"))
+        ),
         (Call("POST", f"{ctx.path}/environments", body),),
     )
 

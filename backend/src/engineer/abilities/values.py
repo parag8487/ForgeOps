@@ -124,7 +124,7 @@ async def _variable(ctx: Ctx) -> Now:
         raise Cannot("a-secret", f"{name} looks like a secret, so you type it into the vault yourself.")
     environment = await ctx.environment()
     call = Call("PUT", f"{ctx.path}/environments/{environment.id}/variables", {"key": name, "value": value})
-    show = Show(ctx.path, (Spot(f"testid:environment-{environment.name}"),))
+    show = Show(ctx.part("environments"), (Spot(f"testid:environment-{environment.name}"),))
     return ctx.once(call, say=f"Setting {name}.", done=f"{name} is {value} in '{environment.name}'.", show=show)
 
 

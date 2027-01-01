@@ -107,6 +107,7 @@ async def _add_project(ctx: Ctx) -> Now:
         call = Call("POST", "/projects/from-github", body, {"id": "project_id"})
         into = (Spot("testid:project-parent-directory", parent),) if parent else ()
         spots = (
+            Spot("open:Add a project"),
             Spot("testid:repo-picker-search", own),
             Spot(f"testid:repo-option-{repository}"),
             *into,
@@ -119,6 +120,7 @@ async def _add_project(ctx: Ctx) -> Now:
         "POST", "/projects", {"name": title, "path": folder, "repo_url": None, "settings": {}}, {"id": "project_id"}
     )
     spots = (
+        Spot("open:Add a project"),
         Spot("open:In a folder on my computer"),
         Spot("id:project-name", title),
         Spot("id:project-path", folder),
@@ -175,7 +177,7 @@ async def _archive(ctx: Ctx) -> Now:
     project = await ctx.named_project()
     if project.archived_at is not None:
         return Now("done", f"{project.name} is in the archive.")
-    spot = Spot(f"testid:archive-{project.id}")
+    spot = Spot(f"testid:more-{project.id}")
     call = Call("POST", f"/projects/{project.id}/archive", {"reason": _WHY})
     return ctx.once(
         call, say=f"Archiving {project.name}.", done=f"{project.name} is archived.", show=Show("/projects", (spot,))
@@ -196,7 +198,7 @@ async def _delete_project(ctx: Ctx) -> Now:
     project = await ctx.named_project()
     ctx.kept["name"] = project.name
     call = Call("DELETE", f"/projects/{project.id}", {"reason": _WHY, "confirm_name": project.name})
-    show = Show("/projects", (Spot(f"testid:delete-{project.id}"),))
+    show = Show("/projects", (Spot(f"testid:more-{project.id}"),))
     return ctx.once(call, say=f"Deleting {project.name}.", done="", show=show)
 
 
@@ -231,8 +233,14 @@ async def _add_environment(ctx: Ctx) -> Now:
     if await ctx.one(
         "SELECT 1 FROM environments WHERE project_id = :p AND lower(name) = lower(:n)", p=ctx.project, n=name
     ):
-        return Now("done", f"The environment '{name}' is there.", Show(ctx.path, (Spot(f"testid:environment-{name}"),)))
-    show = Show(ctx.path, (Spot("label:Name", name), Spot("label:Kind", kind), Spot("text:Add environment")))
+        return Now(
+            "done",
+            f"The environment '{name}' is there.",
+            Show(ctx.part("environments"), (Spot(f"testid:environment-{name}"),)),
+        )
+    show = Show(
+        ctx.part("environments"), (Spot("label:Name", name), Spot("label:Kind", kind), Spot("text:Add environment"))
+    )
     # Whether a person confirms each deployment is left at the safe default. The user can say otherwise, and is then asked.
     body = {"name": name, "kind": kind}
     return Now("do", f"Adding the environment '{name}'.", show, (Call("POST", f"{ctx.path}/environments", body),))
@@ -243,17 +251,22 @@ async def _confirmation(ctx: Ctx) -> Now:
     spot = Spot(f"testid:environment-gate-{environment.name}")
     if environment.requires_approval is ctx.on():
         told = "a person confirms each deployment" if ctx.on() else "deployments start without a person"
-        return Now("done", f"In '{environment.name}' {told}.", Show(ctx.path, (spot,)))
+        return Now("done", f"In '{environment.name}' {told}.", Show(ctx.part("environments"), (spot,)))
     call = Call("PATCH", f"{ctx.path}/environments/{environment.id}", {"requires_approval": ctx.on()})
-    return Now("do", f"Changing who confirms deployments to '{environment.name}'.", Show(ctx.path, (spot,)), (call,))
+    return Now(
+        "do",
+        f"Changing who confirms deployments to '{environment.name}'.",
+        Show(ctx.part("environments"), (spot,)),
+        (call,),
+    )
 
 
 async def _remove_environment(ctx: Ctx) -> Now:
     environment = await ctx.environment(needed=not ctx.kept.get("did"))
     if environment is None:
-        return Now("done", f"The environment '{ctx.arg('environment')}' is removed.", Show(ctx.path))
+        return Now("done", f"The environment '{ctx.arg('environment')}' is removed.", Show(ctx.part("environments")))
     call = Call("DELETE", f"{ctx.path}/environments/{environment.id}")
-    show = Show(ctx.path, (Spot(f"testid:environment-{environment.name}"),))
+    show = Show(ctx.part("environments"), (Spot(f"testid:environment-{environment.name}"),))
     return ctx.once(call, say=f"Removing '{environment.name}'.", done=f"'{environment.name}' is removed.", show=show)
 
 

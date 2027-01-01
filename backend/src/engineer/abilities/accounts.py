@@ -131,7 +131,7 @@ async def _put_in_aws(ctx: Ctx) -> Now:
     account, environment = await _the_account(ctx), await ctx.environment()
     region = ctx.arg("region") or account.region
     call = Call("PUT", f"{ctx.path}/cloud/places/{environment.id}", {"account_id": str(account.id), "region": region})
-    show = Show(ctx.path, (Spot(f"testid:environment-{environment.name}"),))
+    show = Show(ctx.part("environments"), (Spot(f"testid:environment-{environment.name}"),))
     done = f"'{environment.name}' runs in {region} of '{account.name}'."
     return ctx.once(call, say=f"Putting '{environment.name}' in AWS.", done=done, show=show)
 

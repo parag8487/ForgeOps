@@ -535,7 +535,7 @@ Until 2026-12-24 the setup script also created `forgeops-e2e-admin`, an administ
 
 - **Python**: 316 test files: unit, integration with real PostgreSQL and Redis, property tests, and tests about the repository itself.
 - **Go**: 142 test files, some of which use a real Docker daemon and a real cluster when `FORGEOPS_REAL_DOCKER` and `FORGEOPS_REAL_CLUSTER` are set, as they are in CI.
-- **Frontend**: 72 Vitest files and 8 Playwright suites.
+- **Frontend**: 74 Vitest files and 8 Playwright suites.
 - **Mutation**: 31 correctness properties, each with a deliberate change to the code that has to make its test fail.
 - **No test asks a real model.** The provider is played inside the tests, or by `scripts/ci/scripted_gemini.py`.
 

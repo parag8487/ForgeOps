@@ -226,7 +226,9 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
     return (
       <section aria-label="Docker" data-testid="docker-dashboard" className="fg-panel space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="fg-h3">Host containers</h3>
+          <h3 id="docker-heading" className="fg-h3">
+            Host containers
+          </h3>
           <span className="fg-tag">Agent Disconnected</span>
         </div>
         <p data-testid="docker-error" role="alert" className="text-sm text-muted-foreground">
@@ -257,7 +259,9 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
         <header className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="fg-h2">Containers on this machine</h2>
+              <h2 id="docker-heading" className="fg-h2">
+                Containers on this machine
+              </h2>
               <p className="flex items-center gap-2 pt-1 font-mono text-xs text-muted-foreground">
                 <span data-testid="docker-version">Docker {data.docker_version}</span>
                 <span>•</span>

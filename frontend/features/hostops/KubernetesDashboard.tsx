@@ -151,7 +151,9 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
     return (
       <section aria-label="Kubernetes" data-testid="k8s-dashboard" className="fg-panel space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="fg-h3">Cluster status</h3>
+          <h3 id="kubernetes-heading" className="fg-h3">
+            Cluster status
+          </h3>
           <span className="fg-tag">Agent Disconnected</span>
         </div>
         <p data-testid="k8s-error" role="alert" className="text-sm text-muted-foreground">
@@ -187,7 +189,9 @@ export function KubernetesDashboard({ projectId }: { projectId: string }) {
         <header className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="fg-h2">Cluster</h2>
+              <h2 id="kubernetes-heading" className="fg-h2">
+                Cluster
+              </h2>
               <p className="flex items-center gap-2 pt-1 font-mono text-xs text-muted-foreground">
                 <span data-testid="k8s-context" className="font-semibold text-foreground">
                   {data.cluster_context}

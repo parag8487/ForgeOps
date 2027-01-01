@@ -245,7 +245,7 @@ _Counted 2027-01-02 in the working tree, not taken from the design documents._
 | Agent     | Go 1.26                    | 26 internal packages, 38 operations        | 142 files; coverage below 70 % fails                |
 | Backend   | Python 3.13 / FastAPI      | 30 domains, 216 operations on 184 paths    | 316 files; coverage below 70 % fails                |
 | Database  | PostgreSQL 17 / Alembic    | 55 tables, 46 migrations                   | migrated up and down by the integration tests       |
-| Frontend  | Next.js 16 / React 19      | 25 pages, 27 feature modules               | 80 files; coverage below 90 % (branches 80 %) fails |
+| Frontend  | Next.js 16 / React 19      | 25 pages, 27 feature modules               | 82 files; coverage below 90 % (branches 80 %) fails |
 | Policy    | Rego + Cerbos YAML         | 7 Rego modules, 6 Cerbos resource policies | 4 Rego test files and one Cerbos matrix             |
 | Scripts   | Bash / Python / PowerShell | 42 `check-*` scripts                       | —                                                   |
 

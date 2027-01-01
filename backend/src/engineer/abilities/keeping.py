@@ -172,7 +172,7 @@ async def _checks(ctx: Ctx) -> Now:
         say=f"Running the project's {kind}.",
         done=f"The project's {kind} ran through.",
         output=True,
-        show=Show(ctx.path, (Spot("id:devtools-heading"),)),
+        show=Show(ctx.part("computer"), (Spot("id:devtools-heading"),)),
         again=False,
     )
 
@@ -184,7 +184,7 @@ async def _container(ctx: Ctx) -> Now:
     call = Call(
         "POST", f"{ctx.path}/docker/containers/actions", {"container": name, "action": action, "reason": _REASON}
     )
-    show = Show(ctx.path, (Spot("id:docker-heading"),))
+    show = Show(ctx.part("computer"), (Spot("id:docker-heading"),))
     return await ctx.carried_out(
         call, say=f"{name}: {action}.", done=f"{name}: {action} is done.", show=show, again=action != "remove"
     )
@@ -206,7 +206,7 @@ async def _workload(ctx: Ctx) -> Now:
             raise Cannot("incomplete", "Say how many copies there should be.")
         body["replicas"] = int(ctx.arg("replicas"))
     call = Call("POST", f"{ctx.path}/kubernetes/workloads/actions", body)
-    show = Show(ctx.path, (Spot("id:kubernetes-heading"),))
+    show = Show(ctx.part("computer"), (Spot("id:kubernetes-heading"),))
     return await ctx.carried_out(
         call, say=f"{body['name']}: {action}.", done=f"{body['name']}: {action} is done.", show=show, again=False
     )
@@ -227,7 +227,7 @@ async def _notify(ctx: Ctx) -> Now:
         for kind in kinds
     )
     done = f"ForgeOps {'tells' if ctx.on() else 'no longer tells'} you about: {', '.join(k.replace('_', ' ') for k in kinds)}."
-    show = Show(ctx.path, (Spot("testid:notification-preferences"),))
+    show = Show(ctx.part("notifications"), (Spot("testid:notification-preferences"),))
     return ctx.once(*calls, say="Changing the messages.", done=done, show=show)
 
 
@@ -239,7 +239,9 @@ async def _read_all(ctx: Ctx) -> Now:
     if not rows:
         return Now("done", "All messages are read.")
     calls = tuple(Call("POST", f"{ctx.path}/notifications/{row.id}/read") for row in rows)
-    return Now("do", "Marking the messages as read.", Show(ctx.path, (Spot("testid:bell-toggle"),)), calls)
+    return Now(
+        "do", "Marking the messages as read.", Show(ctx.part("notifications"), (Spot("testid:bell-toggle"),)), calls
+    )
 
 
 def _switched(args: Mapping[str, str], what: str) -> str:

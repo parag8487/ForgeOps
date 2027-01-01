@@ -440,22 +440,16 @@ test.describe("Criterion 10: the end-to-end journey", () => {
     // Every category the API returned is rendered, with its own score. This is what "renders with a
     // category breakdown" means, and it fails if the response gains a category the screen drops.
     //
-    // Asserted against the rendered TEXT of <main> rather than with per-element visibility checks.
-    // The bars are nested divs, so a locator built from a text pair matches both a row and its
-    // wrapper, and whichever one it settles on may be a zero-height container -- which produced
-    // `toBeVisible` failing with "Received: hidden" about an element nobody was asking about. What
-    // matters here is that the numbers reached the screen.
+    // Read from the row of each category, by its key, so that no other number on the page can stand in for it.
     const shown = await page.locator("main").innerText();
     for (const [key, score] of Object.entries(readiness.categories)) {
-      const label = key
-        .replace(/_score$/, "")
+      const category = key.replace(/_score$/, "");
+      const label = category
         .split("_")
         .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
         .join(" ");
-      expect(shown, `the breakdown must name ${label}`).toContain(label);
-      expect(shown, `${label} must be shown at ${score}%`).toMatch(
-        new RegExp(`${label}\\s*${score}%`),
-      );
+      await expect(page.getByTestId(`category-toggle-${category}`)).toContainText(label);
+      await expect(page.getByTestId(`category-score-${category}`)).toHaveText(`${score}/100`);
     }
     // `score`, which is what ReadinessReportResponse declares. `overall_score` does not exist on the
     // wire, so this assertion used to search the page for the text "undefined".
