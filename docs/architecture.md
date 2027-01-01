@@ -252,6 +252,7 @@ GitHub after the hosted sites, so that it gets what works. A place that cannot r
 the reason. A step that fails is repaired from its whole output, up to three times. When that does not help, the places after it
 are delivered all the same (`deployments/several_places.py`), the run says which one is missing, and the next try leaves alone
 what works as long as the project is unchanged. `places` in the answer of a run has the state and the links of each.
+`GET /api/v1/deployments` names the runs that are on their way (`runs`), so a page opened in the middle of one can show it.
 
 ### Failures and incidents
 

@@ -20,6 +20,8 @@ get least help with. ForgeOps does the whole of it:
   with a recommendation and its reason. The prompt is written when you press the button, and you can change it.
 - **Say it, and it is done.** "Add my project from this folder and deploy it here." The engineer does it in front of you, waits for
   what takes time, and solves what goes wrong. What cannot be undone gets its own question.
+- **Several places at once.** "Deploy it here, to Vercel and to Cloudflare, and push it to GitHub." Each place is delivered as you
+  said it, one that fails does not stop the others, and trying again delivers only what is missing.
 - **One engine.** _Step by step_ and _Automatic_ use the same plan, the same checks and the same agent. Automatic only presses
   the buttons for you.
 - **AWS from the first question to the bill.** Connect the account with a browser sign-in. ForgeOps works out the plan, shows
@@ -46,7 +48,7 @@ your installation. Models on your own computer can be switched on, but are too s
 |            |                                                                                                             |
 | :--------- | :---------------------------------------------------------------------------------------------------------- |
 | Languages  | Python (FastAPI), TypeScript (Next.js 16 / React 19), Go agent, Rego policies                               |
-| Test suite | 302 Python, 140 Go and 69 frontend test files, plus mutation testing                                        |
+| Test suite | 316 Python, 142 Go and 80 frontend test files, plus mutation testing                                        |
 | CI         | 5 GitHub Actions workflows: CI, end-to-end, Kubernetes, mutation, signed release                            |
 | Policies   | 7 Rego policy modules and 6 Cerbos resource policies, with their own tests                                  |
 | Services   | 11 containers by default: PostgreSQL + pgvector, Redis, OPA, Cerbos, Authentik, Inngest and ForgeOps itself |
@@ -66,6 +68,10 @@ On 26 December 2026:
   a worker, and a static website. A Django application with a database, a queue and a worker, and a React page with an
   Express API and MongoDB, ran on one computer. Most of them needed a repair or two, which the engineer worked out from
   the log or from the page itself.
+- **The pages were built anew on 31 December 2026**, and are on `main` and not in a release yet: six areas, a dashboard with the
+  deployment that runs now, and one line for each deployment that splits to its places.
+- **Several places in one deployment** are tested on a real database, with the outcome of each place played. With the real Gemini
+  and Docker, the part on one's own computer ran. A whole run to Vercel and GitHub in real accounts has not been done.
 - **The published agent is `v0.2.3`**, built and signed by the release workflow. One before `v0.2.0` pairs and scans, and cannot
   deliver a plan.
 - **It is made for one computer or a small team**, not for a server on the internet.
@@ -95,7 +101,7 @@ Contributions are welcome: issues, policies and deployment targets all make a bi
 - **The longer descriptions** for presenting the project are at the root: the
   [master document](FORGEOPS_PROJECT_MASTER_DOCUMENT.md), the [system design](FORGEOPS_SYSTEM_DESIGN.md), the
   [technical specification](FORGEOPS_DEEP_ARCHITECTURE_SPEC.md), the [presentation](FORGEOPS_SYSTEM_PRESENTATION.md) and the
-  [diagrams](ARCHITECTURE-DIAGRAMS.md). They describe the system of 2026-12-24.
+  [diagrams](ARCHITECTURE-DIAGRAMS.md). They describe the system of 2026-12-24, with the pages and counts of 2027-01-02.
 - **How it was built, and what went wrong on the way:** the [learning journal](docs/LEARNING-JOURNAL.md), and the
   [engineering write-ups](https://github.com/parag8487/engineering-writeups) with a case study.
 

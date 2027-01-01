@@ -66,7 +66,7 @@ You land at `127.0.0.1:6379>`. Useful commands:
 
 ## 2. PostgreSQL — tables in this platform
 
-The database holds **52 tables**, and `alembic_version` beside them. The ones worth showing:
+The database holds **55 tables**, and `alembic_version` beside them. The ones worth showing:
 
 | Table                                    | What it holds                                                                                                                |
 | :--------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------- |

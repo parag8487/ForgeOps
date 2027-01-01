@@ -1,10 +1,10 @@
 # ForgeOps — Architecture Diagrams
 
-> Describes ForgeOps as it is on 2026-12-24. Every box corresponds to code that
-> exists, and the numbers were counted in the tree on that day.
+> Written for ForgeOps as it was on 2026-12-24. Every box corresponds to code that
+> exists, and the numbers were counted again in the tree on 2027-01-02.
 >
 > **Current state:** Phase 0 is complete, and Phases 1 and 2 are in progress. AWS is built and proven against a simulated
-> account, not yet with a real one. See [`PROGRESS.md`](PROGRESS.md) for the evidence.
+> account; in a real one, a Lambda function has run. See [`PROGRESS.md`](PROGRESS.md) for the evidence.
 
 ---
 
@@ -45,14 +45,14 @@ proposes files; the agent carries out named operations, after the rules and, whe
 ```mermaid
 graph TB
     subgraph BROWSER["Browser"]
-        UI["<b>Next.js 16 Frontend</b><br/>23 pages · 23 feature modules<br/>access token in memory only"]
+        UI["<b>Next.js 16 Frontend</b><br/>25 pages · 27 feature modules<br/>access token in memory only"]
     end
 
     subgraph IDP["Identity"]
         AK["<b>Authentik</b><br/>OIDC with PKCE"]
     end
 
-    subgraph BACKEND["FastAPI Backend — 28 domains · 199 operations"]
+    subgraph BACKEND["FastAPI Backend — 30 domains · 216 operations"]
         API["<b>API surface</b><br/>projects · plans · approvals<br/>deployments · cloud · incidents<br/>policies · secrets · audit"]
         ENG["<b>Engineer</b><br/>questions · files · prompt<br/>diagnosis · rules · remarks"]
         WRITE["<b>Writer</b><br/>write · check · correct · review<br/>no templates"]
@@ -70,7 +70,7 @@ graph TB
     end
 
     subgraph DATA["State"]
-        PG[("<b>PostgreSQL 17</b><br/>52 tables · 43 migrations")]
+        PG[("<b>PostgreSQL 17</b><br/>55 tables · 46 migrations")]
         RD[("<b>Redis Stack 7.4</b><br/>queue · limits · caches<br/>commands to the agents")]
         VAULT["<b>Vault</b><br/>AES-256-GCM, or Infisical"]
     end
@@ -210,14 +210,15 @@ the commit you look at.
 
 Other suites cover what this one leaves out:
 
-| Suite                                            | What it goes through                                                                                                    |
-| :----------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------- |
-| `frontend/e2e/aws.spec.ts`                       | A shop goes to AWS and back by clicking: account, plan with its price, yes, new version, going back, pause, taking down |
-| `agent/internal/executor/pretend_aws_test.go`    | The same through the agent alone, in CI (`agent-aws`)                                                                   |
-| `frontend/e2e/onboarding.spec.ts`                | The first seven steps of somebody new                                                                                   |
-| `frontend/e2e/printed-instructions.spec.ts`      | The commands the pages print really work                                                                                |
-| `frontend/e2e/sse-paint.spec.ts`                 | What is written appears on the page while it is written                                                                 |
-| `agent/internal/executor/deliver_docker_test.go` | Docker, with a real daemon                                                                                              |
+| Suite                                               | What it goes through                                                                                                    |
+| :-------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------- |
+| `frontend/e2e/aws.spec.ts`                          | A shop goes to AWS and back by clicking: account, plan with its price, yes, new version, going back, pause, taking down |
+| `agent/internal/executor/pretend_aws_test.go`       | The same through the agent alone, in CI (`agent-aws`)                                                                   |
+| `frontend/e2e/onboarding.spec.ts`                   | The first seven steps of somebody new                                                                                   |
+| `frontend/e2e/printed-instructions.spec.ts`         | The commands the pages print really work                                                                                |
+| `frontend/e2e/sse-paint.spec.ts`                    | What is written appears on the page while it is written                                                                 |
+| `frontend/e2e/shell.spec.ts`, `forge-light.spec.ts` | Every page can be reached, going from one to the next is seen as a movement, and the light of the dark stage            |
+| `agent/internal/executor/deliver_docker_test.go`    | Docker, with a real daemon                                                                                              |
 
 ### Three real defects found by running it
 
@@ -237,14 +238,14 @@ None of those three would have been found by unit tests. They only appear when t
 
 ## Quick reference — what's actually in the repo
 
-_Counted 2026-12-24 in the working tree, not taken from the design documents._
+_Counted 2027-01-02 in the working tree, not taken from the design documents._
 
 | Component | Technology                 | Scale                                      | Tests                                               |
 | :-------- | :------------------------- | :----------------------------------------- | :-------------------------------------------------- |
-| Agent     | Go 1.26                    | 25 internal packages, 38 operations        | 135 files; coverage below 70 % fails                |
-| Backend   | Python 3.13 / FastAPI      | 28 domains, 199 operations on 170 paths    | 290 files; coverage below 70 % fails                |
-| Database  | PostgreSQL 17 / Alembic    | 52 tables, 43 migrations                   | migrated up and down by the integration tests       |
-| Frontend  | Next.js 16 / React 19      | 23 pages, 23 feature modules               | 67 files; coverage below 90 % (branches 80 %) fails |
+| Agent     | Go 1.26                    | 26 internal packages, 38 operations        | 142 files; coverage below 70 % fails                |
+| Backend   | Python 3.13 / FastAPI      | 30 domains, 216 operations on 184 paths    | 316 files; coverage below 70 % fails                |
+| Database  | PostgreSQL 17 / Alembic    | 55 tables, 46 migrations                   | migrated up and down by the integration tests       |
+| Frontend  | Next.js 16 / React 19      | 25 pages, 27 feature modules               | 80 files; coverage below 90 % (branches 80 %) fails |
 | Policy    | Rego + Cerbos YAML         | 7 Rego modules, 6 Cerbos resource policies | 4 Rego test files and one Cerbos matrix             |
 | Scripts   | Bash / Python / PowerShell | 42 `check-*` scripts                       | —                                                   |
 

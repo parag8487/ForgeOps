@@ -38,7 +38,7 @@ It addresses the fundamental weakness of automation that is allowed to act: **a 
 |   +------------------------------------------------------+  +----------------------------------------------+    |
 |                                                                                                                 |
 |   +--------------------------------------------------------------------------------------------------------+    |
-|   | C. BACKEND (FastAPI, Python 3.13): 199 operations on 170 paths                                         |    |
+|   | C. BACKEND (FastAPI, Python 3.13): 216 operations on 184 paths                                         |    |
 |   | engineer/      questions, files, prompt, diagnosis, improving, rules, remarks                          |    |
 |   | generation/    writes and checks the files of a plan                                                   |    |
 |   | governance/    the chokepoint: policy, blast radius, approval, audit, signed command                   |    |
@@ -49,7 +49,7 @@ It addresses the fundamental weakness of automation that is allowed to act: **a 
 |                                                                                                                 |
 |   +-----------------------+  +--------------------------+  +-------------------------+  +--------------------+  |
 |   | D. backend-agent      |  | E. worker (ARQ)          |  | F. PostgreSQL 17        |  | G. Redis 7.4       |  |
-|   | The agents' listener  |  | Automatic runs, with a   |  | 52 tables, audit chain  |  | queue, commands,   |  |
+|   | The agents' listener  |  | Automatic runs, with a   |  | 55 tables, audit chain  |  | queue, commands,   |  |
 |   | mTLS + device token   |  | lease and a fence token  |  | pgvector (optional)     |  | limits, caches     |  |
 |   +-----------------------+  +--------------------------+  +-------------------------+  +--------------------+  |
 +=================================================================================================================+
@@ -171,14 +171,15 @@ and the environment does not ask for a confirmation. The cost is AWS's list pric
 - **Framework**: Next.js 16.3.4 (App Router), React 19.2.8, TypeScript 5.9.
 - **State & Data Fetching**: TanStack Query 5, with keys for each kind of data in `frontend/lib/api`; Zustand for little things that stay in the browser.
 - **Styling**: Tailwind CSS 4 and Lucide icons.
-- **Component Architecture**: Pages in `frontend/app/(shell)`, and what they are made of in 23 folders in [`frontend/features`](frontend/features/README.md).
+- **Component Architecture**: Pages in `frontend/app/(shell)`, and what they are made of in 27 folders in [`frontend/features`](frontend/features/README.md).
 
 #### Design Principles & Trade-offs
 
 1. **Zero Data Fabrication ("Not Measured" vs "Zero")**: What is not known is said to be unknown. A container whose load could not be read shows "not measured" and not 0 %. The Monitoring page says that nothing is measured when no Prometheus is configured.
 2. **Streams instead of waiting**: Asking the engineer, writing files, a deployment and an automatic run arrive as server-sent events. Lists that change are asked for again, for example container load every 5 seconds while it is shown.
-3. **The access token lives in memory only**: It never touches `localStorage`. The session is a cookie that no script can read, and `POST /api/v1/auth/refresh` turns it into a new access token after a reload.
-4. **A role decides what is offered**: What somebody may not do is not shown as a button that refuses. The server decides either way.
+3. **No invented progress**: A deployment is one line that splits to its places. Where a step reports how far it is, the line says so; where nobody knows, heat moves along it and no figure is shown.
+4. **The access token lives in memory only**: It never touches `localStorage`. The session is a cookie that no script can read, and `POST /api/v1/auth/refresh` turns it into a new access token after a reload.
+5. **A role decides what is offered**: What somebody may not do is not shown as a button that refuses. The server decides either way.
 
 ---
 
@@ -251,7 +252,7 @@ A process that ended is not success. A deployment is settled from the agent's re
 - **Separation of Database Privileges**:
   - `forgeops_migrator`: owns the schema and runs Alembic's migrations.
   - `forgeops_app`: the running application. It may read and write data, and may not change or delete a row of the audit log.
-- **52 tables, 43 migrations**. The important ones are in section 5.
+- **55 tables, 46 migrations**. The important ones are in section 5.
 - **pgvector** holds vectors of the code only when a model for them is configured (`EMBEDDING_BACKEND`, `none` by default).
 
 #### 2. Redis Stack 7.4 (Queue & Ephemeral State)

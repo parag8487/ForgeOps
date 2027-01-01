@@ -93,7 +93,7 @@ graph TB
     end
 
     subgraph DATA["State"]
-        PG[("<b>PostgreSQL 17</b><br/>52 tables · 43 migrations")]
+        PG[("<b>PostgreSQL 17</b><br/>55 tables · 46 migrations")]
         RD[("<b>Redis Stack 7.4</b><br/>queue · limits · caches")]
         INF["<b>Vault</b><br/>sealed, or Infisical"]
         METRICS[("<b>Prometheus · Mimir</b><br/><b>Loki · Tempo · Grafana</b><br/>Compose profile")]

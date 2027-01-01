@@ -60,10 +60,15 @@ A deployment touches files, rules, costs, logs and people. They belong in one pl
 
 #### How It Is Implemented
 
-- **Home** says what is connected, what is missing before something can be deployed, and what waits for a decision.
-- **Deploy** leads through score, questions, files, prompt, writing and delivery.
-- **Deployments** shows everything that runs in every project and what it costs together; each one has a page of its own.
-- **Approvals, Policies, Vault, Monitoring, Incidents, Audit, AI models, Integrations, Pairing** are what their names say. **Getting started** leads through the first seven steps.
+Six areas, in the order somebody works through them. Everything else is a tab inside one of them, and a finder leads to every page.
+
+- **Dashboard** shows the deployment that runs now, what waits for a decision, and every project with what it answers. Waiting changes are read and approved there.
+- **Deploy** begins with a sentence or with the questions, and leads through score, files, prompt, writing and delivery.
+- **Deployments** shows everything that runs in every project and what it costs together; each one has a page of its own. **Incidents** and **Monitoring** are beside it.
+- **Projects** holds the projects, their **Readiness** and the **Vault**.
+- **Approvals** shows what waits for a yes, the list and the chosen change side by side.
+- **Settings** sets up what ForgeOps needs (Getting started, AI models, Pairing, Integrations) and keeps its rules and records (Policies, Lessons, Plan analysis, Audit).
+- **One line stands for a deployment everywhere**, and splits to its places. Orange is only where work happens now, steel is finished, red has failed.
 - **The engineer sits beside every page.** It can be asked, and may comment on what somebody just did when that is worth saying: at most 20 times an hour, nothing twice, and it can be switched off.
 - What a role may not do is not offered.
 

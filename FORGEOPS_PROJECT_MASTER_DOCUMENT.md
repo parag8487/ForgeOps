@@ -1,6 +1,6 @@
 # ForgeOps — Master Technical Document
 
-> Describes ForgeOps as it is on 2026-12-24.
+> Written for ForgeOps as it was on 2026-12-24. The pages and the counts were brought up to date on 2027-01-02.
 
 **Authoritative Technical Reference and System Specification**
 **Repository:** [github.com/parag8487/ForgeOps](https://github.com/parag8487/ForgeOps)
@@ -202,7 +202,7 @@ flowchart TD
 | **Backend API**       | FastAPI / Python                                                   | 0.139.2 / 3.13                | Modular monolith with REST, server-sent events and RFC 9457 errors.                                                           |
 | **Task Queue**        | ARQ / Redis Stack                                                  | 0.26.3 / 7.4                  | Runs automatic deployments. Redis also holds caches, limits and commands on their way.                                        |
 | **Durable execution** | Inngest                                                            | 0.4.19 (SDK), 1.13.1 (server) | The release pipeline, only with `TASK_DISPATCHER=inngest`.                                                                    |
-| **Database**          | PostgreSQL + pgvector                                              | 17                            | 52 tables, 43 migrations. Vectors only when an embedding model is configured.                                                 |
+| **Database**          | PostgreSQL + pgvector                                              | 17                            | 55 tables, 46 migrations. Vectors only when an embedding model is configured.                                                 |
 | **AI models**         | Google Gemini                                                      | `gemini-3.8-flash` first      | Plans, files, reviews and repairs, with the owner's key. Other providers are configured in `backend/config/model-tiers.yaml`. |
 | **Policy engine**     | Open Policy Agent                                                  | 1.4.2                         | ForgeOps' own rules, rules of one's own, the MCP gateway. The same library is inside the agent.                               |
 | **Roles**             | Cerbos                                                             | 0.54.0                        | What a role may do with a resource.                                                                                           |
@@ -457,7 +457,7 @@ Publishing twice is the same as publishing once, so a run that stopped half way 
 
 ## 19. API and Data Flow
 
-The API has 199 operations on 170 paths, all described in [docs/api.md](docs/api.md) and, on a running installation, under `/api/v1/docs`. The ones a deployment goes through:
+The API has 216 operations on 184 paths, all described in [docs/api.md](docs/api.md) and, on a running installation, under `/api/v1/docs`. The ones a deployment goes through:
 
 | Method        | Path                                                                               | Purpose                                       |
 | :------------ | :--------------------------------------------------------------------------------- | :-------------------------------------------- |
@@ -533,9 +533,9 @@ Until 2026-12-24 the setup script also created `forgeops-e2e-admin`, an administ
 
 ### 23.1 Test Architecture
 
-- **Python**: 290 test files: unit, integration with real PostgreSQL and Redis, property tests, and tests about the repository itself.
-- **Go**: 135 test files, some of which use a real Docker daemon and a real cluster when `FORGEOPS_REAL_DOCKER` and `FORGEOPS_REAL_CLUSTER` are set, as they are in CI.
-- **Frontend**: 60 Vitest files and 7 Playwright suites.
+- **Python**: 316 test files: unit, integration with real PostgreSQL and Redis, property tests, and tests about the repository itself.
+- **Go**: 142 test files, some of which use a real Docker daemon and a real cluster when `FORGEOPS_REAL_DOCKER` and `FORGEOPS_REAL_CLUSTER` are set, as they are in CI.
+- **Frontend**: 72 Vitest files and 8 Playwright suites.
 - **Mutation**: 31 correctness properties, each with a deliberate change to the code that has to make its test fail.
 - **No test asks a real model.** The provider is played inside the tests, or by `scripts/ci/scripted_gemini.py`.
 
@@ -598,7 +598,8 @@ A plan has as many steps as the project needs, in the order they depend on each 
 ## 26. Observability and Operational Artifacts
 
 - **A page for every deployment**: what it consists of and how each part is doing, logs, load of two weeks and real costs for AWS, what was agreed to, and the history with who did what.
-- **`/deployments`**: everything that runs in every project, and what it costs together.
+- **`/deployments`**: everything that runs in every project, and what it costs together. A run that is on its way stands at the top, also when the page is opened in the middle of it.
+- **How fast an application answers**: measured by the browser that shows it, call by call, and kept there for a day. Nothing is drawn for the time in which nobody measured.
 - **A run's record**: stages, timings, log, diagnosis of each repair and the receipt.
 - **Metrics**: The Monitoring page asks Prometheus or Mimir a fixed list of questions, and says so when nothing is measured.
 - **Audit**: who changed what, when, on which grounds and with which outcome.

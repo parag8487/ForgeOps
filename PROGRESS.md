@@ -1,7 +1,7 @@
 # PROGRESS
 
 **Current phase:** Phase 2 — Deploy, Manage, Observe & Self-Heal
-**Last updated:** 2026-12-28
+**Last updated:** 2027-01-02
 
 This file is the project's durable progress record (design §18). It is updated in the same
 commit as the work it describes, so a fresh clone answers "where are we?" without reading
@@ -32,6 +32,8 @@ exactly `completed`, `in-progress`, `not-started` or `blocked`.
 - **Proved** with 1,015 unit tests, 32 walks through the built site, 13 kinds of page change measured, and pages looked at from 320 to
   1920 px. **Not yet proved:** the new part of `GET /deployments` against a database, and the long walks against the real server
   (`journey`, `onboarding`, `paint`, `self-healing`), whose steps were adapted.
+- **On `main` since 2027-01-02, not released.** All 1,015 unit tests pass on GitHub, but the new pages took the coverage below its limit
+  (86 % of the functions, 90 % are demanded), so the `frontend` check is red until the missing tests are written.
 
 ### 2026-12-28: two rules that contradicted each other, and an agent that can deliver to Cloudflare
 

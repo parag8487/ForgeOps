@@ -3,9 +3,12 @@
 Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS, TanStack Query. The pages are in `app/(shell)`, and what they are
 made of is in [`features/`](features/README.md).
 
+The menu has six areas (`components/layout/nav-routes.ts`): Dashboard, Deploy, Deployments, Projects, Approvals and Settings.
+Everything else is a tab inside one of them.
+
 | Page                                              | What it is for                                                                               |
 | :------------------------------------------------ | :------------------------------------------------------------------------------------------- |
-| `/`                                               | What is missing before something can be deployed, and what waits for you                     |
+| `/`                                               | The deployment that runs now, what waits for you, and every project with how fast it answers |
 | `/onboarding`                                     | Seven steps from an empty installation to something that runs                                |
 | `/projects`, `/projects/[id]`                     | Projects, their environments, values and history                                             |
 | `/readiness`                                      | The score of a project, with every finding                                                   |
@@ -16,6 +19,7 @@ made of is in [`features/`](features/README.md).
 | `/policies`                                       | Rules for what may be changed                                                                |
 | `/vault`                                          | Secrets. A value goes in and is never shown again                                            |
 | `/incidents`, `/monitoring`                       | What failed, and what is measured                                                            |
+| `/settings`, `/lessons`                           | What is set up, and what was learned from deployments that failed                            |
 | `/pairing`                                        | The computers with an agent                                                                  |
 | `/analysis`                                       | What an OpenTofu plan would do, from its JSON                                                |
 | `/models`, `/settings/integrations`               | AI providers, GitHub, Vercel and AWS                                                         |
@@ -28,6 +32,9 @@ made of is in [`features/`](features/README.md).
 - What takes longer is streamed (`features/engineer/useEngineerStream.ts`). Leaving a page does not stop the engineer, a
   deployment or an automatic run: the server finishes them and keeps the result. Writing the files step by step is the
   exception. It stops when the page is left, and has to be started again.
+- Every page is made of the same parts (`components/ui/page.tsx`), and a deployment is one line that splits to its places
+  (`components/forge/`). Pages lie side by side in the order of the menu, and `components/layout/motion.tsx` moves between them.
+- Nothing shows a figure nobody measured. Where a step reports no progress, heat moves along the line without a number.
 - What a role cannot do is not offered (`hooks/use-role.ts`). The server decides either way.
 - **Next.js 16 differs from what you may know.** Read the guide in `node_modules/next/dist/docs/` before writing new code.
 

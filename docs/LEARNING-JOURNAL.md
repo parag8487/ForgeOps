@@ -2,7 +2,7 @@
 
 | Field                  | Value                                                                                                                                             |
 | :--------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Snapshot date          | **2026-12-27** for chapter 12. Chapters 2 to 11 were written in July and August 2026 and describe that time                                       |
+| Snapshot date          | **2027-01-02** for chapter 12. Chapters 2 to 11 were written in July and August 2026 and describe that time                                       |
 | Branch                 | `main`, which holds Phases 0 and 1 and the work on Phase 2                                                                                        |
 | Phase                  | Phase 2 — Deploy, Manage, Observe & Self-Heal, `in-progress`                                                                                      |
 | Leaves reflected       | Phase 1: 166 of 166. Phase 2: 121 of the 122 boxes in its `tasks.md`; the open one is a hosted notification service that native adapters replaced |
@@ -6013,10 +6013,50 @@ What a project is made of and what somebody decided for it look the same in its 
 the code therefore showed up as "nothing was learned" and not as an error. The tests now look into the log as well, and two of
 them break the database and the code to see the deployment go through.
 
+### Two right checks that were wrong together
+
+**What changed**: an application in a folder that the root lists as a workspace gets past the check of the files again.
+**What had happened**: one check asked for the folder's name in front of every copied path, and another one refused exactly that.
+Each had its own tests, and each was right for the projects it was written for. No Dockerfile could satisfy both, and nine
+versions in a row were refused.
+**Why this approach**: the first check now only counts where the packages of the whole repository are installed together. And the
+facts of a project stand above the prompt, because the prompt itself had asked for something the check refuses.
+**What was rejected**: dropping one of the two. Both had been written after a real failure.
+**What cost was accepted**: the check has to find out where a file is built from before it can judge its paths.
+**What it says about the rest**: a set of rules needs at least one example that passes all of them, for every kind of project.
+
+### A number from a dictionary
+
+**What changed**: a failed build on Vercel is repaired.
+**What had happened**: the details of a failure carried a `deployment_id`. For Docker it was the number of our own deployment, for
+Vercel it was Vercel's. The repair handed it on, and the server refused it. No build that failed on Vercel had ever been repaired,
+and the test of that call had sent no deployment at all.
+**Why this approach**: only the steps that make a deployment of ours pass its number on.
+**What it says about the rest**: in a `dict[str, Any]`, two things with the same name are the same thing for every tool there is.
+
+### The interface, built again
+
+**What changed**: six areas instead of seventeen pages in a list, the same parts on every page, and one line that stands for a
+deployment everywhere.
+**Why this approach**: the pages had grown one by one, each with its own way of showing a state. A deployment to several places
+needs one picture that is the same on the dashboard, in a project and on the page of the run.
+**What was rejected**: pictures of the applications, a bar in three dimensions and a full screen mode. They were effects, and said
+nothing about a deployment.
+**What cost was accepted**: the walks through the real server had to follow the new pages, and a good part of the tests with them.
+
+**Something that looks finished can have nobody who starts it.** The styles for going from page to page were there, and so was a
+function that knows the order of the pages, with a test. Nothing called it, and every page just appeared. Found by looking at it. A
+walk now goes from page to page and fails when nothing moved.
+
+**Example data is a stand-in like any other.** The pages were drawn with a played server that said how far each step was. The real one
+says that for very few steps, and a dashboard opened in the middle of a run did not know about it at all. The server names the runs on
+their way now, and where nobody knows how far a step is, no figure is shown.
+
 ### What is not proven
 
 - Whether lessons make deployments better. It is counted, and the numbers are small.
 - Containers, databases, load balancers and CloudFront in a real AWS account. A function ran in one.
+- A whole run to several places with Vercel and GitHub in real accounts.
 - What comes next is at the top of [`PROGRESS.md`](../PROGRESS.md).
 
 ## Appendix — how to keep this journal current
