@@ -372,7 +372,19 @@ Check 'Get-ForgeOpsInstallationMode returns ExistingHealthy when all services ar
     }
     $cfg = @{'ENVELOPE_PEPPER'='abc'; 'AUTHENTIK_SECRET_KEY'='def'; 'BACKEND_PORT'='18000'; 'FRONTEND_PORT'='13000'}
     $plan = Get-ForgeOpsInstallationMode -EnvConfig $cfg -InstalledVer 'v0.1.3' -IntendedVer 'v0.1.3' -IsFresh $false -IsRebuild $false -IsNoReset $false -ComposePsResult $mockPs
-    ($plan.Mode -eq 'ExistingHealthy') -and ($plan.MissingServices.Count -eq 0)
+    if (-not (($plan.Mode -eq 'ExistingHealthy') -and ($plan.MissingServices.Count -eq 0))) { return $plan.Mode }
+    # The same services above a setup that never reached its end are not an installation.
+    $plan = Get-ForgeOpsInstallationMode -EnvConfig $cfg -InstalledVer 'v0.1.3' -IntendedVer 'v0.1.3' -IsFresh $false -IsRebuild $false -IsNoReset $false -ComposePsResult $mockPs -WasFinished $false
+    if ($plan.Mode -ne 'ExistingNeedsRepair') { return ('an interrupted setup counts as ' + $plan.Mode) }
+    ($plan.MissingServices.Count -eq 0)
+}
+
+Check 'no advice disappears into the separator of a -join' {
+    # `$a -join "x", "y"` joins with both, so the advice stood between all the lines instead of below them.
+    $joins = $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.BinaryExpressionAst] -and $args[0].Operator -eq 'Join' }, $true)
+    $wrong = @($joins | Where-Object { $_.Right -is [System.Management.Automation.Language.ArrayLiteralAst] })
+    if ($wrong.Count -gt 0) { return ('line ' + $wrong[0].Extent.StartLineNumber) }
+    ($joins.Count -gt 3)
 }
 
 Check 'Get-ForgeOpsInstallationMode returns ExistingNeedsRepair when a service is stopped or missing' {

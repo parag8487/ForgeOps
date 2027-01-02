@@ -569,10 +569,12 @@ services:
     healthcheck:
       # Its own program, and nothing else of the image. The image for ARM is built on a Debian for Intel, so `curl`, `wget` and
       # even `sh` in it do not start on an ARM server, and the whole setup stopped there at a service that was working. This
-      # only says that the container is alive. What needs the server itself asks http://localhost:8288/health from outside.
-      test: ["CMD", "inngest", "version"]
+      # only says that the container is alive.
+      # `--version` and not `version`: that command also reports to its maker over the internet and waits for the answer, which
+      # took four seconds on a normal connection, and the setup gave up on a service that was working.
+      test: ["CMD", "inngest", "--version"]
       interval: 5s
-      timeout: 3s
+      timeout: 10s
       retries: 12
   # ---- 2.10: OTel-native monitoring -------------------------------------------------------------
   #

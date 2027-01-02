@@ -486,9 +486,12 @@ ollama|running|healthy
 ollama-secondary|running|healthy"
   local INSTALL_MODE="" INSTALL_DESC="" INSTALL_ACTION="" INSTALL_MISSING_SERVICES=""
   detect_installation_mode_ "$tmp_env" "v0.1.3" "v0.1.3" 0 0 0 "$mock_ps"
+  [ "$INSTALL_MODE" = "ExistingHealthy" ] || { echo "expected ExistingHealthy, got $INSTALL_MODE"; rm -f "$tmp_env"; return 1; }
+  [ -z "$INSTALL_MISSING_SERVICES" ] || { echo "expected no missing services, got $INSTALL_MISSING_SERVICES"; rm -f "$tmp_env"; return 1; }
+  # The same services above a setup that never reached its end are not an installation.
+  detect_installation_mode_ "$tmp_env" "v0.1.3" "v0.1.3" 0 0 0 "$mock_ps" 0
   rm -f "$tmp_env"
-  [ "$INSTALL_MODE" = "ExistingHealthy" ] || { echo "expected ExistingHealthy, got $INSTALL_MODE"; return 1; }
-  [ -z "$INSTALL_MISSING_SERVICES" ] || { echo "expected no missing services, got $INSTALL_MISSING_SERVICES"; return 1; }
+  [ "$INSTALL_MODE" = "ExistingNeedsRepair" ] || { echo "an interrupted setup counts as $INSTALL_MODE"; return 1; }
 }
 
 t_mode_repair_when_service_missing_or_stopped() {

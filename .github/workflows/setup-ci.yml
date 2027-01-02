@@ -18,6 +18,8 @@ on:
       - setup.cmd
       - scripts/start-forgeops.*
       - scripts/lib/**
+      - scripts/ci/provision-authentik.py
+      - backend/tests/integration/authentik_provisioning.py
       - docker-compose*.yml
       - .env.example
       - .github/workflows/setup-ci.yml

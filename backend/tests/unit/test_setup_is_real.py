@@ -248,3 +248,13 @@ def test_the_setup_waits_for_what_authentik_makes_itself(monkeypatch: pytest.Mon
     monkeypatch.setattr(idp, "PATIENCE_SECONDS", 0.0)
     with pytest.raises(AssertionError, match="is the worker running|is it running"):
         api.ensure_provider_and_application()
+
+
+def test_no_health_check_needs_the_internet() -> None:
+    """`inngest version` reports to its maker and waits for the answer. On a normal connection the setup gave up on it."""
+    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))["services"]
+    assert services["inngest"]["healthcheck"]["test"] == ["CMD", "inngest", "--version"]
+    for name, what in services.items():
+        asked = " ".join(map(str, (what.get("healthcheck") or {}).get("test", [])))
+        for address in re.findall(r"https?://([\w.-]+)", asked):
+            assert address in {"127.0.0.1", "localhost"}, f"{name} asks {address}"

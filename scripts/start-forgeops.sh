@@ -133,6 +133,9 @@ detect_installation_mode_() {
   local is_rebuild="$5"
   local is_no_reset="$6"
   local ps_output="$7"
+  # Did a setup ever reach its end here? Services that run say nothing about it: one that was interrupted, by a restart of the
+  # computer for example, can have them all running above a database without a single table.
+  local was_finished="${8:-1}"
 
   if [ "$is_fresh" -eq 1 ]; then
     INSTALL_MODE="Fresh"
@@ -186,6 +189,14 @@ detect_installation_mode_() {
     INSTALL_DESC="Existing installation requiring an update from $installed_ver to $intended_ver"
     INSTALL_ACTION="Back up database, build/pull updated images, apply migrations, update version marker"
     INSTALL_MISSING_SERVICES="$missing"
+    return 0
+  fi
+
+  if [ "$was_finished" -eq 0 ]; then
+    INSTALL_MODE="ExistingNeedsRepair"
+    INSTALL_DESC="The setup was started here before and never reached its end"
+    INSTALL_ACTION="Go through all of its steps, in their order, and keep the configuration"
+    INSTALL_MISSING_SERVICES=""
     return 0
   fi
 
@@ -616,7 +627,9 @@ INSTALL_DESC=""
 INSTALL_ACTION=""
 INSTALL_MISSING_SERVICES=""
 
-detect_installation_mode_ "$ENV_PATH" "$INSTALLED_VERSION" "$INTENDED_VERSION" "$FRESH" "$REBUILD" "$NO_RESET" "$PS_PROBE"
+WAS_FINISHED=0
+[ -f "$VERSION_FILE" ] && WAS_FINISHED=1
+detect_installation_mode_ "$ENV_PATH" "$INSTALLED_VERSION" "$INTENDED_VERSION" "$FRESH" "$REBUILD" "$NO_RESET" "$PS_PROBE" "$WAS_FINISHED"
 
 step_ "Detected mode: $INSTALL_MODE"
 info_ "Installed version: ${INSTALLED_VERSION:-none} | Intended version: $INTENDED_VERSION"
@@ -642,7 +655,7 @@ if [ "$INSTALL_MODE" = "ExistingHealthy" ] && [ "$FRESH" -eq 0 ] && [ "$REBUILD"
   if [ "$b_ready" -eq 1 ] && [ "$f_ready" -eq 1 ]; then
     ok_ "Backend is ready at http://localhost:${probe_backend_port}/health/ready"
     ok_ "Frontend is ready at http://localhost:${probe_frontend_port}"
-    ok_ "All 13 ForgeOps services are running and healthy."
+    ok_ "All ForgeOps services are running and healthy."
     head_ "Verification Complete"
     ok_ "ForgeOps is already current ($INTENDED_VERSION) and operational. No restart required."
     exit 0
@@ -989,7 +1002,9 @@ fi
 step_ 'Starting postgres, redis, opa, cerbos and inngest'
 dc up -d --wait postgres redis opa cerbos inngest \
   || die_ 'the infrastructure services did not become healthy.' \
-       "Inspect one with:  docker compose ${COMPOSE_FILES[*]} logs postgres"
+       'See which one, and then what it says, for example inngest:' \
+       "    docker compose ${COMPOSE_FILES[*]} ps" \
+       "    docker compose ${COMPOSE_FILES[*]} logs inngest"
 ok_ 'postgres, redis, opa, cerbos and inngest are healthy'
 
 # Local model servers only for an installation that asked for them. Not fatal when they do not come up: the first start

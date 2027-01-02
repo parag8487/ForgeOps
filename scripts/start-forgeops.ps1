@@ -345,7 +345,10 @@ function Get-ForgeOpsInstallationMode {
         [bool]$IsFresh,
         [bool]$IsRebuild,
         [bool]$IsNoReset,
-        [object]$ComposePsResult
+        [object]$ComposePsResult,
+        # Did a setup ever reach its end here? Services that run say nothing about it: one that was interrupted, by a restart
+        # of the computer for example, can have them all running above a database without a single table.
+        [bool]$WasFinished = $true
     )
     if ($IsFresh) {
         return @{
@@ -421,6 +424,15 @@ function Get-ForgeOpsInstallationMode {
             Description = ("Existing installation requiring an update from {0} to {1}" -f $InstalledVer, $IntendedVer)
             Action = 'Back up database, build/pull updated images, apply migrations, update version marker'
             MissingServices = $missingOrUnhealthy
+        }
+    }
+
+    if (-not $WasFinished) {
+        return @{
+            Mode = 'ExistingNeedsRepair'
+            Description = 'The setup was started here before and never reached its end'
+            Action = 'Go through all of its steps, in their order, and keep the configuration'
+            MissingServices = @()
         }
     }
 
@@ -713,7 +725,8 @@ $installPlan = Get-ForgeOpsInstallationMode `
     -IsFresh ([bool]$Fresh) `
     -IsRebuild ([bool]$Rebuild) `
     -IsNoReset ([bool]$NoReset) `
-    -ComposePsResult $composePsProbe
+    -ComposePsResult $composePsProbe `
+    -WasFinished (Test-Path -LiteralPath $VersionFile)
 
 Write-Step ("Detected mode: {0}" -f $installPlan.Mode)
 Write-Info ("Installed version: {0} | Intended version: {1}" -f $(if ($InstalledVersion) { $InstalledVersion } else { 'none' }), $IntendedVersion)
@@ -749,7 +762,7 @@ if ($installPlan.Mode -eq 'ExistingHealthy' -and -not $Fresh -and -not $Rebuild)
     if ($backendHealthy -and $frontendHealthy) {
         Write-Ok ("Backend is ready at {0}" -f $backendUrl)
         Write-Ok ("Frontend is ready at {0}" -f $frontendUrl)
-        Write-Ok 'All 13 ForgeOps services are running and healthy.'
+        Write-Ok 'All ForgeOps services are running and healthy.'
         Write-Head 'Verification Complete'
         Write-Ok ("ForgeOps is already current ({0}) and operational. No restart required." -f $IntendedVersion)
         exit 0
@@ -1130,9 +1143,10 @@ Write-Step 'Starting postgres, redis, opa, cerbos and inngest'
 $infra = Invoke-Compose -Arguments 'up -d --wait postgres redis opa cerbos inngest'
 if (-not $infra.Ok) {
     Stop-WithAdvice -Problem 'the infrastructure services did not become healthy.' -Advice @(
-        ($infra.Lines | Select-Object -Last 25) -join [Environment]::NewLine, '',
-        'Inspect a single service with:',
-        ("    docker compose {0} logs postgres" -f $ComposeFiles)
+        (($infra.Lines | Select-Object -Last 25) -join [Environment]::NewLine), '',
+        'See which one, and then what it says, for example inngest:',
+        ("    docker compose {0} ps" -f $ComposeFiles),
+        ("    docker compose {0} logs inngest" -f $ComposeFiles)
     )
 }
 Write-Ok 'postgres, redis, opa, cerbos and inngest are healthy'
@@ -1496,7 +1510,7 @@ if ($currentRev.Ok) {
 $mig = Invoke-Compose -Arguments 'run --rm --entrypoint /bin/sh backend -c "alembic upgrade head"'
 if (-not $mig.Ok) {
     Stop-WithAdvice -Problem 'The database migration failed. Data volumes were NOT deleted.' -Advice @(
-        ($mig.Lines | Select-Object -Last 25) -join [Environment]::NewLine, '',
+        (($mig.Lines | Select-Object -Last 25) -join [Environment]::NewLine), '',
         'Your database state has been preserved. If a backup was made, it is located in backups/.'
     )
 }
