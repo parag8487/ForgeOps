@@ -6,7 +6,7 @@
 **Licensing:** root repository = **`FSL-1.1-ALv2`**; `agent/` = **`Apache-2.0`** (inherited, D-19 — unchanged)
 **Scope:** Phase 1 only, per `phases.md` § "Phase 1: MVP Core — Analysis, Generation, & Approval", deliverables §1.1 – §1.11
 **Design artifacts:** High-Level Design (architecture, components, data model) + Low-Level Design (interfaces, algorithms, formal properties)
-**Reference documents (read-only, never modified by this spec):** `AI-Powered-DevOps-Platform-Complete-Technical-Research.md`, `PRD.md`, `Tech-Stack-Analysis.md`, `phases.md`, `PROGRESS.md`, `REVIEW-PHASE-0.md`
+**Reference documents (read-only, never modified by this spec):** `AI-Powered-DevOps-Platform-Complete-Technical-Research.md`, `PRD.md`, `Tech-Stack-Analysis.md`, `phases.md`, `PROGRESS.md`, `docs/history/review-phase-0.md`
 **Inherited contract:** `.antigravity/specs/phase-0-foundation/design.md` in full, plus decisions **D-1 … D-27** and open questions **OQ-3 … OQ-21** as recorded in `PROGRESS.md`
 **Numbering continuity:** decisions continue at **D-28**; correctness properties use the fresh prefix **Q-01 …** (P-01 … P-15 belong to Phase 0 and are never reused); open questions continue at **OQ-22**
 **Workflow:** design-first. This document is the planning authority; a later `tasks.md` traces to it. **No `requirements.md` exists or is referenced.**
@@ -22,7 +22,7 @@ Three things make this the highest-risk phase in the plan, and the design is sha
 
 1. **It is the first phase that mutates a user's filesystem.** Every Phase 0 seam that touches a file (`fileops.ApplyAtomic`, the `ApprovalGate`, the blast-radius analyzer) exists precisely so that Phase 1 can put one enforced chokepoint in front of mutation. §1.10's Governance Control Plane is that chokepoint, and §2.2/§11.6 make bypassing it a **failing build**, not a review miss.
 2. **It is the first phase that sends real source code to real models.** NFR-10 ("no secrets in LLM context, redacted before the API call") stops being theoretical. §7.11 and §11.8 put redaction at a single chokepoint the RAG retriever cannot route around, and make the type system — not discipline — the enforcement.
-3. **Phase 0's own review is the design input that matters most.** `REVIEW-PHASE-0.md` recorded 419 passing tests over an MCP gateway that could not serve a single request. §0.4 turns that lesson into a standing, tool-enforced regime that applies to every component built in this phase.
+3. **Phase 0's own review is the design input that matters most.** `docs/history/review-phase-0.md` recorded 419 passing tests over an MCP gateway that could not serve a single request. §0.4 turns that lesson into a standing, tool-enforced regime that applies to every component built in this phase.
 
 As in Phase 0, the target architecture for later phases is sketched at a high level so Phase 1's seams are shaped correctly — but everything outside §1.1 is marked **Architectural Context Only** and must not be implemented, scaffolded or stubbed now.
 
@@ -76,7 +76,7 @@ Two Phase 1 licensing consequences are recorded here so §16 does not have to re
 
 This subsection is normative for **every component built in Phase 1**. It exists because of a specific, documented failure, and it is written as mechanisms rather than intentions.
 
-**What happened.** Phase 0 shipped with 419 passing backend tests while its MCP gateway could not serve a single request. `backend/tests/unit/test_mcp_e2e.py` built `AsyncMock(spec=OpaGatewayPolicy)` and then **reassigned the spec'd child** (`policy.filter_tools = AsyncMock(...)`). Reassignment discards `spec`'s signature enforcement, so the doubles implemented the contract the *caller* wanted while the real collaborators implemented a different one. Neither type checking nor coverage could see it, because collaborators arrive by constructor injection and the call sites dispatch dynamically. `REVIEW-PHASE-0.md` Pass 4 / Pass 8 recorded it; **D-23** records it as the phase's main lesson.
+**What happened.** Phase 0 shipped with 419 passing backend tests while its MCP gateway could not serve a single request. `backend/tests/unit/test_mcp_e2e.py` built `AsyncMock(spec=OpaGatewayPolicy)` and then **reassigned the spec'd child** (`policy.filter_tools = AsyncMock(...)`). Reassignment discards `spec`'s signature enforcement, so the doubles implemented the contract the *caller* wanted while the real collaborators implemented a different one. Neither type checking nor coverage could see it, because collaborators arrive by constructor injection and the call sites dispatch dynamically. `docs/history/review-phase-0.md` Pass 4 / Pass 8 recorded it; **D-23** records it as the phase's main lesson.
 
 The five clauses below make that class of failure structurally impossible. Each names its enforcing mechanism and the CI job that runs it.
 
@@ -244,7 +244,7 @@ The gate judges the declaration against the platform the report came from (`--os
 
 **Mechanism: an in-memory mutation harness loaded from a temporary directory outside the repository, so no repository file is ever modified.**
 
-This is precisely the technique `REVIEW-PHASE-0.md` Pass 8 used to prove P-09's secret clause was decorative (13 tests stayed green with both redaction pattern lists emptied). Phase 1 promotes it from a one-off review experiment to a CI job.
+This is precisely the technique `docs/history/review-phase-0.md` Pass 8 used to prove P-09's secret clause was decorative (13 tests stayed green with both redaction pattern lists emptied). Phase 1 promotes it from a one-off review experiment to a CI job.
 
 `backend/tests/mutation/mutations.toml` declares one row per property:
 
@@ -280,7 +280,7 @@ It does not add a coverage-percentage ritual on top of itself. Coverage is a gat
 
 ### 0.5 Inherited debt — prerequisites, not optional cleanup
 
-`PROGRESS.md` records eleven outstanding items from Phase 0. Five are load-bearing for Phase 1 and are ordered below so the generation pipeline is never built on unproven ground. Each has an owning deliverable and an evidence bar naming a **real** CI job. `REVIEW-PHASE-0.md`'s P2 list supplies the rest.
+`PROGRESS.md` records eleven outstanding items from Phase 0. Five are load-bearing for Phase 1 and are ordered below so the generation pipeline is never built on unproven ground. Each has an owning deliverable and an evidence bar naming a **real** CI job. `docs/history/review-phase-0.md`'s P2 list supplies the rest.
 
 The ordering is the point: **debt items D1 and D2 must land before any §1.5 generation code**, because §1.5 sits directly on six-tier routing and on containers that CI has never actually started.
 
@@ -344,8 +344,8 @@ Every row maps to a `phases.md` Phase 1 deliverable. Nothing outside this table 
 | **1.9** | Audit logging: immutable audit log for all actions with who / what / when / why / before-state / after-state, covering agent-side operations; frontend audit log viewer | phases.md 1.9, PRD NFR-14 |
 | **1.10** | **Agent Governance Control Plane**: one enforced chokepoint routing every mutating action through policy evaluation → approval gate → change-set compilation → blast-radius check → audit record → rollback handle; no agent mutation bypasses it; OPA policy evaluation embedded in the Go agent for the agent half of double evaluation; SPIFFE/SPIRE X.509-SVID + mTLS with attestation for workload identity, no long-lived agent keys | phases.md 1.10, Research §5.1 P0 #3b, §B7, §H31 |
 | **1.11** | Auth integration: Authentik container; OIDC/OAuth2 login flow; JWT lifecycle; device/agent token flow; basic RBAC (admin, developer, viewer) | phases.md 1.11, Tech-Stack §8, PRD FR-07 (roles only) |
-| **Debt** | The five inherited-debt items of §0.5, each with its own evidence bar | `PROGRESS.md` outstanding items, `REVIEW-PHASE-0.md` P1/P2 |
-| **Regime** | The §0.4 test-integrity mechanisms: `production_app` fixture, call-site conformance, `check-test-doubles.py`, `check-no-skips.py`, the mutation harness | D-23, `REVIEW-PHASE-0.md` Pass 8 |
+| **Debt** | The five inherited-debt items of §0.5, each with its own evidence bar | `PROGRESS.md` outstanding items, `docs/history/review-phase-0.md` P1/P2 |
+| **Regime** | The §0.4 test-integrity mechanisms: `production_app` fixture, call-site conformance, `check-test-doubles.py`, `check-no-skips.py`, the mutation harness | D-23, `docs/history/review-phase-0.md` Pass 8 |
 | **Progress** | `PROGRESS.md` updated to Phase 1 in the same commits as the work | Phase 0 §18 (inherited obligation) |
 
 ### 1.2 Explicitly excluded from Phase 1
@@ -1184,7 +1184,7 @@ These are contracts later phases inherit. Where a row extends a Phase 0 contract
 | Sparse retrieval | Redis Stack `FT.SEARCH` with the BM25 scorer over the same chunks; fused with dense results by Reciprocal Rank Fusion | Research §C10 "BM25 keyword indexing" | new (D-49) |
 | Coverage | **Gate** at ≥70 % per component (backend, agent, frontend) — not an aggregate | phases.md 1 criterion 11, OQ-17 | resolves OQ-17 (D-31) |
 | Dependency pinning | Exact versions everywhere; Python locks hash-pinned; images digest-pinned; Actions SHA-pinned; **no `@latest` anywhere**, including `govulncheck` | phases.md risk row, §0.5 debt D4 | extend |
-| Test integrity | The five §0.4 clauses apply to every component | D-23, `REVIEW-PHASE-0.md` Pass 8 | new |
+| Test integrity | The five §0.4 clauses apply to every component | D-23, `docs/history/review-phase-0.md` Pass 8 | new |
 
 ### 4.2 RFC 9457 registry extension
 
@@ -1925,7 +1925,7 @@ The Go side extends `internal/config.Config` with the pairing, session, scanner 
 
 Phase 0's `SecretRedactingFilter` plus D-27's traceback coverage is inherited unchanged and extended in two ways Phase 1 makes necessary:
 
-1. **The agent logger becomes the redacting logger everywhere.** `REVIEW-PHASE-0.md` recorded that the agent constructed a non-redacting logger; Phase 1's agent handles real project content and real tokens, so `logging.NewRedacted` is the only constructor `app.New` calls, asserted by a wiring test.
+1. **The agent logger becomes the redacting logger everywhere.** `docs/history/review-phase-0.md` recorded that the agent constructed a non-redacting logger; Phase 1's agent handles real project content and real tokens, so `logging.NewRedacted` is the only constructor `app.New` calls, asserted by a wiring test.
 2. **Scanner and validator output is redacted at the source, not at the log boundary.** A validator that echoes a file's contents in a diagnostic would otherwise leak a secret into a log line before the filter sees a recognisable pattern. `secretscan.Redact` runs on validator output before it is logged or transmitted, and **Q-24** quantifies the result: no secret value appears in any log line, any audit record, or any RFC 9457 `detail`.
 
 ### 7.3 Protocol — the nine JSON-RPC message types
@@ -4173,7 +4173,7 @@ Existing pins as **actually committed** (§15.9), unchanged by Phase 1: `fastapi
 |:---|:---|:---|:---|:---|
 | `arq` | `==0.26.3` | MIT | Research §0/§B6, Tech-Stack §4, **D-32** | The P1 async task runner behind `TaskDispatcher`. Import confined to `core/tasks.py` |
 | ~~`cerbos`~~ | ~~`==0.14.0`~~ | — | **D-55** | **Dropped.** The sidecar is reached over its versioned HTTP API with the already-pinned `httpx`; the SDK's metadata makes `grpcio-tools`, `protobuf` and `grpcio-status` runtime requirements of the API image for one JSON POST, and §11.1 injects the shared client, which is not the SDK's constructor |
-| `pyyaml` | `==6.0.2` | MIT | §11.5.7 templates, §13.2 tier config | Declared explicitly — `REVIEW-PHASE-0.md` recorded it as an undeclared transitive dependency, which is a supply-chain defect regardless of it working |
+| `pyyaml` | `==6.0.2` | MIT | §11.5.7 templates, §13.2 tier config | Declared explicitly — `docs/history/review-phase-0.md` recorded it as an undeclared transitive dependency, which is a supply-chain defect regardless of it working |
 | `cryptography` | `==49.0.0` | Apache-2.0 / BSD | §3.1 internal CA, §11.8 local sealing, **D-62** | Already present transitively via `pyjwt[crypto]`; promoted to a direct pin because Phase 1 uses it directly for X.509 issuance and AES-256-GCM. **The pin is `49.0.0`, not the `44.0.0` this table first stated** — §15.9's resolution is that the committed lockfiles win and Phase 1 must not downgrade any of them, and `pyjwt[crypto]==2.13.0` already resolves 49.0.0, so `44.0.0` would be either unsatisfiable or a downgrade. Promoted in leaf 7.5, with the lock regenerated |
 | `rfc8785` | `==0.1.4` | Apache-2.0 | §7.6, §11.9 | JCS canonicalisation for envelope signing and the audit hash chain. A hand-rolled canonicaliser is exactly the component that must not diverge between two runtimes |
 | `pytest-cov` threshold config | — | — | **D-31** | `--cov-fail-under=70` in `addopts`; no new package |
@@ -4425,7 +4425,7 @@ Each entry is an architecture decision with its rationale preserved, because lat
 #### D-46 — The `fileops` path blocklist splits into read-intent and write-intent rules
 
 - **Status:** Accepted · **Date:** 2026-07-30 · **Extends:** Phase 0 §10.10
-- **Context.** The Phase 0 rule blocks `.env` and any path whose basename starts with `.env.`, which wrongly blocks `.env.example` — a committed placeholder-only file that `scripts/init-env.sh` copies from and that `phases.md` §1.5 lists as a **generated artifact**. `REVIEW-PHASE-0.md` recorded it as a P2 defect. The rule is right in intent and one case too wide.
+- **Context.** The Phase 0 rule blocks `.env` and any path whose basename starts with `.env.`, which wrongly blocks `.env.example` — a committed placeholder-only file that `scripts/init-env.sh` copies from and that `phases.md` §1.5 lists as a **generated artifact**. `docs/history/review-phase-0.md` recorded it as a P2 defect. The rule is right in intent and one case too wide.
 - **Decision.** `blockedForRead` keeps the Phase 0 strictness exactly. `blockedForWrite` is identical except that three exact names are permitted: `.env.example`, `.env.sample`, `.env.template`.
 - **Rationale.** Reading a real `.env` into an LLM prompt and writing a placeholder template are opposite acts that one rule conflated. The allowance is a closed list of three names, not a pattern — `.env.production.example.bak` must stay blocked, and a glob would let it through.
 - **Consequences.** §7.11(f), Q-01. A test enumerates `.env`, `.env.local`, `.env.production`, `.env.example`, `.env.example.bak`, `.envrc` and `sub/.env` across both intents.
@@ -4780,7 +4780,7 @@ Each entry is an architecture decision with its rationale preserved, because lat
 7. **Open questions:** OQ-22 … OQ-32 added; the Phase 0 dispositions of §17.2's second table applied in place.
 8. **Deviations and outstanding items:** carried forward, with each closed item marked closed and dated rather than removed — including the honest ones (Rekor unreachable from the workstation, GitHub attestations unavailable on a private repository, secret scanning disabled, `agent-autonomy.md` untracked).
 
-The rule that made Phase 0's record trustworthy is unchanged and is worth restating: **a criterion is `done` only when its evidence is reproducible by someone else.** `REVIEW-PHASE-0.md` had to correct rows 10, 11 and 14 because their evidence was a code-reading claim or a one-off manual observation. Phase 1's evidence column names a CI job or a command, never a reading of the source.
+The rule that made Phase 0's record trustworthy is unchanged and is worth restating: **a criterion is `done` only when its evidence is reproducible by someone else.** `docs/history/review-phase-0.md` had to correct rows 10, 11 and 14 because their evidence was a code-reading claim or a one-off manual observation. Phase 1's evidence column names a CI job or a command, never a reading of the source.
 
 
 ---
@@ -5261,7 +5261,7 @@ Fresh prefix **`Q-`**, so no collision with Phase 0's `P-01 … P-15`, which con
 | **Q-21** | ∀ template ∈ 8 languages × 5 artifact classes: rendering against the fixture project for that language yields artifacts with **zero blocking findings** from the same pipeline the AI output traverses | `generation/templates` | hypothesis (parametrised over the matrix) | Corrupt one template's Dockerfile `FROM` line |
 | **Q-22** ★ | ∀ change-set transition sequences: only edges in the §3.6 state machine are accepted; terminal states are absorbing; two concurrent approvals yield exactly one winner and one 409; an `applied` set can only leave via `reverted` | `governance/*`, migration `0004` | hypothesis (stateful) | Remove the optimistic-concurrency `version` predicate |
 | **Q-23** | ∀ (old, new) content pairs: applying the compiled `change_items` reproduces `new_content` exactly; the unified diff of (old, new) applied to old yields new; the frontend renders the same hunk count the backend computed | `governance/chokepoint` (stage 3), `fileops.UnifiedDiff`, `features/approval` | hypothesis + fast-check | Compile change items with `old_content` from the wrong revision |
-| **Q-24** ★ | ∀ synthetic secrets injected into file content, validator output and exception paths: no secret value appears in any log line, any `audit_events` row, or any RFC 9457 `detail` | `core/logging`, `audit/*`, `core/errors`, `validator/*` | hypothesis | Empty the redaction pattern list (the exact experiment `REVIEW-PHASE-0.md` Pass 8 ran) |
+| **Q-24** ★ | ∀ synthetic secrets injected into file content, validator output and exception paths: no secret value appears in any log line, any `audit_events` row, or any RFC 9457 `detail` | `core/logging`, `audit/*`, `core/errors`, `validator/*` | hypothesis | Empty the redaction pattern list (the exact experiment `docs/history/review-phase-0.md` Pass 8 ran) |
 | **Q-25** | ∀ grammar blobs: a digest mismatch refuses to load and the scan fails closed with a typed error; ∀ cyclic dependency graphs: closure computation terminates | `scanner/ast`, `scanner` closure | rapid | Skip digest verification when the blob loads successfully |
 | **Q-26** | ∀ generation and analysis streams: only the six `SSEEventType` names are emitted; `PROGRESS.percent` is non-decreasing; exactly one of `COMPLETE`/`ERROR` terminates every stream, including on client disconnect | `core/sse`, `generation/routes`, `lib/api/sse.ts` | hypothesis + fast-check | Emit a second `COMPLETE` after an `ERROR` |
 | **Q-27** ★ | ∀ tier YAML documents written to a temp path: the tier set on the running app built by `create_app()` equals the parsed document — the app's routing configuration is derived from the file, not from a default | `main`, `ai/routing/tiers` | hypothesis | Hard-code the tier map in the lifespan and ignore the path |
@@ -5448,7 +5448,7 @@ The 14 criteria are reproduced **verbatim** from `phases.md` Phase 1 "Completion
 |:--|:---|:---|:---|
 | 1 | User can install agent, pair with dashboard, import a project | §3.1, §10.2, §10.3, §11.2, §11.3, §12.6 | **`e2e`**: the journey builds the real agent binary, mints a pairing code through the API, runs `forgeops-agent pair`, asserts the device reaches `active` and heartbeats, and imports the fixture project — all against built containers. **`agent`**: `Pair` unit + integration tests including expired, burned and concurrent-exchange cases (**Q-17**), plus the journal's offline round trip — disconnect, enqueue, reconnect, revalidate (**Q-31**, NFR-18). **`supply`**: `goreleaser release --snapshot` produces the six-target archives; the `linux_amd64` archive is extracted in-job and `forgeops-agent version` executed, so "install" is proven by a built artifact rather than asserted |
 | 2 | Agent scans codebase and produces readiness score | §10.8, §11.4, §11.4.5, Appendix A.6 | **`agent`**: wazero parses fixtures in all embedded languages; cAST chunk sizes within `512 ± overlap`; dependency-graph edges resolved. **`backend`**: `test_readiness_determinism.py` + **Q-18** (determinism, order independence, monotonicity). **`e2e`**: the score and radar chart render for the fixture project with a non-zero score and a category breakdown |
-| 3 | AI generates Dockerfile and K8s manifests from real project | §11.5, §13.2, Appendix A.7, A.10 | **`backend`**: `test_generation_integration.py` drives a full run against **local HTTP fixture endpoints** (the Phase 0 pattern that `REVIEW-PHASE-0.md` called the strongest test file in the PR) — no vendor key, no network — asserting a schema-valid `ArtifactSet` with a Dockerfile and Deployment + Service + Ingress. **Q-27** proves the six-tier chain came from `config/model-tiers.yaml`. **`e2e`**: the browser triggers a real run and the artifacts appear in the change-set |
+| 3 | AI generates Dockerfile and K8s manifests from real project | §11.5, §13.2, Appendix A.7, A.10 | **`backend`**: `test_generation_integration.py` drives a full run against **local HTTP fixture endpoints** (the Phase 0 pattern that `docs/history/review-phase-0.md` called the strongest test file in the PR) — no vendor key, no network — asserting a schema-valid `ArtifactSet` with a Dockerfile and Deployment + Service + Ingress. **Q-27** proves the six-tier chain came from `config/model-tiers.yaml`. **`e2e`**: the browser triggers a real run and the artifacts appear in the change-set |
 | 4 | Generated files pass validation pipeline | §10.7, §11.12, §11.5.7 | **`agent`**: compose, YAML + JSON Schema, `tofu validate`/`plan`, `helm lint`, Trivy against generated and template artifacts. **`k8s`** (D-28): `kubectl`-equivalent **server-side** dry-run via `client-go` with `DryRun: All`, plus `helm template --validate`, against a real API server — so this criterion tests acceptance, not shape. **`templates`**: all 8 × 5 template artifacts traverse the identical pipeline with zero blocking findings (**Q-21**) |
 | 5 | User can view diff, approve, and apply changes | §3.2, §3.6, §11.6, §12.2, §12.6 | **`e2e`**: the diff renders in both side-by-side and unified modes, approve-with-comment posts, and the change-set reaches `applied`. **`frontend`**: diff-fidelity unit tests + **Q-23**. **`backend`**: **Q-22** (state legality, terminal absorption, two concurrent approvals → one winner + one 409) |
 | 6 | Files are applied atomically with backup | §10.5, Appendix A.9 | **`agent`**: **Q-01** (all-or-nothing with injected failure points, backup per pre-existing target, nothing outside root, `.env.example` write permitted while `.env` refused) and **Q-02** (byte-exact revert, idempotent, handle single-use). **`e2e`** steps 10–11 and 13: on-disk hash assertions, backup existence, and a revert that restores every pre-image byte-for-byte |

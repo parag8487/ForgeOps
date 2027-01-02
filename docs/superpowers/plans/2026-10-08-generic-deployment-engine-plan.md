@@ -1,6 +1,6 @@
 # Generic Deployment Engine Step-by-Step Implementation Plan
 
-> **Record of 2026-10-08, replaced on 2026-12-22.** The agent neither writes nor repairs a Dockerfile any more. It delivers the approved files as they are (`agent/internal/executor/deliver*.go`), and a repair is a new version of a file; read [How a deployment is made](../../architecture.md#how-a-deployment-is-made).
+> **Record of 2026-10-08, replaced on 2026-12-22.** The agent neither writes nor repairs a Dockerfile any more. It delivers the approved files as they are (`agent/internal/executor/deliver*.go`), and a repair is a new version of a file; read [How a deployment is made](../../architecture/overview.md#how-a-deployment-is-made).
 
 **Plan Version:** 1.0.0
 **Date:** 2026-10-08

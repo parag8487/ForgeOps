@@ -3,7 +3,7 @@
 # Negative controls for every correctness property (design.md §0.4.5, Appendix B).
 #
 # WHY THIS FILE EXISTS
-# `REVIEW-PHASE-0.md` Pass 8 emptied BOTH of P-09's redaction pattern lists and all
+# `docs/history/review-phase-0.md` Pass 8 emptied BOTH of P-09's redaction pattern lists and all
 # thirteen of its tests stayed green. The clause was decorative and nothing in CI
 # could tell. Every property in Phase 1 therefore ships with the specific mutation
 # that must make it fail, and `scripts/mutation-harness.py` runs them as a CI job.
@@ -1029,7 +1029,7 @@ property    = "backend/tests/property/test_q24_secret_absence.py"
 target      = "src.secrets.redaction._redact_text"
 mutation    = "Empty the redaction pattern list"
 description = """
-Appendix B's control verbatim, and it is the exact experiment REVIEW-PHASE-0.md Pass 8 ran.
+Appendix B's control verbatim, and it is the exact experiment docs/history/review-phase-0.md Pass 8 ran.
 The two generic patterns -- the classic-PAT shape and the AWS key-id shape -- stop being
 applied while explicit project secrets are still replaced, so redaction still visibly does
 something and only the pattern half is gone. Q-24 samples the two provider shapes, so the

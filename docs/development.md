@@ -39,16 +39,7 @@ supported shells for these targets.
 
 ## Getting started
 
-### 1-Click Automated Setup on Linux / Ubuntu (`./setup.sh`)
-
-For Linux environments (Ubuntu 22.04 / 24.04 LTS or 20.04 w/ Python 3.10+):
-
-```bash
-chmod +x setup.sh
-./setup.sh
-```
-
-The master setup script installs Docker CE and Compose V2 plugin, sets up non-root Docker group permissions, balances package-manager locks, configures ports, generates internal CA certificates and secrets in `.env`, runs database migrations, and validates the entire stack against `/health/ready`.
+The setup of the [README](../README.md#install-forgeops) is the quickest way to something that runs, for working on ForgeOps as well.
 
 ### Manual / Makefile Workflow
 
@@ -103,7 +94,7 @@ Eleven start by default:
 
 ### How a deployment is made
 
-The engine is described in [architecture.md](architecture.md#how-a-deployment-is-made). Working on it:
+The engine is described in [architecture.md](architecture/overview.md#how-a-deployment-is-made). Working on it:
 
 - **No test asks a real model.** Backend tests play the provider inside the test (`tests/integration/engineer_support.py`),
   and `backend/conftest.py` refuses every connection that leaves the computer. The browser suites run against
@@ -149,7 +140,7 @@ A route that changes something needs a line in `backend/src/auth/permissions.py`
 same files (`tests/support/roles.py`), unless `FORGEOPS_TEST_CERBOS_URL` names a real Cerbos.
 
 Rules an organisation writes itself are another thing: see
-[Rules of your own](architecture.md#rules-of-your-own). `policies/agent/added.rego` puts them together with ForgeOps' own, and
+[Rules of your own](architecture/overview.md#rules-of-your-own). `policies/agent/added.rego` puts them together with ForgeOps' own, and
 `bash scripts/policy-test.sh` runs the tests of both.
 
 ## Make targets
@@ -584,7 +575,7 @@ push in this repository.
    **Why this stage exists.** GitHub secret scanning and GitGuardian read each pushed commit
    individually, not the range's net diff. A range whose cumulative diff is clean can still
    contain an intermediate commit that introduced a shape and a later one that removed it —
-   and pushing the range publishes the intermediate blob. `REVIEW-PHASE-0.md` Pass 2 recorded
+   and pushing the range publishes the intermediate blob. `docs/history/review-phase-0.md` Pass 2 recorded
    exactly that: GitGuardian went red on a pull-request head because an earlier commit still
    carried a literal the tip had already removed.
 
@@ -600,7 +591,7 @@ working copy is CRLF.
 
 If any stage reports a hit you did not introduce and cannot attribute, **stop and ask**. Do not
 grant yourself a "it is only prose" exemption — that puts a human in the loop for every future
-hit, which is a convention rather than a mechanism. See `docs/LEARNING-JOURNAL.md` chapter 9,
+hit, which is a convention rather than a mechanism. See `docs/history/learning-journal.md` chapter 9,
 pattern L.
 
 ## Documentation checks
@@ -612,7 +603,7 @@ are stated, the licence identifiers are correct, and the non-registered FSL alia
 Run it with `sh scripts/check-docs.sh`.
 
 Others look at what the documents say about the product: `check-architecture-diagrams.sh` compares
-`ARCHITECTURE-DIAGRAMS.md` with the Compose files, `check-rendered-commands.py` and `check-powershell-syntax.py` read
+`docs/architecture/diagrams.md` with the Compose files, `check-rendered-commands.py` and `check-powershell-syntax.py` read
 the commands, `check-phase-references.py` the names of phases, and the table in `docs/api.md` is generated from the
 app. None of them reads a sentence. Whoever changes what the code does looks for the sentences about it.
 

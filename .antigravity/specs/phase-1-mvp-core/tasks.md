@@ -11,7 +11,7 @@ This plan converts the Phase 1 design into incremental coding prompts. Its order
 
 ## Plan-wide constraints
 
-- The four authoritative root documents—`AI-Powered-DevOps-Platform-Complete-Technical-Research.md`, `PRD.md`, `Tech-Stack-Analysis.md`, and `phases.md`—are immutable inputs. Exclude them only from mutating hooks/formatters; continue scanning them with Gitleaks. `PROGRESS.md` and `REVIEW-PHASE-0.md` are read-only inputs except where task 20.15 edits `PROGRESS.md` in place.
+- The four authoritative root documents—`AI-Powered-DevOps-Platform-Complete-Technical-Research.md`, `PRD.md`, `Tech-Stack-Analysis.md`, and `phases.md`—are immutable inputs. Exclude them only from mutating hooks/formatters; continue scanning them with Gitleaks. `PROGRESS.md` and `docs/history/review-phase-0.md` are read-only inputs except where task 20.15 edits `PROGRESS.md` in place.
 - Preserve the inherited decisions: D-1's **constraint** (a pure-static six-target build), D-2, D-5, D-14, D-19, and every Phase 1 decision D-28 … D-50. In particular `CGO_ENABLED=0` holds for all six release targets (D-29), the agent's policy engine is **in-process Rego, not Wasm** (D-30), `iac.Runner` still exposes no `apply`, and `MCP_AGENT_BLAST_RADIUS` is never a production source of authority (D-39).
 - Use exact dependency versions, hash-pinned Python locks, digest-pinned images, SHA-pinned actions, and committed lockfiles. **No `@latest` anywhere**, including the inherited `govulncheck`, which is pinned at `v1.1.4` in `agent/tools/go.mod`.
 - Coverage is a **per-component gate at ≥70 %** — backend, agent and frontend separately, never aggregated (D-31).
@@ -624,7 +624,7 @@ This plan converts the Phase 1 design into incremental coding prompts. Its order
   - [x] 10.8 Write property test Q-24 for secret absence across logs, audit and problems
 
     - Inject synthetic secrets into file content, validator output and exception paths; prove no secret value appears in any log line, any `audit_events` row, or any RFC 9457 `detail`.
-    - Add the `mutations.toml` row emptying the redaction pattern list — the exact experiment `REVIEW-PHASE-0.md` Pass 8 ran against P-09.
+    - Add the `mutations.toml` row emptying the redaction pattern list — the exact experiment `docs/history/review-phase-0.md` Pass 8 ran against P-09.
     - _Design: §7.2, §11.2, §11.9, §14.5, Appendix B Q-24; Deliverable: 1.8, 1.9; Criterion: 8, 9; Property: Q-24_
 
   - [x] 10.9 Write property test Q-28 for injection confinement
@@ -1193,7 +1193,7 @@ This plan converts the Phase 1 design into incremental coding prompts. Its order
 
   - [x] 20.15 Finalise documentation and `PROGRESS.md` from captured evidence
     - Update project-owned `README.md`, `docs/{architecture,api,development,deployment}.md` and `PROGRESS.md` **in place**: add the Phase 1 task list, the fourteen criteria with real evidence, the `Q-01 … Q-31` coverage table including each negative-control row, decisions D-28 … D-50, open questions OQ-22 … OQ-32 and the Phase 0 dispositions, and the inherited-debt closure table for D1–D5.
-    - Preserve the entire Phase 0 record: no Phase 0 row, criterion, decision or deviation is deleted or reworded, closed items are marked closed and dated, and the four authoritative root documents plus `REVIEW-PHASE-0.md` stay byte-identical.
+    - Preserve the entire Phase 0 record: no Phase 0 row, criterion, decision or deviation is deleted or reworded, closed items are marked closed and dated, and the four authoritative root documents plus `docs/history/review-phase-0.md` stay byte-identical.
     - Extend `scripts/check-progress.sh` to require every Phase 1 deliverable §1.1–§1.11, all fourteen criteria with non-empty evidence, all thirty-one properties with locations and controls, and every decision row; mark Phase 1 `completed` only when all of that holds and no Phase 2+ implementation or dependency is present.
     - _Design: §0.5, §17, §18, Appendix B, Appendix E; Deliverable: 1.1–1.11, Progress record; Criterion: 1–14; Property: Q-01–Q-31_
 

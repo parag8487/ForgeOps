@@ -16,7 +16,7 @@
   `build`, a pip-tools dependency, requires `colorama; os_name == "nt"`. The lock is compiled by
   `make lock-tools` on Linux, where that marker is false, so the row was never emitted. The lock
   is therefore Linux-only in practice while presenting as universal. Recorded as finding 60 in
-  docs/LEARNING-JOURNAL.md chapter 9, pattern C - a check that holds on the machine it was
+  docs/history/learning-journal.md chapter 9, pattern C - a check that holds on the machine it was
   authored on and nowhere else.
 
   Rather than churn the lock (pip-compile would drop a hand-added row on the next regeneration)

@@ -1488,7 +1488,7 @@ git hash-object <file> vs git rev-parse HEAD:<file>
 ```
 
 Nothing was staged, committed, pushed, deleted, renamed or truncated. The only new file is
-this untracked `REVIEW-PHASE-0.md`. The temporary pytest plugin was created in `%TEMP%`,
+this untracked `docs/history/review-phase-0.md`. The temporary pytest plugin was created in `%TEMP%`,
 outside the repository, and deleted.
 
 ### Checks NOT run, and why

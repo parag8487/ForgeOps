@@ -333,7 +333,7 @@ external = ["FO-TD001", "FO-TD002", "FO-TD003", "FO-TD004", "FO-SEC001"]
 # **Read this before adding a third entry.** A per-file `["TID251"]` disables the whole RULE for
 # that file, not the one entry it needs — so every exemption in this table, including the four
 # domain globs below, also unbans the §2.2.1 private surface for the exempted files. That is
-# finding 55 in `docs/LEARNING-JOURNAL.md` chapter 9. It is neutralised by the confinement half
+# finding 55 in `docs/history/learning-journal.md` chapter 9. It is neutralised by the confinement half
 # of `scripts/check-chokepoint.sh`, which re-asserts the confined-name table by PARSING the tree
 # and cannot be switched off by a lint ignore. Ruff remains the fast feedback; the parse is the
 # boundary.

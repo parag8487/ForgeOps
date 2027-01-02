@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# scripts/check-architecture-diagrams.sh — keep ARCHITECTURE-DIAGRAMS.md honest.
+# scripts/check-architecture-diagrams.sh — keep docs/architecture/diagrams.md honest.
 #
 # WHY THIS EXISTS, and it is the condition `.gitignore` attached to the file:
 #
-#   "Folding them into `docs/architecture.md` is fine, but only alongside a check that asserts
+#   "Folding them into `docs/architecture/overview.md` is fine, but only alongside a check that asserts
 #    every service they name still exists in `docker-compose.yml`."
 #
 # That rule existed because the diagrams are generated from a snapshot of the tree at one commit,
@@ -24,7 +24,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DOC="$REPO_ROOT/ARCHITECTURE-DIAGRAMS.md"
+DOC="$REPO_ROOT/docs/architecture/diagrams.md"
 COMPOSE="$REPO_ROOT/docker-compose.yml"
 COMPOSE_E2E="$REPO_ROOT/docker-compose.e2e.yml"
 

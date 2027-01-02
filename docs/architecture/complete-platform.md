@@ -8,9 +8,9 @@
 > **Status colouring is load-bearing.** Read the legend before reading the diagrams.
 >
 > For how a deployment is planned, written, delivered and repaired today, see
-> [How a deployment is made](architecture.md#how-a-deployment-is-made). For the running system on one page, see
-> [the canonical architecture](architecture/FORGEOPS_CANONICAL_ARCHITECTURE.md). What existed in August 2026 is recorded in
-> [`architecture-phase-0-1-as-built.md`](./architecture-phase-0-1-as-built.md).
+> [How a deployment is made](overview.md#how-a-deployment-is-made). For the running system on one page, see
+> [the canonical architecture](canonical-architecture.md). What existed in August 2026 is recorded in
+> [`docs/history/architecture-phase-0-1.md`](../history/architecture-phase-0-1.md).
 
 ---
 
@@ -228,7 +228,7 @@ graph TB
 
 ### Phase status — authoritative
 
-Source: the phase-status table of [`PROGRESS.md`](../PROGRESS.md), which also has the evidence for each criterion.
+Source: the phase-status table of [`PROGRESS.md`](../../PROGRESS.md), which also has the evidence for each criterion.
 
 | Phase | Name                                      | Status           |
 | :---- | :---------------------------------------- | :--------------- |
@@ -461,7 +461,7 @@ erDiagram
 
 **Migrations:** 45 revisions, `0001_initial` to `0045_sites_on_vercel`. The last four are what this document is about:
 `0042_cloud_accounts`, `0043_own_rules`, `0044_lessons` and `0045_sites_on_vercel`. The commands to look at the tables are in
-[DATABASE-COMMANDS.md](../DATABASE-COMMANDS.md).
+[docs/reference/database-commands.md](../reference/database-commands.md).
 
 ---
 
@@ -532,4 +532,4 @@ These hold in every phase; what is added must not weaken them.
 
 ---
 
-_Companion document: [`architecture-phase-0-1-as-built.md`](./architecture-phase-0-1-as-built.md), the record of August 2026._
+_Companion document: [`docs/history/architecture-phase-0-1.md`](../history/architecture-phase-0-1.md), the record of August 2026._

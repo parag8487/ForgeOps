@@ -87,7 +87,7 @@ When explaining this architecture to an evaluator, walk through the journey of o
 
 2. **Hop 2: May this person do it, and may this be done?**
    - Before the handler runs, `backend/src/auth/permissions.py` says what the request is about and Cerbos says whether the role may do it. A route that nobody listed there is refused.
-   - A change then enters [`backend/src/governance/chokepoint.py`](backend/src/governance/chokepoint.py). OPA answers with one decision over ForgeOps' own rules and the organisation's: allow, deny, a person has to agree, or a second person has to.
+   - A change then enters [`backend/src/governance/chokepoint.py`](../../backend/src/governance/chokepoint.py). OPA answers with one decision over ForgeOps' own rules and the organisation's: allow, deny, a person has to agree, or a second person has to.
    - The blast radius is computed from what is changed and how (section 1.3). Together with the environment's own setting it can only add caution.
 
 3. **Hop 3: The model**
@@ -114,7 +114,7 @@ When explaining this architecture to an evaluator, walk through the journey of o
 
 #### 1. The Readiness Score
 
-The score says how ready a project is to be deployed. It is computed by [`backend/src/core/readiness.py`](backend/src/core/readiness.py) from the indexed files, without a model:
+The score says how ready a project is to be deployed. It is computed by [`backend/src/core/readiness.py`](../../backend/src/core/readiness.py) from the indexed files, without a model:
 
 $$R = \sum_{i=1}^{6} W_i \times \frac{\text{earned points}_i}{\text{possible points}_i}$$
 
@@ -133,7 +133,7 @@ _Verdict bands_: $R \ge 80$ is production ready, $50 \le R < 80$ needs improveme
 
 #### 2. The Blast Radius
 
-The blast radius estimates how much a change could break. It is a sum over everything a change touches ([`semantic.py`](backend/src/analysis/plan_analyzer/semantic.py)):
+The blast radius estimates how much a change could break. It is a sum over everything a change touches ([`semantic.py`](../../backend/src/analysis/plan_analyzer/semantic.py)):
 
 $$B = \sum_{r} w(\text{action}_r) \times c(\text{class}_r)$$
 
@@ -171,7 +171,7 @@ and the environment does not ask for a confirmation. The cost is AWS's list pric
 - **Framework**: Next.js 16.3.4 (App Router), React 19.2.8, TypeScript 5.9.
 - **State & Data Fetching**: TanStack Query 5, with keys for each kind of data in `frontend/lib/api`; Zustand for little things that stay in the browser.
 - **Styling**: Tailwind CSS 4 and Lucide icons.
-- **Component Architecture**: Pages in `frontend/app/(shell)`, and what they are made of in 27 folders in [`frontend/features`](frontend/features/README.md).
+- **Component Architecture**: Pages in `frontend/app/(shell)`, and what they are made of in 27 folders in [`frontend/features`](../../frontend/features/README.md).
 
 #### Design Principles & Trade-offs
 
@@ -300,7 +300,7 @@ A command is valid for five minutes, counts up per device, and has a nonce that 
 
 ##### 3. Output While It Happens
 
-`RunWithStreaming` in [`agent/internal/validator/run.go`](agent/internal/validator/run.go) splits the output of a program into lines and sends them as progress. The end of the output is kept for the report, because that is where the reason of a failure is.
+`RunWithStreaming` in [`agent/internal/validator/run.go`](../../agent/internal/validator/run.go) splits the output of a program into lines and sends them as progress. The end of the output is kept for the report, because that is where the reason of a failure is.
 
 ---
 
@@ -462,7 +462,7 @@ A model never sees a value, only its name. Vercel is the one exception to the ag
 - `seq` (`BIGSERIAL`), `actor_kind`, `action`, `resource_kind`, `reason`, `before_state`, `after_state`, `outcome`
 - `prev_hash`, `hash`: each row commits to the one before it. The application's role cannot change or delete one, and a trigger refuses it besides.
 
-[DATABASE-COMMANDS.md](DATABASE-COMMANDS.md) has the commands to look at all of them.
+[docs/reference/database-commands.md](../reference/database-commands.md) has the commands to look at all of them.
 
 ---
 
@@ -528,8 +528,8 @@ This section prepares the developer to explain the architectural trade-offs in a
 - **Design Rule**: What is allowed is decided somewhere else than where it is done.
 - **Implementation in ForgeOps**:
   - **Decision**: Cerbos decides what a role may do, OPA what may be changed. Both are data that can be changed without changing code.
-  - **Enforcement**: [`chokepoint.py`](backend/src/governance/chokepoint.py) lets nothing through without a decision, and the agent holds a second one.
-  - **Mechanism**: [`agent/internal/executor/`](agent/internal/executor/README.md) knows how to do things and nothing about whether they are wanted.
+  - **Enforcement**: [`chokepoint.py`](../../backend/src/governance/chokepoint.py) lets nothing through without a decision, and the agent holds a second one.
+  - **Mechanism**: [`agent/internal/executor/`](../../agent/internal/executor/README.md) knows how to do things and nothing about whether they are wanted.
 
 #### C. CAP Theorem & Distributed State
 
@@ -572,21 +572,21 @@ This section prepares the developer to explain the architectural trade-offs in a
 
 ## 8. Summary of Architectural Verification Matrix
 
-| Verification Attribute         | Design Standard                                     | Implementation Artifact                                                                                                   |
-| :----------------------------- | :-------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------ |
-| **Authentication Flow**        | OIDC Authorization Code + PKCE                      | Authentik + [`backend/src/auth/`](backend/src/auth/README.md)                                                             |
-| **Authorization Model**        | Roles and attributes, denied by default             | Cerbos, [`permissions.py`](backend/src/auth/permissions.py), [`policies/cerbos/`](policies/cerbos)                        |
-| **Rules for changes**          | Rego, ForgeOps' own and the organisation's          | [`policies/agent/`](policies/agent), [`backend/src/policies/`](backend/src/policies/README.md)                            |
-| **Mutation Integrity**         | HMAC-SHA256 over canonical JSON, one key per device | [`governance/envelope.py`](backend/src/governance/envelope.py), [`agent/internal/envelope/`](agent/internal/envelope)     |
-| **Anti-Replay Defense**        | Growing number, one-time nonce, 300 seconds         | [`governance/sequencing.py`](backend/src/governance/sequencing.py), [`agent/internal/envelope/`](agent/internal/envelope) |
-| **Execution Plane**            | Outbound WebSocket over mTLS                        | [`agent/internal/session/`](agent/internal/session), [`backend/src/websocket/`](backend/src/websocket/README.md)          |
-| **No ready-made files**        | Every file is written for the project               | [`scripts/check-nothing-is-canned.py`](scripts/check-nothing-is-canned.py) in CI                                          |
-| **One way to change anything** | No path around the chokepoint                       | [`scripts/check-chokepoint.sh`](scripts/check-chokepoint.sh) in CI                                                        |
-| **Infrastructure**             | OpenTofu 1.12.5, a plan before the apply, priced    | [`infrastructure.go`](agent/internal/executor/infrastructure.go), [`agent/internal/cloud/`](agent/internal/cloud)         |
-| **Audit Immutability**         | Append-only hash chain                              | [`backend/src/audit/`](backend/src/audit), `audit_events`                                                                 |
-| **Secret Protection**          | AES-256-GCM, write-only                             | [`backend/src/secrets/`](backend/src/secrets/README.md)                                                                   |
-| **VCS Sync**                   | Git Data API, only what differs                     | [`github_publish.py`](backend/src/deployments/github_publish.py)                                                          |
-| **Edge Hosting**               | Vercel's API, the production address asked          | [`autonomous_gates.py`](backend/src/deployments/autonomous_gates.py)                                                      |
+| Verification Attribute         | Design Standard                                     | Implementation Artifact                                                                                                               |
+| :----------------------------- | :-------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------ |
+| **Authentication Flow**        | OIDC Authorization Code + PKCE                      | Authentik + [`backend/src/auth/`](../../backend/src/auth/README.md)                                                                   |
+| **Authorization Model**        | Roles and attributes, denied by default             | Cerbos, [`permissions.py`](../../backend/src/auth/permissions.py), [`policies/cerbos/`](../../policies/cerbos)                        |
+| **Rules for changes**          | Rego, ForgeOps' own and the organisation's          | [`policies/agent/`](../../policies/agent), [`backend/src/policies/`](../../backend/src/policies/README.md)                            |
+| **Mutation Integrity**         | HMAC-SHA256 over canonical JSON, one key per device | [`governance/envelope.py`](../../backend/src/governance/envelope.py), [`agent/internal/envelope/`](../../agent/internal/envelope)     |
+| **Anti-Replay Defense**        | Growing number, one-time nonce, 300 seconds         | [`governance/sequencing.py`](../../backend/src/governance/sequencing.py), [`agent/internal/envelope/`](../../agent/internal/envelope) |
+| **Execution Plane**            | Outbound WebSocket over mTLS                        | [`agent/internal/session/`](../../agent/internal/session), [`backend/src/websocket/`](../../backend/src/websocket/README.md)          |
+| **No ready-made files**        | Every file is written for the project               | [`scripts/check-nothing-is-canned.py`](../../scripts/check-nothing-is-canned.py) in CI                                                |
+| **One way to change anything** | No path around the chokepoint                       | [`scripts/check-chokepoint.sh`](../../scripts/check-chokepoint.sh) in CI                                                              |
+| **Infrastructure**             | OpenTofu 1.12.5, a plan before the apply, priced    | [`infrastructure.go`](../../agent/internal/executor/infrastructure.go), [`agent/internal/cloud/`](../../agent/internal/cloud)         |
+| **Audit Immutability**         | Append-only hash chain                              | [`backend/src/audit/`](../../backend/src/audit), `audit_events`                                                                       |
+| **Secret Protection**          | AES-256-GCM, write-only                             | [`backend/src/secrets/`](../../backend/src/secrets/README.md)                                                                         |
+| **VCS Sync**                   | Git Data API, only what differs                     | [`github_publish.py`](../../backend/src/deployments/github_publish.py)                                                                |
+| **Edge Hosting**               | Vercel's API, the production address asked          | [`autonomous_gates.py`](../../backend/src/deployments/autonomous_gates.py)                                                            |
 
 ---
 
@@ -707,7 +707,7 @@ sequenceDiagram
   2. A line it quotes as evidence is looked up. What is not there is dropped, or the answer goes back.
   3. Paths, ports, services, variables and permissions in its files are compared with the project and with each other by plain code.
   4. Image tags and action versions are looked up where they are published.
-  5. For AWS, `module_problems` in [`backend/src/core/aws_module.py`](backend/src/core/aws_module.py) checks the module against what ForgeOps does around it.
+  5. For AWS, `module_problems` in [`backend/src/core/aws_module.py`](../../backend/src/core/aws_module.py) checks the module against what ForgeOps does around it.
   6. What remains is found by running it, and corrected from the exact output.
 
 #### Q8: "How can the score be fast and still mean something?"

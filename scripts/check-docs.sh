@@ -25,7 +25,7 @@ fail() {
 	printf 'x\n' >>"$FAILFILE"
 }
 
-REQUIRED_DOCS='docs/architecture.md
+REQUIRED_DOCS='docs/architecture/overview.md
 docs/api.md
 docs/development.md
 docs/deployment.md'
@@ -112,18 +112,18 @@ if [ -f docs/deployment.md ]; then
 fi
 
 echo 'Checking the Phase 0 authentication boundary is stated (design §15.2, §14.2)...'
-for doc in docs/architecture.md docs/api.md docs/development.md docs/deployment.md; do
+for doc in docs/architecture/overview.md docs/api.md docs/development.md docs/deployment.md; do
 	require_text "$doc" 'general user authentication' \
 		'Phase 0 verifies tokens only at the MCP gateway and /api/v1/ai/complete; general user authentication is Phase 1'
 done
 require_text docs/api.md '/api/v1/ai/complete' 'the only non-MCP route that verifies a bearer token'
 
 echo 'Checking the health versus readiness distinction (design §4.4)...'
-for doc in docs/architecture.md docs/api.md docs/deployment.md; do
+for doc in docs/architecture/overview.md docs/api.md docs/deployment.md; do
 	require_text "$doc" '/health/ready' 'readiness route name'
 	require_text "$doc" 'Liveness' 'liveness semantics must be named'
 done
-require_text docs/architecture.md 'Readiness' 'readiness semantics must be named'
+require_text docs/architecture/overview.md 'Readiness' 'readiness semantics must be named'
 require_text docs/api.md 'Readiness' 'readiness semantics must be named'
 require_text docs/deployment.md 'still `200`' 'liveness must stay 200 during a dependency outage'
 
@@ -131,7 +131,7 @@ echo 'Checking the RFC 9457 error contract (design §4.2)...'
 require_text docs/api.md 'RFC 9457' 'error contract'
 require_text docs/api.md 'application/problem+json' 'problem media type'
 require_text docs/api.md 'equals the HTTP status' 'body status must equal the HTTP status'
-require_text docs/architecture.md 'RFC 9457' 'error contract is a cross-cutting decision'
+require_text docs/architecture/overview.md 'RFC 9457' 'error contract is a cross-cutting decision'
 
 echo 'Checking Phase 0 route names are documented (design §4.4, §11.1, §11.4-§11.9)...'
 ROUTES='/health
@@ -157,12 +157,12 @@ require_text docs/development.md 'POSIX shell' 'Makefile prerequisite'
 require_text docs/development.md 'build-rules home' 'OQ-18 designates docs/development.md as the rules home'
 
 echo 'Checking the licence split and SPDX identifiers (design §2.4, §16.6, §17.1 D-19)...'
-for doc in docs/architecture.md docs/development.md; do
+for doc in docs/architecture/overview.md docs/development.md; do
 	require_text "$doc" 'Apache-2.0' 'SPDX identifier for the repository, agent and CLI'
 done
-require_text docs/architecture.md 'agent/LICENSE' 'the agent subtree carries its own licence'
+require_text docs/architecture/overview.md 'agent/LICENSE' 'the agent subtree carries its own licence'
 require_text docs/development.md 'SPDX-License-Identifier: Apache-2.0' 'per-file Go header rule'
-for doc in docs/architecture.md docs/api.md docs/development.md docs/deployment.md; do
+for doc in docs/architecture/overview.md docs/api.md docs/development.md docs/deployment.md; do
 	forbid_text "$doc" 'FSL-1.1-Apache-2.0' 'not a registered SPDX identifier; SPDX tooling reports UNKNOWN'
 done
 

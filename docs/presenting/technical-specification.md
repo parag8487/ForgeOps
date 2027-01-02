@@ -27,7 +27,7 @@ Browser                          ForgeOps Backend                         Authen
 
 ### 1.1 The Authentication Flow
 
-ForgeOps uses **OpenID Connect with PKCE**. The identity provider is Authentik (`ghcr.io/goauthentik/server:2026.5.6`), which starts with the stack. The code is in [`backend/src/auth/`](backend/src/auth/README.md):
+ForgeOps uses **OpenID Connect with PKCE**. The identity provider is Authentik (`ghcr.io/goauthentik/server:2026.5.6`), which starts with the stack. The code is in [`backend/src/auth/`](../../backend/src/auth/README.md):
 
 1. **Initiation**: The page sends the browser to `GET /api/v1/auth/login`, which makes a PKCE verifier and a `state`, keeps both in Redis for five minutes, and redirects to Authentik.
 2. **Exchange**: Authentik sends the browser back with a code. The backend uses the `state` up, exchanges the code with its client secret and the verifier, and checks the ID token.
@@ -37,11 +37,11 @@ ForgeOps uses **OpenID Connect with PKCE**. The identity provider is Authentik (
 ### 1.2 In-Memory Session Management vs. Plaintext Storage
 
 - **Vulnerability Mitigated**: A token in `localStorage` can be read by any script on the page.
-- **Implementation**: The access token lives in a module variable of [`frontend/lib/session.ts`](frontend/lib/session.ts) and dies with the page. What survives a reload is a session cookie that no script can read (`httpOnly`, `SameSite=Lax`, `Secure` outside local use). The database keeps an HMAC of the refresh token and never the token. Each use replaces it, so a stolen one works once.
+- **Implementation**: The access token lives in a module variable of [`frontend/lib/session.ts`](../../frontend/lib/session.ts) and dies with the page. What survives a reload is a session cookie that no script can read (`httpOnly`, `SameSite=Lax`, `Secure` outside local use). The database keeps an HMAC of the refresh token and never the token. Each use replaces it, so a stolen one works once.
 
 ### 1.3 Tenant Isolation and RBAC via Cerbos and OPA
 
-- **Roles (Cerbos)**: `admin`, `developer`, `viewer`. [`permissions.py`](backend/src/auth/permissions.py) has one line for every route that changes something: what it is about (`project`, `change_set`, `secret`, `policy`, `agent_device`) and which action. Cerbos (`ghcr.io/cerbos/cerbos:0.54.0`) answers before the handler runs. A route without a line is refused. An unreachable Cerbos means no.
+- **Roles (Cerbos)**: `admin`, `developer`, `viewer`. [`permissions.py`](../../backend/src/auth/permissions.py) has one line for every route that changes something: what it is about (`project`, `change_set`, `secret`, `policy`, `agent_device`) and which action. Cerbos (`ghcr.io/cerbos/cerbos:0.54.0`) answers before the handler runs. A route without a line is refused. An unreachable Cerbos means no.
 - **Rules (OPA)**: What may be changed, when and with whose agreement. See section 7.
 - **Organisations**: Tables carry a `tenant_id`, which is empty in an installation without organisations. Every query names the caller's; an empty one matches only rows without one. The database itself has no row-level security. A project of another organisation gets the same answer as one that does not exist, so that identifiers cannot be guessed.
 
@@ -128,7 +128,7 @@ agent/
    ```
 3. **Key**: The agent first checks that it can store a credential. Then it makes a **P-256 key pair** and a certificate request. The private key never leaves the computer.
 4. **Exchange**: `POST /api/v1/agents/pair/exchange` with the code and the request. The backend uses the code up in one step in Redis.
-5. **Credential**: The answer has a client certificate for 24 hours from ForgeOps' own CA, the CA itself, a device token, a 32-byte key for this device's envelopes, the rules with their digest, the project, and the address of the listener with mTLS.
+5. **Credential**: The answer has a client certificate for a week, which the agent renews after a quarter of that, from ForgeOps' own CA, the CA itself, a device token, a 32-byte key for this device's envelopes, the rules with their digest, the project, and the address of the listener with mTLS.
 6. **Storage**: Token, envelope key and private key go into Windows Credential Manager, the macOS Keychain or libsecret; the rest into a `0600` file beside it. `AGENT_CREDENTIAL_STORE=file` keeps everything in the file.
 
 A device belongs to one project. `connect --replace` moves an agent to another one, and says which device an administrator should revoke.
@@ -206,7 +206,7 @@ The two checks that change something come last, so that somebody without the key
 
 ### 3.1 How the Agent Runs Programs
 
-One runner ([`agent/internal/validator/run.go`](agent/internal/validator/run.go)) starts every program: with a list of arguments and never through a shell, in a process group of its own that can be ended as a whole, with a time limit, and with a limit on output (8 MB captured, 64 KB in a report of a validator). A deployment may take 45 minutes, a scan 15.
+One runner ([`agent/internal/validator/run.go`](../../agent/internal/validator/run.go)) starts every program: with a list of arguments and never through a shell, in a process group of its own that can be ended as a whole, with a time limit, and with a limit on output (8 MB captured, 64 KB in a report of a validator). A deployment may take 45 minutes, a scan 15.
 
 ### 3.2 Real-Time Process Streaming (`RunWithStreaming`)
 
@@ -378,7 +378,7 @@ POST /generation/runs                write -> check -> correct (at most twice) -
 
 ### 6.1 Contracts Instead of Hope
 
-What the model answers is checked twice: against a contract ([`plan_contract.py`](backend/src/core/plan_contract.py)) and against the project. An answer that does not fit goes back with the exact complaint, up to three tries for one question, and a busy provider is waited for up to four times.
+What the model answers is checked twice: against a contract ([`plan_contract.py`](../../backend/src/core/plan_contract.py)) and against the project. An answer that does not fit goes back with the exact complaint, up to three tries for one question, and a busy provider is waited for up to four times.
 
 - **Questions**: four to ten, with two to seven options each. Target, packaging, scaling and recovery are always asked. Eight more topics are asked, or settled with a reason.
 - **Evidence**: a quoted line is looked up in the file it is said to come from.
@@ -391,16 +391,16 @@ The prompt has at most 120,000 characters. Under `## Files` it has a section for
 
 ### 6.3 The Checks
 
-[`gate.py`](backend/src/generation/gate.py) and [`artifact_checks.py`](backend/src/generation/artifact_checks.py) look at the files without a model:
+[`gate.py`](../../backend/src/generation/gate.py) and [`artifact_checks.py`](../../backend/src/generation/artifact_checks.py) look at the files without a model:
 
-- the syntax of YAML, JSON, Dockerfiles, OpenTofu, Kubernetes manifests, Kustomize and charts. Several settings of an OpenTofu block in one line are spread over lines by code ([`hcl.py`](backend/src/core/hcl.py)) and need no second answer;
+- the syntax of YAML, JSON, Dockerfiles, OpenTofu, Kubernetes manifests, Kustomize and charts. Several settings of an OpenTofu block in one line are spread over lines by code ([`hcl.py`](../../backend/src/core/hcl.py)) and need no second answer;
 - every path that is copied exists and is not left out by an ignore file;
 - a non-root user can write where the application has to;
 - services, volumes, networks and variables that are mentioned are declared; ports agree;
 - a service does not start before its database accepts connections;
 - no blank is left to fill in, and no credential is written down;
-- image tags and action versions exist, looked up where they are published ([`references.py`](backend/src/generation/references.py));
-- for AWS, what `module_problems` in [`aws_module.py`](backend/src/core/aws_module.py) knows about the module.
+- image tags and action versions exist, looked up where they are published ([`references.py`](../../backend/src/generation/references.py));
+- for AWS, what `module_problems` in [`aws_module.py`](../../backend/src/core/aws_module.py) knows about the module.
 
 A finding blocks a file or is advice. A correction is compared with the file it replaces. One that makes an error go away by giving up a non-root user, a health check or a pinned version is reported.
 
@@ -416,7 +416,7 @@ vercel_deploy    when a step deploys to Vercel
 G7_verification  it really runs; a signed receipt says what was looked at
 ```
 
-The names are kept from an earlier version, where the four stages between G3 and G7 were always the same. Now they are the plan's own steps. A failure goes to the engineer with its exact output; the files that caused it are written again; and the run goes on at the first stage that delivers one of them. Three times at most. When ForgeOps saw the cause itself, because the agent went away, or Docker, a tool, the account or the state bucket is missing, [`known_cause`](backend/src/engineer/diagnosis.py) says so and no model is asked.
+The names are kept from an earlier version, where the four stages between G3 and G7 were always the same. Now they are the plan's own steps. A failure goes to the engineer with its exact output; the files that caused it are written again; and the run goes on at the first stage that delivers one of them. Three times at most. When ForgeOps saw the cause itself, because the agent went away, or Docker, a tool, the account or the state bucket is missing, [`known_cause`](../../backend/src/engineer/diagnosis.py) says so and no model is asked.
 
 ---
 
@@ -462,8 +462,8 @@ A plan ForgeOps makes itself is therefore not judged by this number. It is judge
 
 ### 7.3 The Rules
 
-- **ForgeOps' own** are the files in [`policies/agent/`](policies/agent): approvals, times and paths a project may set, the exemption for documentation, and how everything is put together. They are built into a bundle and published when the backend starts. Each agent gets it and holds commands against it.
-- **An organisation's own** are written on the Policies page from a sentence. The engineer writes Rego, explains it, and proposes examples; the answers to the examples come from the OPA that decides ([`rules.py`](backend/src/policies/rules.py)). A rule can answer `allow`, `deny`, `require_approval` or `require_second_person`, sees the kind of change (one of 16), the environment, the time, the files and the asker's role, and nothing else. It cannot reach a network, roll dice or read a clock of its own.
+- **ForgeOps' own** are the files in [`policies/agent/`](../../policies/agent): approvals, times and paths a project may set, the exemption for documentation, and how everything is put together. They are built into a bundle and published when the backend starts. Each agent gets it and holds commands against it.
+- **An organisation's own** are written on the Policies page from a sentence. The engineer writes Rego, explains it, and proposes examples; the answers to the examples come from the OPA that decides ([`rules.py`](../../backend/src/policies/rules.py)). A rule can answer `allow`, `deny`, `require_approval` or `require_second_person`, sees the kind of change (one of 16), the environment, the time, the files and the asker's role, and nothing else. It cannot reach a network, roll dice or read a clock of its own.
 - **Together**: `added.rego` takes the strictest answer. A rule of one's own can never allow what ForgeOps' own rules deny.
 - **Without a rule**, a change waits for a person when its radius warns, when the environment is production or not named, or when a file is deleted.
 
@@ -536,7 +536,7 @@ The text of the project goes to the provider of the model, with secrets taken ou
 
 ### 9.2 When a Model Is Slow
 
-A hosted model can be silent, pause, or think for minutes. When the first says nothing for 40 seconds, or thinks for 120 without writing, the next one is asked as well, and whoever begins first writes ([`generation_port.py`](backend/src/ai/generation_port.py)). One that had begun before and was the better choice gets a moment longer, because its work is paid for. One that is used up for the day is passed over. A model somebody picked on the page is never replaced by another one.
+A hosted model can be silent, pause, or think for minutes. When the first says nothing for 40 seconds, or thinks for 120 without writing, the next one is asked as well, and whoever begins first writes ([`generation_port.py`](../../backend/src/ai/generation_port.py)). One that had begun before and was the better choice gets a moment longer, because its work is paid for. One that is used up for the day is passed over. A model somebody picked on the page is never replaced by another one.
 
 ### 9.3 Tiers
 
@@ -608,7 +608,7 @@ Forging a command without $k_d$ is as hard as forging HMAC-SHA256.
 
 ### 11.3 What the Model Reads: the Dossier
 
-The project's text is larger than what a model reads well, so [`project_dossier.py`](backend/src/core/project_dossier.py) chooses:
+The project's text is larger than what a model reads well, so [`project_dossier.py`](../../backend/src/core/project_dossier.py) chooses:
 
 1. first an overview: the tree, the facts a deployment turns on (ports, variables by name, databases, background work, health addresses, migrations, machine learning, local files) with the line each was read from;
 2. then the contents, in the order: what already deploys it, what builds it, what starts, configuration, the rest, tests, documentation; within a group, files nearer to the root come first;
@@ -661,7 +661,7 @@ No component of ForgeOps' own stack has access to that Docker.
 
 ## 12. GitHub: Commits Without a Clone
 
-[`github_publish.py`](backend/src/deployments/github_publish.py) works with GitHub's Git Data API:
+[`github_publish.py`](../../backend/src/deployments/github_publish.py) works with GitHub's Git Data API:
 
 ### 12.1 The Protocol
 
@@ -690,7 +690,7 @@ A repository can be made while a step is set up, private unless somebody chooses
 
 ## 13. AWS: From the Account to the Bill
 
-Everything in AWS is done by the agent, with the AWS SDK and OpenTofu, on the owner's computer. The reasoning is in [the design](docs/superpowers/specs/2026-12-23-aws-design.md).
+Everything in AWS is done by the agent, with the AWS SDK and OpenTofu, on the owner's computer. The reasoning is in [the design](../superpowers/specs/2026-12-23-aws-design.md).
 
 ### 13.1 The Account
 
@@ -701,7 +701,7 @@ Everything in AWS is done by the agent, with the AWS SDK and OpenTofu, on the ow
 
 ### 13.2 The Module
 
-The engineer writes an OpenTofu module for this project. ForgeOps gives it `name`, `environment`, `region`, `secrets_path` and one `image_<name>` for each image, and keeps its state in a private, versioned, encrypted bucket of the account. When somebody deleted that bucket, the next plan stops and the next look at the account says so. It can be made again on the Integrations page, once what is left of the project is deleted in the AWS console, because a new bucket knows nothing of it. Before anybody is asked, [`module_problems`](backend/src/core/aws_module.py) refuses a fixed region, credentials in a file, a backend that would forget what was made, a size Fargate does not have, and programs that would run on the owner's computer.
+The engineer writes an OpenTofu module for this project. ForgeOps gives it `name`, `environment`, `region`, `secrets_path` and one `image_<name>` for each image, and keeps its state in a private, versioned, encrypted bucket of the account. When somebody deleted that bucket, the next plan stops and the next look at the account says so. It can be made again on the Integrations page, once what is left of the project is deleted in the AWS console, because a new bucket knows nothing of it. Before anybody is asked, [`module_problems`](../../backend/src/core/aws_module.py) refuses a fixed region, credentials in a file, a backend that would forget what was made, a size Fargate does not have, and programs that would run on the owner's computer.
 
 ### 13.3 Plan, Price, Yes, Apply
 
@@ -720,7 +720,7 @@ iac.apply   push the images -> values to Parameter Store -> tofu apply <plan>
             -> upload a website -> wait until everything is steady and answers
 ```
 
-A plan that changes nothing is only used to look whether everything runs. A plan that is only a new version needs no new yes either, unless the environment asks for one: nothing changes but an ECS task definition and its service, a Lambda function and its alias, or files in a bucket, and the month costs no more than before ([`only_a_new_version`](backend/src/deployments/infrastructure.py)).
+A plan that changes nothing is only used to look whether everything runs. A plan that is only a new version needs no new yes either, unless the environment asks for one: nothing changes but an ECS task definition and its service, a Lambda function and its alias, or files in a bucket, and the month costs no more than before ([`only_a_new_version`](../../backend/src/deployments/infrastructure.py)).
 
 ### 13.4 Afterwards
 
@@ -734,7 +734,7 @@ Status, load of two weeks, logs and the real bill come from AWS when somebody as
 
 ## 14. Vercel
 
-[`autonomous_gates.py`](backend/src/deployments/autonomous_gates.py) deploys a step to Vercel through its API:
+[`autonomous_gates.py`](../../backend/src/deployments/autonomous_gates.py) deploys a step to Vercel through its API:
 
 1. **Rules first**: publishing is a change like any other and may wait for a person.
 2. **Variables**: the values of the environment are put into the Vercel project, encrypted there, for production and preview.

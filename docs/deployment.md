@@ -9,7 +9,7 @@ one in the example file until you change it.
 > else is in [the last section](#before-any-non-local-deployment).
 >
 > This page is about running ForgeOps itself. How it deploys your projects is in
-> [How a deployment is made](architecture.md#how-a-deployment-is-made).
+> [How a deployment is made](architecture/overview.md#how-a-deployment-is-made).
 
 ## What the local topology publishes
 
@@ -46,24 +46,25 @@ Optional profiles are never part of the default startup and are exercised separa
 
 The host agent binary connects to `backend-agent` over mTLS via outbound-only WebSockets.
 
-## 1-Click Automated Setup on Linux / Ubuntu (`./setup.sh`)
+## The setup
 
-For fresh Linux installations—particularly Ubuntu 22.04 LTS or 24.04 LTS (or Ubuntu 20.04 LTS with Python 3.10+) on lab or development workstations lacking Docker or build tools:
+The [README](../README.md#install-forgeops) says how ForgeOps is installed and updated on Windows, Linux and a Mac, and what the
+setup does in detail.
 
-```bash
-chmod +x setup.sh
-./setup.sh
+## Letting ForgeOps see the folders of this computer (Windows)
+
+When somebody names a folder, ForgeOps can say that it is not there, or that it is empty, only when it can look. An installation
+cannot: no disk is shared with its containers. On Windows you can change that:
+
+```powershell
+python scripts\share-disk.py                      # this computer's disk
+python scripts\share-disk.py --hide C:\private     # and keep this folder out as well
+python scripts\share-disk.py --off                # not any more
 ```
 
-### Prerequisites
-
-- **Operating System**: Ubuntu 22.04 LTS or 24.04 LTS (Ubuntu 20.04 LTS requires Python 3.10+ package).
-- **Disk Space**: At least ~10 GB free space for the Docker images. Models on your own computer need about 6 GB more.
-- **Memory**: ~4 GB RAM minimum (a 2 GB safe swapfile is created automatically on low-RAM machines if filesystem allows).
-- **Privileges**: sudo rights for initial package and Docker group configuration (`usermod -aG docker`).
-- **Network**: Internet access for initial Docker repository setup and base image pulls.
-
-`setup.sh` handles package manager locks (`unattended-upgrades`), installs Docker CE and Compose V2 plugin, sets up non-root docker group permissions, detects free ports, generates cryptographic keys and internal CA certificates, creates the accounts for signing in, runs migrations, boots the services, and validates the entire stack against `/health/ready`. `setup.cmd` is its counterpart on Windows, with `winget` and Docker Desktop.
+The disk is shared **for reading only**. Everything in your home folder whose name begins with a dot, such as `.ssh` and `.aws`, and
+`AppData` are covered with empty folders, so the containers cannot read a key. Run it again when a new program with a sign-in was
+installed, and start the setup again for it to count. It writes `docker-compose.disk.yml`, which stays on your computer.
 
 ## The AI key
 
@@ -110,7 +111,7 @@ Neither creates the accounts for signing in. The setup script does, and
 [development.md](development.md#signing-in-without-the-setup-script) says how to do it by hand.
 
 Database schema: `make migrate` runs `alembic upgrade head` inside the backend container.
-The schema spans migrations `0001_initial` through `0045_sites_on_vercel`.
+The schema spans migrations `0001_initial` through `0048_who_connected_a_computer`.
 
 ## Health versus readiness when operating the stack
 

@@ -14,7 +14,7 @@ WHY THE EMBEDDER IS INJECTED AND DETERMINISTIC
 Embedding is a network call in production. A test that reached a provider would be slow, flaky and
 dependent on a key, and this repository's standing pattern for that is a local fixture rather than a
 mock of the thing under test (`test_generation_service.py` and the Phase 0 pattern
-`REVIEW-PHASE-0.md` singled out). The embedder here is a small deterministic bag-of-words vector, so
+`docs/history/review-phase-0.md` singled out). The embedder here is a small deterministic bag-of-words vector, so
 "near-duplicate" is a property of the text rather than of a model's mood, and the threshold
 comparison — which is the part criterion 14 is about — is exercised exactly.
 

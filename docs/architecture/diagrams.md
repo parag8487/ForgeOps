@@ -4,7 +4,7 @@
 > exists, and the numbers were counted again in the tree on 2027-01-02.
 >
 > **Current state:** Phase 0 is complete, and Phases 1 and 2 are in progress. AWS is built and proven against a simulated
-> account; in a real one, a Lambda function has run. See [`PROGRESS.md`](PROGRESS.md) for the evidence.
+> account; in a real one, a Lambda function has run. See [`PROGRESS.md`](../../PROGRESS.md) for the evidence.
 
 ---
 
@@ -12,10 +12,10 @@
 
 The whole system on one page, with what each part does, is here:
 
-👉 [**`docs/architecture/FORGEOPS_CANONICAL_ARCHITECTURE.md`**](docs/architecture/FORGEOPS_CANONICAL_ARCHITECTURE.md)
+👉 [**`docs/architecture/canonical-architecture.md`**](canonical-architecture.md)
 
 How a deployment is planned, written, delivered and repaired, step by step, is in
-[How a deployment is made](docs/architecture.md#how-a-deployment-is-made).
+[How a deployment is made](overview.md#how-a-deployment-is-made).
 
 ---
 

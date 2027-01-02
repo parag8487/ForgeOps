@@ -4,7 +4,7 @@
 
 Why
 ---
-`REVIEW-PHASE-0.md` Pass 8 emptied **both** of P-09's redaction pattern lists and
+`docs/history/review-phase-0.md` Pass 8 emptied **both** of P-09's redaction pattern lists and
 all thirteen of its tests stayed green. The clause was decorative, and nothing in
 CI could tell. This script promotes that one-off review experiment into a job: for
 every property, apply the specific mutation that must break it, and fail the build

@@ -4,7 +4,7 @@
 **License:** Apache-2.0 (whole repository)
 
 This is the whole system on one page. How a deployment is planned, written, delivered and repaired is described step by
-step in [How a deployment is made](../architecture.md#how-a-deployment-is-made).
+step in [How a deployment is made](overview.md#how-a-deployment-is-made).
 
 ---
 
@@ -137,7 +137,7 @@ computer. An access key that was typed into the page is kept sealed by the serve
 - **OPA** decides whether a change is allowed, needs approval, or is refused. ForgeOps publishes its own rules by itself, and
   the agent checks every command against the same ones again.
 - **Your own rules** are written from your words by the engineer, tried in that same OPA, and count from the moment they are
-  saved. They can only make a decision stricter. See [Rules of your own](../architecture.md#rules-of-your-own).
+  saved. They can only make a decision stricter. See [Rules of your own](overview.md#rules-of-your-own).
 - Every organisation sees only its own data. Something that belongs to another one looks as if it did not exist.
 - Every change is recorded in a hash chain, which an administrator can have verified on the Audit page.
 
@@ -182,7 +182,7 @@ Eleven containers start by default: `frontend`, `backend`, `backend-agent`, `wor
 
 ## 6. Related documents
 
-- [How a deployment is made](../architecture.md#how-a-deployment-is-made)
+- [How a deployment is made](overview.md#how-a-deployment-is-made)
 - [Connecting an agent](../connecting-an-agent.md)
 - [API reference](../api.md)
 - [Development](../development.md) and [deployment of ForgeOps itself](../deployment.md)

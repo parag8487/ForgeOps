@@ -1,6 +1,6 @@
 # ForgeOps — As-Built Architecture (Phase 0 + Phase 1)
 
-> **Record of 2026-08-27, commit `2f2d08e`.** Deployments, AWS, the engineer, incidents and rules of one's own were built later. What there is today is in [the architecture](architecture.md).
+> **Record of 2026-08-27, commit `2f2d08e`.** Deployments, AWS, the engineer, incidents and rules of one's own were built later. What there is today is in [the architecture](../architecture/overview.md).
 
 > **Scope:** only what exists in the tree and is covered by a test. Nothing here is
 > aspirational. Every box corresponds to code at commit `2f2d08e`; every number in the
@@ -26,7 +26,7 @@
 > [Scope boundary](#diagram-4--scope-boundary--what-is-deliberately-absent).
 >
 > For the full five-phase target, see
-> [`architecture-complete-platform.md`](./architecture-complete-platform.md).
+> [`docs/architecture/complete-platform.md`](../architecture/complete-platform.md).
 
 ---
 
@@ -43,15 +43,15 @@
 ### How to render these
 
 The diagrams below are [Mermaid](https://mermaid.js.org) source. **Pre-rendered SVG and PNG
-files are already in [`diagrams/`](./diagrams/README.md)** — open those if you just want to
+files are already in [`diagrams/`](../diagrams/README.md)** — open those if you just want to
 look at a picture.
 
-| Method               | How                                                                     |
-| :------------------- | :---------------------------------------------------------------------- |
-| **Already rendered** | [`docs/diagrams/`](./diagrams/README.md) — SVG for slides, PNG for docs |
-| **VS Code**          | Install "Markdown Preview Mermaid Support", then `Ctrl+Shift+V`         |
-| **Browser**          | Paste a block into <https://mermaid.live> → Actions → **SVG**           |
-| **GitHub**           | Renders automatically on push                                           |
+| Method               | How                                                                      |
+| :------------------- | :----------------------------------------------------------------------- |
+| **Already rendered** | [`docs/diagrams/`](../diagrams/README.md) — SVG for slides, PNG for docs |
+| **VS Code**          | Install "Markdown Preview Mermaid Support", then `Ctrl+Shift+V`          |
+| **Browser**          | Paste a block into <https://mermaid.live> → Actions → **SVG**            |
+| **GitHub**           | Renders automatically on push                                            |
 
 ---
 
@@ -646,5 +646,5 @@ correcting.
 
 ---
 
-_Companion document: [`architecture-complete-platform.md`](./architecture-complete-platform.md)
+_Companion document: [`docs/architecture/complete-platform.md`](../architecture/complete-platform.md)
 — the full five-phase target architecture._

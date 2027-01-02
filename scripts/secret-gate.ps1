@@ -16,7 +16,7 @@
     4   FO-SEC001 scripts/check-test-credentials.py
 
   Two defects in the untracked predecessor are fixed here, and both are recorded in
-  docs/LEARNING-JOURNAL.md chapter 9 as findings 58 and 59.
+  docs/history/learning-journal.md chapter 9 as findings 58 and 59.
 
   Finding 58 - the shape grep scanned the whole cached diff, so unchanged CONTEXT lines and
   REMOVED lines matched. Stage 3 already scanned added lines only; stage 2 did not, and a gate

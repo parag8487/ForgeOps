@@ -4,12 +4,12 @@ inclusion: always
 
 # Keep the learning journal current
 
-`docs/LEARNING-JOURNAL.md` teaches a newcomer what this project is, why it is built this way,
+`docs/history/learning-journal.md` teaches a newcomer what this project is, why it is built this way,
 and where it stands. It only works if it is updated as the work happens.
 
 ## After every completed feature, task leaf, decision or defect fix
 
-Append to `docs/LEARNING-JOURNAL.md`: **what changed**, **which chapter it belongs to**, **why
+Append to `docs/history/learning-journal.md`: **what changed**, **which chapter it belongs to**, **why
 this approach**, **what was rejected**, and **any cost accepted**. A change with no cost is
 rare; if you cannot name one, look harder before writing "none".
 

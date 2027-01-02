@@ -25,7 +25,7 @@ Before starting ANY work, create and maintain these control files:
 2.3 When to Run What
 
 ## 3. The Journal and the Record
-3.1 LEARNING-JOURNAL.md
+3.1 docs/history/learning-journal.md
 3.2 PROGRESS.md
 3.3 docs/understand-anything/
 

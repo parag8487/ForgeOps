@@ -52,16 +52,14 @@ def on_disk(path: str) -> Path | None:
     """Where a folder of the computer lies for this process. None when its disk cannot be seen from here."""
     drive = re.match(r"([A-Za-z]):[\\/]*(.*)", path.strip(), re.S)
     if drive is None:
-        return Path(path) if os.name != "nt" and not _in_container() else None
+        # A path of Linux or macOS looks the same on every computer, so nothing says that it is this one's: the agent may be on
+        # another. Only a disk of Windows is shared on purpose (`scripts/share-disk.py`).
+        return None
     if os.name == "nt":
         return Path(f"{drive[1]}:/")
     root = Path(f"/{drive[1].lower()}")
     # An empty mount, or one of another folder, is not the drive: nothing may be called missing because of it.
     return root if any((root / one).is_dir() for one in ("Users", "Windows", "Program Files")) else None
-
-
-def _in_container() -> bool:
-    return Path("/.dockerenv").exists()
 
 
 def look(path: str) -> tuple[bool | None, str, tuple[str, ...]]:

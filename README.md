@@ -7,7 +7,150 @@ proposes each file with its reason, writes the ones you approve, and delivers th
 Kubernetes cluster, to **AWS**, to GitHub, to Vercel or to Cloudflare Pages. When something fails, it reads the exact output and corrects what
 caused it. You decide which files it writes, and you see every price before anything is made.
 
-### Why ForgeOps matters
+## Install ForgeOps
+
+One command installs what is missing, starts everything and checks that it really answers. It works the same way on Windows,
+Linux and a Mac, and you can run it again at any time: it repairs what is broken and keeps your data.
+
+|                    | You need                                                                                                    |
+| :----------------- | :---------------------------------------------------------------------------------------------------------- |
+| **Windows**        | Windows 10 or 11, 64 bit                                                                                    |
+| **Linux**          | Ubuntu 22.04 or 24.04, Intel/AMD or ARM. Debian, Fedora and Arch should work; they are not tested each week |
+| **Mac**            | macOS 14 or newer, Intel or Apple processor                                                                 |
+| **On all of them** | 8 GB of memory, 15 GB of free disk, and the internet                                                        |
+
+The first time takes 10 to 30 minutes, most of it downloading. After that it is a matter of seconds.
+
+### Windows
+
+1. Get ForgeOps. With [Git](https://git-scm.com/download/win), in a terminal:
+
+   ```powershell
+   git clone https://github.com/parag8487/ForgeOps.git
+   cd ForgeOps
+   ```
+
+   Without Git: [download the ZIP](https://github.com/parag8487/ForgeOps/archive/refs/heads/main.zip), unpack it, and open the
+   folder.
+
+2. Double-click **`setup.cmd`**, or run it in the terminal:
+
+   ```powershell
+   .\setup.cmd
+   ```
+
+It installs Docker Desktop and Python with `winget` if they are missing. The first time, Docker Desktop asks you to accept its
+terms, and Windows may want to be restarted for WSL 2. Do that, and run `setup.cmd` again: it goes on where it was.
+
+### Linux
+
+```bash
+git clone https://github.com/parag8487/ForgeOps.git
+cd ForgeOps
+./setup.sh
+```
+
+It installs Docker from Docker's own repository, and asks for your password once for that. Nothing else has to be there.
+
+### Mac
+
+1. Install [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/), open it once and accept its terms. With
+   [Homebrew](https://brew.sh), the setup installs it for you, and Python as well. Without Homebrew, install
+   [Python 3.13](https://www.python.org/downloads/macos/) too: the one that comes with macOS is older.
+2. In the Terminal, **without** `sudo`:
+
+   ```bash
+   git clone https://github.com/parag8487/ForgeOps.git
+   cd ForgeOps
+   ./setup.sh
+   ```
+
+### When it is done
+
+The setup opens **<http://localhost:13000>** and prints how to sign in: the name `parag` (administrator) and a password that was
+made for your installation. The password also stands in the file `.env` as `FORGEOPS_DEV_LOGIN_SECRET`. There are two more
+accounts with the same password, `parag-developer` and `parag-viewer`, which may do less. Nobody else can sign in.
+
+If a port was taken already, the setup took another one. The addresses it prints at the end are the right ones.
+
+Then three things are left. **Getting started**, under Settings, leads you through them:
+
+1. **A key for Google Gemini**, which is what the engineer thinks with. A [free one](https://aistudio.google.com/) is enough to
+   begin.
+2. **Connect your computer.** ForgeOps works on your files through a small program, the agent. The page **Your computers** gives
+   you two commands to paste, for your system. After that it stays connected, and starts by itself when you sign in to your
+   computer. [More about the agent](docs/connecting-an-agent.md).
+3. **Add a project:** a folder on your computer, or a repository on GitHub. Then say what you want, for example _"Deploy my shop
+   to Docker on this computer"_.
+
+### If something goes wrong
+
+The setup stops at the first real problem and says what to do. Running it again is always safe.
+
+| What you see                                  | What to do                                                                                                                                                   |
+| :-------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **The page says "ForgeOps is not answering"** | Start Docker, wait a minute. The page goes on by itself                                                                                                      |
+| **Docker did not start** (Windows)            | Open Docker Desktop, accept its terms, wait until it says "running", and start the setup again. If it names WSL, run `wsl --update` and restart the computer |
+| **Docker did not come up** (Mac)              | Open Docker from Applications, wait until the whale in the menu bar stands still, and start the setup again                                                  |
+| **permission denied … docker.sock** (Linux)   | You are in the group `docker` only after signing in again. Sign out and in, or run `newgrp docker`                                                           |
+| **only N GB free**                            | Make room. `docker system prune` removes what Docker does not use                                                                                            |
+| **Your computer shows as not connected**      | On that computer: `forgeops-agent run --background`. `forgeops-agent doctor` says what is wrong                                                              |
+| **This computer was away for too long**       | After a week without a connection the agent needs a new command from **Your computers**                                                                      |
+| **Anything else**                             | `docker compose logs backend` says more. Please [open an issue](https://github.com/parag8487/ForgeOps/issues) with it                                        |
+
+### Updating, and removing it
+
+```bash
+git pull
+./setup.sh        # Windows: .\setup.cmd
+```
+
+It saves the database first (in `backups/`), and brings the agent's version along. To stop ForgeOps: `docker compose stop`. To
+remove it with all its data: `docker compose down -v`, and `forgeops-agent uninstall --force --wipe-credentials` on each
+computer with an agent.
+
+<details>
+<summary><b>All options, and what the setup does in detail</b></summary>
+
+| `./setup.sh`     | `.\setup.cmd`  | What it does                                                |
+| :--------------- | :------------- | :---------------------------------------------------------- |
+| `--fresh`        | `-Fresh`       | begin from nothing, and delete all data. It asks first      |
+| `--force`        | `-Force`       | do not ask                                                  |
+| `--skip-install` | `-SkipInstall` | never install anything; say what is missing and stop        |
+| `--rebuild`      | `-Rebuild`     | build the images anew                                       |
+| `--no-browser`   | `-NoBrowser`   | do not open a browser at the end                            |
+| `--no-reset`     | `-NoReset`     | use the containers that are there instead of replacing them |
+
+- **Docker.** Linux gets Docker Engine and Compose from Docker's own repository. Your user joins the group `docker`, which is as
+  powerful as an administrator on that computer. The socket is never opened for everybody.
+- **Python 3.10 or newer** is only used by the setup itself. ForgeOps brings its own in a container.
+- **Little memory** (Linux): below 2.5 GB and without swap, it makes a swap file of 2 GB, if the file system can hold one.
+- **Ports.** Taken ones are avoided, and the chosen ones are written into `.env`. Everything listens on this computer only.
+- **Secrets** are made at random for your installation and written into `.env`. One that is there is never replaced.
+- **Proof.** It reads `/health/ready`, and checks that the sign-in opens from a browser and from the server. It does not call it
+  done because containers started.
+
+The setup runs every week on computers that have never seen ForgeOps: Ubuntu 22.04 and 24.04, ARM and Intel, and a Mac
+([results](https://github.com/parag8487/ForgeOps/actions/workflows/setup-ci.yml)). The one for Windows is tested without Docker
+there, because GitHub's Windows computers cannot run Linux containers; the whole of it runs on a real Windows before each
+release.
+
+**What runs afterwards** is eleven containers: `postgres` (everything that has to survive), `redis` (queues and streams), `opa`
+and `cerbos` (what may be changed, and who may do it), `authentik-server` and `authentik-worker` (signing in), `backend`,
+`backend-agent` (where the agents connect), `worker` (automatic runs), `frontend` (the pages), and `inngest` (only used with
+`TASK_DISPATCHER=inngest`). More start when they are asked for: `--profile local-models`, `--profile vault`, `--profile tools`
+and `--profile observability`.
+
+| What                  | Where                                 |
+| :-------------------- | :------------------------------------ |
+| The pages             | <http://localhost:13000>              |
+| The API and its guide | <http://localhost:18000/api/v1/docs>  |
+| Is everything ready?  | <http://localhost:18000/health/ready> |
+| The accounts          | <http://localhost:19000/if/admin/>    |
+
+</details>
+
+## Why ForgeOps matters
 
 Most AI coding tools stop at "here is some YAML". Getting software into production safely is
 still the hardest part of shipping, and it is the part students, solo maintainers and small teams
@@ -43,19 +186,19 @@ your project goes there, with passwords and keys taken out first. With a free Go
 products; with a key whose project has billing turned on, it does not. Everything else, your credentials included, stays in
 your installation. Models on your own computer can be switched on, but are too small for most projects.
 
-### By the numbers
+## By the numbers
 
-|            |                                                                                                             |
-| :--------- | :---------------------------------------------------------------------------------------------------------- |
-| Languages  | Python (FastAPI), TypeScript (Next.js 16 / React 19), Go agent, Rego policies                               |
-| Test suite | 321 Python, 142 Go and 84 frontend test files, plus mutation testing                                        |
-| CI         | 5 GitHub Actions workflows: CI, end-to-end, Kubernetes, mutation, signed release                            |
-| Policies   | 7 Rego policy modules and 6 Cerbos resource policies, with their own tests                                  |
-| Services   | 11 containers by default: PostgreSQL + pgvector, Redis, OPA, Cerbos, Authentik, Inngest and ForgeOps itself |
+|            |                                                                                                                |
+| :--------- | :------------------------------------------------------------------------------------------------------------- |
+| Languages  | Python (FastAPI), TypeScript (Next.js 16 / React 19), Go agent, Rego policies                                  |
+| Test suite | 320 Python, 146 Go and 85 frontend test files, plus mutation testing                                           |
+| CI         | 6 GitHub Actions workflows: CI, end-to-end, Kubernetes, mutation, the setup on fresh computers, signed release |
+| Policies   | 7 Rego policy modules and 6 Cerbos resource policies, with their own tests                                     |
+| Services   | 11 containers by default: PostgreSQL + pgvector, Redis, OPA, Cerbos, Authentik, Inngest and ForgeOps itself    |
 
-### Where it stands
+## Where it stands
 
-On 26 December 2026:
+On 2 January 2027:
 
 - **Docker, Compose, Kubernetes and Helm** run for real in the tests: a real Docker, a real cluster, a real browser on the
   pages.
@@ -68,18 +211,20 @@ On 26 December 2026:
   a worker, and a static website. A Django application with a database, a queue and a worker, and a React page with an
   Express API and MongoDB, ran on one computer. Most of them needed a repair or two, which the engineer worked out from
   the log or from the page itself.
-- **The pages were built anew on 31 December 2026**, and are on `main` and not in a release yet: six areas, a dashboard with the
-  deployment that runs now, and one line for each deployment that splits to its places.
-- **Several places in one deployment** are tested on a real database, with the outcome of each place played. With the real Gemini
-  and Docker, the part on one's own computer ran. A whole run to Vercel and GitHub in real accounts has not been done.
-- **The published agent is `v0.3.0`**, built and signed by the release workflow. One before `v0.2.0` pairs and scans, and cannot
-  deliver a plan.
+- **`v0.3.0` brings the new pages**: six areas, a dashboard with the deployment that runs now, and one line for each deployment
+  that splits to its places. They are light unless you choose dark.
+- **The agent is tested as a whole on Windows, macOS and Linux**: paired, connected with real certificates, renewed, and handed
+  over to another project.
+- **Several places in one deployment**: a real portfolio went to Docker, Vercel, Cloudflare Pages and GitHub in one run, in 5
+  minutes and 54 seconds, with the real Gemini. Vercel works beside the others since then, which is tested with the places played.
+- **The published agent is `v0.3.0`**, built and signed by the release workflow. One before `v0.3.0` stops after a
+  day, because nothing renewed its certificate, and one before `v0.2.0` cannot deliver a plan.
 - **It is made for one computer or a small team**, not for a server on the internet.
   [What is missing for that](docs/deployment.md#before-any-non-local-deployment).
 
 What was done last, and what comes next, is at the top of [`PROGRESS.md`](PROGRESS.md).
 
-### Who it is for
+## Who it is for
 
 - **Open-source maintainers** who want reproducible, signed, policy-checked releases without
   paying for a platform team.
@@ -94,177 +239,13 @@ Contributions are welcome: issues, policies and deployment targets all make a bi
 - **Repository:** <https://github.com/parag8487/ForgeOps>
 - **Owner:** `parag8487`
 - **Go module path (agent):** `github.com/parag8487/ForgeOps/agent`
-- **How it works:** [the whole system on one page](docs/architecture/FORGEOPS_CANONICAL_ARCHITECTURE.md), and
-  [how a deployment is made](docs/architecture.md#how-a-deployment-is-made), step by step.
+- **How it works:** [the whole system on one page](docs/architecture/canonical-architecture.md), and
+  [how a deployment is made](docs/architecture/overview.md#how-a-deployment-is-made), step by step.
 - **Design documents:** [the engine](docs/superpowers/specs/2026-12-22-senior-engineer-planner-design.md) and
   [AWS](docs/superpowers/specs/2026-12-23-aws-design.md).
-- **The longer descriptions** for presenting the project are at the root: the
-  [master document](FORGEOPS_PROJECT_MASTER_DOCUMENT.md), the [system design](FORGEOPS_SYSTEM_DESIGN.md), the
-  [technical specification](FORGEOPS_DEEP_ARCHITECTURE_SPEC.md), the [presentation](FORGEOPS_SYSTEM_PRESENTATION.md) and the
-  [diagrams](ARCHITECTURE-DIAGRAMS.md). They describe the system of 2026-12-24, with the pages and counts of 2027-01-02.
-- **How it was built, and what went wrong on the way:** the [learning journal](docs/LEARNING-JOURNAL.md), and the
+- **All documents**, sorted by what you want to know: [`docs/`](docs/README.md).
+- **How it was built, and what went wrong on the way:** the [learning journal](docs/history/learning-journal.md), and the
   [engineering write-ups](https://github.com/parag8487/engineering-writeups) with a case study.
-
-## Running on Linux / Ubuntu (1-Click Master Setup)
-
-For Linux systems — especially **fresh installations such as college lab computers or cloud VMs** running
-Ubuntu 22.04 LTS or 24.04 LTS (or Ubuntu 20.04 LTS with Python 3.10+ installed) that have **no Docker**,
-missing build tools, or stopped services — use the master setup script. It installs everything the stack
-needs, configures the environment, and then starts and verifies the entire platform.
-
-### Step-by-Step: From Cloning to Running Platform
-
-Open your Ubuntu terminal and execute the following commands:
-
-```bash
-# 1. Clone the repository
-git clone https://github.com/parag8487/ForgeOps.git
-cd ForgeOps
-
-# 2. Grant execute permissions to the setup script
-chmod +x setup.sh
-
-# 3. Run the 1-click master setup
-./setup.sh
-```
-
-That is the whole install. No manual installation of Docker, PostgreSQL, Redis, or Node.js is required.
-Once the script completes, the services are healthy, and you can open your browser at **<http://localhost:13000>**.
-
-On **Windows**, `setup.cmd` does the same: it installs what is missing with `winget` and starts everything in Docker Desktop.
-
-Then three things are left, and the start page leads through them: add a model key (a free
-[Google Gemini key](https://aistudio.google.com/) is enough to try it), [connect the agent](docs/connecting-an-agent.md) on
-the computer where your project is, and create the project.
-
-### Before you start
-
-| Requirement          | Why                                                   | If it is missing                                                                      |
-| :------------------- | :---------------------------------------------------- | :------------------------------------------------------------------------------------ |
-| **Supported OS**     | Ubuntu 22.04 / 24.04 LTS (or 20.04 w/ Py 3.10+)       | Ubuntu 22.04+ includes Python >= 3.10 in base repos; 20.04 requires Python 3.10+ pkg  |
-| **~10 GB free disk** | four images plus their base layers                    | the script stops with the measured free space rather than failing deep inside a build |
-| **Internet access**  | Docker's repository, PyPI, base images, and the model | —                                                                                     |
-| **sudo rights**      | Docker and system packages                            | —                                                                                     |
-| **~4 GB RAM**        | Authentik alone wants about 1 GB                      | under 2.5 GB with no swap, a safe 2 GB swapfile is created if filesystem supports it  |
-
-A first run takes roughly **10–20 minutes**, most of it pulling base images and building. Later
-runs detect the existing images and finish in seconds.
-
-### What `setup.sh` handles automatically
-
-1. **Balances the package-manager lock.** A freshly booted Ubuntu is usually running
-   `unattended-upgrades`, which holds the `dpkg` lock. The script configures `apt` to _wait_ for it
-   (up to 5 minutes) instead of failing — so a normal first boot does not produce a spurious
-   "could not install Docker".
-2. **Docker Engine and Compose V2.** Adds Docker's official GPG keyring and repository
-   (`download.docker.com/linux/ubuntu`) and installs `docker-ce`, `docker-ce-cli`,
-   `containerd.io`, `docker-buildx-plugin` and `docker-compose-plugin`. If that repository is
-   unreachable it falls back to the distribution packages, and if the Compose V2 plugin is still
-   absent it downloads the plugin binary directly.
-3. **Secure Docker group permissions.** Adds your user to the `docker` group (`usermod -aG docker`).
-   It never weakens system security with insecure world-writable socket permissions (`chmod 666`).
-   It activates group membership immediately in the launcher subshell via `sg docker` when available,
-   or provides clear diagnostic instructions to activate it (`newgrp docker`).
-   _(Note: membership in the docker group grants root-equivalent administrative privileges on the host)._
-4. **Daemon startup on any init system.** `systemctl` where systemd is present, `service` otherwise
-   — covering WSL2 and container hosts as well as a normal desktop.
-5. **Python Compatibility.** Detects existing host Python (≥ 3.10) for host-side provisioning and
-   launcher tasks (such as internal CA generation, port probing, and Authentik initialization).
-   Ubuntu 22.04 LTS (Python 3.10) and Ubuntu 24.04 LTS (Python 3.12) are supported out of the box
-   using official distribution packages without requiring third-party PPAs. Ubuntu 20.04 LTS (which
-   ships Python 3.8 by default) requires manual installation of a Python 3.10+ package. The full
-   backend runtime runs inside Docker pinned to Python 3.13.
-6. **Low-memory and safe swap protection.** Under 2.5 GB available RAM with no swap, it verifies
-   filesystem compatibility (safely skipping swapfile creation on Btrfs or ZFS to prevent filesystem
-   corruption) and checks for at least 4 GB free disk before creating a 2 GB swapfile, preventing
-   container builds from being OOM-killed.
-7. **Free-capacity check.** Refuses to start a build that cannot fit, printing the actual available
-   bytes and how to reclaim more, rather than failing partway through.
-8. **Port collision avoidance.** Finds free host ports for PostgreSQL, Redis, Cerbos, OPA, Authentik,
-   backend and frontend, and records them in `.env`. A machine already using 3000 or 8080 is fine.
-9. **Secrets and certificates.** Generates cryptographically random values for the Authentik key, bootstrap
-   token and admin password, the envelope pepper and the key that seals stored values, and a development
-   internal CA, into `.env`. It never overwrites a secret that already exists. The PostgreSQL passwords stay
-   those of `.env.example`; the database listens on this computer only.
-10. **Full boot and verification.** Builds the images, starts the services in dependency order,
-    provisions the Authentik identity provider, applies the database migrations, and then **proves**
-    the result — reading `/health/ready`, confirming the identity provider is reachable from both the
-    backend and a browser, and checking that sign-in actually starts. It does not report success just
-    because containers started.
-
-### Options
-
-```bash
-./setup.sh --fresh                    # rebuild from scratch, deleting the data volumes (asks first)
-./setup.sh --fresh --force            # the same, without the confirmation prompt
-./setup.sh --skip-install             # never install anything; fail if something is missing
-./setup.sh --rebuild                  # force an image rebuild
-./setup.sh --no-browser               # do not open a browser at the end
-./setup.sh --no-reset                 # reuse existing containers instead of replacing them
-```
-
-### If something goes wrong
-
-The script stops at the first real problem and prints what to do next. The two most common:
-
-| Symptom                                                    | Cause and fix                                                                                                                    |
-| :--------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------- |
-| `Docker daemon did not answer after starting.`             | Inside WSL2 or a container, systemd is absent. Start Docker Desktop, or run `sudo service docker start` and re-run `./setup.sh`. |
-| `only N GB free on the filesystem holding /var/lib/docker` | Free space, or reclaim what Docker is holding: `docker system prune -a --volumes`, then re-run.                                  |
-
-To see why the stack itself is unhappy: `docker compose logs -f backend`.
-
-### Verifying the setup script itself
-
-The launcher's behaviour is covered by a harness that runs on real Ubuntu and mutates nothing:
-
-```bash
-docker run --rm -v "$PWD:/mnt" -w /mnt ubuntu:24.04 bash scripts/test-start-forgeops.sh
-```
-
-### Services and Default Credentials
-
-Once `setup.sh` finishes, the stack is fully operational:
-
-| Surface                     | Local URL                             | Notes                                         |
-| :-------------------------- | :------------------------------------ | :-------------------------------------------- |
-| **Frontend Web Dashboard**  | <http://localhost:13000>              | Main UI for codebase analysis and deployments |
-| **Backend REST API & Docs** | <http://localhost:18000/api/v1/docs>  | Interactive Swagger documentation             |
-| **Readiness Health Probe**  | <http://localhost:18000/health/ready> | Comprehensive microservice readiness status   |
-| **Authentik Admin Portal**  | <http://localhost:19000/if/admin/>    | Identity provider administration              |
-
-**Signing in:**
-
-Setup creates three role accounts: `parag` (admin), `parag-developer` and `parag-viewer`. They
-share one password, which is **generated randomly for your install**. It is printed in the
-summary at the end of setup and stored in `.env` as `FORGEOPS_DEV_LOGIN_SECRET`, so re-running
-setup keeps it.
-
-Nobody else can sign in. Setup before 24 December 2026 also made `forgeops-e2e-admin`, an administrator for the browser
-tests whose password is in this repository. Running setup again closes that account.
-
-If a port was already taken on your machine, the script will have moved that service and printed
-the new value. The URLs above are also written into `.env`, and the final summary repeats the
-addresses actually in use.
-
-**The services.** Eleven start by default:
-
-1. `postgres`: PostgreSQL 17 with `pgvector`; everything that has to survive.
-2. `redis`: Redis Stack 7.4; queues, rate limits, streams and caches.
-3. `opa`: Open Policy Agent 1.4.2; decides whether a change is allowed, needs approval, or is refused.
-4. `cerbos`: Cerbos 0.54.0; decides what a role may do with a resource.
-5. `authentik-server`: Authentik 2026.5.6; signs people in (OIDC).
-6. `authentik-worker`: its background tasks.
-7. `backend`: the FastAPI application (Python 3.13).
-8. `backend-agent`: the mTLS listener that agents connect to.
-9. `worker`: runs Automatic mode in the background.
-10. `frontend`: the Next.js 16 pages.
-11. `inngest`: durable execution for release pipelines, used only with `TASK_DISPATCHER=inngest`.
-
-Others start when they are asked for: `--profile local-models` (Ollama), `--profile vault` (Infisical), `--profile tools`
-(`agent-dev`), and `--profile observability` (OpenTelemetry, Prometheus, Mimir, Loki, Tempo, Grafana).
-
----
 
 ## What it does
 
@@ -329,9 +310,9 @@ switched off.
 
 ---
 
-## Alternative Start Methods (Make & Compose)
+## For working on ForgeOps itself
 
-For systems with GNU Make and pre-installed toolchains:
+With GNU Make and the toolchains installed:
 
 ```sh
 make bootstrap   # verify the pinned toolchain, install the git hooks
@@ -351,7 +332,7 @@ What the release pipeline builds is signed keyless with Cosign (OIDC → Fulcio 
 CycloneDX SBOM and an in-toto SLSA v1 provenance attestation. Nothing needs a shared secret
 to check.
 
-**`v0.1.0`, `v0.1.2`, `v0.2.0`, `v0.2.1`, `v0.2.2` and `v0.2.3` have these. `v0.1.1` and `v0.1.3` do not**: files uploaded by hand stood in the way of the pipeline,
+**`v0.1.0`, `v0.1.2`, `v0.2.0`, `v0.2.1`, `v0.2.2`, `v0.2.3` and `v0.3.0` have these. `v0.1.1` and `v0.1.3` do not**: files uploaded by hand stood in the way of the pipeline,
 so they came out with a `checksums.txt` only.
 
 ```sh

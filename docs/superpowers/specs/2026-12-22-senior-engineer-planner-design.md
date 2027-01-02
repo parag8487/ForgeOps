@@ -1,6 +1,6 @@
 # One senior-engineer engine for manual and automatic mode
 
-Status: **built** (2026-12-23). [How a deployment is made](../../architecture.md#how-a-deployment-is-made) describes it as it
+Status: **built** (2026-12-23). [How a deployment is made](../../architecture/overview.md#how-a-deployment-is-made) describes it as it
 is. This page keeps why it was built, what was decided, and what was found on the way. AWS has
 [a design of its own](2026-12-23-aws-design.md).
 

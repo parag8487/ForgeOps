@@ -1,6 +1,6 @@
 # Generation Cross-Artifact Consistency & Compulsory Compose Implementation Plan
 
-> **Record of 2026-10-08, replaced on 2026-12-22.** No file is compulsory any more, and the prompt compiler named here is gone. That the files of a plan agree with each other is checked in `backend/src/generation/gate.py`; read [How a deployment is made](../../architecture.md#how-a-deployment-is-made).
+> **Record of 2026-10-08, replaced on 2026-12-22.** No file is compulsory any more, and the prompt compiler named here is gone. That the files of a plan agree with each other is checked in `backend/src/generation/gate.py`; read [How a deployment is made](../../architecture/overview.md#how-a-deployment-is-made).
 
 - **Goal:** Enforce cross-artifact consistency across `Dockerfile`, `docker-compose.yml`, and `k8s/*` manifests, make `docker-compose.yml` compulsory, and eliminate repair drift across generation attempts.
 - **Spec Reference:** `docs/superpowers/specs/2026-10-08-generation-cross-artifact-consistency-design.md`

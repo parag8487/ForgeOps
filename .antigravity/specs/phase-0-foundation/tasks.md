@@ -52,7 +52,7 @@ This plan converts the corrected Phase 0 design into incremental coding prompts.
     - _Design: §13.4, §16.2, §16.4; Deliverable: 0.1_
 
   - [x] 1.6 Write the Phase 0 contributor and architecture documentation
-    - Create `docs/architecture.md`, `docs/api.md`, `docs/development.md`, and `docs/deployment.md`; keep the four authoritative root documents untouched.
+    - Create `docs/architecture/overview.md`, `docs/api.md`, `docs/development.md`, and `docs/deployment.md`; keep the four authoritative root documents untouched.
     - Document the scope boundary, licence split, GNU make/POSIX shell prerequisites, local-only Compose warning, health/readiness distinction, RFC 9457 contract, and the absence of general Phase 0 user authentication.
     - Add documentation checks for required warnings, route names, and licence identifiers.
     - _Design: §2.4, §4.2, §4.4, §14.2, §15.2, §17.2 OQ-18; Deliverable: 0.1_

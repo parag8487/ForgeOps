@@ -97,7 +97,7 @@ A route that is missing in that table is refused for everybody. That a project b
 question of its own, and every route answers it: a project of another organisation looks exactly like one that does not exist.
 
 An agent proves itself twice, with a client certificate from our own CA and with a device token. See
-[Connecting an agent](connecting-an-agent.md). How to run it is in [deployment.md](deployment.md): ForgeOps is meant for local
+[Connecting an agent](../connecting-an-agent.md). How to run it is in [deployment.md](../deployment.md): ForgeOps is meant for local
 development on a trusted machine.
 
 ## Health versus readiness
@@ -135,7 +135,7 @@ prepends middleware, so registration order in the app factory is the reverse of 
 ## Data model
 
 `backend/alembic/versions` holds 45 revisions, `0001_initial` to `0045_sites_on_vercel`, and 54 tables.
-[DATABASE-COMMANDS.md](../DATABASE-COMMANDS.md) says what the important ones hold and how to look at them. What matters for the
+[docs/reference/database-commands.md](../reference/database-commands.md) says what the important ones hold and how to look at them. What matters for the
 shape of it:
 
 - **Vectors.** `embeddings` is fixed at 1536 dimensions, `embeddings_local` at 1024, each with an HNSW cosine index
@@ -200,7 +200,7 @@ same way.
 ### AWS
 
 The agent talks to AWS, not the server. The full reasoning is in
-[the design](superpowers/specs/2026-12-23-aws-design.md); this is what there is.
+[the design](../superpowers/specs/2026-12-23-aws-design.md); this is what there is.
 
 |            | What                                                                                                                                                                                                                                                                     | Where                                                                                  |
 | :--------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------------------------- |
@@ -277,7 +277,7 @@ browser asks `POST /engineer/jobs/{id}/go` what comes next, makes the calls with
 them, and asks again. The server looks at how things stand before each answer, so a job survives a reload and does nothing
 twice. One press starts a job that changes something; what deletes, goes live or takes a protection away is asked about when its
 turn comes. An error is put right from a list of known ones, and otherwise by the model, which gets the error, the project and
-what was tried (`engineer/solving.py`). [The design](superpowers/specs/2026-12-27-engineer-does-the-work-design.md) says why.
+what was tried (`engineer/solving.py`). [The design](../superpowers/specs/2026-12-27-engineer-does-the-work-design.md) says why.
 
 ### Which model thinks
 

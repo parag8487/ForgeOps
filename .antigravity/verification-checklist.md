@@ -14,7 +14,7 @@ Before marking ANY leaf as complete, you MUST verify:
    - Property tests pass (if applicable)
 
 3. Record-Keeping:
-   - LEARNING-JOURNAL.md updated (what/why/rejected/cost)
+   - docs/history/learning-journal.md updated (what/why/rejected/cost)
    - PROGRESS.md updated with evidence column filled
    - .antigravity/session-state.json updated
    - Commit with leaf number in message

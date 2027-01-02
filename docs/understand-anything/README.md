@@ -6,7 +6,7 @@ An interactive map of this repository, generated with
 
 > **This graph shows the project of 2026-08-19.** The engineer that plans deployments, AWS, rules of one's own, incidents
 > and most of what the pages show today came later and are not in it. For what is there now, read
-> [the architecture](../architecture.md). The graph itself is not in the repository either:
+> [the architecture](../architecture/overview.md). The graph itself is not in the repository either:
 > what the viewer opens is made on your computer first, as [Regenerate it](#regenerate-it) says.
 
 | Field          | Value                                                                                     |

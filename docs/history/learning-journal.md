@@ -48,11 +48,11 @@ mutating pre-commit hook and still scanned by Gitleaks.
 Below them sit the specs, which are the _binding_ documents:
 `.antigravity/specs/phase-0-foundation/{design.md,tasks.md}` and
 `.antigravity/specs/phase-1-mvp-core/{design.md,tasks.md}`. `PROGRESS.md` is the durable progress
-record, updated in the same commit as the work it describes. `REVIEW-PHASE-0.md` is an
+record, updated in the same commit as the work it describes. `docs/history/review-phase-0.md` is an
 untracked, append-only merge-gating review of the Phase 0 pull request; chapter 5 is mostly
 about what it found.
 
-`docs/development.md` is the project's build-rules home, `docs/architecture.md`,
+`docs/development.md` is the project's build-rules home, `docs/architecture/overview.md`,
 `docs/api.md` and `docs/deployment.md` cover their titles, and `.antigravity/steering/*.md` are
 standing instructions that every agent session in this workspace inherits.
 
@@ -2877,7 +2877,7 @@ retired in favour of running **pre-commit itself**, hash-installed from
 `requirements-tools.lock`: findings 46 and 52 were both a hand-written stand-in drifting from the
 hook it stood in for, and the only way to stop that recurring is to stop having a stand-in. The
 first run of the real hook set immediately found something all three substitutes had missed —
-prettier rewriting `docs/LEARNING-JOURNAL.md`, because an unbackticked `OIDC_ISSUER` paired its
+prettier rewriting `docs/history/learning-journal.md`, because an unbackticked `OIDC_ISSUER` paired its
 underscore with a later `_different_` and produced `OIDC*ISSUER`.
 
 What it costs: the entry points are PowerShell, so they are Windows-only, and CI remains the
@@ -3422,7 +3422,7 @@ production function, and asserts the value is visible inside the transaction **a
 next transaction on the same pooled connection** — which is what actually proves `SET LOCAL`
 semantics rather than merely `SET`.
 
-And here is the sting: `REVIEW-PHASE-0.md` listed this line under **VERIFIED CORRECT** —
+And here is the sting: `docs/history/review-phase-0.md` listed this line under **VERIFIED CORRECT** —
 "`hnsw.ef_search` is transaction-scoped: `core/db.py:90` uses `SET LOCAL`, not `SET`." The
 review read the code, checked the property it cared about (transaction scope), and confirmed
 it. It was right about scope and wrong about whether the statement could run at all. A careful
@@ -4260,7 +4260,7 @@ convention. `FO-SEC001` is a mechanism.
 **And then this document became the next instance of the same defect.** The first draft of the
 entry you are reading quoted all three literals, because quoting them felt like better
 teaching. A later session's mandated pre-push grep found five high-risk hits in
-`docs/LEARNING-JOURNAL.md` and correctly refused to push. `gitleaks` was clean, which is
+`docs/history/learning-journal.md` and correctly refused to push. `gitleaks` was clean, which is
 exactly the trap: `gitleaks` scores likelihood, and the rule in `secret-safety.md` is about
 _shape_, because a scanner cannot read intent and neither can a reviewer at a glance. This
 repository already collected GitGuardian incident 35267706 for a placeholder that was equally
@@ -4282,7 +4282,7 @@ commit's blob still carried all five shapes.
 
 That distinction matters because **GitHub secret scanning and GitGuardian read each pushed
 commit individually, not the range's net diff.** There is direct precedent in this
-repository: `REVIEW-PHASE-0.md` Pass 2 found GitGuardian red on a pull-request head because an
+repository: `docs/history/review-phase-0.md` Pass 2 found GitGuardian red on a pull-request head because an
 earlier commit still carried a JWT-shaped literal the tip had already removed, and the review's
 recommendation was to squash so the offending blob never reached `main`.
 
@@ -5597,7 +5597,7 @@ careful.
 - **Q-properties.** Four are implemented: `Q-27`, `Q-19`, `Q-20` and `Q-30`. The other
   twenty-seven are pending task leaves and are therefore **not implemented and not
   verified**.
-- **Phase 0's release chain.** `REVIEW-PHASE-0.md` states in five places that the reviewer did
+- **Phase 0's release chain.** `docs/history/review-phase-0.md` states in five places that the reviewer did
   not independently verify the `v0.0.1-rc3` artifacts, signatures, SBOMs or attestations —
   `cosign`, `syft` and `goreleaser` were not installed on that host. `PROGRESS.md` records a
   separate off-runner verification of all 94 assets which did succeed. Both statements are
@@ -5799,9 +5799,9 @@ drives them through the real entry point. May substitute a transport; never a co
 ## 12. December 2026: one engineer, AWS, and what a real model taught
 
 Chapters 2 to 11 describe July and August and stay as they were. This chapter says what has changed since, and why.
-[How a deployment is made](architecture.md#how-a-deployment-is-made) describes the result, and the two designs
-([the engine](superpowers/specs/2026-12-22-senior-engineer-planner-design.md),
-[AWS](superpowers/specs/2026-12-23-aws-design.md)) keep every decision.
+[How a deployment is made](../architecture/overview.md#how-a-deployment-is-made) describes the result, and the two designs
+([the engine](../superpowers/specs/2026-12-22-senior-engineer-planner-design.md),
+[AWS](../superpowers/specs/2026-12-23-aws-design.md)) keep every decision.
 
 ### One engine instead of two pipelines
 
@@ -6101,7 +6101,7 @@ every path each 50 ms finds a jump that one look at a picture does not.
 - Whether lessons make deployments better. It is counted, and the numbers are small.
 - Containers, databases, load balancers and CloudFront in a real AWS account. A function ran in one.
 - A whole run to several places with Vercel and GitHub in real accounts.
-- What comes next is at the top of [`PROGRESS.md`](../PROGRESS.md).
+- What comes next is at the top of [`PROGRESS.md`](../../PROGRESS.md).
 
 ## Appendix — how to keep this journal current
 

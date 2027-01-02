@@ -10,7 +10,7 @@ Reassignment discards `spec`'s signature enforcement, so the doubles implemented
 the contract the *caller* wanted while the real collaborators implemented a
 different one. Neither type checking nor coverage could see it, because
 collaborators arrive by constructor injection and the call sites dispatch
-dynamically. `REVIEW-PHASE-0.md` Pass 4 / Pass 8 recorded it; D-23 records it as
+dynamically. `docs/history/review-phase-0.md` Pass 4 / Pass 8 recorded it; D-23 records it as
 the phase's main lesson.
 
 The rule that makes this fixture non-negotiable

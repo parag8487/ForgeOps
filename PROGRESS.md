@@ -8,9 +8,40 @@ commit as the work it describes, so a fresh clone answers "where are we?" withou
 history. Task statuses are exactly `done`, `in-progress` or `pending`; phase statuses are
 exactly `completed`, `in-progress`, `not-started` or `blocked`.
 
+### 2027-01-02: `v0.3.0`, for every computer
+
+A review of the whole project, and everything it found. Then the setup and the agent were run on computers that had never seen
+ForgeOps, which found more than the review.
+
+- **An agent stays connected** (`agent/internal/session/renew.go`). Its certificate ran out a day after the pairing, and nothing had
+  ever renewed it, although the server could. It lives for a week now and is renewed after a quarter of that, over the connection that is
+  there. The one before is taken until the new one was used once, because an answer can get lost.
+- **It goes on with another project with one click** (`agents/take_over_routes.py`, `project.serve`, migration 0048). Seven of thirteen
+  jobs of the engineer that were stopped had stopped at "connect your computer". Only the person who connected a computer can hand it
+  over. The agent looks at the folder itself, and `AGENT_STAY_WITH_PROJECT` turns it off.
+- **It starts with the computer** on Windows, macOS and Linux, and one runs at a time.
+- **"unauthenticated" on other computers**: what the server said about its address was overruled by a guess, which was wrong wherever
+  other ports are used.
+- **The setup had stopped on Ubuntu 22.04 since 2026-10-15**: an automatic clean-up replaced what Python 3.10 knows. On ARM servers it
+  stopped at Inngest, whose image for ARM carries a Debian for Intel, and OPA existed for Intel only. On a Mac it looked for `apt`, and the
+  command for the agent did not work in zsh. All of them run in `.github/workflows/setup-ci.yml` now, each week.
+- **The audit of the website's packages on GitHub had never looked** since 2026-10-05: `pnpm audit --ignore` only writes the exception
+  down and ends with 0. Next.js is 16.4.6, 68 known holes became 2 of medium weight, and both audits run without an exception.
+- **No disk is shared with the containers** by an installation. `scripts/share-disk.py` shares one of Windows for reading, with the private
+  folders of every home covered. A project is never a whole disk, a folder of the system, a home folder or a place of keys.
+- **A server that is away is said**, instead of showing the sign-in page, and the page goes on by itself. Errors say what to do and can be
+  tried again. The pages speak plainer English, and light is the default look.
+- **Vercel begins with the first place** (`deployments/alongside.py`), because it builds on its own computers. Docker and Cloudflare are
+  both built on the user's and stay one after the other, and GitHub gets the files last, after every repair.
+- **One number for everything.** The application had called itself 2.4.0 while its releases were v0.2.x.
+- **The documents are sorted** into `docs/`, with [an index](docs/README.md). The README says how to install on each system.
+
+Open: the folder check of the engineer works on Windows only, because a path of Linux or macOS does not say which computer it is on. The
+setup for Windows runs on GitHub without Docker, which cannot run Linux containers there.
+
 ### 2027-01-02: what the first real use of the new pages showed
 
-Not released and not on `main` yet. The owner deployed one project to several places and reported what went wrong.
+Released with `v0.3.0`. The owner deployed one project to several places and reported what went wrong.
 
 - **The engineer understands what is meant** (`core/repository_names.py`, `engineer/catalogue.py`, `engineer/job_routes.py`). "My
   portfolio from GitHub" had become an empty project. It looks on GitHub first, a correction is read together with the request before
@@ -396,7 +427,7 @@ The designs are
   repository, and closes the one it made earlier. The scripted model of those tests has a compose file of its own,
   `docker-compose.scripted-ai.yml`, which setup does not load.
 - **The documents describe the code as it is now**: the README, the architecture and deployment pages, the descriptions at
-  the root, the module pages, the API reference and [chapter 12 of the learning journal](docs/LEARNING-JOURNAL.md).
+  the root, the module pages, the API reference and [chapter 12 of the learning journal](docs/history/learning-journal.md).
 
 What was open on that day is dealt with above, or named there.
 
@@ -2162,7 +2193,7 @@ the work exists is not visible to any check that only inspects `done` rows.
 
 ## Phase 1 leaf evidence
 
-This table **covers leaves 1.1 to 9.2 (68 rows)**, and the rule is the one `REVIEW-PHASE-0.md`
+This table **covers leaves 1.1 to 9.2 (68 rows)**, and the rule is the one `docs/history/review-phase-0.md`
 asked for: **evidence names a test node id, a CI run id, or the output of a command that was
 actually run — never a source-file path.** A row whose only evidence would be "the file
 exists" stays `pending`.
@@ -2504,7 +2535,7 @@ Ten further capabilities had tested endpoints and no UI at all and are now surfa
 create, scan state and the exact command, mint a pairing code, revoke a device, device detail, the
 codebase explorer, audit chain verification, change-set revert, the plan analyzer and model tier
 health. The full ledger, including the six routes deliberately NOT surfaced and the reason for
-each, is in `docs/architecture-phase-0-1-as-built.md` under "The browser's reach".
+each, is in `docs/history/architecture-phase-0-1.md` under "The browser's reach".
 
 Two live fabrications were removed in the same pass, and both had passing tests over them:
 `POST /policies/{id}/test` synthesised an allow/deny when `opa` was absent (its test asserted the
@@ -2550,7 +2581,7 @@ are enforced against both.
 | Q-21     | `backend/tests/property/test_q21_template_validity.py`                                                                                 | Corrupt one template so it carries a placeholder the renderer never substitutes                                          | done   |
 | Q-22     | `backend/tests/property/test_q22_changeset_state_legality.py`                                                                          | Let an already-approved change-set be approved again, so a terminal state stops absorbing                                | done   |
 | Q-23     | `agent/internal/fileops/q23_property_test.go`                                                                                          | Drop the deletion lines from the rendered diff (`overlays/q23_deletions_dropped.go`)                                     | done   |
-| Q-24     | `backend/tests/property/test_q24_secret_absence.py`                                                                                    | Empty the redaction pattern list (the experiment `REVIEW-PHASE-0.md` Pass 8 ran)                                         | done   |
+| Q-24     | `backend/tests/property/test_q24_secret_absence.py`                                                                                    | Empty the redaction pattern list (the experiment `docs/history/review-phase-0.md` Pass 8 ran)                            | done   |
 | Q-25     | `agent/internal/scanner/grammars/q25_property_test.go`                                                                                 | Skip digest verification when the blob loads successfully (`overlays/q25_verification_skipped.go`)                       | done   |
 | Q-26     | `backend/tests/property/test_q26_sse_well_formedness.py`                                                                               | Terminate frames with a single newline instead of the blank line SSE requires                                            | done   |
 | Q-27     | `backend/tests/property/test_q27_tier_provenance.py`                                                                                   | Hard-code the tier map in the lifespan and ignore the path                                                               | done   |
