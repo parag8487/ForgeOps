@@ -26,7 +26,7 @@ import uuid
 from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
@@ -58,13 +58,13 @@ from ..core.plan_store import PlanState, create_plan, is_for_this_code, list_pla
 from ..core.project_dossier import ProjectDossier, load_project_dossier, project_fingerprint
 from ..core.project_source import project_source
 from ..core.readiness_snapshot import readiness_snapshot
-from ..core.repository_names import comes_from_github, repositories_said
+from ..core.repository_names import comes_from_github, repositories_said, speaks_of_github
 from ..core.rule_port import RulesUnavailableError
 from ..core.running_port import RunningPort
 from ..core.sse import SSEEventType
 from ..core.structured_output import complete_when_available
 from ..core.tenancy import load_visible_project, tenant_clause, tenant_params
-from .acting import AsItIsWritten, question_of, visible_part
+from .acting import AsItIsWritten, question_of, visible_part, wants_something
 from .aws import accounts_text, closed_services
 from .checks import answer_problems, decided_anew, fill_recommended, to_carry_out
 from .diagnosis import (
@@ -98,6 +98,12 @@ from .watching import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: Said when an answer wanted something done and no job came of it.
+NOT_BEGUN: Final = (
+    "I could not turn that into steps, so nothing has begun. Say it once more, in this order: which project, where it "
+    "goes, and the folder if it matters."
+)
 
 router = APIRouter(prefix="/api/v1", tags=["engineer"], dependencies=[Depends(require_principal)])
 
@@ -1123,6 +1129,10 @@ async def ask(body: AskRequest, request: Request, principal: PrincipalDep, sessi
     around = await _around(session, principal, body.project_id)
     if comes_from_github(body.question):
         around += _on_their_github(body.question, await their_repositories(request.app.state, session, principal))
+    elif not speaks_of_github(
+        "\n".join([line.text for line in body.history if line.who == "user"][-4:] + [body.question])
+    ):
+        around += "\nThey did not say that it is on GitHub: it is one of their projects in ForgeOps, and no repository is fetched.\n"
     await session.commit()
     prompt = answer_instruction(
         situation,
@@ -1165,10 +1175,14 @@ async def ask(body: AskRequest, request: Request, principal: PrincipalDep, sessi
                         principal=principal,
                         project_id=body.project_id,
                         state=request.app.state,
+                        said_before=[line.text for line in body.history if line.who == "user"][-4:],
                     )
                     await own.commit()
                 question = question_of(result.content) if job is None else None
                 answer = visible_part(result.content) or ("" if question else "I am on it.")
+                if job is None and wants_something(result.content):
+                    # Its words promise what it could not put into steps. Nobody should wait for that.
+                    answer = NOT_BEGUN
                 stream.send(
                     SSEEventType.COMPLETE, {"state": "done", "answer": answer, "job": job, "question": question}
                 )

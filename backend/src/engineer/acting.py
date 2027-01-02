@@ -13,6 +13,10 @@ FENCE: Final = "```do"
 _BLOCK: Final = re.compile(r"```do\s*\n(.*?)(?:```|\Z)", re.S)
 
 
+#: A folder of Windows is often written as it is spoken, with one backslash, where JSON wants every backslash twice.
+_LONE_BACKSLASH: Final = re.compile(r'\\\\|\\"|\\')
+
+
 def visible_part(answer: str) -> str:
     """The answer without the block."""
     return answer.split(FENCE, 1)[0].rstrip()
@@ -45,11 +49,25 @@ def block_of(answer: str) -> dict[str, Any] | None:
     match = _BLOCK.search(answer)
     if match is None:
         return None
-    try:
-        wanted = json.loads(match.group(1).strip())
-    except ValueError:
-        return None
-    return wanted if isinstance(wanted, dict) else None
+    written = match.group(1).strip()
+    for text in (written, _LONE_BACKSLASH.sub(lambda found: "\\\\" if found[0] != '\\"' else found[0], written)):
+        try:
+            wanted = json.loads(text)
+        except ValueError:
+            continue
+        return wanted if isinstance(wanted, dict) else None
+    return None
+
+
+def wants_something(answer: str) -> bool:
+    """It has an order at its end, and not only words or a question."""
+    wanted = block_of(answer)
+    return is_unreadable(answer) if wanted is None else bool(wanted.get("steps"))
+
+
+def is_unreadable(answer: str) -> bool:
+    """It wants something done and nobody can read what. Its words promise it all the same, so it has to be asked again."""
+    return _BLOCK.search(answer) is not None and block_of(answer) is None
 
 
 def question_of(answer: str) -> dict[str, Any] | None:

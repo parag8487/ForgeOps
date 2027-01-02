@@ -318,7 +318,7 @@ async def test_the_repository_is_the_one_on_github_that_the_words_describe(
     provider.answers = [
         do({"do": "add_project", "with": {"repository": "project code review platform", "folder": folder}})
     ]
-    job = (await browser.ask("get the project code review platform from github", None))["job"]
+    job = (await browser.ask(f"get the project code review platform from github into {folder}", None))["job"]
     assert [one["label"] for one in job["steps"]] == [f"Get me/Code_review_platform from GitHub into {folder}"]
 
     # Two could be meant, so they choose, and nothing is guessed.
@@ -331,7 +331,7 @@ async def test_the_repository_is_the_one_on_github_that_the_words_describe(
     assert chosen["now"]["calls"][0]["body"]["repo_full_name"] == "me/code-review-old"
 
     provider.answers = [do({"do": "add_project", "with": {"repository": "weather station"}})]
-    job = (await browser.ask("get my weather station", None))["job"]
+    job = (await browser.ask("get my weather station from github", None))["job"]
     view = await browser.go(job["id"], word="start")
     assert "None of your repositories on GitHub is called 'weather station'" in view["now"]["say"]
 
@@ -735,6 +735,87 @@ async def test_my_portfolio_from_github_is_not_an_empty_project_called_projject(
     assert view["now"]["calls"][0]["body"] == {"repo_full_name": "me/Portfolio", "parent_directory": folder}
 
 
+async def test_a_correction_stays_with_what_was_asked_for_also_when_a_project_is_made_up(
+    browser: Browser, provider: Provider, readiness_app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await link_github(readiness_app, user_id=USER, tenant_id=TENANT, login="me", token="t")
+    _on_github(readiness_app, monkeypatch, "me/testing-on-portfolio", "me/Portfolio", "me/garden")
+    folder = f"C:\\tmp\\{uuid.uuid4().hex[:8]}\\New folder"
+    places = "this computer, vercel, cloudflare, github"
+    provider.answers = [
+        do(
+            {"do": "add_project", "with": {"name": "projject", "folder": folder}},
+            {"do": "deploy", "with": {"where": f"{places}, aws"}},
+        ),
+        # Word for word what the model made of the correction. Nobody has a project of that name.
+        do(
+            {"do": "use_project", "with": {"project": "projject"}},
+            {"do": "deploy", "with": {"where": places, "repository": "testing", "mode": "manual"}},
+        ),
+    ]
+    await browser.ask(WANTED.format(folder), None)
+    told = (await browser.ask("no not aws, and do it step by step", None))["job"]["understood"]
+    assert (told["from_github"], told["folder"], told["repository"]) == ("me/Portfolio", folder, "testing-on-portfolio")
+    assert [one["id"] for one in told["places"]] == ["computer", "vercel", "cloudflare", "github"]
+    assert told["way"] == "steps"
+    # The next test begins without a sentence before it.
+    await _sql(readiness_app, "DELETE FROM engineer_jobs WHERE user_id = :u RETURNING id", u=USER)
+
+
+async def test_an_order_nobody_can_read_is_asked_for_again_and_not_only_promised(
+    browser: Browser, provider: Provider, project_id: str
+) -> None:
+    again = {"steps": [{"do": "deploy", "with": [{"name": "where", "value": "vercel"}]}]}
+    provider.answers = ['I am deploying it.\n\n```do\n{"steps": [{"do": "deploy", \n```', json.dumps(again)]
+    job = (await browser.ask("deploy it to vercel", project_id))["job"]
+    assert [one["id"] for one in job["understood"]["places"]] == ["vercel"]
+
+
+async def test_github_is_not_looked_at_unless_it_was_said(
+    browser: Browser, provider: Provider, readiness_app: Any, monkeypatch: pytest.MonkeyPatch, project_id: str
+) -> None:
+    """A project that is not there is asked for. What fits on GitHub is taken only after somebody said to look there."""
+    await link_github(readiness_app, user_id=USER, tenant_id=TENANT, login="me", token="t")
+    _on_github(readiness_app, monkeypatch, "me/Folio-site", "me/garden")
+    _repository_on_github(monkeypatch, readiness_app)
+    provider.answers = [
+        do(
+            {"do": "add_project", "with": {"repository": "me/Folio-site"}},
+            {"do": "deploy", "with": {"where": "vercel"}},
+        )
+    ]
+    job = (await browser.ask("deploy my folio site to vercel", project_id))["job"]
+    assert not any("GitHub" in one["label"] and one["label"].startswith("Get ") for one in job["steps"]), job["steps"]
+    assert "They did not say that it is on GitHub" in provider.prompts[0]
+    view = await browser.go(job["id"], word="start")
+    now = view["now"]
+    assert now["kind"] == "ask" and "You have no project called 'Folio-site' in ForgeOps" in now["say"], now
+    assert [one["label"] for one in now["choices"]][-2:] == ["Look on my GitHub", "Stop"]
+    view = await browser.go(job["id"], word="github")
+    assert view["now"]["calls"][0]["body"]["repo_full_name"] == "me/Folio-site", view["now"]
+
+
+async def test_a_repository_that_is_not_there_is_asked_for(
+    browser: Browser, provider: Provider, readiness_app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await link_github(readiness_app, user_id=USER, tenant_id=TENANT, login="me", token="t")
+    _on_github(readiness_app, monkeypatch, "me/garden", "me/kitchen")
+    provider.answers = [
+        do({"do": "add_project", "with": {"repository": "spaceship"}}, {"do": "deploy", "with": {"where": "vercel"}})
+    ]
+    job = (await browser.ask("deploy spaceship from github to vercel", None))["job"]
+    now = (await browser.go(job["id"], word="start"))["now"]
+    assert now["kind"] == "ask" and [one["label"] for one in now["choices"]] == ["me/garden", "me/kitchen", "Stop"]
+
+
+async def test_it_does_not_promise_what_it_could_not_begin(
+    browser: Browser, provider: Provider, project_id: str
+) -> None:
+    provider.answers = ["I am deploying it now.\n\n```do\nnothing anybody can read\n```", "no json", "no json either"]
+    said = await browser.ask("do the thing", project_id)
+    assert said["job"] is None and "nothing has begun" in said["answer"] and "I am deploying" not in said["answer"]
+
+
 async def test_an_empty_folder_sends_the_engineer_to_github_and_not_the_user_to_their_files(
     browser: Browser, provider: Provider, readiness_app: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -745,15 +826,18 @@ async def test_an_empty_folder_sends_the_engineer_to_github_and_not_the_user_to_
     project = await _emptied(readiness_app, folder, "portfolio")
     provider.answers = [do({"do": "deploy", "with": {"where": "this computer"}})] * 2
     # When it is said, nobody has to fail first.
-    told = (await browser.ask("deploy my portfolio on my pc", project))["job"]
+    told = (await browser.ask("deploy my portfolio from github on my pc", project))["job"]
     assert told["steps"][0]["label"] == f"Get me/Portfolio from GitHub into {folder}"
     job = (await browser.ask("deploy it on my pc", project))["job"]
     view = await browser.run(job["id"], word="start")
+    # Nobody said GitHub this time, so what fits is offered and not simply fetched.
+    assert view["now"]["kind"] == "ask" and f"There is nothing in {folder}" in view["now"]["say"], view["now"]
+    assert [one["label"] for one in view["now"]["choices"]] == ["me/Portfolio", "Stop"]
+    assert not any("repository" in path for _, path in browser.calls)
+    view = await browser.run(job["id"], word="r0")
     assert len(provider.prompts) == 2, "nothing of this needs a model"
-    steps = {one["label"]: one for one in view["steps"]}
-    fetched = steps[f"Get me/Portfolio from GitHub into {folder}"]
-    assert fetched["state"] == "done" and fetched["because"] == "The folder on your computer is empty.", view["steps"]
-    assert "me/Portfolio is on your GitHub, so I get it from there." in view["steps"][0]["say"], view["steps"][0]
+    fetched = next(one for one in view["steps"] if one["because"] == "The folder on your computer is empty.")
+    assert fetched["state"] == "done", view["steps"]
     assert ("PUT", f"/projects/{project}/repository") in browser.calls
     [row] = await _sql(readiness_app, "SELECT name, path, settings FROM projects WHERE id = :p", p=uuid.UUID(project))
     assert (row.name, row.path, row.settings["clone_state"]) == ("Portfolio", folder, "awaiting_clone")

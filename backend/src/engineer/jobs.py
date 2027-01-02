@@ -96,6 +96,7 @@ async def make_job(
     """What the user asked for goes at once when nothing in it needs the one yes. Everything else waits for a press on Start."""
     steps = with_what_it_needs(draft.steps, await what_is_there(session, user_id, tenant_id, project_id))
     # What asks for its own press when its turn comes needs no Start before it.
+    name = project_id and await session.scalar(text("SELECT name FROM projects WHERE id = :p"), {"p": project_id})
     at_once = draft.asked and all(one["care"] != "yes" for one in steps)
     job = Job(
         id=uuid.uuid4(),
@@ -105,7 +106,7 @@ async def make_job(
         goal=draft.goal,
         question=redact_secrets(question)[:4000],
         status="running" if at_once else "proposed",
-        document={"steps": steps, "at": 0, "errors": 0},
+        document={"steps": steps, "at": 0, "errors": 0, "project_name": str(name or "")},
     )
     await session.execute(
         text(
@@ -454,7 +455,7 @@ def understood(job: Job) -> dict[str, Any] | None:
     where = places_named(args.get("where", ""))[0]
     return {
         "from_github": source.get("repository", ""),
-        "project": source.get("project", ""),
+        "project": source.get("project", "") or ("" if came else job.document.get("project_name", "")),
         "folder": source.get("folder", ""),
         "places": [{"id": one, "name": BY_ID[one].label.split(",")[0]} for one in where],
         "repository": args.get("repository", "") if "github" in where else "",

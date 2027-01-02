@@ -26,7 +26,7 @@ import { RunLog } from "./RunLog";
 import type { Deployment } from "./DeploymentDashboard";
 import { InfrastructurePlan } from "./InfrastructurePlan";
 import { WhereItIs } from "./WhereItIs";
-import { buildRunLineModel, toLineStatus } from "./run-line";
+import { BUILD, buildRunLineModel, toLineStatus } from "./run-line";
 import {
   formatElapsedTime,
   isActive,
@@ -132,14 +132,18 @@ export function RunView({
   const mine = steps.filter((step) => step.kind === "manual");
 
   // Build nodes, states, and optional repair loop from the shared honest run-line model.
-  const { trunkDefs, afterDefs, placeDefs, lineStates, loopState } = useMemo(
+  const { trunkDefs, placeDefs, lineStates, loopState } = useMemo(
     () => buildRunLineModel(run, repairs, now),
     [run, repairs, now],
   );
 
   const placeIds = useMemo(() => placeDefs.map((one) => one.id), [placeDefs]);
   useForgeMoments(stageRef, forgeRef, run.id, lineStates, placeIds, run.status === "succeeded");
-  const here = picked ?? stepNow(run);
+  // Build is a part of a delivery: what there is to read about it stands there.
+  const inside = picked === BUILD ? (run.build?.stage ?? null) : picked;
+  const here = inside ?? stepNow(run);
+  const building = run.build?.status === "running" || run.build?.status === "failed";
+  const marked = picked === BUILD || (!picked && building && here === run.build?.stage);
 
   const dashes: StageDash[] = stages.map((s) => ({
     id: s.stage_name,
@@ -149,7 +153,7 @@ export function RunView({
 
   const stepByDelta = (delta: -1 | 1) => {
     if (dashes.length === 0) return;
-    const idx = picked ? dashes.findIndex((d) => d.id === picked) : -1;
+    const idx = inside ? dashes.findIndex((d) => d.id === inside) : -1;
     if (idx === -1) {
       setPicked(delta > 0 ? dashes[0].id : dashes[dashes.length - 1].id);
       return;
@@ -277,10 +281,9 @@ export function RunView({
             key={run.id}
             steps={trunkDefs}
             places={placeDefs}
-            after={afterDefs}
             states={lineStates}
             loop={loopState}
-            selectedId={here}
+            selectedId={marked ? BUILD : here}
             onPick={(id) => setPicked(picked === id ? null : id)}
             onLightsRef={lightsRef}
           />
@@ -288,8 +291,8 @@ export function RunView({
 
         <StageFooter
           dashes={dashes}
-          selectedId={picked}
-          onSelect={(id) => setPicked(picked === id ? null : id)}
+          selectedId={inside}
+          onSelect={(id) => setPicked(inside === id ? null : id)}
           onStep={stepByDelta}
           onNow={() => setPicked(null)}
           canApprove={Boolean(unconfirmed || workedOut)}
@@ -405,7 +408,7 @@ export function RunView({
           <RunLog
             lines={log}
             titleOf={(stage) => stageTitle(stage, steps)}
-            stage={picked}
+            stage={inside}
             onStage={setPicked}
           />
           <AskAboutRun projectId={projectId} failed={run.status === "failed"} />
@@ -421,7 +424,7 @@ export function RunView({
             {stages.map((stage) => {
               const links = stageLinks(stage);
               const title = stageTitle(stage.stage_name, steps);
-              const isPicked = picked === stage.stage_name;
+              const isPicked = inside === stage.stage_name;
               const statusColor =
                 stage.status === "failed"
                   ? "bg-bad"

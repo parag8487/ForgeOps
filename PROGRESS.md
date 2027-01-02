@@ -15,6 +15,9 @@ Not released and not on `main` yet. The owner deployed one project to several pl
 - **The engineer understands what is meant** (`core/repository_names.py`, `engineer/catalogue.py`, `engineer/job_routes.py`). "My
   portfolio from GitHub" had become an empty project. It looks on GitHub first, a correction is read together with the request before
   it, the last word about a place counts ("no, not AWS"), and both ways, "Automatic" and "Step by step", are carried out by it.
+- **GitHub is looked at only when somebody speaks of it.** Without that, the project is one of those in ForgeOps, and when none has
+  that name it asks: one of them, or "Look on my GitHub". With it, one clear match is taken, and several or none are asked for. Folders,
+  places and projects that only the model named are left out. An order it could not read is no longer promised.
 - **It asks with options when it is not sure.** A question of its own has a button for each answer, several can be ticked where several
   can be true, and what was said before still counts. Nobody said where: it asks, with your own computer ticked already.
 - **It knows every page** (`engineer/website.py`), and a test compares that list with the menu.
@@ -31,8 +34,11 @@ Not released and not on `main` yet. The owner deployed one project to several pl
 - **A project shows its own containers only** (`hostops/own.py`). The whole computer had been listed, ForgeOps itself included, with a
   button to remove each. Removing one takes its deployment down, and the page says how an action ended and not only that it was sent.
 - **Taking something down removes its images as well** (agent, in the next release).
-- **The line of a deployment** keeps its names inside the card, draws "Verify" after the places, and is painted in layers, so a waiting
-  way never cuts through one that glows. A finished step glides to its end, and nothing moves aside when a time gets longer.
+- **Build is a step of the line again** (`deployments/build_step.py`). It had been lost when the two engines became one. Its percentage,
+  beginning and end come from Docker's own output, a failed one is red while it is repaired, and it is there only when something is
+  built here. The last look at the places is no step of the line any more.
+- **The line of a deployment** keeps its names inside the card ("Docker") and has room below the last place. It is painted in layers, so
+  a waiting way never cuts through one that glows, and a finished step glides to its end instead of jumping there.
 
 ### 2026-12-31: the whole interface, built again
 

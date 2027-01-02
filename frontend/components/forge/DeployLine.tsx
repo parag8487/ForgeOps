@@ -18,7 +18,6 @@ import {
 
 export type { ForgeLight, LineLoopState, LineNodeDef, LineNodeState, LineStatus };
 
-const NONE: readonly LineNodeDef[] = [];
 const WAITS: LineNodeState = { st: "wait", p: 0 };
 /** A time under a place grows from "9s" to "1h 12m 34s", and the line must not move while it does. */
 const LETTERS_OF_A_TIME = 10;
@@ -30,7 +29,6 @@ const LETTERS_OF_A_TIME = 10;
 export function DeployLine({
   steps,
   places,
-  after = NONE,
   states,
   loop = null,
   compact = false,
@@ -44,8 +42,6 @@ export function DeployLine({
 }: {
   steps: readonly LineNodeDef[];
   places: readonly LineNodeDef[];
-  /** What happens once it is at its places: the lines meet again and go on to it. */
-  after?: readonly LineNodeDef[];
   states: Readonly<Record<string, LineNodeState>>;
   loop?: LineLoopState | null;
   compact?: boolean;
@@ -83,22 +79,14 @@ export function DeployLine({
     compact ? 0 : LETTERS_OF_A_TIME,
     ...places.map((one) => one.name.length),
   );
-  const loopOver = !compact && after.some((one) => one.id === loop?.fromId);
   const g = useMemo(
-    () =>
-      computeGeometry(width, steps.length, places.length, {
-        compact,
-        height,
-        after: after.length,
-        letters,
-        loopOver,
-      }),
-    [width, steps.length, places.length, compact, height, after.length, letters, loopOver],
+    () => computeGeometry(width, steps.length, places.length, { compact, height, letters }),
+    [width, steps.length, places.length, compact, height, letters],
   );
 
   // Track previous statuses inside an effect and add the cooling animation class on run -> done.
   useEffect(() => {
-    const ids = [...steps, ...places, ...after].map((one) => one.id);
+    const ids = [...steps, ...places].map((one) => one.id);
     const nextPrev: Record<string, LineStatus> = {};
     for (const id of ids) {
       const curr = states[id]?.st ?? "wait";
@@ -119,7 +107,7 @@ export function DeployLine({
       nextPrev[id] = curr;
     }
     prevRef.current = nextPrev;
-  }, [steps, places, after, states]);
+  }, [steps, places, states]);
 
   useEffect(() => {
     if (!onLightsRef) return;
@@ -127,18 +115,18 @@ export function DeployLine({
       measureLightsAgainstStage(
         svgRef.current,
         boxRef.current,
-        { ...g, pl: [...g.pl, ...g.ends] },
+        g,
         steps,
-        [...places, ...after],
+        places,
         states,
         loop,
         segRefs.current,
       );
-  }, [onLightsRef, steps, places, after, states, loop, g]);
+  }, [onLightsRef, steps, places, states, loop, g]);
 
   const loopPath = useMemo(
-    () => computeLoopPath(loop, steps, g, compact, after),
-    [loop, steps, g, compact, after],
+    () => computeLoopPath(loop, steps, g, compact),
+    [loop, steps, g, compact],
   );
 
   const canPick = (id: string) =>
@@ -149,8 +137,6 @@ export function DeployLine({
     d: string;
     st: LineStatus;
     p: number;
-    /** From a place to where the lines meet again. */
-    onward?: boolean;
   }
 
   const segments: Segment[] = [
@@ -163,21 +149,6 @@ export function DeployLine({
     ...places.map((place, idx) => {
       const info = states[place.id] ?? WAITS;
       return { id: place.id, d: g.branch(g.pl[idx]), st: info.st, p: info.p };
-    }),
-    // It goes on from a place only when something has arrived there.
-    ...(g.back ? places : []).map((place, idx): Segment => {
-      const there = states[place.id]?.st === "done";
-      return {
-        id: `${place.id} on`,
-        d: g.back!(g.pl[idx]),
-        st: there ? "done" : "wait",
-        p: there ? 1 : 0,
-        onward: true,
-      };
-    }),
-    ...g.ends.map((_, idx) => {
-      const info = states[after[idx].id] ?? WAITS;
-      return { id: after[idx].id, d: g.onward(idx), st: info.st, p: info.p };
     }),
   ];
   const loopSegment: Segment | null =
@@ -218,17 +189,20 @@ export function DeployLine({
             className={cn("ln-base", one.st === "off" && "ghost")}
           />
         ))}
-        {seen.map((one) => (
-          <g key={one.id} filter={`url(#${filterId})`}>
-            <path
-              d={one.d}
-              pathLength={1}
-              className={cn("ln-glow", one.hot && "on")}
-              strokeDasharray={one.head}
-            />
-            <path d={one.d} pathLength={1} className={cn("ln-seek glow", one.seeking && "on")} />
-          </g>
-        ))}
+        {/* One blur over all of them. With one each, a browser shows the glow of one way beside the others as well. */}
+        <g filter={`url(#${filterId})`}>
+          {seen.map((one) => (
+            <g key={one.id}>
+              <path
+                d={one.d}
+                pathLength={1}
+                className={cn("ln-glow", one.hot && "on")}
+                strokeDasharray={one.head}
+              />
+              <path d={one.d} pathLength={1} className={cn("ln-seek glow", one.seeking && "on")} />
+            </g>
+          ))}
+        </g>
         {seen.map((one) => (
           <path
             key={one.id}
@@ -237,14 +211,12 @@ export function DeployLine({
             }}
             d={one.d}
             pathLength={1}
-            className={cn("ln-heat", one.visible && "on", one.hot && "hot", one.onward && "onward")}
+            className={cn("ln-heat", one.visible && "on", one.hot && "hot")}
             strokeDasharray={one.heat}
           />
         ))}
         {seen.map((one) => (
           <g key={one.id}>
-            {/* The whole way to what is worked on stays warm, also while no heat is under way on it. */}
-            <path d={one.d} pathLength={1} className={cn("ln-way", one.st === "run" && "on")} />
             <path d={one.d} pathLength={1} className={cn("ln-seek", one.seeking && "on")} />
             <path
               ref={(el) => {
@@ -269,13 +241,12 @@ export function DeployLine({
   const renderNode = (
     node: LineNodeDef,
     pt: [number, number],
-    where: "under" | "side" | "above",
+    where: "under" | "side",
     kind: "step" | "place",
   ) => {
     const info = states[node.id] ?? { st: "wait" as LineStatus, p: 0 };
     const interactive = canPick(node.id);
-    const side = where !== "under";
-    const above = where === "above";
+    const side = where === "side";
     const k = compact ? 6 : 8;
     const labelText =
       info.st === "wait" && interactiveIds
@@ -321,7 +292,7 @@ export function DeployLine({
         <text
           className="nm"
           x={side ? k + 14 : 0}
-          y={above ? -10 : side ? (sub ? -1 : 4.5) : k + 26}
+          y={side ? (sub ? -1 : 4.5) : k + 26}
           textAnchor={side ? "start" : "middle"}
         >
           {node.name}
@@ -330,7 +301,7 @@ export function DeployLine({
           <text
             className="sub"
             x={side ? k + 14 : 0}
-            y={above ? 19 : side ? 15 : k + 44}
+            y={side ? 15 : k + 44}
             textAnchor={side ? "start" : "middle"}
           >
             {sub}
@@ -380,10 +351,7 @@ export function DeployLine({
           {steps.map((step, idx) =>
             renderNode(step, g.pts[idx], g.tall ? "side" : "under", "step"),
           )}
-          {places.map((place, idx) =>
-            renderNode(place, g.pl[idx], g.back ? "above" : "side", "place"),
-          )}
-          {g.ends.map((end, idx) => renderNode(after[idx], end, g.tall ? "side" : "under", "step"))}
+          {places.map((place, idx) => renderNode(place, g.pl[idx], "side", "place"))}
         </g>
       </svg>
     </div>

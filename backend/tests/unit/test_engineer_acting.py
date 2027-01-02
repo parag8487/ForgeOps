@@ -10,19 +10,23 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from src.engineer.acting import AsItIsWritten, block_of, placeholder, visible_part
+from src.core.repository_names import speaks_of_github
+from src.engineer.acting import AsItIsWritten, block_of, is_unreadable, placeholder, visible_part
 from src.engineer.catalogue import (
     CATALOGUE,
     NOT_DONE,
+    asks_instead_of_guessing,
     draft_of,
     goes_further,
     held_against,
     how_to_act,
     meant_by_name,
+    stays_with_their_projects,
     step,
     taken_from_github,
     way_said,
     with_what_it_needs,
+    without_made_up_folders,
 )
 from src.engineer.right_now import HOW_IT_WORKS
 from src.engineer.solving import NewStep, Rescue, Word, known_remedy, rescue_problems
@@ -441,7 +445,9 @@ CHOOSE = "Get your project from GitHub"
         ("deploy this to vercel", None, "vercel", None),
         ("deploy the shop to vercel", None, "vercel", None),
         ("deploy diet diary to vercel", "Go to the project 'diet-diary'", "vercel", None),
-        ("deploy my portfolio on vercel", "Get me/Portfolio from GitHub", "vercel", None),
+        # Nobody said GitHub, so nothing is looked for there.
+        ("deploy my portfolio on vercel", None, "vercel", None),
+        ("deploy the diet diary repo to vercel", "Go to the project 'diet-diary'", "vercel", None),
         ("deploy my repo Portfolio to aws", "Get me/Portfolio from GitHub", "aws", None),
         (r"take zkvault from my github, put it in D:\work and run it in docker",
          r"Get me/Zk-Vault from GitHub into D:\work", "this computer", None),
@@ -470,7 +476,7 @@ def test_what_people_say_becomes_what_they_mean(
 ) -> None:
     steps = [step("deploy")]
     projects = ["Shop", "e2e-fixture", "Test project 1", "diet-diary"]
-    _ = taken_from_github(said, steps, MINE) or meant_by_name(said, steps, projects, "Shop", MINE)
+    _ = taken_from_github(said, steps, MINE, projects=projects) or meant_by_name(said, steps, projects, "Shop", MINE)
     assert held_against(said, steps) == []
     assert [one["label"] for one in steps[:-1]] == ([first] if first else [])
     assert (steps[-1]["args"].get("where", ""), steps[-1]["args"].get("repository")) == (where, repository)
@@ -486,3 +492,106 @@ def test_what_was_said_last_puts_right_what_was_said_before() -> None:
     other = [step("deploy")]
     taken_from_github(f"{WANTED}\nno, I mean the diet diary from github", other, MINE)
     assert other[0]["args"]["repository"] == "me/diet-diary"
+
+
+def test_a_folder_of_windows_does_not_cost_the_whole_order() -> None:
+    """The backslash stands alone as everybody writes it. The order was dropped for it, and the answer still promised it."""
+    alone = r"""```do
+{"steps": [{"do": "add_project", "with": {"folder": "C:\Users\me\Downloads\New folder", "name": "a \"b\""}}]}
+```""".replace("\\\\", "\\")
+    wanted = block_of(alone)
+    assert wanted is not None
+    assert wanted["steps"][0]["with"] == {"folder": "C:\\Users\\me\\Downloads\\New folder", "name": 'a "b"'}
+    assert is_unreadable("I am on it.\n```do\nnot json\n```") and not is_unreadable("I only say something.")
+    assert not is_unreadable(alone)
+
+
+def test_only_places_somebody_spoke_of_are_gone_to() -> None:
+    def where(sentence: str, wanted: str) -> str:
+        steps = draft_of({"steps": [{"do": "deploy", "with": {"where": wanted}}]}).steps
+        held_against(sentence, steps)
+        return str(steps[0]["args"]["where"])
+
+    assert where("put it on docker and vercel", "this computer, vercel, kubernetes, aws") == "this computer, vercel"
+    assert "cloudflare" in where("put it on vercel and cloudfare", "vercel, cloudflare"), "misspelled, and still meant"
+    assert "this computer" in where("run it on my machine and on vercel", "this computer, vercel")
+
+
+def test_a_folder_with_every_backslash_twice_is_the_same_folder() -> None:
+    steps = draft_of(
+        {"steps": [{"do": "add_project", "with": {"repository": "me/a", "folder": r"C:\Users\me\New folder"}}]}
+    ).steps
+    assert held_against(r"get it into C:\\Users\\me\\New folder", steps) == []
+
+
+@pytest.mark.parametrize(
+    ("said", "github"),
+    [
+        ("deploy my portfolio to vercel", False),
+        ("deploy my portfolio to vercel and push it to github", False),
+        ("put it on github as a private repo named shop", False),
+        ("push this to a new repo called demo", False),
+        ("deploy my portfolio from github", True),
+        ("my portfolio is on github, deploy it", True),
+        ("deploy my portfolio repo to docker", True),
+        ("github se portfolio leke vercel pe daalo", True),
+        ("deploy https://github.com/me/shop", True),
+    ],
+)
+def test_github_is_only_looked_at_when_somebody_speaks_of_it(said: str, github: bool) -> None:
+    assert speaks_of_github(said) is github
+
+
+def test_what_a_model_wants_from_github_unasked_stays_a_project_here() -> None:
+    def after(projects: list[str], open_one: str, **args: str) -> list[str]:
+        steps = [step("add_project", args), step("deploy", {"where": "vercel"})]
+        stays_with_their_projects(steps, projects, open_one)
+        return [f"{one['do']} {one['args'].get('project', one['args'].get('folder', ''))}".strip() for one in steps]
+
+    assert after(["Portfolio", "Shop"], "Shop", repository="me/portfolio") == ["use_project Portfolio", "deploy"]
+    assert after(["Portfolio"], "Portfolio", repository="me/Portfolio") == ["deploy"], "it is open already"
+    assert after(["Shop"], "", repository="me/Portfolio") == ["use_project Portfolio", "deploy"], "and that step asks"
+    assert after(["Shop"], "", name="portfolio") == ["use_project portfolio", "deploy"], (
+        "no empty project is made of a word"
+    )
+    folder = after([], "", repository="me/Portfolio", folder="C:/work/folio")
+    assert folder == ["add_project C:/work/folio", "deploy"], "the folder is on this computer"
+
+
+def test_a_project_nobody_spoke_of_is_asked_for() -> None:
+    def label(said: str) -> str:
+        steps = [step("use_project", {"project": "Shop"}), step("deploy")]
+        asks_instead_of_guessing(steps, said)
+        return str(steps[0]["label"])
+
+    assert label("deploy it to vercel") == "Choose the project"
+    assert label("deploy the shop to vercel") == "Go to the project 'Shop'"
+
+
+def test_my_repo_is_on_github_also_without_the_word() -> None:
+    steps = [step("add_project", {"name": "zk-vault"}), step("deploy")]
+    assert taken_from_github("deploy my repo Zk Vault to docker", steps, MINE)
+    assert steps[0]["args"]["repository"] == "me/Zk-Vault"
+    alone = [step("deploy")]
+    assert not taken_from_github("deploy the repo to vercel", alone, MINE), "the project that is open has one as well"
+
+
+def test_one_of_two_that_fit_is_not_taken_by_a_guess() -> None:
+    steps = [step("add_project", {"repository": "me/chat-server"}), step("deploy")]
+    assert taken_from_github("deploy my chat project from github to vercel", steps, MINE)
+    assert steps[0]["label"] == CHOOSE and steps[0]["kept"]["repositories"] == ["me/chat-server", "me/chat-client"]
+    said = [step("add_project", {"repository": "me/chat-server"}), step("deploy")]
+    assert not taken_from_github("deploy chat server from github", said, MINE)
+    assert said[0]["args"]["repository"] == "me/chat-server"
+
+
+def test_a_folder_nobody_named_is_left_out() -> None:
+    def folder(made: str, said: str, known: tuple[str, ...] = ()) -> str:
+        steps = [step("add_project", {"repository": "me/chat", "folder": made})]
+        without_made_up_folders(steps, said, known)
+        return str(steps[0]["args"].get("folder", ""))
+
+    assert folder("C:/work/chat", "deploy chat from github") == ""
+    assert folder(r"D:\work", r"get chat from github into D:\work") == r"D:\work"
+    assert folder(r"D:\work\chat", r"get chat from github into D:\work") == r"D:\work\chat"
+    assert folder("C:/empty", "deploy chat from github", ("C:/empty",)) == "C:/empty"

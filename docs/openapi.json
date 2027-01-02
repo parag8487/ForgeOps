@@ -762,6 +762,18 @@
             "title": "Attempt Number",
             "type": "integer"
           },
+          "build": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build"
+          },
           "compensation_error": {
             "anyOf": [
               {

@@ -225,19 +225,16 @@ describe("the way of the line", () => {
     }
   });
 
-  it.each([700, 1280])("goes on to what comes after the places, at %i pixels", (width) => {
-    const g = computeGeometry(width, 3, 5, { letters, after: 1 });
-    const joins = Number(/M(\S+) /.exec(g.onward(0))![1]);
-    expect(joins).toBeGreaterThan(g.pl[0][0] + 20 + letters * 6);
-    expect(g.ends[0][0]).toBeGreaterThan(joins);
-    expect(g.ends[0][0]).toBeLessThan(width);
-    expect(g.back!(g.pl[0])).toContain(`${joins} `);
+  it("keeps the way to the places as long as it was, for the names that places have", () => {
+    const g = computeGeometry(1280, 4, 4, { letters: "Cloudflare Pages".length });
+    expect(g.pts[3][0]).toBeCloseTo(1280 * 0.585);
+    expect(g.split[0]).toBeCloseTo(1280 * 0.64);
+    expect(g.pl[0][0]).toBe(1280 - 178);
   });
 
-  it("goes down past the places on a narrow screen", () => {
-    const g = computeGeometry(340, 3, 4, { compact: true, letters, after: 1 });
-    expect(g.back).toBeUndefined();
-    expect(g.ends[0][1]).toBeGreaterThan(g.pl[3][1]);
-    expect(g.H).toBeGreaterThan(g.ends[0][1]);
+  it("ends at the last place on a narrow screen", () => {
+    const g = computeGeometry(340, 3, 4, { compact: true, letters });
+    expect(g.pl[3][1]).toBeGreaterThan(g.pts[2][1]);
+    expect(g.H - g.pl[3][1]).toBeGreaterThanOrEqual(30);
   });
 });

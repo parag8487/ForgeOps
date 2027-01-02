@@ -84,6 +84,74 @@ const BASE_RUN: AutonomousRunPublicResponse = {
 };
 
 describe("buildRunLineModel (no invented progress or repairs)", () => {
+  it("ends at the places and calls them by their short names", () => {
+    const stages = ["G3_consistency", "deliver_1", "vercel_deploy", "G7_verification"];
+    const model = buildRunLineModel(
+      {
+        ...BASE_RUN,
+        stages: stages.map((stage_name, i) => ({
+          id: stage_name, run_id: "r-1", stage_name, position: i + 1, status: "succeeded", progress_pct: 100,
+        })), // prettier-ignore
+        places: [
+          {
+            stage: "deliver_1",
+            kind: "docker",
+            place: "this computer, with Docker",
+            state: "online",
+          },
+          { stage: "vercel_deploy", kind: "vercel", place: "Vercel", state: "online" },
+        ],
+      } as unknown as AutonomousRunPublicResponse,
+      [],
+      0,
+    );
+    expect(model.trunkDefs.map((one) => one.name)).toEqual(["Checks"]);
+    expect(model.placeDefs.map((one) => one.name)).toEqual(["Docker", "Vercel"]);
+  });
+
+  describe("the build", () => {
+    const at = (second: number) => new Date(Date.UTC(2027, 0, 1, 21, 0, second)).toISOString();
+    const line = (build: object | null, delivery: string) =>
+      buildRunLineModel(
+        {
+          ...BASE_RUN,
+          stages: [
+            { id: "1", run_id: "r-1", stage_name: "G3_consistency", position: 1, status: "succeeded", progress_pct: 100 },
+            { id: "2", run_id: "r-1", stage_name: "deliver_1", position: 2, status: delivery, progress_pct: 0, started_at: at(0), completed_at: delivery === "succeeded" ? at(50) : null },
+          ], // prettier-ignore
+          places: [{ stage: "deliver_1", kind: "docker", place: "x", state: "working" }],
+          build: build && { stage: "deliver_1", started_at: at(0), completed_at: null, progress_pct: 0, ...build },
+        } as unknown as AutonomousRunPublicResponse,
+        [],
+        Date.parse(at(55)),
+      ); // prettier-ignore
+
+    it("is the last step before the places, with the percentage Docker gives", () => {
+      const now = line({ status: "running", progress_pct: 62 }, "running");
+      expect(now.trunkDefs.map((one) => one.name)).toEqual(["Checks", "Build"]);
+      expect(now.lineStates.build).toEqual({ st: "run", p: 0.62, sub: "62%" });
+      // Only one thing glows: what is built has not got to its place yet.
+      expect(now.lineStates.deliver_1.st).toBe("wait");
+    });
+
+    it("keeps its time, and the place counts its own", () => {
+      const { lineStates } = line({ status: "succeeded", completed_at: at(40) }, "succeeded");
+      expect(lineStates.build).toMatchObject({ st: "done", sub: "40s" });
+      expect(lineStates.deliver_1).toMatchObject({ st: "done", sub: "10s" });
+    });
+
+    it("does not light the place while a failed build is repaired", () => {
+      const { lineStates } = line({ status: "failed", progress_pct: 62 }, "running");
+      expect(lineStates.build.st).toBe("bad");
+      expect(lineStates.deliver_1.st).toBe("wait");
+    });
+
+    it("says where it failed, and is not there when nothing is built", () => {
+      expect(line({ status: "failed" }, "failed").lineStates.build).toMatchObject({ st: "bad" });
+      expect(line(null, "running").trunkDefs.map((one) => one.name)).toEqual(["Checks"]);
+    });
+  });
+
   it("never draws a repair loop when G8 is skipped, failed, or pending without repairs", () => {
     for (const status of ["skipped", "failed", "pending"] as const) {
       const model = buildRunLineModel(

@@ -56,6 +56,7 @@ from .autonomous_schemas import (
     PaginatedLogsResponse,
 )
 from .autonomous_service import AutonomousDeploymentService, next_event, plan_steps
+from .build_step import ABOUT_A_BUILD, build_of, building_stage
 from .gates_view import gates_of
 from .preflight import refuse_the_impossible
 
@@ -197,7 +198,22 @@ async def get_run(
     resp.agent_connected = agent_connected
     resp.gates = await _gates(session, run)
     resp.places = places_of(plan_steps(run), run.stages)
+    resp.build = await _build(session, run)
     return resp
+
+
+async def _build(session: AsyncSession, run: AutonomousDeployment) -> dict[str, Any] | None:
+    stage = building_stage(plan_steps(run), run.stages)
+    if stage is None:
+        return None
+    lines = await session.execute(
+        text(
+            "SELECT message, created_at FROM autonomous_deployment_logs WHERE run_id = :r AND stage_name = :s "
+            "AND message ~ :about ORDER BY log_seq"
+        ),
+        {"r": run.id, "s": stage.stage_name, "about": ABOUT_A_BUILD},
+    )
+    return build_of(stage, [(str(row.message), row.created_at) for row in lines])
 
 
 async def _gates(session: AsyncSession, run: AutonomousDeployment) -> list[dict[str, Any]]:

@@ -80,6 +80,15 @@ export interface DeliveredPlace {
   error: string;
 }
 
+export interface RunBuild {
+  /** The stage it is a part of. */
+  stage: string;
+  status: "pending" | "running" | "succeeded" | "failed" | "cancelled";
+  progress_pct: number;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
 export interface AutonomousRunPublicResponse {
   id: string;
   project_id: string;
@@ -99,6 +108,8 @@ export interface AutonomousRunPublicResponse {
   agent_connected?: boolean | null;
   /** Every place it goes to, with how far it is there and its links. */
   places?: DeliveredPlace[];
+  /** The build on the user's computer, which is a part of the first delivery that builds something. */
+  build?: RunBuild | null;
   /** G1 to G8 with what each is doing. */
   gates?: Gate[];
   initial_readiness?: ReadinessCheckpoint | null;

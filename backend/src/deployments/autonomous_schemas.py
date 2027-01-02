@@ -391,6 +391,8 @@ class AutonomousRunPublicResponse(BaseModel):
     gates: list[dict[str, Any]] = Field(default_factory=list)
     #: Every place this run delivers to, with its state and its links. See `where_it_is.places_of`.
     places: list[dict[str, Any]] = Field(default_factory=list)
+    #: The build on the user's computer, for as long as this run has one. See `build_step.build_of`.
+    build: dict[str, Any] | None = None
     initial_readiness: ReadinessCheckpointPublicResponse | None = None
     post_generation_readiness: ReadinessCheckpointPublicResponse | None = None
     readiness_checkpoints: list[ReadinessCheckpointPublicResponse] = Field(default_factory=list)

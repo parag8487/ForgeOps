@@ -1391,34 +1391,33 @@ html[data-run="ask"] .fg-nav-item[href="/deployments"]::after {
 .ln-glow {
   transition: stroke-dasharray 900ms linear;
 }
-/* What goes on from a place waits until the heat has got there */
-.ln-heat.onward {
-  transition-delay: 800ms;
-}
 /* The head goes on to the end of its way and fades there, and heat that looks for its way fades where it is */
 .ln-core,
 .ln-glow {
+  visibility: hidden;
   transition:
     stroke-dasharray 900ms linear,
-    opacity 700ms var(--out);
+    opacity 700ms var(--out),
+    visibility 0s 700ms;
 }
 /* It works, and nobody knows how far it is: heat goes along the way again and again, and no figure is made up */
 .ln-seek {
   animation: fg-seek 2.1s var(--inout) infinite paused;
   opacity: 0;
-  transition: opacity 420ms var(--out);
+  visibility: hidden;
+  transition:
+    opacity 420ms var(--out),
+    visibility 0s 420ms;
   stroke: var(--hot);
   stroke-dasharray: 0.22 2;
   stroke-width: 4;
 }
-.ln-way {
-  opacity: 0;
-  stroke: var(--hot);
-  stroke-width: 3;
-  transition: opacity 700ms var(--out);
-}
-.ln-way.on {
-  opacity: 0.38;
+/* What is not lit is not painted at all, so a line that waits costs nothing */
+.ln-core.on,
+.ln-glow.on,
+.ln-seek.on {
+  visibility: visible;
+  transition-delay: 0s;
 }
 .ln-seek.on {
   animation-play-state: running;
@@ -1489,11 +1488,12 @@ html[data-run="ask"] .fg-nav-item[href="/deployments"]::after {
   opacity: 0.55;
 }
 @keyframes fg-cool {
-  /* Paler and paler until it is steel. Dark red would look as if it had failed. */
-  0%,
-  30% {
+  0% {
     stroke: var(--hot);
     stroke-width: 4;
+  }
+  35% {
+    stroke: var(--hot-ink);
   }
   100% {
     stroke: var(--ln-1);

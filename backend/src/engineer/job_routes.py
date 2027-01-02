@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Final
 
@@ -24,20 +25,31 @@ from ..core.places import places_said
 from ..core.plan_store import list_plans
 from ..core.project_dossier import load_project_dossier
 from ..core.project_source import EMPTY, UNREAD, project_source
-from ..core.repository_names import comes_from_github, could_name_one, repositories_said, repository_meant
+from ..core.repository_names import (
+    Meant,
+    could_name_one,
+    repositories_said,
+    repository_meant,
+    speaks_of_github,
+)
 from ..core.structured_output import ask_structured
 from ..core.tenancy import tenant_clause, tenant_params
-from .acting import block_of
+from .acting import block_of, is_unreadable
 from .catalogue import (
     CATALOGUE,
     Draft,
+    asks_instead_of_guessing,
     draft_of,
     goes_further,
     held_against,
     how_to_act,
+    is_on_github,
     meant_by_name,
+    stays_with_their_projects,
     taken_from_github,
+    which_project,
     with_what_it_needs,
+    without_made_up_folders,
 )
 from .catalogue import step as new_step
 from .jobs import (
@@ -110,7 +122,11 @@ async def go(
         # GitHub may have been connected only a moment ago, by an earlier step of this job.
         await find_repositories(request.app.state, session, principal, [job.step], job.question)
     did = Did(**body.did.model_dump()) if body.did else None
-    answer = await go_on(session, job, by=body.by, word=body.word, did=did)
+    word = body.word
+    if word == "github" and job.status == "running" and job.step is not None and job.step["do"] == "use_project":
+        await _now_on_github(request.app.state, session, principal, job)
+        word = ""
+    answer = await go_on(session, job, by=body.by, word=word, did=did)
     await save_job(session, job)
     return answer
 
@@ -165,6 +181,24 @@ async def solve(job_id: uuid.UUID, request: Request, principal: PrincipalDep, se
     return shown(job)
 
 
+async def _now_on_github(state: Any, session: AsyncSession, principal: Principal, job: Job) -> None:
+    """They were asked, and said that it is on their GitHub. What fits their words is taken or offered."""
+    asked = job.step
+    if asked is None:
+        return
+    wanted = str(asked["args"].get("project") or "")
+    names = await their_repositories(state, session, principal)
+    meant = repository_meant(wanted, names) if wanted else repositories_said(job.question, names)
+    fetch = new_step("add_project", {"repository": meant.one} if meant.one else {}, because=_FROM_GITHUB)
+    if not meant.one:
+        fetch["kept"] = {"looked": bool(names), "some_fit": bool(meant.possible)}
+        if names:
+            fetch["kept"]["repositories"] = list(meant.possible) or names[:6]
+        fetch["label"] = "Get your project from GitHub"
+    there = await what_is_there(session, principal.user_id, principal.tenant_id, job.project_id)
+    change_steps(job, [*with_what_it_needs([fetch], there), *job.steps[job.at + 1 :]], "I look on your GitHub.")
+
+
 async def _look_on_github(state: Any, session: AsyncSession, principal: Principal, job: Job) -> bool:
     """An empty folder is no end: the project is somewhere, and for most people that is their GitHub. Nobody is told to put
     files into a folder before it was looked there."""
@@ -186,6 +220,10 @@ async def _look_on_github(state: Any, session: AsyncSession, principal: Principa
         because=_FROM_GITHUB,
     )
     found = f"{meant.one} is on your GitHub, so I get it from there."
+    if meant.one and not speaks_of_github(job.question):
+        # Nobody said GitHub. It is offered, and not simply fetched.
+        fetch["args"] = {"folder": source.folder}
+        meant = Meant(possible=(meant.one,))
     if not meant.one:
         found = "I look on your GitHub."
         fetch["kept"] = {
@@ -248,31 +286,44 @@ async def job_of_answer(
     principal: Principal,
     project_id: uuid.UUID | None,
     state: Any = None,
+    said_before: Sequence[str] = (),
 ) -> dict[str, Any] | None:
     """The job an answer asks for. Words that are not in the catalogue go back to the model once, with what is wrong."""
     wanted = block_of(answer)
+    if wanted is None and is_unreadable(answer):
+        asked_again = await ask_structured(
+            model,
+            instruction=f"{how_to_act()}\n\nThe user said: {question}\n\nYou answered: {answer[:4000]}\n"
+            "The block at its end is no valid JSON. Name the same steps again.",
+            schema=_Steps,
+            attempts=2,
+        )
+        wanted = _wanted(asked_again.value) if asked_again.value is not None else None
     if wanted is None:
         return None
     folders = await _folders(session, principal)
     draft = draft_of(wanted)
+    mine = await _project_names(session, principal)
+    nowhere = _project_that_is_not_there(draft.steps, list(mine.values()))
     question = await _with_what_was_tried(session, principal, question, draft.steps)
     here, empty = await _what_is_open(session, project_id)
+    open_one = mine.get(project_id, "") if project_id else ""
+    if not is_on_github("\n".join([*said_before, question]), list(mine.values())):
+        stays_with_their_projects(draft.steps, list(mine.values()), open_one, question)
     deploys = any(one["do"] == "deploy" for one in draft.steps)
-    names = (
-        await their_repositories(state, session, principal)
-        if (deploys and could_name_one(question)) or comes_from_github(question)
-        else []
-    )
-    if not taken_from_github(question, draft.steps, names, here=here, empty_folder=empty):
-        mine = await _project_names(session, principal)
-        meant_by_name(
+    names = await their_repositories(state, session, principal) if speaks_of_github(question) else []
+    if not taken_from_github(question, draft.steps, names, here=here, empty_folder=empty, projects=list(mine.values())):
+        found = meant_by_name(
             question,
             draft.steps,
             list(mine.values()),
-            mine.get(project_id, "") if project_id else "",
+            open_one,
             names,
             empty_folder=empty,
         )
+        if nowhere is not None and not found:
+            draft.steps.insert(0, nowhere)  # the step itself says that there is none, and offers the others
+    without_made_up_folders(draft.steps, "\n".join([*said_before, question]), [empty] if empty else [])
     draft.wrong += held_against(question, draft.steps, folders)
     if draft.wrong:
         await session.commit()
@@ -286,7 +337,8 @@ async def job_of_answer(
         )
         if put_right.value is not None:
             again = draft_of(_wanted(put_right.value))
-            taken_from_github(question, again.steps, names, here=here, empty_folder=empty)
+            taken_from_github(question, again.steps, names, here=here, empty_folder=empty, projects=list(mine.values()))
+            without_made_up_folders(again.steps, "\n".join([*said_before, question]), [empty] if empty else [])
             held_against(question, again.steps, folders)
             draft = Draft(draft.goal, draft.asked, again.steps)
         else:
@@ -296,6 +348,13 @@ async def job_of_answer(
     await find_repositories(state, session, principal, draft.steps, question)
     if project_id is None:
         project_id = await _only_project(session, principal)
+        if len(mine) > 1:
+            last = next(iter(await jobs_of(session, user_id=principal.user_id, limit=1)), None)
+            before = [last.question, str(last.document.get("project_name", ""))] if last is not None else []
+            asks_instead_of_guessing(draft.steps, "\n".join([*before, *said_before, question]))
+        said = any(one["do"] in {"use_project", "add_project"} for one in draft.steps)
+        if deploys and not said and (project_id is None or could_name_one(question)):
+            draft.steps.insert(0, which_project())
     job = await make_job(
         session,
         draft,
@@ -308,6 +367,19 @@ async def job_of_answer(
 
 
 #: "Also to Cloudflare" adds to what was asked for. A sentence that names its places without such a word stands for itself.
+def _project_that_is_not_there(steps: list[dict[str, Any]], names: list[str]) -> dict[str, Any] | None:
+    """Takes out the step that goes to a project nobody has. A model makes the name up out of a word of the sentence, and
+    what is meant then is looked for again: on GitHub, in the sentence before, among their projects."""
+    wrong = next((one for one in steps if one["do"] == "use_project"), None)
+    if wrong is None or len(steps) < 2:
+        return None
+    wanted = str(wrong["args"].get("project") or "")
+    if not wanted or repository_meant(wanted, [f"/{name}" for name in names]).possible:
+        return None
+    steps.remove(wrong)
+    return wrong
+
+
 _ADDS: Final = re.compile(r"\b(?:also|too|as well|additionally|in addition|plus|bhi)\b", re.I)
 
 

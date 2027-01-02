@@ -7,6 +7,7 @@ import re
 import uuid
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from difflib import get_close_matches
 from typing import Any, Final
 
 from ..core.places import in_order, places_named, places_said
@@ -18,6 +19,8 @@ from ..core.repository_names import (
     repositories_said,
     repository_meant,
     repository_slug,
+    says_repository,
+    speaks_of_github,
 )
 from .abilities import accounts, deploying, keeping, projects, values
 from .acting import FENCE
@@ -191,7 +194,7 @@ def held_against(sentence: str, steps: list[dict[str, Any]], folders: Sequence[s
     if new_repository_said(sentence) and "github" not in said:
         said.append("github")
     if deploys and said:
-        _one_deploy_for_all(steps, deploys, said)
+        _one_deploy_for_all(steps, deploys, said, sentence)
     for one in (one for one in steps if one["do"] == "deploy"):
         if words := _said_beside(sentence, one["args"]):
             one.update(step("deploy", one["args"] | words, because=one.get("because", "")) | {"id": one["id"]})
@@ -274,6 +277,14 @@ def way_said(sentence: str) -> str:
 # ─── where the project is ─────────────────────────────────────────────────────
 
 
+def is_on_github(sentence: str, projects: Sequence[str]) -> bool:
+    """Whether GitHub is the place to look. "My repo shop" may as well be the project Shop that is here already, and then it
+    is that one. `projects` are the names in ForgeOps."""
+    if comes_from_github(sentence) or address_said(sentence):
+        return True
+    return speaks_of_github(sentence) and not repositories_said(sentence, [f"/{name}" for name in projects]).one
+
+
 def taken_from_github(
     sentence: str,
     steps: list[dict[str, Any]],
@@ -281,6 +292,7 @@ def taken_from_github(
     *,
     here: str = "",
     empty_folder: str = "",
+    projects: Sequence[str] = (),
 ) -> bool:
     """Puts the repository somebody speaks of into the steps, when they said that their project is on GitHub.
 
@@ -288,8 +300,14 @@ def taken_from_github(
     repository it is stands in the list on GitHub, so no model has to guess it. `names` is that list, `here` the repository of
     the project that is open, `empty_folder` the folder of that project when nothing was found in it. True when it changed something.
     """
-    if not names or not comes_from_github(sentence) or any(one["do"] == "use_project" for one in steps):
+    if not names or not is_on_github(sentence, projects) or any(one["do"] == "use_project" for one in steps):
         return False
+    if (
+        not comes_from_github(sentence)
+        and not address_said(sentence)
+        and not repositories_said(sentence, names).possible
+    ):
+        return False  # "the repo" alone may just as well be the project that is open
     if not any(one["do"] in {"add_project", "read_project", "deploy"} for one in steps):
         return False
     newest = repositories_said(sentence.rstrip().split("\n")[-1], names)
@@ -299,7 +317,16 @@ def taken_from_github(
     added = next((one for one in steps if one["do"] == "add_project"), None)
     if added is not None and (words := added["args"].get("repository")):
         # It has the words for it. When they fit one, or several, the step finds that out itself when it looks for it.
-        if repository_meant(words, names).possible or not meant.one:
+        taken = repository_meant(words, names)
+        # Two fit what was said, and the model took one of them. That is a guess, and they are asked.
+        whole = [word for word in re.split(r"[^a-z0-9]+", taken.one.rpartition("/")[2].lower()) if word]
+        guessed = (
+            not meant.one
+            and len(meant.possible) > 1
+            and taken.one in meant.possible
+            and not all(word in sentence.lower() for word in whole)
+        )
+        if not guessed and (taken.possible or not meant.one):
             return False
     if added is None and meant.one and meant.one.lower() == here.lower():
         return False
@@ -329,8 +356,8 @@ def meant_by_name(
     names: Sequence[str],
     empty_folder: str = "",
 ) -> bool:
-    """ "Deploy my portfolio" is about the portfolio, whatever project is open. It is a project of theirs, or else one of their
-    repositories, and it is looked for in that order. `projects` are the names in ForgeOps, `open_one` is the open one's."""
+    """ "Deploy my portfolio" is about the portfolio, whatever project is open. It is a project of theirs in ForgeOps. Only when
+    they speak of a repository it may be one on GitHub. `projects` are the names in ForgeOps, `open_one` is the open one's."""
     if any(one["do"] in {"add_project", "use_project"} for one in steps) or not any(
         one["do"] == "deploy" for one in steps
     ):
@@ -340,11 +367,64 @@ def meant_by_name(
     if known := repositories_said(sentence, [f"/{name}" for name in dict.fromkeys(projects) if name != open_one]).one:
         steps.insert(0, step("use_project", {"project": known.removeprefix("/")}))
         return True
-    if meant := repositories_said(sentence, names).one:
+    if says_repository(sentence) and (meant := repositories_said(sentence, names).one):
         folder = _folder_said(sentence) or empty_folder
         steps.insert(0, step("add_project", {"repository": meant} | ({"folder": folder} if folder else {})))
         return True
     return False
+
+
+def stays_with_their_projects(
+    steps: list[dict[str, Any]], projects: Sequence[str], open_one: str, sentence: str = ""
+) -> None:
+    """Nobody spoke of GitHub, so nothing is fetched from there, whatever the model made of it. What it named is a project in
+    ForgeOps, or the step asks which one is meant."""
+    for one in [one for one in steps if one["do"] == "add_project"]:
+        at = steps.index(one)
+        words = (one["args"].get("repository") or one["args"].get("name") or "").rstrip("/").rpartition("/")[2]
+        folder = one["args"].get("folder", "")
+        # A folder counts when it was said. One that a model made up would become an empty project.
+        if folder and (not sentence or _plain_path(folder) in _plain_path(sentence)):
+            if not one["args"].get("repository"):
+                continue
+            steps[at] = step("add_project", {"folder": folder, "name": words})
+            continue
+        known = repository_meant(words, [f"/{name}" for name in dict.fromkeys(projects)]).one
+        name = known.removeprefix("/") if known else words
+        if name == open_one:
+            steps.remove(one)
+        else:
+            steps[at] = step("use_project", {"project": name})
+
+
+def without_made_up_folders(steps: list[dict[str, Any]], said: str, known: Sequence[str]) -> None:
+    """A repository goes into a folder somebody named, or into the one that is there for it. Otherwise ForgeOps has its own
+    place for it. A model likes to write a folder that looks like the others."""
+    for at, one in enumerate(steps):
+        folder = one["args"].get("folder", "")
+        if one["do"] != "add_project" or not folder or not one["args"].get("repository"):
+            continue
+        if _plain_path(folder) in _plain_path(said) or _plain_path(folder) in map(_plain_path, known):
+            continue
+        # The folder that was said, with the name of the repository behind it, is the folder that was said.
+        if (parent := _plain_path(folder).rpartition("/")[0]) and len(parent) > 3 and parent in _plain_path(said):
+            continue
+        args = {key: value for key, value in one["args"].items() if key != "folder"}
+        steps[at] = step("add_project", args, because=one.get("because", "")) | {"id": one["id"], "kept": one["kept"]}
+
+
+def asks_instead_of_guessing(steps: list[dict[str, Any]], said: str) -> None:
+    """ "Deploy it" with no project open: a model takes any of them. One that nobody spoke of is asked for."""
+    for at, one in enumerate(steps):
+        if one["do"] != "use_project" or not (name := one["args"].get("project")):
+            continue
+        if not repositories_said(said, [f"/{name}"]).possible and name.casefold() not in said.casefold():
+            steps[at] = which_project()
+
+
+def which_project() -> dict[str, Any]:
+    """A step that asks. Nobody said which project is meant, and a wrong one is worse than a question."""
+    return step("use_project") | {"label": "Choose the project"}
 
 
 def _folder_said(sentence: str) -> str:
@@ -353,11 +433,15 @@ def _folder_said(sentence: str) -> str:
         return ""
     rest = sentence[found.start() :].split("\n")[0]
     end = re.search(r"[,;\"']|\s+(?:and|then|to|on|also|with|from|for|please)\b", rest)
-    return (rest[: end.start()] if end else rest).strip().rstrip(".")
+    return re.sub(r"\\{2,}", r"\\", (rest[: end.start()] if end else rest).strip().rstrip("."))
+
+
+#: Copied out of a program, a folder often has every backslash twice. It is the same folder.
+_SLASHES: Final = re.compile(r"[\\/]+")
 
 
 def _plain_path(path: str) -> str:
-    return path.strip().replace("\\", "/").rstrip("/").casefold()
+    return _SLASHES.sub("/", path.strip()).rstrip("/").casefold()
 
 
 def _begins_with(said: str, folder: str) -> bool:
@@ -370,12 +454,30 @@ def _begins_with(said: str, folder: str) -> bool:
     )
 
 
-def _one_deploy_for_all(steps: list[dict[str, Any]], deploys: Sequence[dict[str, Any]], said: Sequence[str]) -> None:
+#: Places that nobody means without naming them. Somebody's own computer and GitHub are spoken of in many other ways.
+_CALLED: Final[Mapping[str, tuple[str, ...]]] = {
+    "vercel": ("vercel",),
+    "cloudflare": ("cloudflare", "pages"),
+    "aws": ("aws", "amazon", "cloud"),
+    "kubernetes": ("kubernetes", "k8s", "cluster"),
+}
+
+
+def _spoken_of(place: str, sentence: str) -> bool:
+    """Whether a word of the sentence is this place, also when it is misspelled. A model adds places nobody asked for."""
+    words = re.findall(r"[a-z0-9]+", sentence.lower())
+    return any(get_close_matches(name, words, n=1, cutoff=0.75) for name in _CALLED[place])
+
+
+def _one_deploy_for_all(
+    steps: list[dict[str, Any]], deploys: Sequence[dict[str, Any]], said: Sequence[str], sentence: str
+) -> None:
     """Every place they named, in one step: it is one project, one plan and one page to watch."""
     first = deploys[0]
     if len({one["args"].get("environment", "") for one in deploys}) > 1:
         return  # different environments are different deployments
-    wanted = in_order({*said, *(p for one in deploys for p in places_named(one["args"].get("where", ""))[0])})
+    named = {p for one in deploys for p in places_named(one["args"].get("where", ""))[0]}
+    wanted = in_order({*said, *(p for p in named if p not in _CALLED or _spoken_of(p, sentence))})
     merged: dict[str, str] = {}
     for one in deploys:
         merged |= {key: value for key, value in one["args"].items() if key not in merged}

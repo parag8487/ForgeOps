@@ -118,6 +118,19 @@ def comes_from_github(sentence: str) -> bool:
     return bool(_FROM.search(_without_what_is_sent(sentence)))
 
 
+#: "My repo Portfolio", and not "push it to a new repo": a repository somebody has is on GitHub, also without the word.
+_THEIR_REPOSITORY: Final = re.compile(r"\b(?:my|our|the)\s+(?!new\b)(?:[\w.-]+\s+){0,3}?repo(?:sitory|s)?\b", re.I)
+
+
+def says_repository(sentence: str) -> bool:
+    return bool(_THEIR_REPOSITORY.search(_without_what_is_sent(sentence)))
+
+
+def speaks_of_github(sentence: str) -> bool:
+    """Whether somebody said, in whatever words, that their project is to be looked for on GitHub. Nothing else allows it."""
+    return comes_from_github(sentence) or says_repository(sentence) or bool(address_said(sentence))
+
+
 def repositories_said(sentence: str, names: Sequence[str]) -> Meant:
     """Which of somebody's repositories a whole sentence is about."""
     plain = _without_what_is_sent(sentence)

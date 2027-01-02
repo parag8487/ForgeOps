@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import Any, Final
 
 from ...core.project_source import APPROVAL, EMPTY, HERE, ProjectSource, project_source
+from ...core.repository_names import repository_meant
 from ...core.tenancy import tenant_clause, tenant_params
 from ..doing import AGENT, NOTHING, PROJECT, Ability, Call, Cannot, Ctx, Now, Show, Spot, named
 from ..website import BY_WORD, PARTS
@@ -43,7 +44,37 @@ async def _open_page(ctx: Ctx) -> Now:
 
 
 async def _use_project(ctx: Ctx) -> Now:
-    project = await ctx.named_project()
+    wanted, chosen = ctx.arg("project"), ctx.word("project")
+    rows = await ctx.rows(
+        "SELECT id, name, path FROM projects WHERE archived_at IS NULL AND "  # noqa: S608
+        f"{tenant_clause(ctx.tenant_id)} ORDER BY created_at DESC",
+        **tenant_params(ctx.tenant_id),
+    )
+    project = next((row for row in rows if f"p-{row.id}" == chosen), None)
+    if project is None and wanted:
+        exact = [row for row in rows if wanted.lower() in {row.name.lower(), str(row.id)}]
+        # Two of the same name: the one that is open, or else the newest.
+        project = next((row for row in exact if row.id == ctx.project_id), exact[0] if exact else None)
+    if project is None:
+        meant = repository_meant(wanted, [f"/{name}" for name in dict.fromkeys(row.name for row in rows)])
+        fits = [name.removeprefix("/") for name in meant.possible]
+        if meant.one:
+            project = next(row for row in rows if f"/{row.name}" == meant.one)
+        else:
+            offered = sorted(rows, key=lambda row: row.name not in fits)[: len(fits) or 5]
+            several = [row.name for row in offered]
+            choices = tuple(
+                (f"p-{row.id}", f"{row.name} ({row.path})" if several.count(row.name) > 1 else row.name)
+                for row in offered
+            )
+            say = (
+                f"More than one of your projects could be '{wanted}'. Which one is it?"
+                if fits
+                else f"You have no project called '{wanted}' in ForgeOps. Shall I take one of these, or look on your GitHub?"
+                if wanted
+                else "Which project do you mean?"
+            )
+            return Now("ask", say, choices=(*choices, ("github", "Look on my GitHub"), ("stop", "Stop")), key="project")
     ctx.kept["project"] = str(project.id)
     return Now("done", f"We are working on {project.name} now.", Show(f"/projects/{project.id}"))
 

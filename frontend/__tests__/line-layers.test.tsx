@@ -5,11 +5,10 @@ import { DeployLine, type LineNodeState } from "@/components/forge/DeployLine";
 
 const steps = [{ id: "read", name: "Read" }];
 const places = ["docker", "vercel", "pages"].map((id) => ({ id, name: id }));
-const after = [{ id: "verify", name: "Verify" }];
 const done: LineNodeState = { st: "done", p: 1 };
 
 function line(states: Record<string, LineNodeState>) {
-  return <DeployLine steps={steps} places={places} after={after} states={states} />;
+  return <DeployLine steps={steps} places={places} states={states} />;
 }
 
 afterEach(cleanup);
@@ -23,8 +22,8 @@ describe("the line while something runs", () => {
     const last = (selector: string) => paths.findLastIndex((one) => one.matches(selector));
     const first = (selector: string) => paths.findIndex((one) => one.matches(selector));
     expect(last(".ln-base")).toBeLessThan(first(".ln-heat.on"));
-    expect(last(".ln-heat")).toBeLessThan(first(".ln-way.on"));
-    expect(container.querySelectorAll(".ln-way.on")).toHaveLength(1);
+    expect(last(".ln-heat")).toBeLessThan(first(".ln-seek.core.on"));
+    expect(container.querySelectorAll(".ln-seek.core.on")).toHaveLength(1);
   });
 
   it("keeps each path when a step ends, so that it glides and does not jump", () => {
@@ -40,10 +39,5 @@ describe("the line while something runs", () => {
     // A style can glide between two figures, and not between a figure and "none".
     for (const heat of container.querySelectorAll(".ln-heat"))
       expect(heat.getAttribute("stroke-dasharray")).toMatch(/^[\d.]+ 2$/);
-  });
-
-  it("goes on from a place only once something has arrived there", () => {
-    const { container } = render(line({ docker: done, vercel: { st: "bad", p: 0 } }));
-    expect(container.querySelectorAll(".ln-heat.onward.on")).toHaveLength(1);
   });
 });
