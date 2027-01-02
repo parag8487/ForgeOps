@@ -390,7 +390,13 @@ func newPairCmd(a *App) *cobra.Command {
 				_, _ = fmt.Fprintf(out, "  renew after:       %s\n", result.RenewAfter.UTC().Format(time.RFC3339))
 			}
 			_, _ = fmt.Fprintf(out, "  credentials in:    %s\n", result.StoreBackend)
-			return nil
+
+			// An agent that runs already still serves what was stored here before. It makes way, or the `run` that comes next
+			// would find it and say that there is nothing to do.
+			if err := a.beAlone(ctx, true); err != nil {
+				return fmt.Errorf("pair: this computer is connected, but %w", err)
+			}
+			return a.letGo()
 		},
 	}
 

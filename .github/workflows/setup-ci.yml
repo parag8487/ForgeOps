@@ -20,6 +20,10 @@ on:
       - scripts/lib/**
       - scripts/ci/provision-authentik.py
       - backend/tests/integration/authentik_provisioning.py
+      - agent/internal/app/**
+      - agent/internal/session/**
+      - scripts/ci/agent-day-proof.py
+      - scripts/take_over_host.py
       - docker-compose*.yml
       - .env.example
       - .github/workflows/setup-ci.yml
@@ -73,6 +77,19 @@ jobs:
           curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' "$api/api/v1/auth/login" | tee way
           grep -q '^302 http' way
           curl -fsSL -o /dev/null -w 'the sign-in: %{http_code}\n' "$(cut -d' ' -f2 way)"
+
+      - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b # v5.4.0
+        with:
+          go-version-file: agent/go.mod
+          cache-dependency-path: agent/go.sum
+
+      # Connect with one command, write, be ended, come back, go on with another project. With the keys where this system keeps
+      # them, and against the installation that the command of the README has just made.
+      - name: A whole day with a real agent
+        run: |
+          (cd agent && go build -o "$RUNNER_TEMP/forgeops-agent" ./cmd/agent)
+          port="$(grep -E '^BACKEND_PORT=' .env | tail -1 | cut -d= -f2- | tr -d '"')"
+          python3 scripts/ci/agent-day-proof.py --agent "$RUNNER_TEMP/forgeops-agent" --backend "ws://localhost:$port/api/v1/ws/agent"
 
       - name: Once more, as after a restart of the computer
         run: ./setup.sh --no-browser

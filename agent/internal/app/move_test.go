@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -168,4 +169,47 @@ func TestAnAgentThatStartsWithTheComputerKnowsItsServer(t *testing.T) {
 	if app.rememberBackend(store); app.cfg.BackendWSSURL != "ws://localhost:18000/x" {
 		t.Errorf("it knows %q", app.cfg.BackendWSSURL)
 	}
+}
+
+func TestPairingMakesTheEarlierAgentLeave(t *testing.T) {
+	earlier := connectApp(t, nil)
+	if err := earlier.beAlone(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	left := make(chan error, 1)
+	go func() {
+		err := earlier.makeWay(t.Context())
+		_ = earlier.letGo()
+		left <- err
+	}()
+	// A code that does not work changes nothing, and the agent that runs goes on.
+	server := pairingServer(t).URL
+	again := func() *App { return connectApp(t, map[string]string{"AGENT_STATE_DIR": earlier.cfg.Session.StateDir}) }
+	pair := func(code string) error {
+		cmd := newPairCmd(again())
+		cmd.SetArgs([]string{"--code", code, "--backend", strings.Replace(server, "http", "ws", 1) + "/api/v1/ws/agent"})
+		cmd.SetOut(io.Discard)
+		cmd.SetErr(io.Discard)
+		return cmd.ExecuteContext(t.Context())
+	}
+	if err := pair("WRONGC"); err == nil {
+		t.Fatal("a wrong code was taken")
+	}
+	select {
+	case <-left:
+		t.Fatal("the agent that runs was ended by a wrong code")
+	default:
+	}
+	if err := pair("GOODCD"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-left; !errors.Is(err, errAnotherOne) {
+		t.Errorf("the earlier one left with %v", err)
+	}
+	// The `run` that comes next serves the new project, and does not find that one runs already.
+	next := again()
+	if err := next.beAlone(t.Context(), false); err != nil {
+		t.Errorf("the next run: %v", err)
+	}
+	_ = next.letGo()
 }
