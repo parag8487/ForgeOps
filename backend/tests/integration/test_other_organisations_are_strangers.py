@@ -140,6 +140,7 @@ async def test_every_route_of_a_project_refuses_a_stranger(
         "/tags": {"tag": "x"},
         "/repository": {"repo_full_name": "me/shop"},
         "/improve": {"deployment_id": str(uuid.uuid4()), "wish": "cheaper"},
+        "/computer": {"device_id": owned["device_id"]},
         "/api/v1/projects/{project_id}": {"confirm_name": "Private", "reason": "x"},
     }
     routes = [r for r in _routes(readiness_app) if "{project_id}" in r[1]]

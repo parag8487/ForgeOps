@@ -322,13 +322,6 @@ func resolveSubmitOrigin(storedWSURL, configuredURL string) (string, error) {
 	stored := strings.TrimSpace(storedWSURL)
 	cfg := strings.TrimSpace(configuredURL)
 
-	// What the server said when this agent was paired is right, and the session goes there too. Everything below is a guess for
-	// a credential that says nothing. It used to overrule the server on computers with other ports, and then the files of a
-	// project were sent to a door that answers "unauthenticated".
-	if stored != "" {
-		return session.HTTPOrigin(stored)
-	}
-
 	endpoint, err := session.SessionURL(stored, cfg)
 	if err != nil {
 		return "", err
@@ -336,6 +329,13 @@ func resolveSubmitOrigin(storedWSURL, configuredURL string) (string, error) {
 	origin, err := session.HTTPOrigin(endpoint)
 	if err != nil {
 		return "", err
+	}
+	// The files go where the session goes, whenever somebody named that address: the server when this agent was paired, or the
+	// person who set a wss:// address, as for an agent in a container. Everything below is a guess for an agent that knows
+	// neither. It used to overrule both on computers with other ports, and then the files of a project were sent to a door that
+	// answers "unauthenticated".
+	if stored != "" || strings.HasPrefix(endpoint, "wss://") {
+		return origin, nil
 	}
 
 	parsedOrigin, err := url.Parse(origin)

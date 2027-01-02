@@ -242,6 +242,18 @@ func TestResolveSubmitOrigin_ReconcilesPortsAndSchemes(t *testing.T) {
 			want:       "https://backend-agent:8443",
 		},
 		{
+			name:       "An agent in a container goes where its session goes, not to the address for other computers",
+			stored:     "wss://localhost:8443/api/v1/ws/agent",
+			configured: "wss://backend-agent:8443/api/v1/ws/agent",
+			want:       "https://backend-agent:8443",
+		},
+		{
+			name:       "An address set by a person is not shifted",
+			stored:     "",
+			configured: "wss://forgeops.example.com:18443/api/v1/ws/agent",
+			want:       "https://forgeops.example.com:18443",
+		},
+		{
 			name:       "Test plaintext server preserved",
 			stored:     "",
 			configured: "http://127.0.0.1:45678",
