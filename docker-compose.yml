@@ -70,7 +70,9 @@ services:
     # So the security intent of D5's OPA clause is already satisfied by the pinned
     # reference below, and no check requires a `-rootless` suffix: a gate that can
     # never pass is worse than no gate. Recorded rather than silently dropped.
-    image: openpolicyagent/opa:1.4.2@sha256:35a093d9ae828373cf88f68ecaa8189ab26287468074a3b78f0601d9c8b7a4f5
+    # `-static`, because the plain `1.4.2` exists for Intel and AMD processors only: on an ARM server it does not start, and on
+    # a Mac with an Apple processor it is emulated. Everything else about it is the same version.
+    image: openpolicyagent/opa:1.4.2-static@sha256:3c995dc8a59f6ddfd92eb7404d2f7ff9fe71cd025d9251199957a8a6afbfd76e
     env_file: *service-env
     # `/policies/mcp` AND `/policies/agent`, not `/policies` — D-57. Task 6.4 put Cerbos's
     # YAML policies in `policies/cerbos/`, and `opa run /policies` loads every YAML under

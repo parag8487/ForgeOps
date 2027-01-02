@@ -214,6 +214,7 @@ func (a *App) buildSessionDeps(store *session.FileStore) (session.Deps, error) {
 
 	dispatcher, err := executor.New(executor.Deps{
 		Root: root, Indexer: indexer, StateDir: a.cfg.Session.StateDir, Policy: newHeldRules(store),
+		Mover: &mover{app: a, store: store, held: a.hold(store)},
 	})
 	if err != nil {
 		return zero, fmt.Errorf("agent: executor: %w", err)
@@ -236,7 +237,7 @@ func (a *App) buildSessionDeps(store *session.FileStore) (session.Deps, error) {
 		zap.String("credential_store", store.Backend()))
 
 	return session.Deps{
-		Store:        store,
+		Store:        a.sessionStore,
 		Logger:       a.logger.Named("session"),
 		AgentVersion: a.bi.Version,
 		Identity:     provider,

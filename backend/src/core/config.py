@@ -557,8 +557,10 @@ class Settings(BaseSettings):
     # true when the TTL is changed rather than silently referring to five minutes that
     # are no longer five minutes.
     pairing_rate_limit_global_per_window: int = Field(default=600, ge=1, le=100_000)
-    device_cert_ttl_hours: int = Field(default=24, ge=1, le=168)
-    device_cert_renew_before_hours: int = Field(default=6, ge=1, le=168)
+    #: A week, which is the longest that is allowed. The agent renews it after a quarter of that, whenever the computer is on, so it
+    #: is never old. With a day, a computer that was off overnight had to be connected with a new command every morning.
+    device_cert_ttl_hours: int = Field(default=168, ge=1, le=168)
+    device_cert_renew_before_hours: int = Field(default=126, ge=1, le=168)
     envelope_max_age_seconds: int = Field(default=300, ge=30, le=900)
     envelope_clock_skew_seconds: int = Field(default=60, ge=0, le=300)
     envelope_pepper: SecretStr = Field(default=SecretStr(""))
@@ -800,7 +802,7 @@ class Settings(BaseSettings):
     @classmethod
     def _renew_before_expiry(cls, v: int, info: Any) -> int:
         """Renewing after expiry is not renewal; the session would already be dead."""
-        ttl = info.data.get("device_cert_ttl_hours", 24)
+        ttl = info.data.get("device_cert_ttl_hours", 168)
         if v >= ttl:
             raise ValueError(f"DEVICE_CERT_RENEW_BEFORE_HOURS ({v}) must be smaller than DEVICE_CERT_TTL_HOURS ({ttl})")
         return v

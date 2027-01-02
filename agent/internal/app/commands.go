@@ -49,6 +49,7 @@ func NewRootCommand(a *App) *cobra.Command {
 		// `cobra` prints help in registration order.
 		newConnectCmd(a),
 		newRunCmd(a),
+		newAutostartCmd(),
 		newScanCmd(a),
 		newWatchCmd(a),
 		newMCPServeCmd(a),
@@ -426,6 +427,7 @@ func (a *App) sayWhatIsServed(cmd *cobra.Command) {
 
 func newRunCmd(a *App) *cobra.Command {
 	var workspace string
+	var background bool
 	cmd := &cobra.Command{
 		Use:   "run",
 		Short: "Run the agent",
@@ -439,12 +441,26 @@ func newRunCmd(a *App) *cobra.Command {
 					}
 				}
 			}
+			if background {
+				log, err := a.runApart("run")
+				if err == nil {
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "The agent runs without a window. What it says is in %s\n", log)
+				}
+				return err
+			}
+			if err := a.beAlone(cmd.Context(), false); errors.Is(err, errRunsAlready) {
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "The agent runs on this computer already, so there is nothing to do.")
+				return nil
+			} else if err != nil {
+				return err
+			}
 			a.logger.Info("agent starting", zap.String("version", a.bi.Version), zap.String("workspace", a.cfg.Executor.WorkspaceRoot))
 			a.sayWhatIsServed(cmd)
 			return a.Run(cmd.Context())
 		},
 	}
 	cmd.Flags().StringVarP(&workspace, "workspace", "w", "", "Workspace directory to confine commands to")
+	cmd.Flags().BoolVar(&background, "background", false, "run without a window; what it says goes into a file")
 	return cmd
 }
 

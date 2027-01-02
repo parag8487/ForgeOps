@@ -193,7 +193,7 @@ func TestConnect_HasOnlyTheFlagsTheUIRenders(t *testing.T) {
 	// `scripts/check-rendered-commands.py` cross-checks this list against the UI's declaration. This
 	// asserts the same thing from the Go side, so a flag removed here fails the agent's own suite
 	// rather than only the repository gate.
-	want := map[string]bool{"code": true, "backend": true, "project": true, "workspace": true}
+	want := map[string]bool{"code": true, "backend": true, "project": true, "workspace": true, "start-with-computer": true}
 
 	// The page adds `--replace` for agents of earlier versions, which stop without it. This one moves by itself.
 	notRendered := map[string]bool{"replace": true}

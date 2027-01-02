@@ -48,6 +48,7 @@ from src.auth.devices import (
     AgentMeta,
     CertificateRotationRefusedError,
     CsrRejectedError,
+    DeviceAuthenticationError,
     DeviceNotFoundError,
     DeviceService,
     PairingCodeInvalidError,
@@ -990,6 +991,47 @@ class TestRotation:
         certificate = build_ca().verify_chain(bundle.certificate_pem)
         assert certificate.public_key().public_numbers() == replacement.public_key().public_numbers()
         assert certificate.public_key().public_numbers() != original.public_key().public_numbers()
+
+    async def test_the_one_before_counts_until_the_new_one_was_used(
+        self, sessions: async_sessionmaker[AsyncSession], service: DeviceService
+    ) -> None:
+        """The answer with the new certificate can get lost, and then the agent has nothing but the old one."""
+        csr, fingerprint = build_csr()
+        async with sessions() as session:
+            project_id, actor = await make_project(session)
+            issued = await service.issue_pairing_code(session, project_id=project_id, actor=actor)
+            await session.commit()
+            got = await service.exchange(
+                session,
+                code=issued.code,
+                csr_pem=csr,
+                meta=AgentMeta(agent_version="0.1.0", platform="linux", fingerprint=fingerprint),
+                client_ip="203.0.113.36",
+            )
+            await session.commit()
+            token, first = got.device_token.get_secret_value().hex(), got.client_cert_pem
+
+            async def accepted(certificate: bytes) -> bool:
+                try:
+                    known = await service.authenticate_session(session, certificate_pem=certificate, device_token=token)
+                except DeviceAuthenticationError:
+                    return False
+                return bool(known.device_id == issued.device_id)
+
+            second = (
+                await service.rotate_certificate(session, device_id=issued.device_id, csr_pem=build_csr()[0])
+            ).certificate_pem
+            assert await accepted(first) and await accepted(first), "its answer may have been lost"
+            assert await accepted(second)
+            assert not await accepted(first), "the new one arrived, so the old one is over"
+            third = (
+                await service.rotate_certificate(session, device_id=issued.device_id, csr_pem=build_csr()[0])
+            ).certificate_pem
+            assert not await accepted(first) and await accepted(second) and await accepted(third)
+            await service.rotate_certificate(session, device_id=issued.device_id, csr_pem=build_csr()[0])
+            await service.revoke(session, device_id=issued.device_id, actor=actor, reason="stolen")
+            assert not await accepted(third), "a revoked one has no certificate before"
+            await session.commit()
 
     async def test_a_revoked_device_is_refused(
         self, sessions: async_sessionmaker[AsyncSession], service: DeviceService

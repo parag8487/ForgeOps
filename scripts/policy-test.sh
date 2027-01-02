@@ -39,9 +39,10 @@ if [ -z "$image" ]; then
   echo "FAIL: reference is a real problem and not something to work around." >&2
   exit 1
 fi
-# openpolicyagent/opa:1.4.2@sha256:... -> 1.4.2
+# openpolicyagent/opa:1.4.2-static@sha256:... -> 1.4.2
 pinned_version="${image#*:}"
 pinned_version="${pinned_version%%@*}"
+pinned_version="${pinned_version%-static}"
 echo "pinned OPA: ${pinned_version} (${image})"
 
 # ─── Pick a runner: matching local binary, else the pinned container ───────────

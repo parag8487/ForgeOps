@@ -58,11 +58,13 @@ NOT_RENDERED: dict[tuple[str, str], str] = {
     "not something to put a button next to a pairing code",
     ("watch", "debounce"): "tuning, not part of any first run",
     ("watch", "once"): "a testing aid",
+    ("run", "background"): "what starts with the computer, written by `autostart on` and typed by nobody",
 }
 
 #: Verbs that exist but are never rendered by the UI.
 NOT_RENDERED_VERBS: dict[str, str] = {
     "mcp-serve": "started by an MCP client through its own configuration, never typed by a user",
+    "autostart": "`connect --start-with-computer` turns it on, and the agent itself says how it is turned off",
 }
 
 
@@ -86,7 +88,7 @@ def go_cli_surface() -> dict[str, set[str]]:
         # Split into constructor functions. The root command is not a verb and has no `Use:` of the
         # bare-word form the pattern below matches, so it drops out naturally.
         for block in re.split(r"\nfunc new(?=[A-Z])", source):
-            use = re.search(r'Use:\s+"([a-z][a-z-]*)"', block)
+            use = re.search(r'Use:\s+"([a-z][a-z-]*)[ "]', block)
             if use is None:
                 continue
             verb = use.group(1)
@@ -108,10 +110,8 @@ def declared_surface() -> dict[str, set[str]]:
         raise AssertionError("unreachable")
 
     declared: dict[str, set[str]] = {}
-    for line in body.group(1).splitlines():
-        entry = re.search(r'verb:\s*"([a-z][a-z-]*)",\s*flags:\s*\[([^\]]*)\]', line)
-        if entry is None:
-            continue
+    # Over line ends: a list that is too long for one line is still the list of that verb.
+    for entry in re.finditer(r'verb:\s*"([a-z][a-z-]*)",\s*flags:\s*\[([^\]]*)\]', body.group(1)):
         declared[entry.group(1)] = set(re.findall(r'"([a-z][a-z-]*)"', entry.group(2)))
     if not declared:
         fail("no verbs were parsed out of AGENT_COMMANDS")

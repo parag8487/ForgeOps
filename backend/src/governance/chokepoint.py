@@ -157,9 +157,13 @@ AWS_OBSERVE_OPERATION: Final[str] = "aws.observe"
 IAC_PLAN_OPERATION: Final[str] = "iac.plan"
 #: Default scan timeout is 15 minutes (900s), matching the agent's timeoutScan budget.
 DEFAULT_SCAN_TIMEOUT_SECONDS: Final[float] = 900.0
+#: The agent pairs itself with another project. It changes no file, no container and no cloud, so it needs no approval beyond the
+#: click of the person who connected that computer. The code, the pairing and the end of the earlier one are in the audit log.
+PROJECT_SERVE_OPERATION: Final[str] = "project.serve"
 READ_OPERATIONS: Final[frozenset[str]] = frozenset(
     {
         SCAN_OPERATION,
+        PROJECT_SERVE_OPERATION,
         DOCKER_INVENTORY_OPERATION,
         KUBERNETES_INVENTORY_OPERATION,
         DOCKER_LOGS_OPERATION,

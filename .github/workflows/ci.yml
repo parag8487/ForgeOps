@@ -268,6 +268,12 @@ jobs:
         working-directory: .
         run: ./scripts/test-start-forgeops.ps1
 
+      # The same for a Mac, in the bash 3.2 and with the BSD tools that every Mac has.
+      - name: The tests of the setup on a Mac
+        if: runner.os == 'macOS'
+        working-directory: .
+        run: /bin/bash scripts/test-start-forgeops.sh
+
       # THE TEST THAT WOULD HAVE CAUGHT THE DEFECT. First, because if the real store cannot hold a
       # real credential then nothing else about this platform matters.
       - name: The real OS credential store must hold a full-size credential
@@ -282,6 +288,11 @@ jobs:
           $name = if ($IsWindows) { "forgeops-agent.exe" } else { "forgeops-agent" }
           go build -o $name ./cmd/agent
           if ($LASTEXITCODE -ne 0) { throw "the agent did not build" }
+
+      - name: The command that installs it, as the page shows it
+        if: runner.os == 'macOS'
+        working-directory: .
+        run: scripts/ci/try-install-command.sh macos agent/forgeops-agent
 
       # `version` is the shortest command that constructs the app and runs the full shutdown sequence.
       # Every invocation on Windows used to end with "shutdown: logger: sync /dev/stderr: The handle is

@@ -39,6 +39,7 @@ import {
   type Platform,
   type Shell,
 } from "./commands";
+import { StartWithComputer, useStartWithComputer } from "./StartWithComputer";
 
 /** What the backend reports about how to reach it. */
 export interface AgentConnectionInfo {
@@ -83,10 +84,9 @@ export interface AgentConnectPanelProps {
    * path the user themselves typed on the create form keeps the human in the loop: the backend states
    * a value it was given, and the person who typed it is the person who runs the command.
    *
-   * NOT sent to a running agent over the wire, and that distinction is the whole safety argument. If
-   * the backend could dictate a workspace root to a live agent, anyone able to create a project could
-   * direct that agent's writes anywhere on the machine. A string in a command a human copies is a
-   * different thing from an instruction a daemon obeys.
+   * A running agent is told a folder in one case only: when the person who connected that computer hands it over to another
+   * project (`TakeOver`). Otherwise anybody who can create a project could direct its writes. The agent refuses a whole disk,
+   * the system and every place of keys all the same, and `AGENT_STAY_WITH_PROJECT=true` turns the hand-over off.
    */
   workspacePath?: string;
   /** Override platform detection. Used by tests, and by the picker below. */
@@ -133,11 +133,14 @@ export function AgentConnectPanel({
   const shells = shellsFor(active);
   const activeShell: Shell = shell !== undefined && shells.includes(shell) ? shell : shells[0];
 
+  const always = useStartWithComputer(undefined);
+
   const connecting = connectCommand({
     code,
     backend: info.data?.backend_ws_url,
     projectId,
     folder: workspacePath,
+    startWithComputer: always.on,
     platform: active,
     shell: activeShell,
   });
@@ -235,6 +238,13 @@ export function AgentConnectPanel({
               caption="Connects this computer, reads the project, and keeps running so that it can do what you approve."
               testId="connect-command"
             />
+            {always.offered ? (
+              <StartWithComputer
+                id="start-with-computer"
+                on={always.on}
+                onChange={always.setWanted}
+              />
+            ) : null}
             {code === undefined ? (
               <p className="text-xs text-muted-foreground">
                 Get a code above, and it is put into this command.

@@ -1788,6 +1788,61 @@
         "title": "CompletionResponseBody",
         "type": "object"
       },
+      "ComputerInUse": {
+        "description": "The caller's computer that is connected, and works for another project at the moment.",
+        "properties": {
+          "busy": {
+            "title": "Busy",
+            "type": "boolean"
+          },
+          "device_id": {
+            "format": "uuid",
+            "title": "Device Id",
+            "type": "string"
+          },
+          "platform": {
+            "title": "Platform",
+            "type": "string"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "project_name": {
+            "title": "Project Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id",
+          "project_id",
+          "project_name",
+          "platform",
+          "busy"
+        ],
+        "title": "ComputerInUse",
+        "type": "object"
+      },
+      "ComputerPage": {
+        "properties": {
+          "computer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComputerInUse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "computer"
+        ],
+        "title": "ComputerPage",
+        "type": "object"
+      },
       "ConnectResponse": {
         "description": "Where to send the browser. The `state` is NOT returned; it lives in Redis and in the URL.",
         "properties": {
@@ -7007,6 +7062,21 @@
           "confirm"
         ],
         "title": "TakeDown",
+        "type": "object"
+      },
+      "TakeOverRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "device_id": {
+            "format": "uuid",
+            "title": "Device Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id"
+        ],
+        "title": "TakeOverRequest",
         "type": "object"
       },
       "TierInfoResponse": {
@@ -14392,6 +14462,101 @@
         "summary": "Open the AWS sign-in on the agent's computer",
         "tags": [
           "cloud"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/computer": {
+      "get": {
+        "operationId": "get_computer_api_v1_projects__project_id__computer_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Your computer that works for another project",
+        "tags": [
+          "agents"
+        ]
+      },
+      "post": {
+        "description": "The answer comes when the agent has the new credential. It is connected again a moment later.",
+        "operationId": "take_over_api_v1_projects__project_id__computer_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakeOverRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputerPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Let your connected computer work for this project from now on",
+        "tags": [
+          "agents"
         ]
       }
     },

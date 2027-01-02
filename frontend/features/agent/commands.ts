@@ -64,7 +64,10 @@ const DEFAULT_SHELL: Record<Platform, Shell> = {
  */
 export const AGENT_COMMANDS = {
   pair: { verb: "pair", flags: ["code", "backend", "wipe"] },
-  connect: { verb: "connect", flags: ["code", "backend", "project", "workspace", "replace"] },
+  connect: {
+    verb: "connect",
+    flags: ["code", "backend", "project", "workspace", "start-with-computer", "replace"],
+  },
   run: { verb: "run", flags: [] },
   scan: { verb: "scan", flags: ["project"] },
   watch: { verb: "watch", flags: ["project", "debounce", "once"] },
@@ -153,6 +156,7 @@ export function connectCommand(to: {
   backend?: string;
   projectId?: string;
   folder?: string;
+  startWithComputer?: boolean;
   platform: Platform;
   shell?: Shell;
 }): string {
@@ -170,6 +174,7 @@ export function connectCommand(to: {
       ...(folder === ""
         ? {}
         : { workspace: /^[a-z]:/i.test(folder) ? folder.replaceAll("/", "\\") : folder }),
+      "start-with-computer": to.startWithComputer,
       replace: true,
     },
   });
@@ -324,24 +329,27 @@ export function installOnPathCommand(platform: Platform, shell: Shell): string {
         : WINDOWS_INSTALL;
     case "macos":
     case "linux": {
-      // SEARCHES `~/Downloads` AS WELL AS THE CURRENT FOLDER, for the reason the Windows branch does:
-      // the archive is wherever the browser put it, and telling the user to find that themselves is a
-      // step the command can simply take. `ls -t` orders newest-first across both locations.
+      // Looks in `~/Downloads` as well as in the current folder, newest first. With `find` and not with a pattern of the shell:
+      // zsh, which every Mac has, stops at a pattern that fits nothing, so an archive in Downloads was not found.
+      //
+      // `.tar*` because Safari unpacks the `.gz` by itself and leaves a `.tar`. The one for this computer's processor is taken,
+      // and /usr/local/bin is made first, which a new Mac does not have. macOS marks what a browser downloaded and refuses to
+      // start it without a signature of Apple's; the archive is signed with cosign instead (docs/verifying-a-release.md).
       //
       // Extracted into `mktemp -d` rather than the current directory, so a successful install leaves
       // nothing behind in whatever folder the user was standing in.
       //
-      // Globbed rather than named because the page offers two architectures and cannot know which was
-      // taken. An empty result PRINTS and stops instead of `exit`, which in an interactive shell would
+      // An empty result PRINTS and stops instead of `exit`, which in an interactive shell would
       // close the user's terminal.
       const goos = platform === "macos" ? "darwin" : "linux";
-      const glob = `forgeops-agent_*_${goos}_*.tar.gz`;
       return (
-        `z=$(ls -t ./${glob} ~/Downloads/${glob} 2>/dev/null | head -1); ` +
+        `a=$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/'); ` +
+        `z=$(find . ~/Downloads -maxdepth 1 -name "forgeops-agent_*_${goos}_$a.tar*" -exec ls -t {} + 2>/dev/null | head -1); ` +
         `if [ -z "$z" ]; then ` +
-        `echo 'No forgeops-agent tarball found here or in ~/Downloads. Download it in step 1 first.'; ` +
-        `else t=$(mktemp -d) && tar -xzf "$z" -C "$t" && ` +
-        `sudo install -m 0755 "$t/forgeops-agent" /usr/local/bin/forgeops-agent && rm -rf "$t"; fi`
+        `echo "No agent for this computer ($a) found here or in ~/Downloads. Download it in step 1 first."; ` +
+        `else t=$(mktemp -d) && tar -xf "$z" -C "$t" && ` +
+        (platform === "macos" ? `xattr -cr "$t" && ` : "") +
+        `sudo mkdir -p /usr/local/bin && sudo install -m 0755 "$t/forgeops-agent" /usr/local/bin/forgeops-agent && rm -rf "$t"; fi`
       );
     }
   }

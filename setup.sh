@@ -56,6 +56,13 @@ if [ -f "$REPO_ROOT/scripts/lib/apt-preflight.sh" ]; then
   . "$REPO_ROOT/scripts/lib/apt-preflight.sh"
 fi
 
+# Everything below this is for Linux: packages, the service of Docker, groups and swap. On a Mac, Docker is an application and
+# none of it is needed, so the launcher does the little that is.
+if [ "$(uname -s)" = "Darwin" ]; then
+  [ "$(id -u)" -ne 0 ] || die "Please run this without sudo on a Mac." "Docker Desktop belongs to your own account."
+  exec ./scripts/start-forgeops.sh "$@"
+fi
+
 ACTUAL_USER="${SUDO_USER:-$(id -un)}"
 ACTUAL_HOME="$(getent passwd "$ACTUAL_USER" 2>/dev/null | cut -d: -f6 || echo "$HOME")"
 

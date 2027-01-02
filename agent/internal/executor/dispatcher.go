@@ -115,6 +115,8 @@ var handlerTable = map[Operation]entry{
 	// mean an operator needs one to connect a workspace they already own.
 	OpProjectRegister:   {timeout: timeoutQuick, implemented: true, run: projectRegister},
 	OpProjectUnregister: {timeout: timeoutQuick, implemented: true, run: projectUnregister},
+	// Computed like the scans below: only an agent that holds a session can change the project of it.
+	OpProjectServe: {timeout: timeoutQuick, run: projectServe},
 
 	// `implemented` is deliberately absent here and computed in `Operations` instead: these two
 	// are implemented in this package but need a `CodebaseIndexer` supplied by the app layer, so
@@ -303,9 +305,12 @@ type Deps struct {
 	// StateDir is a directory of the agent's own, for the tools it installs and for plans that wait for their yes. Empty
 	// means the user's cache directory.
 	StateDir string
+	// Mover changes the project this agent serves. Optional: an agent without one refuses `project.serve` by name.
+	Mover Mover
 }
 
 type dispatcher struct {
+	mover    Mover
 	root     string
 	stateDir string
 	now      func() time.Time
@@ -339,6 +344,7 @@ func New(deps Deps) (Dispatcher, error) {
 	}
 	return &dispatcher{
 		root:      deps.Root,
+		mover:     deps.Mover,
 		stateDir:  stateDir,
 		now:       clock,
 		indexer:   deps.Indexer,
@@ -424,6 +430,8 @@ func (d *dispatcher) implemented(op Operation, row entry) bool {
 	switch op {
 	case OpScanFull, OpScanIncremental:
 		return d.indexer != nil
+	case OpProjectServe:
+		return d.mover != nil
 	default:
 		return row.implemented
 	}

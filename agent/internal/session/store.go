@@ -85,6 +85,11 @@ type Credentials struct {
 
 	// WorkspaceRoot is the local directory of the project this device serves.
 	WorkspaceRoot string `json:"workspace_root,omitempty"`
+
+	// BackendURL is the server this device was paired at, where codes are exchanged and projects are read into. Without it, an
+	// agent that is not started inside a folder of ForgeOps, for example one that starts with the computer, knew no server and
+	// ended without a word. Empty means a credential of an earlier version.
+	BackendURL string `json:"backend_url,omitempty"`
 }
 
 // Store persists the device credential set.
@@ -191,6 +196,7 @@ type publicPart struct {
 	ProjectID string `json:"project_id,omitempty"`
 	// WorkspaceRoot is the local directory of the project this device serves.
 	WorkspaceRoot string `json:"workspace_root,omitempty"`
+	BackendURL    string `json:"backend_url,omitempty"`
 }
 
 func split(c Credentials) (secretPart, publicPart) {
@@ -207,6 +213,7 @@ func split(c Credentials) (secretPart, publicPart) {
 			SessionWSURL:       c.SessionWSURL,
 			ProjectID:          c.ProjectID,
 			WorkspaceRoot:      c.WorkspaceRoot,
+			BackendURL:         c.BackendURL,
 		}
 }
 
@@ -221,6 +228,7 @@ func join(s secretPart, p publicPart) Credentials {
 		SessionWSURL:       p.SessionWSURL,
 		ProjectID:          p.ProjectID,
 		WorkspaceRoot:      p.WorkspaceRoot,
+		BackendURL:         p.BackendURL,
 		PolicyBundle:       p.PolicyBundle,
 		PolicyBundleDigest: p.PolicyBundleDigest,
 	}
@@ -344,6 +352,9 @@ func resolveStateDir(configured string) (string, error) {
 
 // Backend reports which backend is in use, for `agent doctor`.
 func (s *FileStore) Backend() string { return s.backend }
+
+// Dir is the agent's own folder, for what belongs to one agent and is no secret.
+func (s *FileStore) Dir() string { return s.dir }
 
 // Path is the credential file's location. Empty when the keychain is in use.
 func (s *FileStore) Path() string {

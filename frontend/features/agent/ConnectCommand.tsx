@@ -7,6 +7,7 @@ import { problemText } from "@/features/engineer/useEngineerStream";
 import { useConnectionInfo } from "./AgentConnectPanel";
 import { CommandBlock } from "./CommandBlock";
 import { connectCommand, detectPlatform, type Platform } from "./commands";
+import { StartWithComputer, useStartWithComputer } from "./StartWithComputer";
 import { stillGood, usePairingCodes } from "./pairing-code";
 
 /**
@@ -17,10 +18,13 @@ export function ConnectCommand({
   projectId,
   folder,
   installed,
+  version,
 }: {
   projectId: string;
   folder: string;
   installed: boolean;
+  /** Of the agent that was seen here last. */
+  version?: string;
 }) {
   const info = useConnectionInfo();
   const code = usePairingCodes((state) => state.codes[projectId]);
@@ -31,6 +35,7 @@ export function ConnectCommand({
     () => detectPlatform(),
     () => "linux" as Platform,
   );
+  const always = useStartWithComputer(installed ? version : undefined);
   useEffect(() => {
     const renew = () => {
       if (!stillGood(usePairingCodes.getState().codes[projectId])) void mint(projectId);
@@ -54,9 +59,19 @@ export function ConnectCommand({
   return (
     <div className="space-y-2">
       <CommandBlock
-        command={connectCommand({ code: code.code, backend, projectId, folder, platform })}
+        command={connectCommand({
+          code: code.code,
+          backend,
+          projectId,
+          folder,
+          platform,
+          startWithComputer: always.on,
+        })}
         testId="job-connect-command"
       />
+      {always.offered ? (
+        <StartWithComputer id={`start-${projectId}`} on={always.on} onChange={always.setWanted} />
+      ) : null}
       {installed ? null : (
         <p className="text-xs text-muted-foreground">
           For the first time on this computer?{" "}

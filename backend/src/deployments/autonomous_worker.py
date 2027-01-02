@@ -24,6 +24,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 from src.core.logging import redact_secrets
 
+from .alongside import Alongside
 from .autonomous_credentials import resolve_deployment_credentials
 from .autonomous_gates import (
     GateResult,
@@ -1012,6 +1013,7 @@ async def run_pipeline(
     await heartbeat_mgr.start()
     if isinstance(context, dict):
         context["_pipeline_heartbeat"] = heartbeat_mgr
+    alongside = Alongside()
 
     try:
         # 3. Initial cancellation check
@@ -1108,6 +1110,24 @@ async def run_pipeline(
         stage_idx = 0
         stage_errors: dict[str, list[str]] = {}
         first_error: dict[str, Any] | None = None
+
+        async def begins(stage_name: str) -> None:
+            await worker.transition_stage(
+                session,
+                run_id=target_run_id,
+                stage_name=stage_name,
+                fence_token=fence_token,
+                status="running",
+                progress_pct=10,
+            )
+            await service.append_logs(
+                session,
+                run_id=target_run_id,
+                stage_name=stage_name,
+                entries=[what_happens(stage_name, (run.configuration or {}).get("plan_steps"))],
+                fence_token=fence_token,
+            )
+
         while stage_idx < len(stages):
             heartbeat_mgr.assert_ownership()
             stage = stages[stage_idx]
@@ -1118,6 +1138,7 @@ async def run_pipeline(
 
             # Cancellation check before stage start
             if await worker.check_cancellation(session, run_id=target_run_id, fence_token=fence_token):
+                await alongside.stop()  # first, because both write to the run
                 return await cancel_settler.settle_cancellation(
                     session,
                     run=run,
@@ -1128,6 +1149,19 @@ async def run_pipeline(
 
             # Routine heartbeat before stage
             await worker.heartbeat(session, run_id=target_run_id, fence_token=fence_token)
+
+            # Vercel builds on its own computers, so it begins with the first place.
+            if (
+                (beside := alongside.candidate(stages, stage_idx)) is not None
+                and isinstance(context, dict)
+                and context.get("sessionmaker") is not None
+                and not (run.configuration or {}).get("stage_delays")
+                and not _is_simulation_mode(session, run, context)
+                and await still_there(session, run, beside) is None
+            ):
+                await begins(beside.stage_name)
+                await session.commit()
+                alongside.start(target_run_id, context, stage_evaluator(beside.stage_name, beside.gate_id))
 
             # Transition stage to running
             await worker.transition_stage(
@@ -1176,6 +1210,7 @@ async def run_pipeline(
 
             # Check cancellation right before evaluator execution
             if await worker.check_cancellation(session, run_id=target_run_id, fence_token=fence_token):
+                await alongside.stop()  # first, because both write to the run
                 return await cancel_settler.settle_cancellation(
                     session,
                     run=run,
@@ -1201,7 +1236,15 @@ async def run_pipeline(
                 context["stage_name"] = stage.stage_name
                 evaluator = stage_evaluator(stage.stage_name, stage.gate_id)
 
-                if evaluator is not None:
+                if alongside.has(stage.stage_name):
+                    # Nothing is held while it is waited for: the other session writes to the same run.
+                    await session.commit()
+                    result = await alongside.result(
+                        lambda: worker.check_cancellation(session, run_id=target_run_id, fence_token=fence_token)
+                    )
+                    await session.refresh(stage)
+                    await session.refresh(run)
+                elif evaluator is not None:
                     if inspect.iscoroutinefunction(evaluator):
                         result = await evaluator(session, run, context)
                     else:
@@ -1351,6 +1394,8 @@ async def run_pipeline(
                             await session.commit()
                         # Whatever had been delivered from a file that is different now is delivered again first.
                         changed = [str(c["path"]) for c in repair.diagnosis.get("changes") or []]
+                        if changed:
+                            await alongside.files_changed()
                         stage_idx = continue_from(run, stages, stage_idx, changed)
                         for again in stages[stage_idx:]:
                             if again.status == "succeeded":
@@ -1517,4 +1562,5 @@ async def run_pipeline(
             await session.commit()
         return run
     finally:
+        await alongside.stop()
         await heartbeat_mgr.stop()

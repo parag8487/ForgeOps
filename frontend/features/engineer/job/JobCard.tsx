@@ -188,6 +188,7 @@ export function JobCard({ job, folded = false }: { job: Job; folded?: boolean })
             projectId={now.pair.project_id}
             folder={now.pair.folder}
             installed={now.pair.installed}
+            version={now.pair.version}
           />
         ) : null}
 

@@ -78,6 +78,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.x509 import load_pem_x509_csr
+from cryptography.x509.oid import NameOID
 from pydantic import SecretBytes
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -203,6 +204,9 @@ DEVICE_TOKEN_BYTES: Final[int] = 32
 
 #: The Redis key prefix §3.1 names verbatim: `pair:<hmac>`.
 PAIRING_KEY_PREFIX: Final[str] = "pair:"
+#: The certificate a device had before its newest one, as long as the newest one was not used.
+_BEFORE_KEY: Final[str] = "forgeops:devcert:before:{device_id}"
+_BEFORE_SECONDS: Final[int] = 7 * 86_400
 
 #: Issue: write the payload hash **and** its TTL in one atomic step.
 #:
@@ -782,9 +786,9 @@ class DeviceService:
         inserted = await session.execute(
             text(
                 "INSERT INTO agent_devices (id, project_id, tenant_id, status, pairing_token_hmac, "
-                "pairing_expires_at, agent_version, platform, last_seq) "
+                "pairing_expires_at, agent_version, platform, last_seq, paired_by) "
                 "VALUES (:id, :project, :tenant, :status, :digest, "
-                "now() + make_interval(secs => :ttl), '', '', 0) "
+                "now() + make_interval(secs => :ttl), '', '', 0, (SELECT id FROM users WHERE id = :by)) "
                 "RETURNING pairing_expires_at"
             ),
             {
@@ -794,6 +798,7 @@ class DeviceService:
                 "status": DeviceStatus.PENDING.value,
                 "digest": digest,
                 "ttl": self._ttl,
+                "by": actor.user_id,
             },
         )
         expires_at: datetime = inserted.one()[0]
@@ -1052,6 +1057,13 @@ class DeviceService:
                 f"device {device_id} is {row[0]}, not active; no certificate is issued"
             )
         issued = self._ca.sign(csr_pem, device_id=device_id)
+        # The new one travels to the agent over a connection that may break. Until it was used once, the one before is taken as
+        # well, or an agent whose answer got lost would be locked out with a certificate nobody accepts.
+        before = await session.scalar(
+            text("SELECT cert_fingerprint FROM agent_devices WHERE id = :id"), {"id": device_id}
+        )
+        if self._redis is not None and before:
+            await self._redis.set(_BEFORE_KEY.format(device_id=device_id), str(before), ex=_BEFORE_SECONDS)
         # Serial and fingerprint are overwritten, not appended to. The previous certificate stops
         # being the one the hub accepts the moment this commits, which is what makes rotation a
         # replacement rather than an accumulation of valid credentials.
@@ -1119,12 +1131,14 @@ class DeviceService:
         result = await session.execute(
             text(
                 "SELECT id, project_id, tenant_id, device_token_hmac, policy_bundle_digest, "
-                "last_seq, agent_version, platform FROM agent_devices "
+                "last_seq, agent_version, platform, cert_fingerprint FROM agent_devices "
                 "WHERE cert_fingerprint = :fingerprint AND status = :status"
             ),
             {"fingerprint": fingerprint, "status": DeviceStatus.ACTIVE.value},
         )
         row = result.mappings().first()
+        if row is None:
+            row = await self._with_the_one_before(session, certificate, fingerprint)
 
         # The token is decoded and compared even when no row was found, against a throwaway
         # digest. Returning early would make "unknown certificate" measurably faster than "wrong
@@ -1144,6 +1158,8 @@ class DeviceService:
         if await self.is_revoked(device_id):
             raise DeviceAuthenticationError(f"device {device_id} is revoked")
 
+        if str(row["cert_fingerprint"]) == fingerprint and self._redis is not None:
+            await self._redis.delete(_BEFORE_KEY.format(device_id=device_id))  # the new one arrived
         return AuthenticatedDevice(
             device_id=device_id,
             project_id=row["project_id"],
@@ -1153,6 +1169,28 @@ class DeviceService:
             agent_version=str(row["agent_version"] or ""),
             platform=str(row["platform"] or ""),
         )
+
+    async def _with_the_one_before(self, session: AsyncSession, certificate: Any, fingerprint: str) -> Any:
+        """The device of a certificate that was replaced and whose successor was never used. The CA wrote the device's id into
+        it, and only the one right before counts."""
+        names = certificate.subject.get_attributes_for_oid(NameOID.COMMON_NAME)
+        try:
+            device_id = uuid.UUID(str(names[0].value)) if names else None
+        except ValueError:
+            device_id = None
+        if device_id is None or self._redis is None:
+            return None
+        kept = await self._redis.get(_BEFORE_KEY.format(device_id=device_id))
+        if kept is None or (kept.decode() if isinstance(kept, bytes) else str(kept)) != fingerprint:
+            return None
+        result = await session.execute(
+            text(
+                "SELECT id, project_id, tenant_id, device_token_hmac, policy_bundle_digest, "
+                "last_seq, agent_version, platform, cert_fingerprint FROM agent_devices WHERE id = :id AND status = :status"
+            ),
+            {"id": device_id, "status": DeviceStatus.ACTIVE.value},
+        )
+        return result.mappings().first()
 
     async def is_revoked(self, device_id: uuid.UUID) -> bool:
         """`SISMEMBER devtok:revoked <device_id>` — the per-message guarantee (Q-16).

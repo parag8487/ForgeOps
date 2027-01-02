@@ -110,6 +110,7 @@ async def _carried_out(app: Any, run_id: uuid.UUID, client: AsyncClient) -> None
             context={"app": app, "client": client, "skip_indexing": True},  # no agent is there to read the folder
             sessionmaker=app.state.sessionmaker,
         )
+        await session.commit()  # as the task does that calls it
 
 
 async def _read(client: AsyncClient, project_id: str, run_id: uuid.UUID) -> dict[str, Any]:
@@ -129,7 +130,9 @@ async def test_one_place_that_fails_does_not_stop_the_others_and_is_all_that_is_
 
     await _carried_out(readiness_app, run_id, client)
     run = await _read(client, project_id, run_id)
-    assert world.delivered == ["deliver_1", "vercel_deploy", "github_release"] and "G7_verification" in world.done
+    # Vercel begins with the first place, and GitHub gets the files last.
+    assert set(world.delivered[:2]) == {"deliver_1", "vercel_deploy"} and world.delivered[2:] == ["github_release"]
+    assert "G7_verification" in world.done
     assert run["status"] == "failed" and run["error_summary"].startswith("1 of 3 places did not work.")
     assert "[me/shop](https://github.com/me/shop)" in run["error_summary"] and "'super' keyword" in run["error_summary"]
     assert [one["state"] for one in run["places"]] == ["online", "failed", "sent"]
@@ -156,7 +159,7 @@ async def test_one_place_that_fails_does_not_stop_the_others_and_is_all_that_is_
         )
         await session.commit()
     done = await again(still["id"])
-    assert world.delivered == ["deliver_1", "vercel_deploy", "github_release"], (
+    assert sorted(world.delivered) == ["deliver_1", "github_release", "vercel_deploy"], (
         "a changed project goes everywhere again"
     )
     assert done["status"] == "succeeded" and {one["state"] for one in done["places"]} == {"online", "sent"}
@@ -229,3 +232,133 @@ async def test_two_that_write_events_at_once_never_use_one_number(
         ).scalars()
         found = list(numbers)
     assert len(found) == 12 and len(set(found)) == 12
+
+
+async def test_vercel_begins_with_the_first_place_and_its_result_counts_at_its_turn(
+    client: AsyncClient,
+    project_id: str,
+    provider: Provider,
+    readiness_app: Any,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Docker ends only when Vercel has begun, and Vercel only when Docker has ended. One after the other would wait for ever."""
+    await index_project(client, project_id)
+    begun, ended = asyncio.Event(), asyncio.Event()
+    seen: list[Any] = []
+
+    def evaluator(stage_name: str, gate: str | None) -> Any:
+        plain = world.evaluator(stage_name, gate)
+
+        async def carry_out(session: Any, run: Any, context: Any) -> GateResult:
+            if stage_name == "deliver_1":
+                await asyncio.wait_for(begun.wait(), 20)
+                seen.append((await _read(client, project_id, run.id))["places"])
+                ended.set()
+            elif stage_name == "vercel_deploy":
+                begun.set()
+                await asyncio.wait_for(ended.wait(), 20)
+            return GateResult(**vars(await plain(session, run, context)))
+
+        return carry_out
+
+    monkeypatch.setattr(autonomous_worker, "stage_evaluator", evaluator)
+    run_id = await _new_run(readiness_app, project_id)
+    await _carried_out(readiness_app, run_id, client)
+    run = await _read(client, project_id, run_id)
+    assert run["status"] == "succeeded" and [one["state"] for one in run["places"]] == ["online", "online", "sent"]
+    assert world.done.count("vercel_deploy") == 1 and world.done[-2:] == ["github_release", "G7_verification"]
+    # While both are at it, the page shows both.
+    assert [one["state"] for one in seen[0]][:2] == ["working", "working"], seen
+
+
+async def test_a_cancelled_run_leaves_nothing_going_on_beside_it(
+    client: AsyncClient,
+    project_id: str,
+    provider: Provider,
+    readiness_app: Any,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    await index_project(client, project_id)
+    begun, told = asyncio.Event(), []
+
+    def evaluator(stage_name: str, gate: str | None) -> Any:
+        plain = world.evaluator(stage_name, gate)
+
+        async def carry_out(session: Any, run: Any, context: Any) -> GateResult:
+            if stage_name == "deliver_1":
+                await asyncio.wait_for(begun.wait(), 20)
+                async with readiness_app.state.sessionmaker() as other:
+                    await other.execute(
+                        text("UPDATE autonomous_deployments SET status = 'cancelling' WHERE id = :r"), {"r": run.id}
+                    )
+                    await other.commit()
+            elif stage_name == "vercel_deploy":
+                begun.set()
+                while not context.get("cancellation_requested"):
+                    await asyncio.sleep(0.05)
+                told.append("Vercel was told")
+                return GateResult(
+                    gate_id="", passed=False, status="cancelled", message="Cancelled.", details={"cancelled": True}
+                )
+            return GateResult(**vars(await plain(session, run, context)))
+
+        return carry_out
+
+    monkeypatch.setattr(autonomous_worker, "stage_evaluator", evaluator)
+    run_id = await _new_run(readiness_app, project_id)
+    await asyncio.wait_for(_carried_out(readiness_app, run_id, client), 60)
+    assert told == ["Vercel was told"]
+    assert (await _read(client, project_id, run_id))["status"] == "cancelled"
+    assert not [one for one in asyncio.all_tasks() if one.get_name() == "vercel-alongside"]
+
+
+async def test_what_was_delivered_before_a_repair_is_delivered_again() -> None:
+    """The unit alone: after the files changed, its result is not taken, and it is waited for before anything begins anew."""
+    from contextlib import asynccontextmanager
+
+    from src.deployments.alongside import Alongside
+
+    class Session:
+        async def get(self, *_: Any) -> str:
+            return "run"
+
+        async def commit(self) -> None: ...
+
+    @asynccontextmanager
+    async def sessions() -> Any:
+        yield Session()
+
+    class Stage:
+        def __init__(self, name: str, status: str = "pending") -> None:
+            self.stage_name, self.status = name, status
+
+    stages = [Stage("G3_consistency"), Stage("deliver_1"), Stage("vercel_deploy"), Stage("github_release")]
+    beside, ended = Alongside(), []
+    assert beside.candidate(stages, 0) is None and beside.candidate(stages, 1) is stages[2]
+    assert (
+        beside.candidate(stages, 2) is None
+        and beside.candidate([stages[1], Stage("vercel_deploy", "succeeded")], 0) is None
+    )
+
+    async def deliver(session: Any, run: Any, context: dict[str, Any]) -> str:
+        await asyncio.sleep(0.05)
+        ended.append(context["stage_name"])
+        return "of the old files"
+
+    async def nobody_cancelled() -> bool:
+        return False
+
+    beside.start("r", {"sessionmaker": sessions}, deliver)
+    assert beside.has("vercel_deploy") and not beside.has("deliver_1")
+    await beside.files_changed()
+    assert ended == ["vercel_deploy"] and not beside.has("vercel_deploy")
+
+    async def breaks(*_: Any) -> None:
+        raise ValueError("no such project")
+
+    beside.start("r", {"sessionmaker": sessions}, breaks)
+    with pytest.raises(ValueError, match="no such project"):
+        await beside.result(nobody_cancelled)
+    await beside.stop()

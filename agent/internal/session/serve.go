@@ -194,7 +194,7 @@ func (m *Manager) Serve(ctx context.Context) error {
 			attempt++
 		case errors.Is(err, ErrRevoked):
 			return m.actOnRevocation(ctx)
-		case errors.Is(err, ErrUnpaired):
+		case errors.Is(err, ErrUnpaired), errors.Is(err, ErrExpired):
 			return err
 		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 			if ctx.Err() != nil {
@@ -284,6 +284,9 @@ func (m *Manager) runOnce(ctx context.Context) error {
 		return ErrUnpaired
 	}
 
+	if expired(creds.ClientCert, m.now()) {
+		return ErrExpired
+	}
 	tlsConfig, err := m.clientTLS(ctx)
 	if err != nil {
 		return fmt.Errorf("session: client TLS: %w", err)
@@ -541,6 +544,7 @@ type liveSession struct {
 	mu       sync.Mutex
 	lastSeen time.Time
 	lastSeq  int64
+	renewing *renewal
 }
 
 type commandFrame struct {
@@ -570,6 +574,7 @@ func (s *liveSession) read(ctx context.Context) error {
 			// other side of the wire.
 			s.manager.logger.Debug("inbound frame carried no method",
 				zap.Int("bytes", len(raw)), zap.Error(err))
+			s.takeRenewal(ctx, raw)
 			continue
 		}
 		s.manager.logger.Info("inbound frame", zap.String("method", request.Method))
@@ -752,7 +757,7 @@ func (s *liveSession) beat(ctx context.Context, cancel context.CancelFunc) {
 				"uptime_seconds": int(s.manager.uptime().Seconds()),
 				"queue_depth":    s.queueDepth(ctx),
 			}
-			if err := sendRequest(ctx, s.transport, nil, "session.heartbeat", params); err != nil {
+			if err := sendRequest(ctx, s.transport, s.askForRenewal(ctx, params), "session.heartbeat", params); err != nil {
 				s.manager.logger.Info("heartbeat send failed", zap.Error(err))
 				cancel()
 				return

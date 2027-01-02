@@ -92,6 +92,9 @@ type SessionConfig struct {
 	// stale envelope is a slow backend, a skewed one is a wrong clock, and `doctor`
 	// reports the measured skew so the second is diagnosable.
 	EnvelopeClockSkew time.Duration
+	// StayWithProject is AGENT_STAY_WITH_PROJECT: this agent serves the project it was paired with at this computer, and
+	// refuses to be handed over to another one from the website.
+	StayWithProject bool
 }
 
 // ExecutorConfig bounds where named operations may write (§10.5, §7.7).
@@ -300,6 +303,7 @@ func Load(getenv func(string) string) (*Config, error) {
 			HeartbeatTimeout:  heartbeatTimeout,
 			EnvelopeMaxAge:    envelopeMaxAge,
 			EnvelopeClockSkew: envelopeClockSkew,
+			StayWithProject:   strings.EqualFold(getenvDefault(getenv, "AGENT_STAY_WITH_PROJECT", "false"), "true"),
 		},
 		Journal: JournalConfig{
 			MaxBytes:   journalMaxBytes,

@@ -212,10 +212,10 @@ func TestResolveSubmitOrigin_ReconcilesPortsAndSchemes(t *testing.T) {
 		want       string
 	}{
 		{
-			name:       "Shifted backend port 18000 with unreconciled stored 8443",
+			name:       "What the server said is not overruled by a guess",
 			stored:     "wss://localhost:8443/api/v1/ws/agent",
 			configured: "ws://localhost:18000/api/v1/ws/agent",
-			want:       "https://localhost:18443",
+			want:       "https://localhost:8443",
 		},
 		{
 			name:       "Shifted backend port 18000 with empty stored",

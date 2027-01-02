@@ -119,7 +119,7 @@ class TestTheOpaRootlessClauseIsRecorded:
 
         document = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
         image = document["services"]["opa"]["image"]
-        assert image.startswith("openpolicyagent/opa:1.4.2@sha256:"), image
+        assert image.startswith("openpolicyagent/opa:1.4.2-static@sha256:"), image
 
     def test_the_reasoning_is_recorded_at_the_point_of_use(self) -> None:
         text = (REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8")

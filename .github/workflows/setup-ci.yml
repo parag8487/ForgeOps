@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# The whole setup, on computers that have never seen ForgeOps, as the README tells it: one command, and then it runs.
+#
+# It pulls and builds everything, which takes up to an hour, so it does not run for every change: once a week, by hand, and when
+# something of the setup itself changes.
+name: setup on fresh computers
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * 1"
+  push:
+    branches: [main, "setup/**"]
+    paths:
+      - setup.sh
+      - setup.ps1
+      - setup.cmd
+      - scripts/start-forgeops.*
+      - scripts/lib/**
+      - docker-compose*.yml
+      - .env.example
+      - .github/workflows/setup-ci.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: setup-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  setup:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # Both kinds of processor, both supported Ubuntus, and a Mac. The Mac has an Intel processor because only there a
+        # virtual machine for Docker can run inside the runner. What is different on an Apple processor is the processor, and
+        # that is what the ARM Ubuntu is for.
+        os: [ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Room for the images
+        if: runner.os == 'Linux'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h /
+
+      # Docker Desktop wants a person who accepts its terms. Colima gives the same `docker` without one.
+      - name: Docker on a Mac without a person
+        if: runner.os == 'macOS'
+        run: |
+          brew install colima docker docker-compose docker-buildx
+          mkdir -p ~/.docker
+          echo "{\"cliPluginsExtraDirs\": [\"$(brew --prefix)/lib/docker/cli-plugins\"]}" > ~/.docker/config.json
+          colima start --cpu 3 --memory 9 --disk 50
+
+      - name: The one command of the README
+        run: ./setup.sh --no-browser
+
+      - name: It answers, and the way to the sign-in is open
+        run: |
+          value() { grep -E "^$1=" .env | tail -1 | cut -d= -f2- | tr -d '"'; }
+          api="http://localhost:$(value BACKEND_PORT)"
+          curl -fsS "$api/health/ready"; echo
+          curl -fsS -o /dev/null -w 'the page: %{http_code}\n' "http://localhost:$(value FRONTEND_PORT)/login"
+          curl -sS -o /dev/null -w '%{http_code} %{redirect_url}\n' "$api/api/v1/auth/login" | tee way
+          grep -q '^302 http' way
+          curl -fsSL -o /dev/null -w 'the sign-in: %{http_code}\n' "$(cut -d' ' -f2 way)"
+
+      - name: Once more, as after a restart of the computer
+        run: ./setup.sh --no-browser
+
+      - name: What was going on
+        if: failure()
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml ps -a || true
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml logs --tail 80 || true

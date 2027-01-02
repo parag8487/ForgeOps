@@ -427,6 +427,7 @@ func (m *Manager) Pair(ctx context.Context, code string, backendURL string) (*Pa
 	if err != nil {
 		return nil, err
 	}
+	creds.BackendURL = backendURL
 	if err := m.store.Save(ctx, creds); err != nil {
 		// THE CODE HAS BEEN SPENT AND THE CREDENTIAL CANNOT BE KEPT, so the device is
 		// surrendered rather than left active with nobody holding its token.

@@ -79,6 +79,7 @@ function SignInPanel() {
           setSigningIn(true);
           expectSession();
           // Full navigation, not fetch: the IdP must become the browser's own location.
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- it is the server, not a page
           window.location.assign(target);
         }}
       >

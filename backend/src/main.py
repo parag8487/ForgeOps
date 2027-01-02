@@ -1138,9 +1138,11 @@ def create_app() -> FastAPI:
     # and because the pairing routers above carry authentication decisions that this one must not be
     # able to blur.
     from .agents.connection_info_routes import router as agent_connection_info_router
+    from .agents.take_over_routes import router as take_over_router
     from .agents.uninstall_routes import router as agent_uninstall_router
 
     app.include_router(agent_connection_info_router, dependencies=changes)
+    app.include_router(take_over_router, dependencies=changes)
     app.include_router(agent_uninstall_router, dependencies=changes)
 
     # The device READ surface (§3.7, criterion 10 step 4). Pairing was write-only — a POST to mint,

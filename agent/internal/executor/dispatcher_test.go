@@ -129,9 +129,10 @@ func TestEveryDeclaredOperationHasAHandlerAndViceVersa(t *testing.T) {
 		t.Errorf("table has %d rows, %d operations declared", len(handlerTable), len(allOperations))
 	}
 	// The count is pinned so growth stays deliberate: every entry here is a thing an operator's machine can be told to do.
-	// 38 since `iac.plan`, the tools for infrastructure and the five operations on the user's AWS account.
-	if len(allOperations) != 38 {
-		t.Errorf("the catalogue is pinned at 38 operations; this build declares %d. If that is "+
+	// 38 since `iac.plan`, the tools for infrastructure and the five operations on the user's AWS account. 39 since an agent
+	// can be handed over to another project.
+	if len(allOperations) != 39 {
+		t.Errorf("the catalogue is pinned at 39 operations; this build declares %d. If that is "+
 			"deliberate, change this number in the same commit as the table.", len(allOperations))
 	}
 }
@@ -489,7 +490,7 @@ func TestEveryCatalogueRowHasABody(t *testing.T) {
 	// The scan pair is excluded because its `implemented` is computed from whether an indexer is wired
 	// rather than declared in the table — `TestScan_CapabilityAdvertisementFollowsTheWiringNotTheTable`
 	// covers that, and this dispatcher is built without one.
-	computed := map[Operation]struct{}{OpScanFull: {}, OpScanIncremental: {}}
+	computed := map[Operation]struct{}{OpScanFull: {}, OpScanIncremental: {}, OpProjectServe: {}}
 	for _, op := range allOperations {
 		if _, isComputed := computed[op]; isComputed {
 			continue
@@ -639,9 +640,9 @@ func TestOperations_IsDerivedFromTheTable(t *testing.T) {
 			implemented++
 		}
 	}
-	// Everything has a body in this build. The two scans are the exception here only: whether they can run is computed from
-	// whether an indexer is wired, and this dispatcher is constructed without one.
-	if want := len(handlerTable) - 2; implemented != want {
+	// Everything has a body in this build. The two scans and the hand-over are the exception here only: whether they can run is
+	// computed from what is wired, and this dispatcher is constructed without it.
+	if want := len(handlerTable) - 3; implemented != want {
 		t.Errorf("%d operations report Implemented, expected %d", implemented, want)
 	}
 	for _, op := range []Operation{

@@ -19,6 +19,7 @@
 #   ./scripts/start-forgeops.sh --skip-install  never install anything; fail if something is missing
 #   ./scripts/start-forgeops.sh --rebuild       force an image rebuild
 #   ./scripts/start-forgeops.sh --no-browser    do not open a browser
+#   ./scripts/start-forgeops.sh --prerequisites-only   stop after Docker and Python were found
 #
 # By DEFAULT it removes the previous deployment's containers first and keeps the data volumes. See the
 # note at that step for why those two are separated.
@@ -34,6 +35,7 @@ NO_BROWSER=0
 REBUILD=0
 NO_RESET=0
 PURGE_IMAGES=0
+PREREQUISITES_ONLY=0
 READY_TIMEOUT=900
 
 while [ $# -gt 0 ]; do
@@ -45,6 +47,7 @@ while [ $# -gt 0 ]; do
     --rebuild) REBUILD=1 ;;
     --no-reset) NO_RESET=1 ;;
     --purge-images) PURGE_IMAGES=1 ;;
+    --prerequisites-only) PREREQUISITES_ONLY=1 ;;
     --ready-timeout) shift; READY_TIMEOUT="$1" ;;
     -h|--help) sed -n '3,30p' "$0"; exit 0 ;;
     *) printf 'unknown option: %s\n' "$1" >&2; exit 2 ;;
@@ -93,6 +96,9 @@ if [ -f "$SCRIPT_DIR/lib/apt-preflight.sh" ]; then
   # shellcheck source=scripts/lib/apt-preflight.sh
   . "$SCRIPT_DIR/lib/apt-preflight.sh"
 fi
+# shellcheck source=scripts/lib/mac-preflight.sh
+. "$SCRIPT_DIR/lib/mac-preflight.sh"
+if is_mac_; then mac_find_programs_; fi
 
 printf '\n%s  ForgeOps — governed DevOps automation%s\n' "$C_HEAD" "$C_RESET"
 printf '%s  one-click start: installs what is missing, then starts and verifies the stack%s\n' "$C_DIM" "$C_RESET"
@@ -241,9 +247,8 @@ install_docker_() {
   elif have_ pacman; then
     info_ 'installing docker and docker-compose with pacman (needs sudo)'
     sudo pacman -Sy --noconfirm docker docker-compose
-  elif have_ brew; then
-    info_ 'installing Docker Desktop with Homebrew'
-    brew install --cask docker
+  elif is_mac_; then
+    mac_install_docker_
   else
     die_ 'Docker is missing and no supported package manager was found.' \
       'Install Docker Engine or Docker Desktop for your platform, then run this script again:' \
@@ -332,8 +337,8 @@ if [ "$docker_ok" -eq 0 ]; then
         fi
       elif have_ service; then
         sudo service docker start >/dev/null 2>&1 && started=1
-      elif [ "$(uname -s)" = "Darwin" ] && [ -d /Applications/Docker.app ]; then
-        open -a Docker >/dev/null 2>&1 && started=1
+      elif is_mac_; then
+        mac_start_docker_ && started=1
       fi
       [ "$started" -eq 1 ] || warn_ 'the start command did not succeed; waiting anyway in case it is coming up'
 
@@ -346,6 +351,11 @@ if [ "$docker_ok" -eq 0 ]; then
       done
       if [ "$docker_ok" -eq 0 ]; then
         printf '\n'
+        if is_mac_; then
+          die_ 'Docker Desktop did not come up.' \
+            'Open Docker from Applications, accept its terms if it asks, wait until the whale in the menu bar' \
+            'stands still, and run this script again.'
+        fi
         sudo systemctl status docker --no-pager 2>&1 | head -n 15 || true
         die_ 'the Docker daemon did not come up.' \
           'Its own status is above. Common causes:' \
@@ -525,8 +535,8 @@ else
       sudo dnf install -y -q python3 python3-devel >/dev/null 2>&1 || true
     elif have_ pacman; then
       sudo pacman -Sy --noconfirm python >/dev/null 2>&1 || true
-    elif have_ brew; then
-      brew install python@3.12 >/dev/null 2>&1 || brew install python@3.13 >/dev/null 2>&1 || true
+    elif is_mac_; then
+      mac_install_python_
     fi
 
     for cand in python3.13 python3.12 python3.11 python3.10 python3; do
@@ -535,6 +545,10 @@ else
       fi
     done
 
+    if [ -z "$BASE_PY" ] && is_mac_; then
+      die_ 'Python 3.10 or newer is missing. The one that comes with macOS is older.' \
+        'Install it from https://www.python.org/downloads/macos/ and run this script again.'
+    fi
     [ -n "$BASE_PY" ] || die_ 'No compatible Python interpreter (>= 3.10) found.' \
       'Ubuntu 22.04 LTS and 24.04 LTS provide compatible Python versions natively in main repositories.' \
       'Ubuntu 20.04 LTS ships Python 3.8 by default; please install Python 3.10+ or upgrade to Ubuntu 22.04+ LTS.'
@@ -562,6 +576,11 @@ else
   py_has_deps_ "$VENV_PY" || die_ 'the virtual environment is missing the modules provisioning needs.'
   LAUNCHER_PY="$VENV_PY"
   ok_ 'launcher virtual environment ready'
+fi
+
+if [ "$PREREQUISITES_ONLY" -eq 1 ]; then
+  ok_ 'everything this computer needs is there'
+  exit 0
 fi
 
 # ─── Optional clean slate ────────────────────────────────────────────────────────────────────────

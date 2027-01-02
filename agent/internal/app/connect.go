@@ -39,6 +39,7 @@ func newConnectCmd(a *App) *cobra.Command {
 		projectID string
 		workspace string
 		replace   bool
+		always    bool
 	)
 
 	cmd := &cobra.Command{
@@ -92,6 +93,9 @@ func newConnectCmd(a *App) *cobra.Command {
 				a.UseWorkspaceRoot(workspace)
 			}
 			a.UseBackendURL(resolved, source)
+			if err := a.beAlone(ctx, true); err != nil {
+				return fmt.Errorf("connect: %w", err)
+			}
 			_, _ = fmt.Fprintf(out, "Backend:   %s (from %s)\n", resolved, source)
 			_, _ = fmt.Fprintf(out, "Workspace: %s\n\n", a.cfg.Executor.WorkspaceRoot)
 
@@ -138,7 +142,7 @@ func newConnectCmd(a *App) *cobra.Command {
 					_, _ = fmt.Fprintf(out, "[1/3] pair   this agent served project %s until now, and serves %s from here on\n", pairedProject, result.ProjectID)
 				}
 				if pairedDevice != "" {
-					_, _ = fmt.Fprintf(out, "             the earlier pairing (device %s) can be revoked on the Pairing page\n", pairedDevice)
+					_, _ = fmt.Fprintf(out, "             the earlier pairing (device %s) can be removed on the page Your computers\n", pairedDevice)
 				}
 				_, _ = fmt.Fprintf(out, "[1/3] pair   device %s, credentials in %s\n", result.DeviceID, result.StoreBackend)
 				if resolvedProject == "" {
@@ -148,7 +152,7 @@ func newConnectCmd(a *App) *cobra.Command {
 				if resolvedProject != "" && pairedProject != "" && resolvedProject != pairedProject {
 					return fmt.Errorf(
 						"connect: stage 1 (pair): this agent serves project %s, and --project names %s. One agent serves one "+
-							"project. Make a code for the other one on the Pairing page of ForgeOps, and run the command it shows",
+							"project. Make a code for the other one on the page Your computers of ForgeOps, and run the command it shows",
 						pairedProject, resolvedProject)
 				}
 				if resolvedProject == "" {
@@ -178,6 +182,13 @@ func newConnectCmd(a *App) *cobra.Command {
 				}
 			}
 			a.ResetSession()
+			if always {
+				if err := startWithComputer(); err != nil {
+					_, _ = fmt.Fprintf(out, "             it will not start by itself: %v\n", err)
+				} else {
+					_, _ = fmt.Fprintf(out, "             it starts when you sign in to this computer from now on; `forgeops-agent autostart off` ends that\n")
+				}
+			}
 
 			if resolvedProject == "" {
 				// Reached only when the agent was already paired and no --project was given: the
@@ -241,6 +252,7 @@ func newConnectCmd(a *App) *cobra.Command {
 			"code's project by itself, and keeps its earlier pairing when the code does not work")
 	cmd.Flags().StringVar(&backend, "backend", "",
 		"backend URL; overrides AGENT_BACKEND_WSS_URL and any value discovered from .env")
+	cmd.Flags().BoolVar(&always, "start-with-computer", false, "start the agent whenever you sign in to this computer")
 	cmd.Flags().StringVar(&projectID, "project", "",
 		"the project to index; defaults to the project the pairing code was minted for")
 	cmd.Flags().StringVar(&workspace, "workspace", "",

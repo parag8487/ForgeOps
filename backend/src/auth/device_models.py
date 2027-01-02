@@ -23,6 +23,7 @@ from sqlalchemy import (
     BigInteger,
     Column,
     DateTime,
+    ForeignKey,
     Index,
     LargeBinary,
     UniqueConstraint,
@@ -97,6 +98,10 @@ class AgentDevice(SQLModel, table=True):
     #: When its connection ended. Older than `last_seen` as soon as it is there again. See `core.agent_presence`.
     session_ended_at: datetime | None = Field(
         default=None, sa_column=Column("session_ended_at", DateTime(timezone=True), nullable=True)
+    )
+    #: Who made its code. Only that person can hand the computer over to another project.
+    paired_by: uuid.UUID | None = Field(
+        default=None, sa_column=Column("paired_by", ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     )
     revoked_at: datetime | None = Field(
         default=None, sa_column=Column("revoked_at", DateTime(timezone=True), nullable=True)

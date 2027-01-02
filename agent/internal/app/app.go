@@ -58,6 +58,13 @@ type App struct {
 	credentialStoreOnce sync.Once
 	credentialStoreErr  error
 	sessionErr          error
+
+	// What a hand-over to another project needs: the session that runs, and the store as that session sees it.
+	sessionMu    sync.Mutex
+	sessionEnd   context.CancelFunc
+	sessionStore *heldStore
+	// alone is held while this agent runs: one on a computer, for one set of credentials.
+	alone *lockFile
 }
 
 type namedCloser struct {
@@ -129,6 +136,7 @@ func New(cfg *config.Config, bi BuildInfo) (*App, error) {
 		{"connection", conn.Close},
 		{"mcp", mcpSrv.Close},
 		{"logger", func() error { return logging.Sync(logger) }},
+		{"lock", a.letGo},
 	}
 
 	return a, nil
@@ -170,9 +178,14 @@ func (a *App) Run(ctx context.Context) error {
 			return err
 		}
 	})
-	g.Go(func() error { return a.serveSession(gctx) })
+	g.Go(func() error { return a.serveSessions(gctx) })
+	g.Go(func() error { return a.makeWay(gctx) })
 
 	err := g.Wait()
+	if errors.Is(err, errAnotherOne) {
+		a.logger.Info("another agent was started on this computer, and goes on instead of this one")
+		return nil
+	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, connection.ErrDisabled) {
 		err = nil
 	}
@@ -273,6 +286,7 @@ func (a *App) Session() (*session.Manager, error) {
 			a.sessionErr = err
 			return
 		}
+		a.rememberBackend(store)
 		deps, err := a.buildSessionDeps(store)
 		if err != nil {
 			a.sessionErr = err

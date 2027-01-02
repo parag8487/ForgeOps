@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/parag8487/ForgeOps/agent/internal/autostart"
 	"github.com/parag8487/ForgeOps/agent/internal/uninstall"
 )
 
@@ -74,6 +75,11 @@ func newUninstallCmd(a *App) *cobra.Command {
 					_ = store.Wipe(ctx)
 					report.CredentialsPreserved = false
 				}
+			}
+
+			if !dryRun {
+				// Nothing may be started that is not there any more.
+				_ = autostart.Off()
 			}
 
 			if jsonOutput {

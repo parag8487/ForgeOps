@@ -27,7 +27,7 @@ export interface Now {
   many?: boolean;
   token: string;
   /** The computer has to be connected: what the complete command for it needs. */
-  pair?: { project_id: string; folder: string; installed: boolean } | null;
+  pair?: { project_id: string; folder: string; installed: boolean; version?: string } | null;
 }
 
 export type StepState = "todo" | "doing" | "done" | "failed" | "skipped" | "changed";

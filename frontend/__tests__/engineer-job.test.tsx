@@ -258,7 +258,7 @@ it.each([
     const command = await screen.findByTestId("job-connect-command", {}, { timeout: 8000 });
     expect(command).toHaveTextContent(
       `${program} connect --code ABC234 --backend ws://localhost:18000/api/v1/ws/agent --project ${PROJECT} ` +
-        `--workspace ${quoted} --replace`,
+        `--workspace ${quoted} --start-with-computer --replace`,
     );
     expect(screen.getByTestId("copy-job-connect-command")).toBeEnabled();
     // One code, however often the page is drawn: a second one would make the first worthless.

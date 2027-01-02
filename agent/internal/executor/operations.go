@@ -27,6 +27,8 @@ type Operation string
 const (
 	OpProjectRegister   Operation = "project.register"
 	OpProjectUnregister Operation = "project.unregister"
+	// OpProjectServe hands the agent over to another project, with a code of that project.
+	OpProjectServe Operation = "project.serve"
 
 	OpScanFull        Operation = "scan.full"
 	OpScanIncremental Operation = "scan.incremental"
@@ -131,7 +133,7 @@ const (
 // a declared constant. Kept because the alternative is deriving the constants from the table,
 // which would make a typo in a table key a silently new operation.
 var allOperations = []Operation{
-	OpProjectRegister, OpProjectUnregister,
+	OpProjectRegister, OpProjectUnregister, OpProjectServe,
 	OpScanFull, OpScanIncremental,
 	OpValidateCompose, OpValidateK8s, OpValidateTofu, OpValidateHelm, OpValidateYAML, OpValidateTrivy,
 	OpReadinessInventory, OpSecretScanRun,

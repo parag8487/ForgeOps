@@ -12,6 +12,7 @@ import { ProjectPicker } from "@/components/ui/project-picker";
 import { useCapability } from "@/hooks/use-role";
 import { useProjectSelection } from "@/lib/current-project";
 import { AgentConnectPanel } from "@/features/agent/AgentConnectPanel";
+import { TakeOver } from "@/features/agent/TakeOver";
 import type { ProjectPage } from "@/features/projects/types";
 import { CodeCountdown } from "@/features/agent/CodeCountdown";
 import { usePairingCodes } from "@/features/agent/pairing-code";
@@ -314,6 +315,7 @@ function MintPairingCode() {
       >
         <div className="space-y-5">
           <ProjectPicker value={projectId} onChange={setProjectId} id="pairing-project" />
+          <TakeOver projectId={projectId} />
 
           <Button
             type="button"

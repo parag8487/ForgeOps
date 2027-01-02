@@ -12,8 +12,11 @@ gone after the time in which three reports should have come.
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from typing import Any, Final
+
+from sqlalchemy import text
 
 #: Three reports. The same time after which the server itself gives a silent connection up.
 CONNECTED_SECONDS: Final = 90
@@ -48,4 +51,43 @@ def _moment(value: Any) -> datetime | None:
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
 
 
-__all__ = ["COMING_BACK_SECONDS", "CONNECTED_SECONDS", "connected_sql", "is_connected"]
+#: The first agent that can be handed over to another project.
+HANDED_OVER_SINCE: Final = (0, 3, 0)
+
+
+async def computer_in_use(session: Any, *, user_id: Any, project_id: Any) -> dict[str, Any] | None:
+    """The computer this person connected, when it is connected now and works for another project.
+
+    Somebody else's is never named, also not one of the same organisation: nobody decides which folder another person's computer
+    works in. One with an older agent cannot be handed over, so it is not offered."""
+    rows = (
+        (
+            await session.execute(
+                text(
+                    "SELECT a.id AS device_id, a.project_id, p.name AS project_name, a.platform, a.agent_version, "  # noqa: S608
+                    "EXISTS (SELECT 1 FROM autonomous_deployments r WHERE r.project_id = a.project_id "
+                    "AND r.status IN ('pending', 'running', 'cancelling')) AS busy "
+                    "FROM agent_devices a JOIN projects p ON p.id = a.project_id "
+                    f"WHERE a.paired_by = :u AND a.project_id <> :p AND {connected_sql('a')} ORDER BY a.last_seen DESC"
+                ),
+                {"u": user_id, "p": project_id},
+            )
+        )
+        .mappings()
+        .all()
+    )
+    for row in rows:
+        numbers = re.match(r"v?(\d+)\.(\d+)\.(\d+)", str(row["agent_version"]))
+        if numbers is None or tuple(map(int, numbers.groups())) >= HANDED_OVER_SINCE:
+            return {key: value for key, value in row.items() if key != "agent_version"}
+    return None
+
+
+__all__ = [
+    "COMING_BACK_SECONDS",
+    "CONNECTED_SECONDS",
+    "HANDED_OVER_SINCE",
+    "computer_in_use",
+    "connected_sql",
+    "is_connected",
+]

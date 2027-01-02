@@ -322,6 +322,13 @@ func resolveSubmitOrigin(storedWSURL, configuredURL string) (string, error) {
 	stored := strings.TrimSpace(storedWSURL)
 	cfg := strings.TrimSpace(configuredURL)
 
+	// What the server said when this agent was paired is right, and the session goes there too. Everything below is a guess for
+	// a credential that says nothing. It used to overrule the server on computers with other ports, and then the files of a
+	// project were sent to a door that answers "unauthenticated".
+	if stored != "" {
+		return session.HTTPOrigin(stored)
+	}
+
 	endpoint, err := session.SessionURL(stored, cfg)
 	if err != nil {
 		return "", err

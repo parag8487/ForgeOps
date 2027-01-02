@@ -39,7 +39,7 @@ from .capability import require_capability
 #: Same digest as docker-compose.yml, so every test runs on the engine the platform ships
 #: with. §10.6.1's claim is that the agent, the server and the policy gate share one Rego
 #: semantics; a test on a different OPA would be evidence about a different engine.
-OPA_IMAGE = "openpolicyagent/opa:1.4.2@sha256:35a093d9ae828373cf88f68ecaa8189ab26287468074a3b78f0601d9c8b7a4f5"
+OPA_IMAGE = "openpolicyagent/opa:1.4.2-static@sha256:3c995dc8a59f6ddfd92eb7404d2f7ff9fe71cd025d9251199957a8a6afbfd76e"
 
 #: Repository root, four parents up from `backend/tests/integration/opa_server.py`.
 REPO_ROOT = Path(__file__).resolve().parents[3]

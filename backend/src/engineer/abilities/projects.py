@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Final
 
+from ...core.agent_presence import computer_in_use
 from ...core.folders import holds_something, unfit
 from ...core.project_source import APPROVAL, EMPTY, HERE, ProjectSource, project_source
 from ...core.repository_names import repository_meant
@@ -340,15 +341,45 @@ async def _remove_environment(ctx: Ctx) -> Now:
 # ─── the agent ────────────────────────────────────────────────────────────────
 
 
+#: How often the page asks while an agent changes over. It takes a few seconds.
+_ROUNDS_TO_COME_BACK: Final = 12
+
+
 async def _connect_agent(ctx: Ctx) -> Now:
     if await ctx.agent_connected():
         return Now("done", "Your computer is connected.")
     project = await ctx.one("SELECT name, path FROM projects WHERE id = :p", p=ctx.project)
+    # Their computer may be connected already, for another project. Then one click is enough, and no terminal.
+    theirs = await computer_in_use(ctx.session, user_id=ctx.user_id, project_id=ctx.project)
+    if ctx.kept.get("handed_over") and not ctx.kept.get("by_command"):
+        # The agent ends one connection and opens the next. When that takes too long, the command below is the way.
+        ctx.kept["waited"] = int(ctx.kept.get("waited") or 0) + 1
+        if ctx.kept["waited"] <= _ROUNDS_TO_COME_BACK:
+            return Now("wait", f"Your computer changes over to {project.name}.")
+    elif theirs is not None and not theirs["busy"] and not ctx.kept.get("by_command"):
+        answer = ctx.word("computer")
+        if answer == "switch":
+            ctx.kept["handed_over"] = True
+            call = Call("POST", f"{ctx.path}/computer", {"device_id": str(theirs["device_id"])})
+            return Now("do", f"Your computer works for {project.name} from now on.", None, (call,))
+        if answer != "command":
+            return Now(
+                "ask",
+                f"Your computer is connected, and works for {theirs['project_name']} at the moment. Shall it work for "
+                f"{project.name} from now on?",
+                choices=(
+                    ("switch", f"Yes, work for {project.name}"),
+                    ("command", "Take another computer"),
+                    ("stop", "Stop"),
+                ),
+                key="computer",
+            )
+        ctx.kept["by_command"] = True
     # Starting the program again is not enough: it goes on with the project it served last, and that may be another one.
     # The command with a new code is right in every case.
     here_before = await ctx.one(
-        "SELECT 1 FROM agent_devices a JOIN projects p ON p.id = a.project_id WHERE a.last_seen IS NOT NULL "
-        "AND p.tenant_id IS NOT DISTINCT FROM CAST(:t AS uuid) LIMIT 1",
+        "SELECT a.agent_version FROM agent_devices a JOIN projects p ON p.id = a.project_id WHERE a.last_seen IS NOT NULL "
+        "AND p.tenant_id IS NOT DISTINCT FROM CAST(:t AS uuid) ORDER BY a.last_seen DESC LIMIT 1",
         t=ctx.tenant_id,
     )
     say = (
@@ -356,7 +387,12 @@ async def _connect_agent(ctx: Ctx) -> Now:
         "to stay open. I go on by myself as soon as it is connected."
     )
     spots = (Spot("testid:mint-code"), Spot("testid:copy-connect-command"))
-    pair = {"project_id": str(ctx.project), "folder": str(project.path or ""), "installed": here_before is not None}
+    pair = {
+        "project_id": str(ctx.project),
+        "folder": str(project.path or ""),
+        "installed": here_before is not None,
+        "version": str(here_before.agent_version or "") if here_before is not None else "",
+    }
     return Now("user", say, Show(f"/pairing?project={ctx.project}", spots), pair=pair)
 
 
