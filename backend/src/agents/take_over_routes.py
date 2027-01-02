@@ -89,7 +89,7 @@ async def take_over(
         )
     if found["busy"]:
         raise problem(
-            "conflict",
+            "autonomous-run-conflict",
             detail=f"A deployment of {found['project_name']} runs on your computer. Try again when it is done.",
         )
     folder = str(project["path"] or "")

@@ -45,12 +45,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-
-try:
-    from datetime import UTC
-except ImportError:  # Python < 3.11
-    UTC = UTC
+from datetime import datetime, timedelta, timezone
 from typing import Final, Protocol, runtime_checkable
 
 from cryptography import x509
@@ -59,6 +54,10 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.types import CertificateIssuerPrivateKeyTypes
 from cryptography.x509.oid import NameOID
+
+# Not `datetime.UTC`, which Python 3.10 does not have. The setup runs this module with the Python of the computer, which is 3.10 on
+# Ubuntu 22.04, and an automatic clean-up once made that impossible (`tests/meta/test_setup_on_old_python.py`).
+UTC = timezone.utc  # noqa: UP017
 
 __all__ = [
     "CA_COMMON_NAME",

@@ -121,19 +121,19 @@ describe("installOnPathCommand for cmd.exe", () => {
     // `..._linux_...` on Linux, and a command that globbed for the wrong one would match nothing.
     const macos = installOnPathCommand("macos", "bash");
     const linux = installOnPathCommand("linux", "bash");
-    expect(macos).toContain("forgeops-agent_*_darwin_*.tar.gz");
-    expect(linux).toContain("forgeops-agent_*_linux_*.tar.gz");
+    expect(macos).toContain("forgeops-agent_*_darwin_$a.tar*");
+    expect(linux).toContain("forgeops-agent_*_linux_$a.tar*");
     const install = 'sudo install -m 0755 "$t/forgeops-agent" /usr/local/bin/forgeops-agent';
     expect(macos).toContain(install);
     expect(linux).toContain(install);
-    // `replaceAll`, not `replace`: the goos token appears twice now - once for the current folder
-    // and once for `~/Downloads` - and a single replacement would leave the second one as `darwin`
-    // and fail for a reason that has nothing to do with the property under test.
-    expect(macos.replaceAll("darwin", "linux")).toBe(linux);
+    // Only a Mac marks what a browser downloaded, and refuses to start it.
+    expect(macos.replace("darwin", "linux").replace('xattr -cr "$t" && ', "")).toBe(linux);
+    // zsh stops at a pattern of the shell that fits nothing, so none may be outside of quotes.
+    expect(macos.replace(/"[^"]*"|'[^']*'/g, "")).not.toMatch(/[*?]/);
     // BOTH LOCATIONS. The archive is wherever the browser put it, and a command that searched only
     // the current directory told a user standing in their home folder that nothing was found while
     // the file sat in `Downloads` one level down.
-    expect(macos).toContain("~/Downloads/");
-    expect(linux).toContain("~/Downloads/");
+    expect(macos).toContain("~/Downloads ");
+    expect(linux).toContain("~/Downloads ");
   });
 });

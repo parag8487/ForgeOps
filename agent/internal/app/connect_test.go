@@ -265,7 +265,7 @@ func TestConnect_TheSameCommandAgainGoesOn(t *testing.T) {
 func TestConnect_AnotherProjectWithoutACodeSaysWhatToDo(t *testing.T) {
 	app, _ := pairedApp(t)
 	_, err := runConnect(t, app, "--project", "project-456")
-	if err == nil || !strings.Contains(err.Error(), "Make a code for the other one on the Pairing page") {
+	if err == nil || !strings.Contains(err.Error(), "Make a code for the other one on the page Your computers") {
 		t.Errorf("it does not say how to go on: %v", err)
 	}
 }

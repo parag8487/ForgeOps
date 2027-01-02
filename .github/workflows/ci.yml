@@ -272,7 +272,11 @@ jobs:
       - name: The tests of the setup on a Mac
         if: runner.os == 'macOS'
         working-directory: .
-        run: /bin/bash scripts/test-start-forgeops.sh
+        run: |
+          brew install docker docker-compose
+          mkdir -p ~/.docker
+          echo "{\"cliPluginsExtraDirs\": [\"$(brew --prefix)/lib/docker/cli-plugins\"]}" > ~/.docker/config.json
+          /bin/bash scripts/test-start-forgeops.sh
 
       # THE TEST THAT WOULD HAVE CAUGHT THE DEFECT. First, because if the real store cannot hold a
       # real credential then nothing else about this platform matters.

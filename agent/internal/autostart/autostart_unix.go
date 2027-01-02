@@ -23,10 +23,6 @@ func searchPath() string {
 	return path
 }
 
-func escaped(text string) string {
-	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(text)
-}
-
 // On starts `program` whenever this user signs in.
 func On(program string) error {
 	path, err := unit()

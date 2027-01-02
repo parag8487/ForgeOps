@@ -72,7 +72,7 @@ On 26 December 2026:
   deployment that runs now, and one line for each deployment that splits to its places.
 - **Several places in one deployment** are tested on a real database, with the outcome of each place played. With the real Gemini
   and Docker, the part on one's own computer ran. A whole run to Vercel and GitHub in real accounts has not been done.
-- **The published agent is `v0.2.3`**, built and signed by the release workflow. One before `v0.2.0` pairs and scans, and cannot
+- **The published agent is `v0.3.0`**, built and signed by the release workflow. One before `v0.2.0` pairs and scans, and cannot
   deliver a plan.
 - **It is made for one computer or a small team**, not for a server on the internet.
   [What is missing for that](docs/deployment.md#before-any-non-local-deployment).

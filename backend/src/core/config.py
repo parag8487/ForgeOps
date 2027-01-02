@@ -307,7 +307,7 @@ class Settings(BaseSettings):
     log_level: str = Field(default="INFO")
     log_format: str = Field(default="console")
     api_prefix: str = Field(default="/api/v1")
-    service_version: str = Field(default="2.4.0")
+    service_version: str = Field(default="0.3.0")
     git_commit: str = Field(default="unknown")
 
     database_url: PostgresDsn
@@ -530,8 +530,8 @@ class Settings(BaseSettings):
     #: published mapping from the same value, so the mapping and what is advertised cannot drift.
     agent_tls_host_port: int = Field(default=8443, ge=1, le=65_535)
 
-    #: The agent release the UI offers for download, e.g. `v0.2.3`.
-    agent_release_tag: str = Field(default="v0.2.3")
+    #: The agent release the UI offers for download, e.g. `v0.3.0`.
+    agent_release_tag: str = Field(default="v0.3.0")
 
     #: Where the signed archives live.
     agent_download_base_url: str = Field(default="https://github.com/parag8487/ForgeOps/releases/download")

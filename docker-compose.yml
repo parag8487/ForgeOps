@@ -567,14 +567,10 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
-      # The dev server answers `/health` once it is listening. Without a healthcheck, `up --wait`
-      # returns before discovery has happened and the first enqueue fails against a server that is
-      # still binding its port -- a failure that reads like a misconfiguration.
-      # `curl` and not `wget`: this image has curl and no wget, which the first version of this
-      # healthcheck discovered by reporting the container unhealthy while the server was serving
-      # happily -- a healthcheck that fails for its own reasons is worse than none, because it stops
-      # `up --wait` on a service that is working.
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8288/health"]
+      # Its own program, and nothing else of the image. The image for ARM is built on a Debian for Intel, so `curl`, `wget` and
+      # even `sh` in it do not start on an ARM server, and the whole setup stopped there at a service that was working. This
+      # only says that the container is alive. What needs the server itself asks http://localhost:8288/health from outside.
+      test: ["CMD", "inngest", "version"]
       interval: 5s
       timeout: 3s
       retries: 12

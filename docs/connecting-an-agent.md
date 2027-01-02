@@ -8,7 +8,7 @@ prints every command below already filled in for your platform and shell, includ
 out from the installation you are looking at. A copy button is next to each one. Everything here is the same thing written
 down.
 
-The page offers the release that belongs to your version of ForgeOps (`AGENT_RELEASE_TAG`, `v0.2.3` at the moment), and setup
+The page offers the release that belongs to your version of ForgeOps (`AGENT_RELEASE_TAG`, `v0.3.0` at the moment), and setup
 brings it along with an update. **An agent before `v0.2.0` pairs and scans, and cannot deliver a plan**, so replace it the
 same way you installed it. To try a change to the agent itself, build it from this repository; it needs Go 1.26:
 

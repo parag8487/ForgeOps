@@ -690,7 +690,7 @@ if ($PrerequisitesOnly) {
 
 Write-Head 'Installation & Self-Repair Audit'
 
-$IntendedVersion = 'v0.2.3'
+$IntendedVersion = 'v0.3.0'
 $InstalledVersion = $null
 $VersionFile = Join-Path $RepoRoot '.forgeops_version'
 $existing = Read-EnvFile -Path $EnvPath
@@ -992,6 +992,16 @@ if ($installPlan.Mode -eq 'Fresh' -and (Need-Secret -Key $keySeal -Placeholders 
 }
 # The agent belongs to this version of ForgeOps, so an update brings its version along.
 $updates['AGENT_RELEASE_TAG'] = $IntendedVersion
+$updates['SERVICE_VERSION'] = $IntendedVersion.TrimStart('v')
+$commit = Invoke-Native -Command 'git rev-parse --short HEAD' -Quiet
+$updates['GIT_COMMIT'] = if ($commit.ExitCode -eq 0) { "$($commit.Output)".Trim() } else { 'unknown' }
+# The values every installation before v0.3.0 was given. An agent did not renew its certificate then, and stopped after a day. A
+# value somebody chose is left alone.
+$known = Read-EnvFile -Path $EnvPath
+if ($known['DEVICE_CERT_TTL_HOURS'] -eq '24' -and $known['DEVICE_CERT_RENEW_BEFORE_HOURS'] -eq '6') {
+    $updates['DEVICE_CERT_TTL_HOURS'] = '168'
+    $updates['DEVICE_CERT_RENEW_BEFORE_HOURS'] = '126'
+}
 $tierAdded = @()
 foreach ($key in $tierDefaults.Keys) {
     if (-not $existing.ContainsKey($key) -or [string]::IsNullOrWhiteSpace($existing[$key])) {

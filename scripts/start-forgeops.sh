@@ -587,7 +587,7 @@ fi
 
 head_ 'Installation & Self-Repair Audit'
 
-INTENDED_VERSION="v0.2.3"
+INTENDED_VERSION="v0.3.0"
 INSTALLED_VERSION=""
 VERSION_FILE="$REPO_ROOT/.forgeops_version"
 if [ -f "$VERSION_FILE" ]; then
@@ -829,6 +829,14 @@ env_set_ INNGEST_PORT     "$INNGEST_PORT_V"
 env_set_ OLLAMA_PORT      "$OLLAMA_PORT_V"
 env_set_ OLLAMA_SECONDARY_PORT "$OLLAMA_SECONDARY_PORT_V"
 env_set_ AGENT_RELEASE_TAG "$INTENDED_VERSION"
+env_set_ SERVICE_VERSION "${INTENDED_VERSION#v}"
+env_set_ GIT_COMMIT "$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+# The values every installation before v0.3.0 was given. An agent did not renew its certificate then, and stopped after a day. A
+# value somebody chose is left alone.
+if [ "$(env_get_ DEVICE_CERT_TTL_HOURS || true)" = 24 ] && [ "$(env_get_ DEVICE_CERT_RENEW_BEFORE_HOURS || true)" = 6 ]; then
+  env_set_ DEVICE_CERT_TTL_HOURS 168
+  env_set_ DEVICE_CERT_RENEW_BEFORE_HOURS 126
+fi
 env_set_ AGENT_DOWNLOAD_BASE_URL "https://github.com/parag8487/ForgeOps/releases/download"
 
 env_set_ NEXT_PUBLIC_API_BASE_URL "$API_BASE_URL"

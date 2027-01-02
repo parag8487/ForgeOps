@@ -4,12 +4,17 @@ package autostart
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // unit is a launch agent. macOS reads the folder when somebody signs in, so nothing has to be loaded now.
 func unit() (string, error) {
 	home, err := os.UserHomeDir()
 	return filepath.Join(home, "Library", "LaunchAgents", "dev.forgeops.agent.plist"), err
+}
+
+func escaped(text string) string {
+	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(text)
 }
 
 func content(program string) string {

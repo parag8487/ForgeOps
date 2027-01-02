@@ -16,9 +16,8 @@ from .aws_support import Computer
 from .engineer_support import ensure_user, pair_agent
 from .readiness_app_support import USER
 from .test_plan_runs import readiness_app  # noqa: F401 - the app with real policies and an agent
-from .wiring import wires
 
-pytestmark = [pytest.mark.integration, wires]
+pytestmark = [pytest.mark.asyncio, pytest.mark.mandatory]
 
 
 @pytest_asyncio.fixture
@@ -30,6 +29,8 @@ async def theirs(readiness_app: Any, project_id: str) -> str:
             await session.execute(text("SELECT 1 FROM agent_devices WHERE project_id = :p"), {"p": project_id})
         ).first() is None:
             await pair_agent(readiness_app, project_id)
+        # The person is the same one in every test, and the computers of the tests before this are still "connected".
+        await session.execute(text("UPDATE agent_devices SET paired_by = NULL"))
         device = await session.scalar(
             text(
                 "UPDATE agent_devices SET paired_by = :u, agent_version = '0.3.0', last_seen = now(), status = 'active' "
@@ -120,10 +121,10 @@ async def test_it_is_not_taken_away_from_a_deployment(
         await session.execute(
             text(
                 "INSERT INTO autonomous_deployments (id, project_id, attempt_number, log_sequence_counter, outbox_sequence_counter, "
-                "configuration, progress_pct, fence_token, status, strategy, dispatch_status, created_at) "
-                "VALUES (gen_random_uuid(), :p, 1, 0, 0, '{}', 10, 1, 'running', 'plan', 'dispatched', now())"
+                "configuration, progress_pct, fence_token, status, strategy, dispatch_status, created_at, payload_hash, created_by) "
+                "VALUES (gen_random_uuid(), :p, 1, 0, 0, '{}', 10, 1, 'running', 'plan', 'dispatched', now(), 'x', :u)"
             ),
-            {"p": project_id},
+            {"p": project_id, "u": USER},
         )
         await session.commit()
     try:
