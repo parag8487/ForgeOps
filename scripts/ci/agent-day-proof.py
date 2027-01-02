@@ -56,11 +56,13 @@ class Agent:
 def connected(project_id: str, since: str, agent: Agent) -> None:
     until = time.monotonic() + 90
     while time.monotonic() < until:
-        seen = host.sql(
-            "SELECT count(*) FROM agent_devices WHERE status = 'active' AND (session_ended_at IS NULL OR "
+        device = host.sql(
+            "SELECT id FROM agent_devices WHERE status = 'active' AND (session_ended_at IS NULL OR "
             f"session_ended_at < last_seen) AND last_seen > '{since}' AND project_id = '{project_id}'"
         )
-        if seen == "1":
+        # A computer is active from the pairing on, before it is connected. This is the mark by which the server sends orders.
+        mark = ["exec", "-T", "redis", "redis-cli", "exists", f"forgeops:agentsession:{device}"]
+        if device and host.run([*host.COMPOSE, *mark]).stdout.strip().endswith("1"):
             return
         if agent.process.poll() is not None:
             break
