@@ -208,3 +208,43 @@ def test_the_browser_tests_get_their_account(monkeypatch: pytest.MonkeyPatch, ca
     assert _provision(monkeypatch, authentik) == 0
     assert authentik.can_sign_in() == {FIXTURE}
     assert f"E2E_OIDC_USERNAME={FIXTURE}" in capsys.readouterr().out
+
+
+def test_the_setup_waits_for_what_authentik_makes_itself(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its worker makes the flows, the scopes and the key in the background, in any order. Coming early is no reason to give up."""
+    there: list[str] = []
+    made: dict[str, Any] = {}
+    to_come = ["flow", "scopes", "key"]
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.method == "POST":
+            made[path] = json.loads(request.content)
+            return httpx.Response(201, json={"pk": "new"})
+        rows: list[dict[str, Any]] = []
+        if "flows" in path and "flow" in there:
+            rows = [
+                {"slug": slug, "pk": slug}
+                for slug in ("default-provider-authorization-implicit-consent", "default-provider-invalidation-flow")
+            ]
+        if "propertymappings" in path and "scopes" in there:
+            rows = [
+                {"pk": name, "name": name, "scope_name": name}
+                for name in ("openid", "email", "profile", "offline_access")
+            ]
+        if "certificatekeypairs" in path and "key" in there:
+            rows = [{"pk": "the-key"}]
+        return httpx.Response(200, json={"results": rows})
+
+    monkeypatch.setattr(idp.time, "sleep", lambda _: there.append(to_come.pop(0)))
+    api = idp.AuthentikApi("http://authentik", "token")
+    api._http = httpx.Client(base_url="http://authentik", transport=httpx.MockTransport(answer))
+    api.ensure_provider_and_application()
+
+    assert there == ["flow", "scopes", "key"]
+    assert made["/api/v3/providers/oauth2/"]["signing_key"] == "the-key"
+
+    there.clear()
+    monkeypatch.setattr(idp, "PATIENCE_SECONDS", 0.0)
+    with pytest.raises(AssertionError, match="is the worker running|is it running"):
+        api.ensure_provider_and_application()

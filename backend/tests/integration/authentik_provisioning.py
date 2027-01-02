@@ -37,9 +37,11 @@ three group names are what 11.2's group-to-role mapping recognises.
 
 from __future__ import annotations
 
+import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeVar
 
 import httpx
 
@@ -71,6 +73,12 @@ ROLE_GROUPS: dict[str, str] = {
 #: Synthetic, self-labelling and never reused. Long enough to satisfy Authentik's default
 #: password policy without being a value that resembles a real credential.
 TEST_PASSWORD = "test-only-not-a-real-secret-passphrase-9F"
+
+
+#: How long the worker of Authentik may take to make what Authentik brings itself. A slow computer needs minutes.
+PATIENCE_SECONDS = 600.0
+
+_Found = TypeVar("_Found")
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,6 +125,22 @@ class AuthentikApi:
         if isinstance(body, list):
             return body
         return []
+
+    @staticmethod
+    def once_there(look: Callable[[], _Found]) -> _Found:
+        """What Authentik brings itself, as soon as it is there.
+
+        Its worker makes these things in the background, in no fixed order. The sign-in flow being there says nothing about
+        the rest: on a fresh Ubuntu 22.04 the setup came too early by seconds and gave up.
+        """
+        until = time.monotonic() + PATIENCE_SECONDS
+        while True:
+            try:
+                return look()
+            except (AssertionError, httpx.TransportError):
+                if time.monotonic() >= until:
+                    raise
+                time.sleep(3)
 
     def list_flows(self) -> list[dict[str, Any]]:
         return self._results(self._http.get("/api/v3/flows/instances/", params={"page_size": 100}), "flow list")
@@ -319,9 +343,10 @@ class AuthentikApi:
         # human must click, which would make the flow untestable without a browser and
         # adds nothing: this is a first-party application, and consent to give a
         # first-party client the identity it already has is theatre.
-        authorization = self.flow_by_slug("default-provider-authorization-implicit-consent")
-        invalidation = self.flow_by_slug("default-provider-invalidation-flow")
-        mappings = self.scope_mappings({"openid", "email", "profile", "offline_access"})
+        authorization = self.once_there(lambda: self.flow_by_slug("default-provider-authorization-implicit-consent"))
+        invalidation = self.once_there(lambda: self.flow_by_slug("default-provider-invalidation-flow"))
+        mappings = self.once_there(lambda: self.scope_mappings({"openid", "email", "profile", "offline_access"}))
+        signing_key = self.once_there(self.signing_key)
         mappings.append(self.ensure_role_mapping())
 
         provider = self._ok(
@@ -342,7 +367,7 @@ class AuthentikApi:
                     # secret, and `OidcTokenVerifier` accepts only RS256/ES256 with a key
                     # fetched from JWKS. An HS256 token would be rejected for a reason
                     # that reads like a signature bug.
-                    "signing_key": self.signing_key(),
+                    "signing_key": signing_key,
                     # `sub` becomes a UUID, which is what `AppTokenVerifier` resolves to a
                     # user id without needing an extra claim.
                     "sub_mode": "user_uuid",
