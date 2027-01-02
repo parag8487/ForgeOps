@@ -189,6 +189,9 @@ func (a *App) Run(ctx context.Context) error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, connection.ErrDisabled) {
 		err = nil
 	}
+	if errors.Is(err, session.ErrRevoked) {
+		return fmt.Errorf("this computer was removed in ForgeOps. To use it again, connect it on the page Your computers (%w)", err)
+	}
 	return err
 }
 

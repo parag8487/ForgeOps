@@ -41,7 +41,7 @@ class Agent:
     def __init__(self, arguments: list[str], env: dict[str, str], folder: Path, log: Path) -> None:
         self.log = log
         self._out = log.open("wb")
-        self.process = subprocess.Popen(arguments, env=env, cwd=folder, stdout=self._out, stderr=self._out)
+        self.process = subprocess.Popen(arguments, env=env, cwd=folder, stdin=subprocess.PIPE, stdout=self._out, stderr=self._out)
 
     def said(self) -> str:
         return self.log.read_text(encoding="utf-8", errors="replace")
@@ -130,17 +130,35 @@ def main() -> int:
         )
         if copied.returncode != 0 or moved.returncode != 0:
             raise Failure(f"the hand-over failed: {copied.stderr}{moved.stdout[-1500:]}{moved.stderr[-1500:]}")
-        other = json.loads(moved.stdout.strip().splitlines()[-1])
+        # The server writes its log around the answer.
+        other = json.loads(next(line for line in moved.stdout.splitlines() if line.startswith('{"project_id"')))
         connected(other["project_id"], since, running)
         (shop / "deploy" / "Dockerfile").unlink()
         writes(other, second)
         if (shop / "deploy" / "Dockerfile").exists():
             raise Failure("it wrote into the folder of the earlier project")
         say("went on with the second project, in its own folder")
+        # Something meant for the earlier connection ended the new one a moment later, and nobody was told.
+        time.sleep(6)
+        writes(other, second)
+        say("and it stays connected there")
 
         bad = re.findall(r"(?i).*(?:unauthenticated|unauthorized|panic|handshake).*", running.said())
         if bad:
             raise Failure("it complained although everything worked:\n" + "\n".join(bad[:5]))
+
+        gone = host.run(
+            [*host.COMPOSE, "exec", "-T", "backend", "python", "/tmp/take_over_host.py", "remove", other["user_id"], other["project_id"]]
+        )
+        if gone.returncode != 0:
+            raise Failure(f"it could not be removed: {gone.stdout[-800:]}{gone.stderr[-800:]}")
+        try:
+            running.process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            raise Failure(f"removed in ForgeOps, and it stays open without a connection. It said:\n{running.said()[-1500:]}") from None
+        if "was removed in ForgeOps" not in running.said():
+            raise Failure(f"it ended without saying why:\n{running.said()[-800:]}")
+        say("removed in ForgeOps: it ends and says so")
     finally:
         if running.process.poll() is None:
             running.end()

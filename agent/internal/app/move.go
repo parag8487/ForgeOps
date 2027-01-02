@@ -103,7 +103,8 @@ func (m *mover) MoveTo(ctx context.Context, move executor.Move) error {
 	}
 	m.app.UseWorkspaceRoot(folder)
 	m.app.logger.Info("this agent serves another project from now on", zap.String("project_id", move.ProjectID), zap.String("workspace", folder))
-	time.AfterFunc(answerGetsThrough, m.app.endSession)
+	// This session and no other. The server ends it as well, most of the time sooner, and then the next one runs already.
+	time.AfterFunc(answerGetsThrough, m.app.thisSession())
 	return nil
 }
 
@@ -135,13 +136,14 @@ func (a *App) rememberBackend(store session.Store) {
 	a.cfg.BackendWSSURL = firstOf(creds.BackendURL, creds.SessionWSURL)
 }
 
-// endSession ends the session that runs, and not the agent.
-func (a *App) endSession() {
+// thisSession gives what ends the session that runs now, and neither the agent nor a later session.
+func (a *App) thisSession() func() {
 	a.sessionMu.Lock()
 	defer a.sessionMu.Unlock()
-	if a.sessionEnd != nil {
-		a.sessionEnd()
+	if a.sessionEnd == nil {
+		return func() {}
 	}
+	return a.sessionEnd
 }
 
 // serveSessions runs one session after the other. There is a next one only when the agent was handed over to another project.

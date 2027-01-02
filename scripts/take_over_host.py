@@ -49,5 +49,25 @@ async def main(user_id: uuid.UUID, folder: str) -> int:
     return 0
 
 
+async def remove(user_id: uuid.UUID, project_id: str) -> int:
+    """What the button "Remove" on the page Your computers does."""
+    app = create_app()
+    async with app.router.lifespan_context(app):
+        async with app.state.sessionmaker() as session:
+            person = (await session.execute(text("SELECT email, idp_subject FROM users WHERE id = :u"), {"u": user_id})).one()
+            device = await session.scalar(
+                text("SELECT id FROM agent_devices WHERE project_id = :p AND status = 'active'"), {"p": project_id}
+            )
+        app.dependency_overrides[require_principal] = lambda: Principal.for_user(
+            user_id=user_id, subject=person.idp_subject, email=person.email, role=UserRole.ADMIN
+        )
+        async with AsyncClient(transport=ASGITransport(app), base_url="http://inside", timeout=60) as http:
+            answer = await http.request("DELETE", f"/api/v1/agents/{device}", json={"reason": "no longer used"})
+        print(f"removed: {answer.status_code} {answer.text}")
+        return 0 if answer.status_code < 300 else 1
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "remove":
+        raise SystemExit(asyncio.run(remove(uuid.UUID(sys.argv[2]), sys.argv[3])))
     raise SystemExit(asyncio.run(main(uuid.UUID(sys.argv[1]), sys.argv[2])))

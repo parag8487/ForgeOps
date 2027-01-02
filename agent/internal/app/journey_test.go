@@ -241,6 +241,14 @@ func (s *playedServer) session(ctx context.Context, conn *websocket.Conn, device
 			}
 		case "command.result":
 			s.note("done %s: %v", n, frame.Params["status"])
+			if frame.Params["status"] == "serving" {
+				// What the real server does in the same moment: the certificate for the earlier project ends.
+				body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "agent.error",
+					"params": map[string]any{"code": "device-revoked", "message": "handed over", "retryable": false}})
+				_ = conn.Write(ctx, websocket.MessageText, body)
+				_ = conn.Close(4403, "device-revoked")
+				return
+			}
 		case "agent.error":
 			s.note("error %s: %v", n, frame.Params)
 		}
@@ -330,6 +338,11 @@ func TestAWholeDayOnThisComputer(t *testing.T) {
 	server.waitFor("connected 2", 1)
 	server.order("2", "scan.full", map[string]any{"project_id": "project-2"})
 	server.waitFor("files of 2, main.go among them: true", 1)
+	// And it stays. Something that was meant for the earlier connection ended the new one after a second and a half.
+	server.waitFor("alive 2", 4)
+	if n := server.heard("connected 2"); n != 1 {
+		t.Errorf("it had to connect %d times for the second project", n)
+	}
 
 	stop()
 	select {
