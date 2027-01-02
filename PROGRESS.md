@@ -25,6 +25,10 @@ ForgeOps, which found more than the review.
 - **The setup had stopped on Ubuntu 22.04 since 2026-10-15**: an automatic clean-up replaced what Python 3.10 knows. On ARM servers it
   stopped at Inngest, whose image for ARM carries a Debian for Intel, and OPA existed for Intel only. On a Mac it looked for `apt`, and the
   command for the agent did not work in zsh. All of them run in `.github/workflows/setup-ci.yml` now, each week.
+- **A real agent goes through a whole day on each system** (`scripts/ci/agent-day-proof.py`), against the installation the setup has just
+  made and with the keys where the system keeps them: one command, files sent, a change written, ended the hard way, back without a new
+  code, on to another project, removed. On its first run it found that a computer that was handed over lost its connection after a
+  second and a half, without a word.
 - **A setup that was interrupted called itself finished.** The Windows it was tried on restarted in the middle. The next run started all
   services to repair them, and the one after that saw them running and said "ready", above a database without a table. Only a setup that
   reached its end once counts now (`.forgeops_version`). On a slow start it also came before the sign-in service had made its
