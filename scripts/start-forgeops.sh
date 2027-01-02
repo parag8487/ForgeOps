@@ -104,6 +104,8 @@ for marker in docker-compose.yml backend frontend .env.example; do
 done
 
 COMPOSE_FILES=(-f docker-compose.yml -f docker-compose.e2e.yml)
+# Written by scripts/share-disk.py when somebody lets ForgeOps see the folders of this computer.
+if [ -f docker-compose.disk.yml ]; then COMPOSE_FILES+=(-f docker-compose.disk.yml); fi
 dc() { docker compose "${COMPOSE_FILES[@]}" "$@"; }
 ENV_PATH="$REPO_ROOT/.env"
 

@@ -107,7 +107,7 @@ describe("the history viewer", () => {
     mount(<LearningHistoryViewer projectId="proj" />);
     const verdict = await screen.findByTestId("feedback-verdict-f1");
     expect(verdict.textContent).toContain("kept it with changes (412 bytes)");
-    expect(screen.getByText(/preference stated by demonstration/)).toBeInTheDocument();
+    expect(screen.getByText(/learns most from a file you changed\s+yourself/)).toBeInTheDocument();
   });
 
   it("renders an absent reason as words rather than a blank", async () => {

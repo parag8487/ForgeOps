@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from src.core.folders import folder_in, look, without_folder
+from src.core.folders import folder_in, look, unfit, without_folder
 
 SAID = (
     "in my pc in this folder C:\\Users\\me\\Downloads\\New folder deploy my project from github the repo is named portfollio i "
@@ -94,3 +94,33 @@ def test_it_looks_at_the_real_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     found = folder_in("put it into c:\\new folder deploy it on vercel")
     assert found is not None and (found.path, found.there, found.is_empty) == ("C:\\New Folder", True, False)
     assert look("C:\\..\\secret")[0] is False
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "C:\\", "c:", "D:/", "/", "C:\\Windows", "c:/windows/System32", "C:\\work\\..\\Windows", "C:\\Program Files (x86)\\x",
+        "C:\\Users", "C:\\Users\\me", "C:\\Users\\me\\", "C:\\Users\\me\\.ssh", "C:\\Users\\me\\.AWS\\sso", "/home/me", "/root", "/etc/nginx",
+        "/home/me/.ssh", "~/.ssh", "C:\\Users\\me\\AppData\\Roaming\\gcloud", "C:\\Users\\me\\AppData",
+    ],
+)  # fmt: skip
+def test_a_disk_the_system_and_the_places_of_keys_are_no_project(path: str) -> None:
+    assert path.strip() in unfit(path)
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "C:\\work", "C:\\Users\\me\\Downloads", "C:\\Users\\me\\windows", "D:\\windows-app", "/home/me/shop", "/srv/shop", "/var/www/shop",
+        "/tmp/pytest-1/shop", "/Users/me/shop", "C:\\Users\\me\\AppData\\Local\\Temp\\shop", "C:\\work\\.hidden", "shop", "",
+    ],
+)  # fmt: skip
+def test_the_folder_of_a_project_is_taken(path: str) -> None:
+    assert unfit(path) == ""
+
+
+def test_a_repository_may_be_put_into_the_home_folder_and_not_among_the_keys() -> None:
+    for path in ("C:\\Users\\me", "/home/me", "D:\\"):
+        assert unfit(path) and unfit(path, only_around_it=True) == ""
+    for path in ("C:\\Windows", "C:\\Users\\me\\.ssh", "/etc"):
+        assert unfit(path, only_around_it=True)

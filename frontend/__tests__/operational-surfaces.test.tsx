@@ -188,12 +188,12 @@ describe("minting a pairing code", () => {
     expect(panel).not.toHaveTextContent("2026-08-28T10:05:00Z");
     expect(screen.getByTestId("code-expired")).toBeInTheDocument();
     expect(screen.getByTestId("remint-code")).toBeInTheDocument();
-    expect(panel).toHaveTextContent(/cannot be extended/i);
+    expect(panel).toHaveTextContent(/works for five minutes/i);
     // The code exists in the clear in exactly one place: this response body. Only its HMAC is stored,
     // so there is no endpoint that could show it again — a "reveal" control would have nothing to
     // reveal. Saying so is what stops someone closing the panel expecting to find it later.
-    expect(panel).toHaveTextContent(/not recoverable/i);
-    expect(panel).toHaveTextContent(/in no log, no\s+audit record and no database column/i);
+    expect(panel).toHaveTextContent(/shown only once/i);
+    expect(panel).toHaveTextContent(/not saved it and cannot show it again/i);
     // Announced assertively, because it is shown once.
     expect(panel).toHaveAttribute("role", "alert");
     expect(panel).toHaveAttribute("aria-live", "assertive");
@@ -298,9 +298,7 @@ describe("revoking a device", () => {
     await userEvent.click(await screen.findByTestId("revoke-d-1"));
     // An agent mid-session is cut off at its next envelope, not at its next reconnect. An operator
     // revoking a stolen laptop needs to know which.
-    expect(
-      screen.getByText(/checked per message rather than once per connection/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/at once, even in the middle of its work/i)).toBeInTheDocument();
   });
 
   it("is not offered for a device that is already revoked", async () => {
@@ -344,7 +342,7 @@ describe("reading one device", () => {
     expect(panel).toHaveTextContent("0A1B");
   });
 
-  it("says which credential columns are deliberately absent", async () => {
+  it("shows nothing of a credential, only when the computer was connected", async () => {
     signInAs("admin");
     mockGet.mockImplementation((raw: unknown) => {
       const path = String(raw ?? "");
@@ -356,9 +354,10 @@ describe("reading one device", () => {
     });
     renderPage(<PairingPage />);
     await userEvent.click(await screen.findByTestId("device-detail-d-1"));
-    expect(
-      await screen.findByText(/would turn “list my\s+devices” into credential exfiltration/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByTestId("device-detail-panel-d-1")).toHaveTextContent(
+      "First connected",
+    );
+    expect(document.body.textContent).not.toMatch(/hmac|secret|token/i);
   });
 });
 
@@ -567,7 +566,7 @@ describe("model tier health", () => {
       "no credential is configured for 'openai'",
     );
     expect(screen.getByTestId("credential-high_coding")).toHaveTextContent(
-      /cascade falls through/i,
+      /uses the next model instead/i,
     );
   });
 
@@ -588,17 +587,15 @@ describe("model tier health", () => {
     renderPage(<ModelTiersPage />);
 
     expect(await screen.findByTestId("protocol-high_analysis")).toHaveTextContent(
-      /gap in ForgeOps, not in your configuration/i,
+      /ForgeOps cannot talk to anthropic_native yet/i,
     );
-    expect(screen.getByTestId("protocol-high_analysis")).toHaveTextContent(
-      /no key will make this tier work/i,
-    );
+    expect(screen.getByTestId("protocol-high_analysis")).toHaveTextContent(/no key changes that/i);
   });
 
   it("says a local endpoint needs no credential rather than reporting one missing", async () => {
     mockTiers();
     renderPage(<ModelTiersPage />);
-    expect(await screen.findByTestId("credential-self_hosted")).toHaveTextContent(/None needed/i);
+    expect(await screen.findByTestId("credential-self_hosted")).toHaveTextContent(/it needs none/i);
   });
 
   it("keeps never tested visibly distinct from failing", async () => {
@@ -606,7 +603,9 @@ describe("model tier health", () => {
     renderPage(<ModelTiersPage />);
     // Configuration cannot prove an endpoint answers, so the only evidence on the page is a real call,
     // and its absence must not read as health.
-    expect(await screen.findByTestId("test-high_coding")).toHaveTextContent(/Never tested/i);
+    expect(await screen.findByTestId("test-high_coding")).toHaveTextContent(
+      /nobody knows whether it answers/i,
+    );
   });
 
   it("shows the provider's own words when a real call failed", async () => {
@@ -667,8 +666,8 @@ describe("model tier health", () => {
     renderPage(<ModelTiersPage />);
     // The lifecycle is the reason this screen exists: a generation that silently fell back to a
     // secondary endpoint or a safe template looked identical to one that did not.
-    expect(await screen.findByText(/no connection is attempted at all/i)).toBeInTheDocument();
-    expect(screen.getByText(/five inside thirty seconds opens it/i)).toBeInTheDocument();
+    expect(await screen.findByText(/uses the next model for a minute/i)).toBeInTheDocument();
+    expect(screen.getByText(/nothing is holding it back/i)).toBeInTheDocument();
   });
 
   it("does not let a closed breaker read as an assurance", async () => {
@@ -676,9 +675,7 @@ describe("model tier health", () => {
     // completed a call, phrased as though it described a working endpoint.
     mockTiers();
     renderPage(<ModelTiersPage />);
-    expect(
-      await screen.findByText(/closed is the starting state rather than a sign of health/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/that alone does not say that it works/i)).toBeInTheDocument();
   });
 
   it("describes an unknown breaker state without inventing a meaning", async () => {
@@ -687,15 +684,13 @@ describe("model tier health", () => {
     });
     renderPage(<ModelTiersPage />);
     expect(await screen.findByTestId("breaker-self_hosted")).toHaveTextContent("quarantined");
-    expect(screen.getByText(/no description here/i)).toBeInTheDocument();
+    expect(screen.queryByText(/used again|uses the next model/i)).not.toBeInTheDocument();
   });
 
   it("says an empty registry means generation has nothing to route to", async () => {
     mockTiers({ tiers: [] });
     renderPage(<ModelTiersPage />);
-    expect(
-      await screen.findByText(/an empty registry means generation has nothing/i),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/no models are set up/i)).toBeInTheDocument();
   });
 });
 

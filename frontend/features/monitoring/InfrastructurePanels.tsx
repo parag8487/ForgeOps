@@ -137,9 +137,7 @@ export function ApplicationMetricsPanel({ tempoUrl }: { tempoUrl?: string }) {
     >
       <div className="space-y-6">
         <p className="monitoring-caveat">
-          These cover the whole deployment rather than one tenant, because the instrumentation that
-          records them starts its timer before a principal has been resolved -- there is no tenant
-          to attribute a request to at that point.
+          These numbers are for the whole installation, not only for your organisation.
         </p>
 
         <div data-testid="app-request-rate" className="space-y-2 border-t border-rule pt-4">

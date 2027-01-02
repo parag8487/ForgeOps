@@ -290,7 +290,7 @@ describe("CodeCountdown", () => {
         now={() => clock}
       />,
     );
-    expect(screen.getByTestId("code-expired").textContent).toMatch(/cannot be extended/);
+    expect(screen.getByTestId("code-expired").textContent).toMatch(/works for five minutes/);
   });
 
   it("does not announce every second to a screen reader", () => {

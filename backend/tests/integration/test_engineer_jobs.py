@@ -854,8 +854,41 @@ async def test_a_folder_that_is_not_there_is_asked_for_and_never_made_up(
     assert [one["label"] for one in now["choices"]] == ["C:\\work\\New folder", "Make this folder", "Stop"]
     now = (await browser.go(job["id"], said="nowhere"))["now"]
     assert now["kind"] == "ask" and "C:\\work\\nowhere" in now["say"], now
-    now = (await browser.go(job["id"], said="new folder"))["now"]
+    # A folder that is there, and is none for a project: why it is not taken is said, and another one is asked for.
+    (tmp_path / "Windows" / "fonts").mkdir(parents=True)
+    now = (await browser.go(job["id"], said="C:\\Windows\\fonts"))["now"]
+    assert now["kind"] == "ask" and "belongs to the system" in now["say"] and "Which folder" in now["say"], now
+    now = (await browser.go(job["id"], said="C:\\work\\new folder"))["now"]
     assert now["kind"] == "do" and now["calls"][0]["body"]["parent_directory"] == "C:\\work\\New folder", now
+
+
+async def test_no_project_is_made_in_a_folder_that_is_not_there_whoever_asks(
+    browser: Browser, client: AsyncClient, readiness_app: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The form on the page Projects takes the same way as the engineer, and is told the same."""
+    (tmp_path / "work" / "New folder").mkdir(parents=True)
+    monkeypatch.setattr("src.core.folders.on_disk", lambda path: tmp_path)
+    _repository_on_github(monkeypatch, readiness_app)
+    wrong = "C:\\work\\New folder deploy my project"
+    body = {"repo_full_name": "me/Portfolio", "parent_directory": wrong}
+    refused = await client.post("/api/v1/projects/from-github", json=body)
+    assert refused.status_code == 422 and f"There is no folder {wrong} on this computer" in refused.json()["detail"]
+    refused = await client.post("/api/v1/projects", json={"name": "x", "path": "C:\\work\\New foldr"})
+    assert refused.status_code == 422 and "Did you mean C:\\work\\New folder?" in refused.json()["detail"]
+    # Capitals do not matter on Windows, and it is kept as it is written there.
+    made = await client.post("/api/v1/projects/from-github", json=body | {"parent_directory": "c:\\work\\new FOLDER"})
+    assert made.status_code == 201 and made.json()["path"] == "C:\\work\\New folder/Portfolio", made.text
+    wished = await client.post(
+        "/api/v1/projects/from-github", json=body | {"parent_directory": "C:\\new one", "make_folder": True}
+    )
+    assert wished.status_code == 201 and wished.json()["path"] == "C:\\new one/Portfolio", wished.text
+    for path, why in (
+        ("C:\\", "a whole disk"),
+        ("C:\\Windows", "the system"),
+        ("C:\\Users\\me\\.ssh", "keys and sign-ins"),
+    ):
+        refused = await client.post("/api/v1/projects", json={"name": "x", "path": path})
+        assert refused.status_code == 422 and why in refused.json()["detail"]
 
 
 async def test_a_question_about_a_repository_offers_the_ones_on_github(

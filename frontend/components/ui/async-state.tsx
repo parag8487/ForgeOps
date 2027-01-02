@@ -3,6 +3,8 @@
 
 import React from "react";
 import Link from "next/link";
+import { QueryClientContext } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
 import { ApiProblemError } from "@/lib/api";
 
 /**
@@ -49,7 +51,7 @@ export function AsyncState({
   if (isEmpty) {
     return (
       <div role="status" className="max-w-[65ch] py-2 text-ink-2">
-        {emptyMessage ?? `The backend returned no ${label}.`}
+        {emptyMessage ?? `There are no ${label} yet.`}
       </div>
     );
   }
@@ -57,59 +59,76 @@ export function AsyncState({
   return <>{children}</>;
 }
 
+/** What a number means for the person who reads it. The server's own sentence comes first when it has one. */
+function inWords(status: number | undefined): string {
+  if (status === 0)
+    return "ForgeOps does not answer. Check that Docker is running, then try again.";
+  if (status === 404) return "It is not there any more. Somebody may have deleted it.";
+  if (status === 409) return "Something else changed it at the same moment. Try again.";
+  if (status === 422) return "ForgeOps could not use what it was asked for.";
+  if (status === 429)
+    return "That was asked too often in a short time. Wait a minute, then try again.";
+  if (status === 502 || status === 503 || status === 504)
+    return "A part of ForgeOps is still starting or does not answer. Wait a minute, then try again.";
+  return "Something went wrong inside ForgeOps, and it is not your fault. Try again. If it stays like this, the log of the backend says why.";
+}
+
+/** Asks again for everything on this page that could not be loaded. */
+function TryAgain() {
+  // Not `useQueryClient`, which throws where a panel is shown without one.
+  const client = React.useContext(QueryClientContext);
+  const [trying, setTrying] = React.useState(false);
+  if (!client) return null;
+  return (
+    <Button
+      className="mt-4"
+      size="sm"
+      variant="outline"
+      disabled={trying}
+      onClick={() => {
+        setTrying(true);
+        void client
+          .refetchQueries({ type: "active", predicate: (query) => query.state.status === "error" })
+          .finally(() => setTrying(false));
+      }}
+    >
+      {trying ? "Trying…" : "Try again"}
+    </Button>
+  );
+}
+
 /**
- * A 401 or 403 is not an error worth alarming anyone about.
+ * What went wrong, and what to do now.
  *
- * This note used to say the app "ships no sign-in screen yet", which is why an unauthenticated
- * visitor saw this panel everywhere. That is no longer true: `app/login` starts the OIDC flow and
- * `AuthBoundary` redirects an anonymous visitor to it, so reaching a panel at all now means a
- * session was established.
- *
- * Which changes what a 401 here MEANS, and the panel says so. It is no longer "you never signed
- * in" — the client retries once through `POST /auth/refresh` before surfacing anything, so a 401
- * that survives to this component is a session that ended and could not be renewed. A 403 is
- * different: signed in, and the thing is either not there or not theirs. The server does not say
- * which, so the message names both, with the everyday reason first.
+ * A 401 that arrives here could not be renewed: the client tries that once before it gives up. It is not said that the session
+ * ended, because a sign-in that this installation refuses looks the same, and signing in again and again does not help then. A
+ * 403 is somebody who is signed in, and the thing is either not there or not theirs. The server does not say which, so both
+ * are named, with the everyday reason first.
  */
 function ProblemPanel({ error, label }: { error: unknown; label: string }) {
-  // `ApiTransportError extends ApiProblemError`, so this one check covers both and every
-  // failure the client can produce carries `.problem`.
+  // `ApiTransportError extends ApiProblemError`, so this one check covers both.
   const problem = error instanceof ApiProblemError ? error.problem : null;
   const status = problem?.status;
 
   if (status === 401) {
     return (
       <div className="fg-panel">
-        <p className="font-semibold">Not authenticated to read {label}.</p>
-        <p className="mt-2 text-muted-foreground">
-          The backend answered <code>401</code>, and renewing from the session cookie did not
-          succeed either — the client attempts <code>POST /auth/refresh</code> once before any 401
-          reaches this panel. Signing in again is the usual fix. The panel reports that rather than
-          showing sample data in its place.
+        <p className="font-semibold">
+          ForgeOps does not know who you are, so I cannot show {label}.
         </p>
-        <p className="mt-2 text-muted-foreground">
-          If signing in does not help, the token is being <em>refused</em> rather than missing, and
-          the cause is configuration rather than session age: the API requires the token&apos;s
-          audience to match <code>OIDC_APP_AUDIENCE</code> and requires a <code>forgeops_role</code>{" "}
-          claim, which the identity provider only emits when the <code>forgeops</code> scope is
-          requested. <code>scripts/check-oidc-reachability.py</code> checks the surrounding
-          topology.
+        <p className="mt-2 text-ink-2">Signing in again is usually enough.</p>
+        <p className="mt-2">
+          <Link href="/login" className="font-medium underline underline-offset-4">
+            Sign in
+          </Link>
         </p>
-        {/*
-          THE THIRD CAUSE, which this panel used to omit and which is the one that actually happened.
-          The Models screen reported "Not authenticated to read model tiers" to a correctly signed-in
-          user because `GET /ai/tiers` sat on the completion router and inherited the GATEWAY-audience
-          dependency. No amount of signing in and no OIDC setting could ever have satisfied it: a
-          browser session token is the wrong KIND of principal, not a stale or misconfigured one.
-          Leaving this out sent the reader to `OIDC_APP_AUDIENCE` after a problem that did not exist.
-        */}
-        <p className="mt-2 text-muted-foreground">
-          A third possibility, and the reason this paragraph exists: the route may require a{" "}
-          <em>machine</em> principal rather than a user one, in which case neither signing in nor
-          any identity-provider setting can satisfy it and the fix is on the server. If this panel
-          appears on an ordinary read screen while other screens load normally, that is the likely
-          cause — report it rather than reconfiguring your identity provider.
-        </p>
+        <details className="mt-3 text-sm text-ink-2">
+          <summary className="cursor-pointer">It still happens after signing in</summary>
+          <p className="mt-2">
+            Then ForgeOps does not accept the sign-in, which is a setting of this installation.{" "}
+            <code>scripts/check-oidc-reachability.py</code> finds out which one.
+          </p>
+        </details>
       </div>
     );
   }
@@ -118,11 +137,10 @@ function ProblemPanel({ error, label }: { error: unknown; label: string }) {
     return (
       <div className="fg-panel">
         <p className="font-semibold">There is no {label} to show you here.</p>
-        <p className="mt-2 text-muted-foreground">
+        <p className="mt-2 text-ink-2">
           Either it does not exist any more, for example because the project was deleted, or your
-          account may not see it. ForgeOps gives the same answer (<code>403</code>) for both, so
-          that nobody can find out what other people have. You are signed in, and signing in again
-          does not change it.
+          account may not see it. ForgeOps gives the same answer for both, so that nobody can find
+          out what other people have. Signing in again does not change it.
         </p>
         <p className="mt-2">
           <Link href="/projects" className="font-medium underline underline-offset-4">
@@ -136,26 +154,14 @@ function ProblemPanel({ error, label }: { error: unknown; label: string }) {
   return (
     <div role="alert" className="fg-note is-bad">
       <p className="font-semibold">Could not load {label}.</p>
-      {problem ? (
-        <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-muted-foreground">
-          <dt className="font-medium">Status</dt>
-          <dd>{problem.status}</dd>
-          <dt className="font-medium">Title</dt>
-          <dd>{problem.title}</dd>
-          {problem.detail ? (
-            <>
-              <dt className="font-medium">Detail</dt>
-              <dd>{problem.detail}</dd>
-            </>
-          ) : null}
-        </dl>
-      ) : (
-        <p className="mt-2 text-muted-foreground">
-          An error with no Problem Details envelope. This should not happen: `lib/api` normalises
-          every transport and HTTP failure into one, so seeing this means something bypassed the
-          client.
+      <p className="mt-2 text-ink-2">{problem?.detail || inWords(status)}</p>
+      {status ? (
+        <p className="mt-2 text-sm text-ink-2">
+          Error {status}
+          {problem?.title ? `: ${problem.title}` : ""}
         </p>
-      )}
+      ) : null}
+      <TryAgain />
     </div>
   );
 }

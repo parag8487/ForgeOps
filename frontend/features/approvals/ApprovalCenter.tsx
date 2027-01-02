@@ -940,12 +940,6 @@ export function ApprovalCenter() {
                               </>
                             ) : null}
                           </dl>
-                          <p className="mt-2 text-xs text-muted-foreground">
-                            The envelope itself is not shown: a signed command carries an authority
-                            token and a nonce, and echoing those to a browser would hand a reviewer
-                            material only the agent should hold. Whether one was delivered is the
-                            part a reviewer needs.
-                          </p>
                         </div>
                       ) : null}
 

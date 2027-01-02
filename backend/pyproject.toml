@@ -66,7 +66,7 @@ dependencies = [
     # `44.0.0`. §15.9's resolution is explicit that the committed lockfiles win and that
     # Phase 1 must not downgrade any of them; `pyjwt[crypto]` already pulls
     # 49.0.0, so pinning 44.0.0 here would either be unsatisfiable or a downgrade.
-    "cryptography==49.0.0",
+    "cryptography==50.0.2",
 ]
 
 [project.optional-dependencies]

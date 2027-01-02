@@ -77,10 +77,8 @@ export function ResourceUtilisationPanel({ probe }: { probe?: ProbeResourceReadi
       <h2 id="resource-heading">Resource utilisation</h2>
 
       <p className="monitoring-caveat" data-testid="resource-two-sources">
-        Two independent sources are shown side by side and are <strong>not</strong> reconciled,
-        because they do not measure the same thing. The container probe is a point sample of the
-        whole container, taken when it was asked. The metrics tier is a scraped series for the
-        application process alone. Where the two disagree, both can be correct.
+        Two measurements, side by side. One looks at the whole container at this moment, the other
+        at the application in it over time. They may differ, and both can be right.
       </p>
 
       <table>

@@ -317,8 +317,8 @@ const LIVE_PAGES = [
     // Mints codes, and a code is scoped to a project — so this screen picks one too.
     usesPicker: true,
     Page: PairingPage,
-    heading: "Agent pairing",
-    label: "agent devices",
+    heading: "Your computers",
+    label: "computers",
     respond: () => ({
       devices: [
         {
@@ -344,7 +344,7 @@ const LIVE_PAGES = [
     }),
     shows: ["linux/amd64", "0.4.1", "active"],
     empty: { devices: [], next_cursor: null },
-    emptyText: /no agent devices exist for this tenant/i,
+    emptyText: /no computer is connected yet/i,
   },
 ] as const;
 
@@ -445,7 +445,11 @@ describe.each(LIVE_PAGES)(
       );
       renderPage(<Page />);
       expect(
-        (await screen.findAllByText(new RegExp(`Not authenticated to read ${label}`, "i"))).length,
+        (
+          await screen.findAllByText(
+            new RegExp(`does not know who you are, so I cannot show ${label}`, "i"),
+          )
+        ).length,
       ).toBeGreaterThan(0);
       // A 401 is the designed behaviour, so it must NOT be announced as an alert.
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -1379,13 +1383,12 @@ describe("Pairing heartbeat is an observation, not a claim", () => {
     mockGet.mockResolvedValue(device({}));
     renderPage(<PairingPage />);
     const cell = await screen.findByTestId("heartbeat-d-1");
-    expect(cell).toHaveTextContent(/never reported/i);
-    expect(cell).toHaveTextContent(/nothing is known about whether it is running/i);
+    expect(cell).toHaveTextContent(/nobody knows whether the agent runs there/i);
     // Must not claim staleness, which would imply an observation that never happened.
-    expect(cell).not.toHaveTextContent(/stale/i);
+    expect(cell).not.toHaveTextContent(/not running/i);
   });
 
-  it("reports a fresh heartbeat with the age and the timeout it was judged against", async () => {
+  it("reports a fresh heartbeat with its age", async () => {
     mockGet.mockResolvedValue(
       device({
         last_seen: "2026-08-21T04:00:00Z",
@@ -1395,10 +1398,7 @@ describe("Pairing heartbeat is an observation, not a claim", () => {
     );
     renderPage(<PairingPage />);
     const cell = await screen.findByTestId("heartbeat-d-1");
-    expect(cell).toHaveTextContent(/heartbeating/i);
-    expect(cell).toHaveTextContent("12");
-    // The threshold travels with the judgement, so the client cannot invent its own.
-    expect(cell).toHaveTextContent("90");
+    expect(cell).toHaveTextContent("Running: 12 seconds ago.");
   });
 
   it("reports a stale heartbeat as stale rather than as absent", async () => {
@@ -1411,9 +1411,8 @@ describe("Pairing heartbeat is an observation, not a claim", () => {
     );
     renderPage(<PairingPage />);
     const cell = await screen.findByTestId("heartbeat-d-1");
-    expect(cell).toHaveTextContent(/stale/i);
-    expect(cell).toHaveTextContent("4000");
-    expect(cell).not.toHaveTextContent(/never reported/i);
+    expect(cell).toHaveTextContent("Not running: 67 minutes ago.");
+    expect(cell).not.toHaveTextContent(/nobody knows/i);
   });
 
   it("never presents an attestation claim as device state", async () => {
@@ -1441,13 +1440,13 @@ describe("Pairing heartbeat is an observation, not a claim", () => {
     mockGet.mockResolvedValue(device({ status: "policy_stale" }));
     renderPage(<PairingPage />);
     expect(await screen.findByTestId("status-d-1")).toHaveTextContent("policy_stale");
-    expect(screen.getByText(/policy bundle digest no longer matches/i)).toBeInTheDocument();
+    expect(screen.getByText(/still has older rules/i)).toBeInTheDocument();
   });
 
   it("says no certificate has been issued rather than rendering an empty field", async () => {
     mockGet.mockResolvedValue(device({ cert_fingerprint: null }));
     renderPage(<PairingPage />);
-    expect(await screen.findByText(/no certificate has been issued/i)).toBeInTheDocument();
+    expect(await screen.findByText(/gets one when it connects/i)).toBeInTheDocument();
   });
 });
 

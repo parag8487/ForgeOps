@@ -1706,29 +1706,15 @@ jobs:
         working-directory: backend
         run: |
           pip install --require-hashes -r ../scripts/requirements-tools.lock
-          pip-audit -r requirements.lock \
-            --ignore-vuln PYSEC-2026-3552 \
-            --ignore-vuln PYSEC-2026-4140 \
-            --ignore-vuln PYSEC-2026-4141 \
-            --ignore-vuln PYSEC-2026-4142 \
-            --ignore-vuln PYSEC-2026-4143 \
-            --ignore-vuln PYSEC-2026-4144 \
-            --ignore-vuln PYSEC-2026-4145 \
-            --ignore-vuln PYSEC-2026-4146 \
-            --ignore-vuln PYSEC-2026-4147 \
-            --ignore-vuln PYSEC-2026-4148 \
-            --ignore-vuln PYSEC-2026-4149 \
-            --ignore-vuln PYSEC-2026-4150 \
-            --ignore-vuln PYSEC-2026-4151 \
-            --ignore-vuln PYSEC-2026-4152 \
-            --ignore-vuln PYSEC-2026-4320 \
-            --ignore-vuln GHSA-xcq7-p3pf-p88h
+          pip-audit -r requirements.lock
       # `|| true` removed. This step previously reported a finding and then exited 0,
       # so the frontend advisory gate was decorative — and Phase 1 adds ~6 frontend
       # dependencies, so it is the surface growing fastest.
+      # Never with `--ignore`: pnpm then only writes the exception down and ends with 0, without looking at anything. From
+      # 2026-10-05 to 2027-01-02 this step was green that way. An exception belongs in `pnpm-workspace.yaml`.
       - name: pnpm audit (gating at critical)
         working-directory: frontend
-        run: pnpm audit --audit-level critical --ignore GHSA-vcvr-r3jv-pc5j
+        run: pnpm audit --audit-level critical
 
   # ── 10. supply: validate the release config on every PR (no publish) ──────
   supply:

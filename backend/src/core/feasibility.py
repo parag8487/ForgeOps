@@ -140,7 +140,7 @@ async def check_plan(
                 f"The agent on your computer is version {old}, and it cannot publish on Cloudflare Pages yet.",
                 "The page Pairing has the newer one: download it there, run the install command beside it, start the agent again, and go on.",
                 f"/pairing?project={plan.project_id}",
-                "Pairing",
+                "Your computers",
             )
         )
     if user_id is not None:

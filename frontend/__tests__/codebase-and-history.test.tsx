@@ -385,7 +385,7 @@ describe("the change history timeline", () => {
     mockGet.mockResolvedValue({ change_sets: [changeSet()], next_cursor: null });
     renderIt(<ChangeHistoryTimeline projectId="p-1" />);
     expect(await screen.findByTestId("status-cs-1")).toHaveTextContent("applied");
-    expect(screen.getByText(/written to the working tree/i)).toBeInTheDocument();
+    expect(screen.getByText(/written into the project/i)).toBeInTheDocument();
   });
 
   it("distinguishes rolled_back from reverted, which a red badge could not", async () => {
@@ -399,10 +399,8 @@ describe("the change history timeline", () => {
     renderIt(<ChangeHistoryTimeline projectId="p-1" />);
     // One is an apply that failed midway and undid itself; the other is a deliberate reversal that went
     // through the chokepoint with its own fresh authority. The difference matters.
-    expect(
-      await screen.findByText(/NOT the same as reverted — nobody chose this/i),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/its own authority/i)).toBeInTheDocument();
+    expect(await screen.findByText(/put everything back by itself/i)).toBeInTheDocument();
+    expect(screen.getByText(/took it back after it had been written/i)).toBeInTheDocument();
   });
 
   it("covers every status the backend's CHECK constraint permits", () => {
@@ -444,7 +442,7 @@ describe("the change history timeline", () => {
   it("says nothing has been submitted rather than showing an error", async () => {
     mockGet.mockResolvedValue({ change_sets: [], next_cursor: null });
     renderIt(<ChangeHistoryTimeline projectId="p-1" />);
-    expect(await screen.findByText(/generation is what creates one/i)).toBeInTheDocument();
+    expect(await screen.findByText(/begins with the first deployment/i)).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 

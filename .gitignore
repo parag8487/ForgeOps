@@ -239,3 +239,6 @@ agent/race.status
 /bin/
 /backend/.local/
 .forgeops/
+
+# What scripts/share-disk.py writes for one computer: the names of private folders in somebody's home.
+docker-compose.disk.yml

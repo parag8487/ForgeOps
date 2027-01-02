@@ -16,6 +16,7 @@
 import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { render, screen, cleanup, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
 import { useForm } from "react-hook-form";
 
@@ -576,7 +577,7 @@ describe("AsyncState", () => {
         {child}
       </AsyncState>,
     );
-    expect(screen.getByRole("status")).toHaveTextContent("The backend returned no widgets.");
+    expect(screen.getByRole("status")).toHaveTextContent("There are no widgets yet.");
   });
 
   it("treats a transport error the same as a problem, because it subclasses one", () => {
@@ -597,19 +598,17 @@ describe("AsyncState", () => {
       </AsyncState>,
     );
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent("Network unreachable");
     expect(alert).toHaveTextContent("connection refused");
   });
 
   it("says so plainly when an error arrives with no Problem envelope at all", () => {
-    // This branch is unreachable through `lib/api`, which normalises everything — so it exists
-    // to report that something bypassed the client, and it should say that rather than crash.
+    // `lib/api` makes a problem of everything, so this is something else. It is said all the same.
     render(
       <AsyncState isPending={false} error={new Error("raw throw")} label="x">
         {child}
       </AsyncState>,
     );
-    expect(screen.getByRole("alert")).toHaveTextContent(/no Problem Details envelope/i);
+    expect(screen.getByRole("alert")).toHaveTextContent(/Something went wrong inside ForgeOps/i);
   });
 
   it("omits the detail row when the problem carries no detail", () => {
@@ -627,6 +626,51 @@ describe("AsyncState", () => {
     expect(alert).not.toHaveTextContent("Detail");
   });
 
+  it("says in words what a failure means, and asks again when it is told to", async () => {
+    const answers = [
+      () => Promise.reject(new ApiProblemError({ type: "t", title: "Oops", status: 500 })),
+      () => Promise.resolve("there"),
+    ];
+    function Panel() {
+      const found = useQuery({ queryKey: ["x"], queryFn: () => answers.shift()!(), retry: false });
+      return (
+        <AsyncState isPending={found.isPending} error={found.error} label="projects">
+          <p>{found.data}</p>
+        </AsyncState>
+      );
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Panel />
+      </QueryClientProvider>,
+    );
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(/Could not load projects.*it is not your fault/);
+    expect(alert).toHaveTextContent("Error 500: Oops");
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("there")).toBeInTheDocument();
+  });
+
+  it.each([
+    [0, /Check that Docker is running/],
+    [404, /not there any more/],
+    [409, /changed it at the same moment/],
+    [422, /could not use what it was asked for/],
+    [429, /too often/],
+    [503, /still starting/],
+  ])("has words of its own for %i", (status, words) => {
+    render(
+      <AsyncState
+        isPending={false}
+        error={new ApiProblemError({ type: "t", title: "T", status })}
+        label="x"
+      >
+        {child}
+      </AsyncState>,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(words);
+  });
+
   it("reports 401 as an authentication problem, not as an alert", () => {
     render(
       <AsyncState
@@ -640,15 +684,13 @@ describe("AsyncState", () => {
     // Not an alert: an expired session is expected operation, and role="alert" interrupts a screen
     // reader for something the user fixes by signing in again.
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByText(/not authenticated to read secrets/i)).toBeInTheDocument();
-    // It must say the refresh was already attempted, so the reader knows this is not simply a
-    // missing sign-in.
-    expect(screen.getByText(/auth\/refresh/i)).toBeInTheDocument();
+    expect(screen.getByText(/so I cannot show secrets/i)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login");
     // And it must NOT assert an expiry as the cause. A 401 here can equally mean the token was
     // REFUSED -- wrong audience, or a missing forgeops_role claim -- and claiming "your session
     // ended" sent a real user to sign in repeatedly against a configuration fault.
     expect(screen.queryByText(/your session ended/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/OIDC_APP_AUDIENCE/)).toBeInTheDocument();
+    expect(screen.getByText(/a setting of this installation/)).toBeInTheDocument();
   });
 
   it("says of a 403 that it may simply be gone, distinctly from 401", () => {

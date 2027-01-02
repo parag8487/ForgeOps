@@ -328,6 +328,8 @@ foreach ($marker in @('docker-compose.yml', 'backend', 'frontend', '.env.example
 }
 
 $ComposeFiles = '-f docker-compose.yml -f docker-compose.e2e.yml'
+# Written by scripts/share-disk.py when somebody lets ForgeOps see the folders of this computer.
+if (Test-Path (Join-Path $RepoRoot 'docker-compose.disk.yml')) { $ComposeFiles += ' -f docker-compose.disk.yml' }
 $EnvPath = Join-Path $RepoRoot '.env'
 
 function Invoke-Compose {

@@ -150,7 +150,7 @@ const ROUTES = [
   { path: "/settings", nav: "Overview", area: "Settings" },
   { path: "/onboarding", nav: "Getting started", area: "Settings" },
   { path: "/models", nav: "AI models", area: "Settings" },
-  { path: "/pairing", nav: "Pairing", area: "Settings" },
+  { path: "/pairing", nav: "Your computers", area: "Settings" },
   { path: "/settings/integrations", nav: "Integrations", area: "Settings" },
   { path: "/policies", nav: "Policies", area: "Settings" },
   { path: "/lessons", nav: "Lessons", area: "Settings" },
@@ -269,7 +269,7 @@ test.describe("Feature routes", () => {
       route.request().url().includes("/auth/") ? route.fallback() : route.abort(),
     );
     await page.goto("/audit");
-    await expect(page.getByText(/Could not load|Sign-in required/)).toBeVisible();
+    await expect(page.getByText(/Could not load|does not know who you are/)).toBeVisible();
     await expect(page.getByText("USER_APPROVE")).toHaveCount(0);
   });
 });

@@ -64,6 +64,9 @@ afterEach(() => {
 });
 
 describe("the sign-in screen", () => {
+  // The page looks whether the server is there.
+  beforeEach(() => fetchMock.mockResolvedValue(jsonResponse({ status: "ok" })));
+
   it("renders exactly one h1 naming the application", () => {
     render(<LoginPage />);
     const headings = screen.getAllByRole("heading", { level: 1 });
@@ -86,7 +89,7 @@ describe("the sign-in screen", () => {
     vi.stubGlobal("location", { assign, href: "http://localhost:3000/login" });
 
     render(<LoginPage />);
-    await userEvent.click(screen.getByRole("button", { name: /single sign-on/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(assign).toHaveBeenCalledTimes(1);
     const target = assign.mock.calls[0][0] as string;
@@ -102,7 +105,7 @@ describe("the sign-in screen", () => {
     vi.stubGlobal("location", { assign, href: "http://localhost:3000/login" });
 
     render(<LoginPage />);
-    await userEvent.click(screen.getByRole("button", { name: /single sign-on/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Sign in" }));
 
     // Reduced to "/" rather than forwarded. The backend's `_safe_next` is the real guard, but a
     // protocol-relative URL should not leave the browser either.
@@ -113,6 +116,54 @@ describe("the sign-in screen", () => {
     mockSearchParams.get.mockImplementation((k: string) => (k === "reason" ? "expired" : null));
     render(<LoginPage />);
     expect(screen.getByRole("status")).toHaveTextContent(/session ended/i);
+  });
+});
+
+describe("a server that does not answer", () => {
+  it("is said, instead of asking somebody to sign in, and it goes on by itself", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+      render(
+        <AuthBoundary>
+          <p>protected content</p>
+        </AuthBoundary>,
+      );
+      expect(await screen.findByRole("alert")).toHaveTextContent(/ForgeOps is not answering/);
+      expect(mockReplace).not.toHaveBeenCalled();
+
+      fetchMock.mockResolvedValue(jsonResponse({ access_token: "at-1", subject: "auth0|u1" }));
+      await vi.advanceTimersByTimeAsync(4_100);
+      expect(await screen.findByText("protected content")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts a server that is starting as not there, and can be asked again at once", async () => {
+    fetchMock.mockResolvedValue(problemResponse(503));
+    render(
+      <AuthBoundary>
+        <p>protected content</p>
+      </AuthBoundary>,
+    );
+    const again = await screen.findByRole("button", { name: "Try again now" });
+    // Now it is there, and it says that nobody is signed in. Only then the way leads to the sign-in.
+    fetchMock.mockResolvedValue(problemResponse(401));
+    await userEvent.click(again);
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith("/login?next=%2Freadiness"));
+  });
+
+  it("is said on the sign-in page too, whose button could lead nowhere", async () => {
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    render(<LoginPage />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/ForgeOps is not answering/);
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeDisabled();
+
+    fetchMock.mockResolvedValue(jsonResponse({ status: "ok" }));
+    await userEvent.click(screen.getByRole("button", { name: "Try again now" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
   });
 });
 

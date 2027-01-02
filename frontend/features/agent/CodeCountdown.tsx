@@ -80,9 +80,7 @@ export function CodeCountdown({
         aria-live="polite"
         className="fg-note is-bad space-y-2"
       >
-        <p className="text-xs font-semibold">
-          This code has expired. Codes last five minutes and cannot be extended.
-        </p>
+        <p className="text-xs font-semibold">This code ran out. A code works for five minutes.</p>
         <Button
           type="button"
           onClick={onRemint}
@@ -90,7 +88,7 @@ export function CodeCountdown({
           data-testid="remint-code"
           size="sm"
         >
-          {isReminting ? "Minting…" : "Mint a new code"}
+          {isReminting ? "Getting it…" : "Get a new code"}
         </Button>
       </div>
     );
@@ -107,7 +105,7 @@ export function CodeCountdown({
       className={`text-xs ${urgent ? "font-semibold text-destructive" : "text-muted-foreground"}`}
     >
       Expires in <span data-testid="code-countdown-value">{formatRemaining(remaining)}</span>
-      {urgent ? " — mint a new one if you need longer" : ""}
+      {urgent ? ". Get a new one if you need longer." : ""}
     </p>
   );
 }

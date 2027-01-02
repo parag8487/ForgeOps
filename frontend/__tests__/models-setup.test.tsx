@@ -422,7 +422,7 @@ describe("registering a model of your own", () => {
     // lifespan, so a row added now joins the cascade the next time that runs. Saying so beats letting
     // the user discover it.
     expect(await screen.findByTestId("custom-saved")).toHaveTextContent(
-      /until the backend restarts/i,
+      /after ForgeOps was started again/i,
     );
   });
 
@@ -469,9 +469,7 @@ describe("registering a model of your own", () => {
 
   it("says the shipped tiers are untouched when nothing has been added", async () => {
     renderWith(<CustomEndpointForm />);
-    expect(await screen.findByTestId("custom-empty")).toHaveTextContent(
-      /six shipped tiers are unchanged/i,
-    );
+    expect(await screen.findByTestId("custom-empty")).toHaveTextContent(/none yet/i);
   });
 
   it("lists what has been added and can remove it", async () => {
@@ -506,6 +504,6 @@ describe("registering a model of your own", () => {
     renderWith(<CustomEndpointForm />);
     // Appended to the tier's self-hosted fallbacks, never made primary, so adding one cannot silently
     // redirect traffic away from an endpoint that already works.
-    expect(screen.getByText(/rather than becoming its primary/i)).toBeInTheDocument();
+    expect(screen.getByText(/when the models before it do not answer/i)).toBeInTheDocument();
   });
 });

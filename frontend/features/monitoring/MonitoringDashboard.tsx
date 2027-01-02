@@ -102,15 +102,13 @@ export function MonitoringDashboard({
                     data-testid="monitoring-grafana-cost"
                     className="underline underline-offset-4 hover:text-ink-2"
                   >
-                    AI cost, across all tenants (operator view)
+                    AI cost of the whole installation
                   </a>
                 </li>
               </ul>
               <p className="monitoring-caveat max-w-prose text-xs text-ink-2">
-                Those dashboards are an <strong>operator</strong> surface and are not scoped to one
-                tenant. Grafana queries with its own credentials, so a tenant selector there is a
-                convenience and not a boundary. The figures on this page are scoped by this
-                application to the tenant you are signed in as.
+                Grafana shows the whole installation, for the people who run it. The numbers on this
+                page are only those of your organisation.
               </p>
             </>
           ) : (

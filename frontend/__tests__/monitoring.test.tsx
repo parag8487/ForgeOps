@@ -363,7 +363,9 @@ describe("application metrics", () => {
     post.mockResolvedValue(result());
     mount(<ApplicationMetricsPanel />);
     await waitFor(() => {
-      expect(screen.getByText(/whole deployment rather than one tenant/)).toBeInTheDocument();
+      expect(
+        screen.getByText(/whole installation, not only for your organisation/),
+      ).toBeInTheDocument();
     });
   });
 });
@@ -416,7 +418,7 @@ describe("the unified dashboard", () => {
     await waitFor(() => {
       expect(screen.getByTestId("monitoring-grafana-cost")).toBeInTheDocument();
     });
-    expect(screen.getByText(/convenience and not a\s+boundary/)).toBeInTheDocument();
+    expect(screen.getByText(/Grafana shows the whole installation/)).toBeInTheDocument();
   });
 
   it("sends no promql, ever", async () => {
@@ -451,9 +453,8 @@ describe("resource utilisation shows two sources without reconciling them", () =
     post.mockResolvedValue(result());
     mount(<ResourceUtilisationPanel probe={probe()} />);
     const note = await screen.findByTestId("resource-two-sources");
-    expect(note.textContent).toContain("not");
-    expect(note.textContent).toContain("Where the");
-    expect(note.textContent).toContain("both can be correct");
+    expect(note.textContent).toContain("Two measurements");
+    expect(note.textContent).toContain("They may differ, and both can be right");
   });
 
   it("keeps the two freshness verdicts separate, so a fresh probe cannot vouch for a dead collector", async () => {

@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Final
 
-from ...core.folders import holds_something
+from ...core.folders import holds_something, unfit
 from ...core.project_source import APPROVAL, EMPTY, HERE, ProjectSource, project_source
 from ...core.repository_names import repository_meant
 from ...core.tenancy import tenant_clause, tenant_params
@@ -87,6 +87,9 @@ def same_folder(one: str, other: str) -> bool:
 async def _add_project(ctx: Ctx) -> Now:
     repository, folder, name = ctx.arg("repository"), ctx.arg("folder").rstrip("\\/ "), ctx.arg("name")
     repository = re.sub(r"^https?://github\.com/|\.git$|/$", "", repository)
+    asks_github = bool(repository or ctx.kept.get("repositories"))
+    if folder and not ctx.kept.get("project_id") and (why := unfit(folder, only_around_it=asks_github)):
+        return Now("ask", f"{why} Which folder shall I take?", choices=(("stop", "Stop"),), key="folder")
     if (missing := ctx.kept.get("missing_folder")) and not ctx.kept.get("project_id"):
         answer, alike = ctx.word("folder"), [str(one) for one in missing.get("alike") or []]
         if not answer:
@@ -97,7 +100,7 @@ async def _add_project(ctx: Ctx) -> Now:
                 if alike
                 else "Which one shall I take?"
             )
-            make = (("make", "Make this folder"),) if repository or ctx.kept.get("repositories") else ()
+            make = (("make", "Make this folder"),) if asks_github else ()
             near = tuple((f"f{n}", path) for n, path in enumerate(alike))
             return Now("ask", say, choices=(*near, *make, ("stop", "Stop")), key="folder")
         folder = alike[int(answer[1:])] if re.fullmatch(r"f\d+", answer) else str(missing["path"])
@@ -139,6 +142,8 @@ async def _add_project(ctx: Ctx) -> Now:
             re.sub(r"[\\/][^\\/]+$", "", folder) if folder and _last(folder).casefold() == own.casefold() else folder
         )
         body: dict[str, Any] = {"repo_full_name": repository, "parent_directory": parent}
+        if ctx.kept.get("missing_folder") and ctx.word("folder") == "make":
+            body["make_folder"] = True
         call = Call("POST", "/projects/from-github", body, {"id": "project_id"})
         into = (Spot("testid:project-parent-directory", parent),) if parent else ()
         spots = (

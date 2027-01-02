@@ -271,7 +271,7 @@ test.describe("Part F: the printed instructions, run verbatim", () => {
     await open(page, "/onboarding", /Getting started/i);
     await page.getByLabel("Project", { exact: true }).selectOption(printed.projectId!);
 
-    await open(page, "/pairing", /Agent pairing/i);
+    await open(page, "/pairing", /Your computers/i);
     await page.getByLabel("Project", { exact: true }).selectOption(printed.projectId!);
     await page.getByTestId("mint-code").click();
 

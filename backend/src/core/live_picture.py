@@ -159,7 +159,7 @@ def _project(was: Mapping[str, Any] | None, now: Mapping[str, Any]) -> Iterator[
             f"The agent for {name} is not connected any more. Start it again with `forgeops-agent run`; "
             "without it nothing can be built, delivered or looked at on your computer.",
             f"/pairing?project={now['id']}",
-            "Pairing",
+            "Your computers",
         )
     elif now["problem"] and now["problem"] != was["problem"]:
         yield Said("warning", f"Reading {name} did not work: {str(now['problem'])[:240]}", home, f"Open {name}")

@@ -51,21 +51,19 @@ interface ChangeSetPage {
  * from the timeline.
  */
 export const CHANGE_SET_STATUS_MEANING: Readonly<Record<string, string>> = {
-  draft: "Compiled but not yet submitted to the governance chokepoint.",
-  validating: "Running the deterministic validation gate — syntax, schema and security scans.",
-  validation_failed: "The deterministic gate refused it. Nothing was submitted for approval.",
-  pending_approval: "Admitted and waiting for a human decision. Nothing has been written.",
-  approved: "Approved. Authority was minted and the signed command handed to the agent.",
-  rejected: "A reviewer refused it. Nothing was written, and the refusal is on the audit chain.",
-  applying: "The agent is writing the files, with a backup taken first.",
-  applied: "Written to the working tree. Reversible from here through Revert.",
-  apply_failed: "The agent could not complete the write and reported the failure.",
-  rolled_back:
-    "An apply failed partway and undid itself from its backup. NOT the same as reverted — nobody chose this.",
-  reverted:
-    "Deliberately reversed after being applied. The reverse change set went through all six governance stages with its own authority.",
-  expired: "Its approval window closed before it was applied.",
-  superseded: "A later change set replaced it before it was applied.",
+  draft: "Written, and not handed in yet.",
+  validating: "Being checked for mistakes, unsafe settings and secrets.",
+  validation_failed: "The check found a problem. Nobody was asked, and nothing was written.",
+  pending_approval: "Waiting for somebody's decision. Nothing has been written.",
+  approved: "Approved, and handed to the agent.",
+  rejected: "Somebody said no. Nothing was written. The audit log says who and why.",
+  applying: "The agent is writing the files. It made a backup first.",
+  applied: "Written into the project. Revert takes it back.",
+  apply_failed: "The agent could not write it, and said so.",
+  rolled_back: "Writing failed halfway, so the agent put everything back by itself.",
+  reverted: "Somebody took it back after it had been written.",
+  expired: "Nobody decided in time.",
+  superseded: "A newer change took its place before it was written.",
 };
 
 /** Which states mean "nothing further will happen to this", for the grouping below. */
@@ -100,7 +98,7 @@ export function ChangeHistoryTimeline({ projectId }: { projectId: string }) {
       isPending={history.isPending}
       error={history.error}
       isEmpty={history.data?.change_sets.length === 0}
-      emptyMessage="No change set has ever been submitted for this project. Generation is what creates one."
+      emptyMessage="Nothing was changed in this project yet. It begins with the first deployment."
       label="change history"
     >
       <ol className="relative space-y-6 border-l border-rule pl-6" data-testid="change-history">

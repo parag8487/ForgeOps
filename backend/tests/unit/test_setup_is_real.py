@@ -25,9 +25,9 @@ FIXTURE = "forgeops-e2e-admin"
 @pytest.mark.parametrize("launcher", LAUNCHERS)
 def test_an_installation_does_not_play_the_ai(launcher: str) -> None:
     text = (ROOT / launcher).read_text(encoding="utf-8")
-    [loaded] = {
-        tuple(re.findall(r"docker-compose[\w.-]*\.yml", one)) for one in re.findall(r"-f docker-compose.*", text)
-    }
+    loaded = set(re.findall(r"-f (docker-compose[\w.-]*\.yml)", text))
+    # Somebody's own, written by scripts/share-disk.py for one computer.
+    loaded.discard("docker-compose.disk.yml")
     assert "docker-compose.yml" in loaded
     for name in loaded:
         services = yaml.safe_load((ROOT / name).read_text(encoding="utf-8"))["services"]

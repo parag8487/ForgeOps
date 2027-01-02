@@ -79,6 +79,13 @@ export function refreshAccessToken(): Promise<string | null> {
 
 let inflightRefresh: Promise<string | null> | null = null;
 
+/** Whether the server itself answered the last renewal. Without that, nobody knows if there is a session. */
+let answered = true;
+
+export function serverAnswered(): boolean {
+  return answered;
+}
+
 /** Run `task` under a cross-tab lock where the browser offers one; directly otherwise. */
 async function withRefreshLock(task: () => Promise<string | null>): Promise<string | null> {
   const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
@@ -122,8 +129,12 @@ async function performRefresh(): Promise<string | null> {
       res = await askForToken();
     }
   } catch {
+    answered = false;
     return null;
   }
+  // A server that is starting, or that fell over, has not refused anybody.
+  answered = res.status < 500;
+  if (!answered) return null;
   if (res.status === 401) forgetSession();
 
   if (!res.ok) {

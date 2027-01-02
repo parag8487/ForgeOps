@@ -3742,6 +3742,11 @@
             "title": "Directory Name",
             "type": "string"
           },
+          "make_folder": {
+            "default": false,
+            "title": "Make Folder",
+            "type": "boolean"
+          },
           "parent_directory": {
             "default": "",
             "maxLength": 4096,

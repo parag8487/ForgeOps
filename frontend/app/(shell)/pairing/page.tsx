@@ -53,11 +53,11 @@ interface DevicePage {
 
 /** What §3.7's five states mean, so the screen explains rather than colour-codes. */
 const STATUS_MEANING: Record<DeviceRead["status"], string> = {
-  pending: "A pairing code has been minted and not yet exchanged.",
-  active: "Paired, with a certificate issued by the internal CA.",
-  policy_stale: "Paired, but its policy bundle digest no longer matches the backend's.",
-  revoked: "Revoked. Its certificate and tokens are no longer accepted.",
-  abandoned: "Its pairing code expired before it was exchanged.",
+  pending: "Waiting: its code was made and not used yet.",
+  active: "Connected once, and allowed to work.",
+  policy_stale: "Allowed to work, but it still has older rules. It gets the new ones by itself.",
+  revoked: "Removed. ForgeOps does not talk to it any more.",
+  abandoned: "Its code ran out before it was used.",
 };
 
 /**
@@ -67,6 +67,20 @@ const STATUS_MEANING: Record<DeviceRead["status"], string> = {
  * different key, which would mean a second request and two lists that could disagree.
  */
 const PICKER_PAGE_SIZE = 100;
+
+/** How long ago, in the largest unit that says it. */
+function spoken(seconds: number | null): string {
+  const s = seconds ?? 0;
+  const [n, unit] =
+    s < 120
+      ? [s, "second"]
+      : s < 7200
+        ? [Math.round(s / 60), "minute"]
+        : s < 172_800
+          ? [Math.round(s / 3600), "hour"]
+          : [Math.round(s / 86_400), "day"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
 
 export default function PairingPage() {
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -85,9 +99,9 @@ export default function PairingPage() {
 
   return (
     <div className="fg-page">
-      <PageHead title="Agent pairing">
-        The ForgeOps agent runs on the computer where your project lives. Connect it once and check
-        here when it was last heard from.
+      <PageHead title="Your computers">
+        A small program, the agent, runs on the computer where your project is. Connect it here, and
+        see when it was last heard from.
       </PageHead>
 
       <Suspense fallback={null}>
@@ -95,15 +109,15 @@ export default function PairingPage() {
       </Suspense>
 
       <Section
-        title="Devices"
-        about="Every computer that was ever paired, and when it was last heard from."
+        title="Connected computers"
+        about="Every computer that was ever connected, and when it was last heard from."
       >
         <AsyncState
           isPending={devices.isPending}
           error={devices.error}
           isEmpty={devices.data?.devices.length === 0}
-          emptyMessage="No agent devices exist for this tenant yet. Mint a pairing code above to connect one."
-          label="agent devices"
+          emptyMessage="No computer is connected yet. Get a code above to connect this one."
+          label="computers"
         >
           <ul className="fg-rows">
             {devices.data?.devices.map((device) => (
@@ -124,23 +138,17 @@ export default function PairingPage() {
                     </span>
                   </dd>
 
-                  <dt className="font-medium">Heartbeat</dt>
+                  <dt className="font-medium">Last sign of life</dt>
                   <dd data-testid={`heartbeat-${device.id}`}>
                     {device.heartbeat_fresh === null ? (
                       // The case the old component could not express. Not "disconnected" — unobserved.
-                      <span>
-                        Never reported. This device has no recorded heartbeat, so nothing is known
-                        about whether it is running.
-                      </span>
+                      <span>None yet, so nobody knows whether the agent runs there.</span>
                     ) : device.heartbeat_fresh ? (
-                      <span>
-                        Heartbeating — last seen {device.seconds_since_last_seen}s ago, within the{" "}
-                        {device.heartbeat_timeout_seconds}s timeout.
-                      </span>
+                      <span>Running: {device.seconds_since_last_seen} seconds ago.</span>
                     ) : (
                       <span>
-                        Stale — last seen {device.seconds_since_last_seen}s ago, beyond the{" "}
-                        {device.heartbeat_timeout_seconds}s timeout.
+                        Not running: {spoken(device.seconds_since_last_seen)} ago. Start the agent
+                        on that computer.
                       </span>
                     )}
                   </dd>
@@ -161,22 +169,17 @@ export default function PairingPage() {
                       </>
                     ) : (
                       <span className="text-muted-foreground">
-                        No certificate has been issued to this device.
+                        None yet. It gets one when it connects.
                       </span>
                     )}
                   </dd>
 
-                  <dt className="font-medium">Envelope sequence</dt>
-                  <dd>
-                    {device.last_seq}
-                    <span className="ml-2 text-muted-foreground">
-                      Evidence only — Redis is the authority for replay rejection.
-                    </span>
-                  </dd>
+                  <dt className="font-medium">Orders received</dt>
+                  <dd>{device.last_seq}</dd>
 
                   {device.revoked_at ? (
                     <>
-                      <dt className="font-medium">Revoked</dt>
+                      <dt className="font-medium">Removed</dt>
                       <dd>
                         <time dateTime={device.revoked_at} title={device.revoked_at}>
                           {onDay(device.revoked_at)}
@@ -195,7 +198,7 @@ export default function PairingPage() {
                     variant="outline"
                     size="sm"
                   >
-                    {detailId === device.id ? "Hide detail" : "Re-read from the API"}
+                    {detailId === device.id ? "Hide details" : "Show details"}
                   </Button>
 
                   {/*
@@ -213,7 +216,7 @@ export default function PairingPage() {
                       size="sm"
                       className="text-bad"
                     >
-                      Revoke
+                      Remove
                     </Button>
                   ) : null}
                 </div>
@@ -227,7 +230,7 @@ export default function PairingPage() {
 
       {!revoke.allowed && revoke.reason ? (
         <p role="status" className="text-xs text-ink-2">
-          {revoke.reason} Revocation is not offered here rather than offered and refused.
+          {revoke.reason}
         </p>
       ) : null}
 
@@ -241,9 +244,9 @@ export default function PairingPage() {
 
       <More title="How this works">
         <p>
-          The heartbeat field separates three cases: <strong>Never reported</strong> (unobserved),{" "}
-          <strong>Stale</strong> (past timeout), and <strong>Heartbeating</strong> (fresh). A
-          pairing code is shown once and stored only as an HMAC.
+          The agent tells ForgeOps every few seconds that it is there. When it stops, this page says
+          when it was last heard from. A code works once, for five minutes, and ForgeOps keeps only
+          a fingerprint of it.
         </p>
       </More>
     </div>
@@ -296,7 +299,7 @@ function MintPairingCode() {
 
   if (!allowed) {
     return (
-      <Section title="Pair an agent" first>
+      <Section title="Connect a computer" first>
         <p className="text-sm text-ink-2">{reason}</p>
       </Section>
     );
@@ -305,8 +308,8 @@ function MintPairingCode() {
   return (
     <>
       <Section
-        title="Pair an agent"
-        about="A code pairs one device to one project and expires in five minutes."
+        title="Connect a computer"
+        about="A code connects one computer to one project. It works for five minutes."
         first
       >
         <div className="space-y-5">
@@ -318,7 +321,7 @@ function MintPairingCode() {
             disabled={projectId === "" || mint.isPending}
             data-testid="mint-code"
           >
-            {mint.isPending ? "Minting…" : "Mint a pairing code"}
+            {mint.isPending ? "Getting it…" : "Get a code"}
           </Button>
 
           {issued ? (
@@ -330,20 +333,18 @@ function MintPairingCode() {
               data-testid="pairing-code"
               className="fg-note space-y-2"
             >
-              <p className="text-sm font-semibold">Copy this now — it is not recoverable.</p>
+              <p className="text-sm font-semibold">Copy this now. It is shown only once.</p>
               <p className="font-mono text-2xl tracking-widest" data-testid="pairing-code-value">
                 {issued.code}
               </p>
               <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-                <dt className="font-medium">Device</dt>
+                <dt className="font-medium">For</dt>
                 <dd>
                   <code>{issued.device_id}</code>
                 </dd>
               </dl>
               <p className="text-xs text-muted-foreground">
-                This code exists in the clear only in the response you are reading. It is in no log,
-                no audit record and no database column — only its HMAC is stored — so there is no
-                way to show it again, and nothing here has saved it. If you lose it, mint another.
+                ForgeOps has not saved it and cannot show it again. If you lose it, get a new one.
               </p>
               <CodeCountdown
                 expiresAt={issued.expires_at}
@@ -366,7 +367,7 @@ function MintPairingCode() {
         workspacePath={selectedProjectPath}
       />
 
-      <GovernanceRefusal error={codes.error} action="mint a pairing code" />
+      <GovernanceRefusal error={codes.error} action="get a code" />
     </>
   );
 }
@@ -388,31 +389,27 @@ function DeviceDetail({ deviceId }: { deviceId: string }) {
 
   return (
     <div className="mt-3 border-t border-border pt-3">
-      <AsyncState isPending={device.isPending} error={device.error} label="device">
+      <AsyncState isPending={device.isPending} error={device.error} label="this computer">
         {device.data ? (
           <dl
             data-testid={`device-detail-panel-${deviceId}`}
             className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs"
           >
-            <dt className="font-medium">Read at</dt>
-            <dd className="text-muted-foreground">
-              this moment, directly from the API rather than from the polled list
-            </dd>
             <dt className="font-medium">Project</dt>
             <dd>
               <code>{device.data.project_id}</code>
             </dd>
-            <dt className="font-medium">Created</dt>
+            <dt className="font-medium">First connected</dt>
             <dd>
               <time dateTime={device.data.created_at} title={device.data.created_at}>
                 {onDay(device.data.created_at)}
               </time>
             </dd>
-            <dt className="font-medium">Certificate serial</dt>
+            <dt className="font-medium">Certificate number</dt>
             <dd>
-              <code>{device.data.cert_serial ?? "none issued"}</code>
+              <code>{device.data.cert_serial ?? "none yet"}</code>
             </dd>
-            <dt className="font-medium">Pairing code expires</dt>
+            <dt className="font-medium">Code works until</dt>
             <dd>
               {device.data.pairing_expires_at ? (
                 <time
@@ -422,19 +419,14 @@ function DeviceDetail({ deviceId }: { deviceId: string }) {
                   {onDay(device.data.pairing_expires_at)}
                 </time>
               ) : (
-                "not pending"
+                "used already"
               )}
             </dd>
-            <dt className="font-medium">Last envelope sequence</dt>
+            <dt className="font-medium">Orders received</dt>
             <dd>{device.data.last_seq}</dd>
           </dl>
         ) : null}
       </AsyncState>
-      <p className="mt-2 text-xs text-muted-foreground">
-        The token HMACs and the wrapped envelope key are columns on this row and are deliberately
-        absent from the response: a read surface that returned them would turn &ldquo;list my
-        devices&rdquo; into credential exfiltration.
-      </p>
     </div>
   );
 }
@@ -463,13 +455,11 @@ function RevokeDialog({
   return (
     <section aria-labelledby="revoke-heading" className="fg-note is-bad space-y-3">
       <h2 id="revoke-heading" className="fg-h2">
-        Revoke {device.platform} · {device.agent_version}
+        Remove {device.platform} · {device.agent_version}
       </h2>
       <p className="text-xs text-muted-foreground">
-        The device&apos;s certificate and tokens stop being accepted immediately — revocation is
-        checked per message rather than once per connection, so an agent mid-session is cut off at
-        its next envelope rather than at its next reconnect. Pairing again needs a new code.
-        Idempotent: a second revoke succeeds and writes no second audit row.
+        ForgeOps stops talking to this computer at once, even in the middle of its work. To connect
+        it again you need a new code.
       </p>
       <div>
         <label htmlFor="revoke-reason" className="fg-label">
@@ -485,8 +475,7 @@ function RevokeDialog({
           className="fg-field"
         />
         <p id="revoke-reason-help" className="mt-1 text-xs text-muted-foreground">
-          Required by the endpoint and written to the audit log. A revocation with no stated reason
-          is the record that is useless six months later.
+          It is written into the audit log, so that somebody can still understand it in half a year.
         </p>
       </div>
       <div className="flex gap-3">
@@ -498,13 +487,13 @@ function RevokeDialog({
           variant="destructive"
           size="sm"
         >
-          {revoke.isPending ? "Revoking…" : "Revoke device"}
+          {revoke.isPending ? "Removing…" : "Remove this computer"}
         </Button>
         <Button type="button" onClick={onCancel} variant="outline" size="sm">
           Cancel
         </Button>
       </div>
-      <GovernanceRefusal error={revoke.error} action="revoke this device" />
+      <GovernanceRefusal error={revoke.error} action="remove this computer" />
     </section>
   );
 }

@@ -116,13 +116,12 @@ export function LearningHistoryViewer({ projectId }: { projectId: string }) {
           {query.data && query.data.feedback.length > 0 ? (
             <table>
               <caption>
-                What you told this system, newest first. `edited` carries the version you kept,
-                which is the most informative of the three verdicts: the difference between what was
-                produced and what you kept is a preference stated by demonstration.
+                What you said about its files, newest first. It learns most from a file you changed
+                yourself.
               </caption>
               <thead>
                 <tr>
-                  <th scope="col">Artifact</th>
+                  <th scope="col">File</th>
                   <th scope="col">What you did</th>
                   <th scope="col">Why</th>
                 </tr>

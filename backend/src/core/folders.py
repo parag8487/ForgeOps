@@ -9,7 +9,9 @@ belong to a name decide.
 
 from __future__ import annotations
 
+import ntpath
 import os
+import posixpath
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -92,6 +94,43 @@ def look(path: str) -> tuple[bool | None, str, tuple[str, ...]]:
         return here.is_dir(), ("\\".join(written) if drive else str(here)), ()
     except OSError:
         return None, path, ()  # not allowed to look, which says nothing about whether it is there
+
+
+#: Folders of the system. Nothing of anybody's own work is in them, and a change there can stop the computer.
+_OF_WINDOWS: Final = frozenset(
+    "windows|program files|program files (x86)|programdata|recovery|perflogs|system volume information|$recycle.bin".split(
+        "|"
+    )
+)
+_OF_UNIX: Final = frozenset("bin boot dev etc lib lib64 proc run sbin sys usr".split())
+#: Folders in which programs keep keys and sign-ins.
+_OF_KEYS: Final = frozenset(".ssh .aws .azure .gnupg .kube .docker .password-store".split())
+
+
+def unfit(path: str, *, only_around_it: bool = False) -> str:
+    """Why a folder cannot be a project, or nothing when it can.
+
+    ForgeOps reads a project's folder, writes into it and sends parts of it to the model, so a whole disk, the system and the
+    places of keys are never one. `only_around_it` is for the folder a repository is put into: that may be the home folder.
+    """
+    said = path.strip()
+    drive = re.match(r"[A-Za-z]:", said)
+    whole = ntpath.normpath(said) if drive else posixpath.normpath(said)
+    parts = [one.casefold() for one in re.split(r"[\\/]+", whole[2:] if drive else whole) if one and one != "."]
+    if any(one in _OF_KEYS for one in parts):
+        return f"{said} is where keys and sign-ins are kept, so it cannot be a project."
+    if parts and parts[0] in (_OF_WINDOWS if drive else _OF_UNIX if whole.startswith("/") else ()):
+        return f"{said} belongs to the system of this computer, so it cannot be a project."
+    # Programs keep their sign-ins in AppData. Only its folder for passing files is anybody's.
+    if drive and "appdata" in parts and parts[parts.index("appdata") + 1 :][:2] != ["local", "temp"]:
+        return f"{said} is where programs keep their own files, so it cannot be a project."
+    if only_around_it:
+        return ""
+    if not parts:
+        return f"{said} is a whole disk. Choose the folder of one project." if drive or whole.startswith("/") else ""
+    if parts == ["root"] or (len(parts) <= 2 and parts[0] in ("users", "home")):
+        return f"{said} holds everything of a person, not one project. Choose the folder of the project in it."
+    return ""
 
 
 def _is_empty(path: str) -> bool:

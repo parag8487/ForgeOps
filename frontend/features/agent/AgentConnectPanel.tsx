@@ -232,12 +232,12 @@ export function AgentConnectPanel({
             <p className="fg-h3">3. Connect</p>
             <CommandBlock
               command={connecting}
-              caption="Pairs, indexes this machine's working tree, and stays running to apply approved change sets."
+              caption="Connects this computer, reads the project, and keeps running so that it can do what you approve."
               testId="connect-command"
             />
             {code === undefined ? (
               <p className="text-xs text-muted-foreground">
-                Mint a pairing code above and this command will carry it.
+                Get a code above, and it is put into this command.
               </p>
             ) : null}
           </li>

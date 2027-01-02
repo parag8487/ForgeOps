@@ -112,7 +112,7 @@ PAGES: Final[tuple[Page, ...]] = (
     Page(
         "pairing",
         "/pairing?project={id}",
-        "Pairing",
+        "Your computers",
         "the computers with an agent, a new pairing code and the one command that connects a computer",
         "Settings",
     ),

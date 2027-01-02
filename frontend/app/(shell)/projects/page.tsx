@@ -200,8 +200,7 @@ export default function ProjectsPage() {
 
       {projects.data?.next_cursor ? (
         <p className="text-xs text-muted-foreground">
-          More projects match than fit on one page. Narrow the filters above to reach them; the
-          cursor walks the filtered set, not the whole tenant.
+          There are more projects than fit here. Search for one to see it.
         </p>
       ) : null}
 

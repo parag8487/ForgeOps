@@ -6,9 +6,6 @@
 allowBuilds:
   sharp: true
   unrs-resolver: true
-auditConfig:
-  ignoreGhsas:
-    - GHSA-vcvr-r3jv-pc5j
 minimumReleaseAgeExclude:
   - "@hookform/resolvers@5.5.1"
   - "@next/env@16.2.12"
@@ -28,3 +25,10 @@ onlyBuiltDependencies:
   - "@next/swc-win32-x64-msvc"
   - sharp
   - unrs-resolver
+# Packages that come with others, whose own range still allows a version with a known hole. Each line can go as soon as
+# `pnpm audit` stays clean without it.
+overrides:
+  "brace-expansion@>=5.0.0 <5.0.12": "^5.0.12"
+  "semver@<6.3.2": "^6.3.2"
+  "vite@<8.1.7": "~8.1.7"
+  "zod@<4.6.6": "4.6.7"

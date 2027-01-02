@@ -193,7 +193,7 @@ test.describe("Part E: the onboarding path, in a browser", () => {
     page,
   }) => {
     requireOperator();
-    await open(page, "/pairing", /Agent pairing/i);
+    await open(page, "/pairing", /Your computers/i);
 
     // The project this code pairs to, chosen from real rows.
     await page.getByLabel("Project", { exact: true }).selectOption(onboarding.projectId!);
@@ -208,7 +208,7 @@ test.describe("Part E: the onboarding path, in a browser", () => {
     // The panel is explicit that this is the only time the code exists in the clear. It is stored as
     // an HMAC and appears in no log and no audit row, so there is no endpoint that could show it
     // again — which is why the UI must show it once and say so.
-    await expect(page.getByTestId("pairing-code")).toContainText(/not recoverable/i);
+    await expect(page.getByTestId("pairing-code")).toContainText(/shown only once/i);
 
     // ASSERTION: a pending device row for this project, created by the mint.
     const pending = await eventually("a pending device for the project", () =>

@@ -20,7 +20,8 @@ Not released and not on `main` yet. The owner deployed one project to several pl
   places and projects that only the model named are left out. An order it could not read is no longer promised.
 - **The folder is looked up and not guessed** (`core/folders.py`). "In this folder C:\…\New folder deploy my project" had made a project in
   a folder "New folder deploy my project". The longest part of the sentence that is a real folder is the folder. One that is not there is
-  asked for, with what is called alike. Where the computer's disk cannot be seen from the server, the words decide.
+  asked for, with what is called alike. Where the computer's disk cannot be seen from the server, the words decide. The server itself refuses a
+  project in a folder that is not there, also from the form on the page Projects.
 - **A folder on my computer is no wish for Docker.** When nobody said where it goes, it asks.
 - **Every question can be answered in one's own words** (`engineer/in_words.py`), besides the buttons. What was typed is looked for among
   the repositories, projects, folders and places, also with a slip in it, and the question is put again when nothing fits. What cannot be

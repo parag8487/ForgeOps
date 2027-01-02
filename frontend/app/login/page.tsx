@@ -3,11 +3,12 @@
 
 import { AppMark } from "@/components/layout/app-mark";
 import { DeployLine } from "@/components/forge/DeployLine";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { env } from "@/lib/env";
 import { expectSession } from "@/lib/session";
 import { Button } from "@/components/ui/button";
+import { ServerAway } from "@/components/layout/server-away";
 
 /**
  * The sign-in screen (design.md §3.5, §12.6 step 1).
@@ -53,13 +54,14 @@ function SignInPanel() {
     return () => window.removeEventListener("pageshow", restore);
   }, []);
 
+  // The button leads to the server. Without one, the browser would show its own error page instead of a reason.
+  const { away, trying, tryNow } = useServerAway();
+
   return (
     <div className="w-full max-w-sm space-y-7">
       <div>
         <h1 className="fg-page-title">Sign in to {env.NEXT_PUBLIC_APP_NAME}</h1>
-        <p className="mt-2 text-ink-2">
-          Authentication is delegated to the identity provider. This screen collects nothing.
-        </p>
+        <p className="mt-2 text-ink-2">You sign in on a page of its own, and come back here.</p>
       </div>
 
       {reason === "expired" ? (
@@ -68,9 +70,11 @@ function SignInPanel() {
         </div>
       ) : null}
 
+      {away ? <ServerAway onTry={tryNow} trying={trying} /> : null}
+
       <Button
         className="h-12 w-full text-base"
-        disabled={signingIn}
+        disabled={signingIn || away}
         onClick={() => {
           setSigningIn(true);
           expectSession();
@@ -78,16 +82,48 @@ function SignInPanel() {
           window.location.assign(target);
         }}
       >
-        {signingIn ? "Redirecting to the identity provider…" : "Continue with single sign-on"}
+        {signingIn ? "Opening the sign-in page…" : "Sign in"}
       </Button>
 
       <p className="text-sm text-ink-2">
-        You will be returned to <code>{next}</code> once the identity provider has verified you. No
-        secret is ever sent to this application: it receives an authorization code, exchanges it
-        server-side, and never sees your credentials.
+        {next === "/" ? null : (
+          <>
+            After that you are back at <code>{next}</code>.{" "}
+          </>
+        )}
+        ForgeOps never sees your password.
       </p>
     </div>
   );
+}
+
+/** How long it waits before it looks again for a server that did not answer. */
+const AGAIN_MS = 4_000;
+
+function useServerAway() {
+  const [away, setAway] = useState(false);
+  const [trying, setTrying] = useState(false);
+  const look = useCallback(async () => {
+    const there = await fetch(`${env.NEXT_PUBLIC_API_BASE_URL}/health`, { cache: "no-store" }).then(
+      (answer) => answer.ok,
+      () => false,
+    );
+    setAway(!there);
+  }, []);
+  const tryNow = () => {
+    setTrying(true);
+    void look().finally(() => setTrying(false));
+  };
+  useEffect(() => {
+    const first = window.setTimeout(() => void look(), 0);
+    return () => window.clearTimeout(first);
+  }, [look]);
+  useEffect(() => {
+    if (!away) return;
+    const timer = window.setInterval(() => void look(), AGAIN_MS);
+    return () => window.clearInterval(timer);
+  }, [away, look]);
+  return { away, trying, tryNow };
 }
 
 /** What ForgeOps does, as the line everything in it is made of. Nothing runs here, so nothing is hot. */

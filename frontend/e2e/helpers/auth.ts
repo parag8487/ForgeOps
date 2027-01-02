@@ -158,7 +158,7 @@ export async function signIn(page: Page, targetPath?: string) {
   // prompting again, and the callback exchanges it server-side and sets the session cookie.
   const loginUrl = targetPath ? `/login?next=${encodeURIComponent(targetPath)}` : "/login";
   await page.goto(loginUrl);
-  await page.getByRole("button", { name: /single sign-on/i }).click();
+  await page.getByRole("button", { name: /^sign in$/i }).click();
   await page.waitForURL((url) => url.host === frontend.host && !url.pathname.startsWith("/login"), {
     timeout: 60_000,
   });
@@ -278,7 +278,7 @@ export async function gotoAsOperator(page: Page, targetPath: string): Promise<vo
     } else {
       try {
         await page.goto(`/login?next=${encodeURIComponent(targetPath)}`);
-        await page.getByRole("button", { name: /single sign-on/i }).click();
+        await page.getByRole("button", { name: /^sign in$/i }).click();
         await page.waitForURL((url) => !url.pathname.startsWith("/login"), { timeout: 60_000 });
       } catch (error) {
         recoveryFailures.push(

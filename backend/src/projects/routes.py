@@ -39,6 +39,7 @@ from ..auth.principal import Principal
 from ..core.db import get_session
 from ..core.deployed import in_aws, on_a_platform, still_there
 from ..core.errors import forbidden_problem, problem
+from ..core.folders import look, unfit
 from ..core.places import place_of
 from ..core.project_source import ProjectSource, project_source
 from ..integrations.github_link import GitHubLinkError, GitHubLinkNotFoundError, GitHubUserClient, Repository
@@ -240,6 +241,20 @@ def decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
     return datetime.fromisoformat(timestamp), uuid.UUID(raw_id)
 
 
+def _folder_that_is_there(path: str, *, may_be_made: bool = False, only_around_it: bool = False) -> str:
+    """The folder as it is written on the computer. One that is not there is refused: a slip in its name, or a sentence that was
+    taken for it, would make a project nobody can find the files of. Where the disk cannot be seen, the path is taken as it is.
+    A whole disk, the system and the places of keys are refused everywhere.
+    """
+    if why := unfit(path, only_around_it=only_around_it):
+        raise problem("environment-invalid", detail=why)
+    there, written, alike = look(path)
+    if there is not False or may_be_made:
+        return written if there else path
+    near = f" Did you mean {' or '.join(alike)}?" if alike else " Check how it is written, or make it first."
+    raise problem("environment-invalid", detail=f"There is no folder {path} on this computer.{near}")
+
+
 @router.post("", response_model=ProjectResponse, status_code=201, summary="Create a project")
 async def create_project(
     body: ProjectCreateRequest,
@@ -260,6 +275,7 @@ async def create_project(
         # closed. The offending key is already named in the exception message.
         raise RequestValidationError([{"loc": ("body", "settings"), "msg": str(exc), "type": "value_error"}]) from exc
 
+    folder = _folder_that_is_there(body.path)
     project_id = uuid.uuid4()
     result = await session.execute(
         text(
@@ -271,7 +287,7 @@ async def create_project(
             "id": project_id,
             "tenant_id": principal.tenant_id,
             "name": body.name,
-            "path": body.path,
+            "path": folder,
             "repo_url": body.repo_url,
             # Serialised explicitly: passing a dict to a JSONB parameter through `text()` leaves the
             # driver to guess, and the guess differs between asyncpg and psycopg.
@@ -1066,6 +1082,8 @@ class GitHubProjectRequest(BaseModel):
     #: and relative names by design. The agent refuses anything outside the workspace root it was
     #: started with, so this is a choice within that root rather than an arbitrary destination.
     parent_directory: str = Field(default="", max_length=4096)
+    #: Somebody was told that this folder is not there, and wants it to be made.
+    make_folder: bool = False
     #: The folder to create inside it. Defaults to the repository's own name. Validated by the AGENT as
     #: well — traversal, separators, reserved Windows device names and case-only collisions are refused
     #: there, because the agent is the only party that can see the filesystem it is refusing about.
@@ -1142,11 +1160,13 @@ async def create_project_from_github(
     than later as a clone that cannot authenticate. The clone URL and the default branch come from that
     read for the same reason: neither is a value this server should guess.
     """
+    parent = body.parent_directory.strip()
+    if parent:
+        parent = _folder_that_is_there(parent, may_be_made=body.make_folder, only_around_it=True)
     repository = await _confirmed_repository(request, session, principal, body.repo_full_name)
     await session.commit()
 
     directory = (body.directory_name or repository.name).strip()
-    parent = body.parent_directory.strip()
     # The path RECORDED is the path the clone is asked for. The agent reports the absolute path it
     # actually created and `POST /{id}/clone` writes that back, so a project's path ends up being what
     # exists on disk rather than what was typed — but it is never blank in between.

@@ -127,16 +127,14 @@ export function CustomEndpointForm() {
     <section className="fg-panel">
       <h2 className="fg-h2">Add your own model</h2>
       <p className="mt-1 text-xs text-muted-foreground">
-        Any server speaking the OpenAI-compatible <code>/chat/completions</code> API — another
-        Ollama or vLLM host, a gateway, or a provider this release does not ship a tier for. It
-        joins the chosen tier&apos;s self-hosted fallbacks rather than becoming its primary, so
-        adding one cannot silently redirect traffic away from an endpoint that already works.
+        Any server that speaks the OpenAI-compatible <code>/chat/completions</code> API, for example
+        your own Ollama or vLLM. ForgeOps uses it when the models before it do not answer.
       </p>
 
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <div>
           <label className="text-xs font-medium" htmlFor="custom-id">
-            Endpoint id
+            Name
           </label>
           <input
             id="custom-id"
@@ -147,7 +145,7 @@ export function CustomEndpointForm() {
             data-testid="custom-id"
           />
           <p className="mt-1 text-xs text-muted-foreground">
-            Your name for it. Saving again with the same id edits that endpoint.
+            Saving again with the same name changes that model.
           </p>
         </div>
 
@@ -267,8 +265,7 @@ export function CustomEndpointForm() {
           {probe.model_reported && probe.model_reported !== model.trim() ? (
             <p className="mt-1">
               It answered as <code>{probe.model_reported}</code>, not <code>{model.trim()}</code>.
-              The server substituted a different model, which is worth knowing before this endpoint
-              serves a generation.
+              So the server uses another model than the one you asked for.
             </p>
           ) : null}
         </div>
@@ -276,13 +273,12 @@ export function CustomEndpointForm() {
 
       {saved !== null ? (
         <p className="mt-2 text-xs text-ink-2" data-testid="custom-saved">
-          Saved <code>{saved}</code>. It will not serve traffic until the backend restarts — the
-          router and the circuit breakers are built from the tier configuration at start-up.
+          Saved <code>{saved}</code>. It is used after ForgeOps was started again.
         </p>
       ) : null}
 
       <div className="mt-4">
-        <h3 className="fg-h3">Endpoints you have added</h3>
+        <h3 className="fg-h3">Models you have added</h3>
         {existing.data && existing.data.length > 0 ? (
           <ul className="mt-2 space-y-1" data-testid="custom-list">
             {existing.data.map((endpoint) => (
@@ -305,7 +301,7 @@ export function CustomEndpointForm() {
           </ul>
         ) : (
           <p className="mt-1 text-xs text-muted-foreground" data-testid="custom-empty">
-            None yet. The six shipped tiers are unchanged.
+            None yet.
           </p>
         )}
       </div>

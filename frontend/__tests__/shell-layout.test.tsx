@@ -63,7 +63,7 @@ const PAGES: Record<string, readonly (readonly [string, string])[]> = {
     ["/settings", "Overview"],
     ["/onboarding", "Getting started"],
     ["/models", "AI models"],
-    ["/pairing", "Pairing"],
+    ["/pairing", "Your computers"],
     ["/settings/integrations", "Integrations"],
     ["/policies", "Policies"],
     ["/lessons", "Lessons"],

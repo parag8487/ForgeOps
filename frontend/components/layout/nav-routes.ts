@@ -39,7 +39,7 @@ const SETUP: readonly NavRoute[] = [
   },
   {
     href: "/pairing",
-    label: "Pairing",
+    label: "Your computers",
     keywords: "agent device computer code connect",
     about: "The computers whose agent reads, writes and runs things for you.",
   },

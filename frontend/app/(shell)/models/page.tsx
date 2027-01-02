@@ -61,10 +61,9 @@ interface TiersResponse {
  */
 const BREAKER_MEANING: Record<string, string> = {
   closed:
-    "Nothing has tripped it. Requests are allowed through and failures are counted — five inside thirty seconds opens it. On an endpoint that has never been called, closed is the starting state rather than a sign of health.",
-  open: "Tripped. No connection is attempted at all, so requests fail fast and fall straight through to the next endpoint in the cascade. It moves to half-open after a sixty-second cooldown.",
-  half_open:
-    "Probing. One request is allowed through to test whether the endpoint has recovered. Success closes the breaker and returns traffic here; failure opens it again for another cooldown.",
+    "Nothing is holding it back. That alone does not say that it works: the last real call does.",
+  open: "It failed several times, so ForgeOps uses the next model for a minute and then tries this one again.",
+  half_open: "ForgeOps is trying it once more. When that works, it is used again.",
 };
 
 /** The one line that says what is actually known, in the order a user can act on. */
@@ -200,7 +199,7 @@ export default function ModelTiersPage() {
               isPending={tiers.isPending}
               error={tiers.error}
               isEmpty={tiers.data?.tiers.length === 0}
-              emptyMessage="No model tiers are configured. `config/model-tiers.yaml` defines them, and an empty registry means generation has nothing to route to."
+              emptyMessage="No models are set up. They are listed in config/model-tiers.yaml."
               label="model tiers"
             >
               <ul className="divide-y divide-rule border-t border-rule" data-testid="tier-list">
@@ -227,7 +226,7 @@ export default function ModelTiersPage() {
                       </div>
 
                       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
-                        <dt className="font-medium">Primary endpoint</dt>
+                        <dt className="font-medium">Model</dt>
                         <dd>
                           <code>{tier.primary_endpoint}</code>
                           <span className="ml-2 text-muted-foreground">
@@ -235,28 +234,27 @@ export default function ModelTiersPage() {
                           </span>
                         </dd>
 
-                        <dt className="font-medium">Adapter</dt>
+                        <dt className="font-medium">Can be used</dt>
                         <dd data-testid={`protocol-${tier.name}`}>
                           {tier.protocol_supported
-                            ? "This build can speak this endpoint's protocol."
-                            : `This build has no adapter for ${tier.primary_protocol}. That is a gap in ForgeOps, not in your configuration — no key will make this tier work.`}
+                            ? "Yes, ForgeOps knows how to talk to it."
+                            : `No. ForgeOps cannot talk to ${tier.primary_protocol} yet, and no key changes that.`}
                         </dd>
 
-                        <dt className="font-medium">Credential</dt>
+                        <dt className="font-medium">Key</dt>
                         <dd data-testid={`credential-${tier.name}`}>
                           {!tier.credential_required
-                            ? "None needed. This endpoint is reached without one."
+                            ? "It needs none."
                             : tier.credential_configured
-                              ? "A credential is configured. That it exists does not mean the provider accepts it."
-                              : "No credential is configured, so requests to this tier are skipped and the cascade falls through to the next endpoint."}
+                              ? "There is one. Whether it is accepted is what the last real call says."
+                              : "There is none, so ForgeOps uses the next model instead."}
                         </dd>
 
                         <dt className="font-medium">Last real call</dt>
                         <dd data-testid={`test-${tier.name}`}>
                           {tier.last_test_ok === null ? (
                             <span className="text-muted-foreground">
-                              Never tested. Nothing on this page other than this line is evidence
-                              that the endpoint answers.
+                              None yet, so nobody knows whether it answers.
                             </span>
                           ) : (
                             <>
@@ -283,14 +281,13 @@ export default function ModelTiersPage() {
                           )}
                         </dd>
 
-                        <dt className="font-medium">Circuit breaker</dt>
+                        <dt className="font-medium">State</dt>
                         <dd>
                           <span data-testid={`breaker-${tier.name}`} className="font-mono">
                             {tier.breaker_state}
                           </span>
                           <span className="ml-2 text-muted-foreground">
-                            {BREAKER_MEANING[tier.breaker_state] ??
-                              "This breaker state has no description here, so only the reported value is shown."}
+                            {BREAKER_MEANING[tier.breaker_state] ?? ""}
                           </span>
                         </dd>
                       </dl>
