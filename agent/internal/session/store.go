@@ -7,6 +7,9 @@ package session
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 
 	"github.com/zalando/go-keyring"
 
@@ -96,6 +100,9 @@ type Credentials struct {
 type Store interface {
 	Save(ctx context.Context, c Credentials) error
 	Load(ctx context.Context) (Credentials, error)
+	// Update changes what is stored, with nobody else writing between the reading and the writing. An error of `change` leaves
+	// everything as it was.
+	Update(ctx context.Context, change func(*Credentials) error) error
 	Wipe(ctx context.Context) error
 	Backend() string // "keychain" | "file(0600)" — surfaced by agent doctor
 
@@ -265,9 +272,15 @@ func (realKeyring) Delete(service, user string) error {
 // file when a keychain was available would be a downgrade nobody asked for, and an agent
 // that failed because no keychain existed would be unusable in CI.
 type FileStore struct {
+	// mu keeps the two halves together. A heartbeat reads the credential while a hand-over writes it, and a new certificate
+	// beside the key of the old one is a credential that opens nothing.
+	mu      sync.Mutex
 	dir     string
 	backend string
 	ring    keyringAPI
+	// slot is the entry in the key store of the system. Each state folder has its own: two agents on one computer shared one
+	// once, so that connecting the second locked the first out.
+	slot string
 }
 
 // NewStore selects a backend and reports which one it got.
@@ -289,7 +302,7 @@ func newStoreWith(stateDir, preference string, ring keyringAPI) (*FileStore, err
 		return nil, err
 	}
 
-	store := &FileStore{dir: dir, ring: ring}
+	store := &FileStore{dir: dir, ring: ring, slot: slotFor(stateDir)}
 
 	switch preference {
 	case "file":
@@ -311,6 +324,40 @@ func newStoreWith(stateDir, preference string, ring keyringAPI) (*FileStore, err
 	}
 
 	return store, nil
+}
+
+// slotFor names the entry for a state folder. The folder that is used when nobody names one keeps the name it always had.
+func slotFor(stateDir string) string {
+	if stateDir == "" {
+		return keyringUser
+	}
+	if whole, err := filepath.Abs(stateDir); err == nil {
+		stateDir = whole
+	}
+	sum := sha256.Sum256([]byte(stateDir))
+	return keyringUser + "-" + hex.EncodeToString(sum[:6])
+}
+
+// fromKeyring reads the secret half. An agent of an earlier version with a folder of its own wrote into the common entry. That one
+// is taken when it opens the certificate in this folder, and left alone when it belongs to another agent.
+func (s *FileStore) fromKeyring() (string, error) {
+	raw, err := s.ring.Get(keyringService, s.slot)
+	if !errors.Is(err, keyring.ErrNotFound) || s.slot == keyringUser {
+		return raw, err
+	}
+	old, oldErr := s.ring.Get(keyringService, keyringUser)
+	if oldErr != nil {
+		return "", err
+	}
+	var secret secretPart
+	public, pubErr := s.loadPublic()
+	if pubErr != nil || json.Unmarshal([]byte(old), &secret) != nil {
+		return "", err
+	}
+	if _, pairErr := tls.X509KeyPair(public.ClientCert, secret.ClientKey); pairErr != nil {
+		return "", err
+	}
+	return old, nil
 }
 
 // probeKeyring writes and removes a marker to find out whether the keychain actually
@@ -372,6 +419,26 @@ func (s *FileStore) Path() string {
 // reverse order would leave a live token in the keychain with no certificate beside it,
 // which `Load` cannot distinguish from a keychain the user is expected to trust.
 func (s *FileStore) Save(_ context.Context, c Credentials) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.save(c)
+}
+
+// Update implements Store.
+func (s *FileStore) Update(_ context.Context, change func(*Credentials) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, err := s.load()
+	if err != nil {
+		return err
+	}
+	if err := change(&c); err != nil {
+		return err
+	}
+	return s.save(c)
+}
+
+func (s *FileStore) save(c Credentials) error {
 	secret, public := split(c)
 
 	encodedPublic, err := json.Marshal(public)
@@ -388,7 +455,7 @@ func (s *FileStore) Save(_ context.Context, c Credentials) error {
 	}
 
 	if s.backend == BackendKeychain {
-		if err := s.ring.Set(keyringService, keyringUser, string(encodedSecret)); err != nil {
+		if err := s.ring.Set(keyringService, s.slot, string(encodedSecret)); err != nil {
 			return fmt.Errorf("session: writing to keychain (%d bytes): %w", len(encodedSecret), err)
 		}
 		return nil
@@ -458,7 +525,7 @@ func (s *FileStore) CheckCapacity(_ context.Context, c Credentials) error {
 	// A DISTINCT SLOT, so a probe can never overwrite a live credential. `keyringUser` is
 	// deliberately not reused: this runs on an unpaired agent, but a concurrent `pair` or a
 	// retry must not be able to turn a probe into the stored credential.
-	const probeUser = keyringUser + "-capacity-probe"
+	probeUser := s.slot + "-capacity-probe"
 	if err := s.ring.Set(keyringService, probeUser, string(encodedSecret)); err != nil {
 		return fmt.Errorf(
 			"%w: this credential is %d bytes and the %s backend refused it. "+
@@ -472,6 +539,12 @@ func (s *FileStore) CheckCapacity(_ context.Context, c Credentials) error {
 
 // Load reads the credential set, refusing a world- or group-readable file.
 func (s *FileStore) Load(_ context.Context) (Credentials, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.load()
+}
+
+func (s *FileStore) load() (Credentials, error) {
 	var c Credentials
 
 	secret, err := s.loadSecret()
@@ -491,7 +564,7 @@ func (s *FileStore) loadSecret() (secretPart, error) {
 	var secret secretPart
 
 	if s.backend == BackendKeychain {
-		raw, err := s.ring.Get(keyringService, keyringUser)
+		raw, err := s.fromKeyring()
 		if err != nil {
 			if errors.Is(err, keyring.ErrNotFound) {
 				return secret, ErrNoCredentials
@@ -596,10 +669,12 @@ func (s *FileStore) ClientCertificatePEM(ctx context.Context) (cert, key, caBund
 // stopping at the first would leave the other half behind, and a leftover secret half is
 // exactly the state `loadPublic` has to refuse.
 func (s *FileStore) Wipe(_ context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	var firstErr error
 
 	if s.backend == BackendKeychain {
-		if err := s.ring.Delete(keyringService, keyringUser); err != nil && !errors.Is(err, keyring.ErrNotFound) {
+		if err := s.ring.Delete(keyringService, s.slot); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 			firstErr = fmt.Errorf("session: deleting from keychain: %w", err)
 		}
 	} else if err := os.Remove(filepath.Join(s.dir, credentialFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {

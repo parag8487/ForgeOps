@@ -274,7 +274,7 @@ async def test_from_one_sentence_to_a_running_deployment(
     assert waiting["now"]["kind"] == "user" and "Copy this command" in waiting["now"]["say"]
     # The page makes the code and the whole command from this. The code itself never comes to the engineer.
     pair = waiting["now"]["pair"]
-    assert pair == {"project_id": project_id, "folder": "/srv/projects/indexed", "installed": True}
+    assert pair == {"project_id": project_id, "folder": "/srv/projects/indexed", "installed": True, "version": "0.0.1"}
     assert waiting["now"]["path"] == f"/pairing?project={project_id}"
     await _sql(
         readiness_app, "UPDATE agent_devices SET last_seen = now() WHERE project_id = :p", p=uuid.UUID(project_id)

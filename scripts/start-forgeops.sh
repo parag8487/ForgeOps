@@ -26,6 +26,16 @@
 
 set -Eeuo pipefail
 
+# Whatever stops this script says so. On a Mac it once ended in the middle without a word, because one command that had nothing
+# to say failed.
+stopped_() {
+  # Where a step looks at the outcome itself, `set -e` is off, and nothing stops.
+  case "$-" in *e*) ;; *) return 0 ;; esac
+  printf '\n  CANNOT CONTINUE: the setup stopped at line %s, at a command that said nothing:\n      %s\n' "$1" "$2" >&2
+  printf '  Please open an issue with these lines: https://github.com/parag8487/ForgeOps/issues\n\n' >&2
+}
+trap 'stopped_ "$LINENO" "$BASH_COMMAND"' ERR
+
 ORIGINAL_ARGS=("$@")
 
 FRESH=0
@@ -157,7 +167,7 @@ detect_installation_mode_() {
       missing="$missing $req"
     else
       local line=""
-      line="$(echo "$ps_output" | grep "^$req|" | head -n1)"
+      line="$(echo "$ps_output" | grep "^$req|" | head -n1 || true)"
       local st=""
       local hl=""
       st="$(echo "$line" | cut -d'|' -f2 | tr '[:upper:]' '[:lower:]')"
@@ -591,7 +601,7 @@ INTENDED_VERSION="v0.3.0"
 INSTALLED_VERSION=""
 VERSION_FILE="$REPO_ROOT/.forgeops_version"
 if [ -f "$VERSION_FILE" ]; then
-  INSTALLED_VERSION="$(cat "$VERSION_FILE" 2>/dev/null | tr -d '[:space:]')"
+  INSTALLED_VERSION="$(cat "$VERSION_FILE" 2>/dev/null | tr -d '[:space:]' || true)"
 elif grep -q '^FORGEOPS_VERSION=' "$ENV_PATH" 2>/dev/null; then
   INSTALLED_VERSION="$(grep -E '^FORGEOPS_VERSION=' "$ENV_PATH" | head -n1 | cut -d= -f2- | tr -d "\"' ")"
 elif grep -q '^AGENT_RELEASE_TAG=' "$ENV_PATH" 2>/dev/null; then
@@ -950,7 +960,9 @@ fi
 # the point is to catch a lab PC with almost nothing left, not to be an exact prediction.
 if [ "$NEED_BUILD" -eq 1 ]; then
   DOCKER_ROOT="$(docker info --format '{{.DockerRootDir}}' 2>/dev/null || echo /var/lib/docker)"
-  FREE_KB="$(df -Pk "$DOCKER_ROOT" 2>/dev/null | awk 'NR==2 {print $4}')"
+  # With Docker Desktop that folder is inside its virtual machine, whose disk is a file in the home folder.
+  [ -d "$DOCKER_ROOT" ] || DOCKER_ROOT="$HOME"
+  FREE_KB="$(df -Pk "$DOCKER_ROOT" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
   if [ -n "${FREE_KB:-}" ] && [ "$FREE_KB" -lt 6291456 ]; then
     # Integer KB to one decimal GB, in awk: the interpreter that produced FREE_KB is already proven
     # present, whereas the launcher venv would be a second dependency for one line of arithmetic.

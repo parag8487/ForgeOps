@@ -284,7 +284,7 @@ func TestSplit_NoCertificateOccupiesTheKeychain(t *testing.T) {
 		t.Fatalf("Save: %v", err)
 	}
 
-	stored, err := ring.Get(keyringService, keyringUser)
+	stored, err := ring.Get(keyringService, store.slot)
 	if err != nil {
 		t.Fatalf("keychain Get: %v", err)
 	}

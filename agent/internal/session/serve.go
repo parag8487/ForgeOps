@@ -469,17 +469,17 @@ func (m *Manager) adoptBundle(ctx context.Context, encoded, digest string) (bool
 			"the offered bundle hashes to %s but the backend called it %s", computed, digest)
 	}
 
-	creds, err := m.store.Load(ctx)
+	have := false
+	err = m.store.Update(ctx, func(creds *Credentials) error {
+		have = creds.PolicyBundleDigest == digest
+		creds.PolicyBundle, creds.PolicyBundleDigest = body, digest
+		return nil
+	})
 	if err != nil {
-		return false, fmt.Errorf("loading credentials to store the bundle: %w", err)
-	}
-	if creds.PolicyBundleDigest == digest {
-		return false, nil
-	}
-	creds.PolicyBundle = body
-	creds.PolicyBundleDigest = digest
-	if err := m.store.Save(ctx, creds); err != nil {
 		return false, fmt.Errorf("storing the adopted bundle: %w", err)
+	}
+	if have {
+		return false, nil
 	}
 	// The cached digest is now wrong by construction, so the next read must reload it. Reached through
 	// an OPTIONAL interface rather than by widening `BundleState`: caching is an implementation detail

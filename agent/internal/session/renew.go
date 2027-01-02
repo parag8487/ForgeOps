@@ -134,18 +134,16 @@ func (s *liveSession) keepRenewal(ctx context.Context, waiting *renewal, result 
 	if _, err := tls.X509KeyPair([]byte(got.ClientCert), waiting.pair.KeyPEM); err != nil {
 		return err
 	}
-	creds, err := s.manager.store.Load(ctx)
-	if err != nil {
-		return err
-	}
-	if creds.DeviceID != s.creds.DeviceID {
-		return errors.New("this computer serves another project by now")
-	}
-	creds.ClientCert, creds.ClientKey = []byte(got.ClientCert), waiting.pair.KeyPEM
-	if got.CABundle != "" {
-		creds.CABundle = []byte(got.CABundle)
-	}
-	return s.manager.store.Save(ctx, creds)
+	return s.manager.store.Update(ctx, func(creds *Credentials) error {
+		if creds.DeviceID != s.creds.DeviceID {
+			return errors.New("this computer serves another project by now")
+		}
+		creds.ClientCert, creds.ClientKey = []byte(got.ClientCert), waiting.pair.KeyPEM
+		if got.CABundle != "" {
+			creds.CABundle = []byte(got.CABundle)
+		}
+		return nil
+	})
 }
 
 // expired says whether a certificate has run out. One that cannot be read is left to the code that uses it.
