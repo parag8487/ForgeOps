@@ -1283,7 +1283,8 @@ if [ -z "$DEV_PASS" ]; then
   DEV_PASS="$("$LAUNCHER_PY" -c 'import secrets;print(secrets.token_urlsafe(12))')"
   env_set_ FORGEOPS_DEV_LOGIN_SECRET "$DEV_PASS"
   # Up to v0.1.3 every installation had the same password, and anybody could read it in the repository.
-  [ "$INSTALL_MODE" = Fresh ] || LOGIN_REPLACED=1
+  # Whoever only finishes an interrupted setup never had one.
+  case "$INSTALL_MODE:$WAS_FINISHED" in Fresh:*) ;; ExistingNeedsUpdate:*|*:1) LOGIN_REPLACED=1 ;; esac
 fi
 PROV_OUT="$(
   FORGEOPS_TEST_OIDC_BASE_URL="http://localhost:${AUTHENTIK_PORT_V}" \

@@ -132,8 +132,11 @@ computer with an agent.
 
 The setup runs every week on computers that have never seen ForgeOps: Ubuntu 22.04 and 24.04, ARM and Intel, and a Mac
 ([results](https://github.com/parag8487/ForgeOps/actions/workflows/setup-ci.yml)). The one for Windows is tested without Docker
-there, because GitHub's Windows computers cannot run Linux containers; the whole of it runs on a real Windows before each
-release.
+there, because GitHub's Windows computers cannot run Linux containers; for `v0.3.0` the whole of it was run on a real Windows, in
+a fresh copy.
+
+**If it is interrupted**, by a restart for example, start the same command again. It sees that it never reached its end and goes
+through all of its steps, with the configuration it had.
 
 **What runs afterwards** is eleven containers: `postgres` (everything that has to survive), `redis` (queues and streams), `opa`
 and `cerbos` (what may be changed, and who may do it), `authentik-server` and `authentik-worker` (signing in), `backend`,

@@ -718,6 +718,7 @@ if (Test-Path -LiteralPath $VersionFile) {
 }
 
 $composePsProbe = Invoke-Compose -Arguments 'ps --format "{{.Service}}|{{.State}}|{{.Health}}"' -Quiet
+$wasFinished = Test-Path -LiteralPath $VersionFile
 $installPlan = Get-ForgeOpsInstallationMode `
     -EnvConfig $existing `
     -InstalledVer $InstalledVersion `
@@ -726,7 +727,7 @@ $installPlan = Get-ForgeOpsInstallationMode `
     -IsRebuild ([bool]$Rebuild) `
     -IsNoReset ([bool]$NoReset) `
     -ComposePsResult $composePsProbe `
-    -WasFinished (Test-Path -LiteralPath $VersionFile)
+    -WasFinished $wasFinished
 
 Write-Step ("Detected mode: {0}" -f $installPlan.Mode)
 Write-Info ("Installed version: {0} | Intended version: {1}" -f $(if ($InstalledVersion) { $InstalledVersion } else { 'none' }), $IntendedVersion)
@@ -1438,7 +1439,8 @@ if (-not $devPass) {
     $devPass = New-RandomSecret -Bytes 12
     Set-EnvValues -Path $EnvPath -Values @{ FORGEOPS_DEV_LOGIN_SECRET = $devPass }
     # Up to v0.1.3 every installation had the same password, and anybody could read it in the repository.
-    $loginReplaced = $installPlan.Mode -ne 'Fresh'
+    # Whoever only finishes an interrupted setup never had one.
+    $loginReplaced = $installPlan.Mode -eq 'ExistingNeedsUpdate' -or ($wasFinished -and $installPlan.Mode -ne 'Fresh')
 }
 $provEnv = @{
     FORGEOPS_TEST_OIDC_BASE_URL = "http://localhost:$authentikPort"

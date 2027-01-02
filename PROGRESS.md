@@ -25,6 +25,10 @@ ForgeOps, which found more than the review.
 - **The setup had stopped on Ubuntu 22.04 since 2026-10-15**: an automatic clean-up replaced what Python 3.10 knows. On ARM servers it
   stopped at Inngest, whose image for ARM carries a Debian for Intel, and OPA existed for Intel only. On a Mac it looked for `apt`, and the
   command for the agent did not work in zsh. All of them run in `.github/workflows/setup-ci.yml` now, each week.
+- **A setup that was interrupted called itself finished.** The Windows it was tried on restarted in the middle. The next run started all
+  services to repair them, and the one after that saw them running and said "ready", above a database without a table. Only a setup that
+  reached its end once counts now (`.forgeops_version`). On a slow start it also came before the sign-in service had made its
+  own defaults, and it waits for them now.
 - **The audit of the website's packages on GitHub had never looked** since 2026-10-05: `pnpm audit --ignore` only writes the exception
   down and ends with 0. Next.js is 16.4.6, 68 known holes became 2 of medium weight, and both audits run without an exception.
 - **No disk is shared with the containers** by an installation. `scripts/share-disk.py` shares one of Windows for reading, with the private
