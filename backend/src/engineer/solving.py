@@ -157,6 +157,13 @@ def rescue_problems(rescue: Rescue, failed: Mapping[str, Any], agreed: Sequence[
     ]
     same = steps and steps[0]["do"] == failed["do"] and steps[0]["args"] == failed["args"]
     thought = sum(t["remedy"] == "thinking" for t in failed["tries"])
+    last = failed["tries"][-1]["error"] if failed["tries"] else ""
+    before = [t["error"] for one in agreed if one is not failed for t in one["tries"]]
+    if last and last in before and steps and steps[0]["do"] in {failed["do"], "read_project", "deploy"}:
+        problems.append(
+            "an earlier step ended with exactly this error, so looking once more changes nothing; name what really puts it right, "
+            "or say that it is not solvable"
+        )
     if same and thought > 1:
         problems.append(
             "this is what failed already, in the same words, more than once; do something different or say that it is not solvable"

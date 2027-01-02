@@ -14,7 +14,10 @@ import { AsyncState } from "@/components/ui/async-state";
 import { Button } from "@/components/ui/button";
 import { ProjectStageCard, type ProjectLane } from "@/components/forge/ProjectStageCard";
 import { CodebaseIndexPanel } from "@/features/codebase/CodebaseIndexPanel";
-import { DeploymentDashboard, type Deployment } from "@/features/deployments/DeploymentDashboard";
+import { lanesOf, whereItIs } from "@/features/projects/lanes";
+import { useOverview } from "@/features/live/useCurrentRun";
+import { ProjectPlaces } from "@/features/deployments/ProjectPlaces";
+import { DeploymentDashboard } from "@/features/deployments/DeploymentDashboard";
 import { DevToolsPanel } from "@/features/devtools/DevToolsPanel";
 import {
   NotificationBell,
@@ -33,33 +36,8 @@ import {
   type ProjectResponse,
   type ReadinessReport,
 } from "@/features/projects/types";
-import { stateOf } from "@/features/deployments/states";
 import { onDay } from "@/lib/when";
 import { CloudDeployModal } from "@/features/integrations/CloudDeployModal";
-
-function laneSentence(lane: ProjectLane): string {
-  const name = lane.name.charAt(0).toUpperCase() + lane.name.slice(1);
-  switch (lane.status) {
-    case "applied":
-      return lane.removes ? `${name} is taken down.` : `${name} runs.`;
-    case "applying":
-      return lane.removes ? `${name} is being taken down.` : `${name} is being delivered.`;
-    case "planning":
-      return `${name} is being worked out.`;
-    case "planned":
-      return `${name} waits for your yes.`;
-    case "pending_approval":
-      return `${name} waits for a confirmation.`;
-    case "degraded":
-      return `${name} is delivered, and does not run.`;
-    case "failed":
-      return `${name} failed.`;
-    case "discarded":
-      return `${name} was not carried out.`;
-    default:
-      return `${name}: ${stateOf(lane.status, lane.removes).label}.`;
-  }
-}
 
 /** Everything about one project, by what somebody comes for. Only the open part asks the server for anything. */
 const PARTS = [
@@ -67,6 +45,7 @@ const PARTS = [
   { id: "environments", label: "Environments" },
   { id: "values", label: "Values" },
   { id: "files", label: "Files" },
+  { id: "deployments", label: "Deployments" },
   { id: "computer", label: "Containers" },
   { id: "notifications", label: "Notifications" },
 ] as const;
@@ -93,51 +72,15 @@ function ProjectDetail() {
     retry: false,
   });
 
-  const deployments = useQuery({
-    queryKey: queryKeys.deployments.list(projectId),
-    queryFn: () => api.get<{ deployments: Deployment[] }>(`/projects/${projectId}/deployments`),
-    retry: false,
-  });
-
-  const envs = useQuery({
-    queryKey: queryKeys.environments.list(projectId),
-    queryFn: () =>
-      api.get<{ environments: { id: string; name: string }[] }>(
-        `/projects/${projectId}/environments`,
-      ),
-    retry: false,
-  });
-
-  const lanes: ProjectLane[] = (() => {
-    const envNames = new Map((envs.data?.environments ?? []).map((e) => [e.id, e.name]));
-    const all = deployments.data?.deployments ?? [];
-    return [...new Set(all.map((d) => d.environment_id))].map((id) => {
-      const mine = all.filter((d) => d.environment_id === id);
-      const newest = mine[0];
-      // What was last carried out says what is there, unless it took everything away.
-      const done = mine.find((d) => d.status === "applied" || d.status === "degraded");
-      const there = done && !done.delivery?.destroy ? done : undefined;
-      const report = ((there ?? newest).report ?? {}) as { address?: string };
-      return {
-        id: newest.id,
-        name: envNames.get(id) ?? newest.delivery?.title ?? "Environment",
-        address: report.address ?? null,
-        status: newest.status,
-        removes: Boolean(newest.delivery?.destroy),
-        live: there?.status === "applied",
-        href: `/projects/${projectId}/deployments/${newest.id}`,
-      };
-    });
-  })();
+  const overview = useOverview();
+  const lanes = lanesOf(projectId, overview.data?.places ?? []);
 
   const [chosen, setChosen] = useSoftState<string | null>(null);
   const lane = lanes.find((one) => one.id === chosen) ?? lanes.find((one) => one.live) ?? lanes[0];
 
   const summary = project.data
     ? lanes.length > 0
-      ? lanes.length <= 3
-        ? lanes.map(laneSentence).join(" ")
-        : `${lanes.slice(0, 2).map(laneSentence).join(" ")} ${lanes.length - 2} more ${lanes.length - 2 === 1 ? "environment" : "environments"}.`
+      ? whereItIs(lanes)
       : indexSummary(project.data.indexed_file_count)
     : "Loading project details…";
 
@@ -245,6 +188,7 @@ function ProjectDetail() {
                   <ReleaseTimeline projectId={projectId} />
                 </>
               ) : null}
+              {part.id === "deployments" ? <ProjectPlaces projectId={projectId} /> : null}
               {part.id === "values" ? <ProjectSecrets projectId={projectId} /> : null}
               {part.id === "files" ? (
                 <>

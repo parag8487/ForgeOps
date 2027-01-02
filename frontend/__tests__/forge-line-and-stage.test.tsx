@@ -22,6 +22,7 @@ const PLACES: LineNodeDef[] = [
   { id: "vercel", name: "Vercel" },
   { id: "docker", name: "Docker" },
 ];
+import { computeGeometry } from "@/components/forge/deploy-line-geometry";
 
 describe("DeployLine", () => {
   it("renders steps, split places, repair loop, and handles keyboard picking", async () => {
@@ -204,5 +205,39 @@ describe("RunSignal", () => {
       useRunSignalStore.getState().clear();
     });
     expect(document.documentElement.dataset.run).toBeUndefined();
+  });
+});
+
+describe("the way of the line", () => {
+  const names = ["This computer, with Docker", "Vercel", "Cloudflare Pages", "GitHub", "AWS"];
+  const letters = names[0].length;
+
+  it.each([700, 1100, 1280])("keeps every name inside a card of %i pixels", (width) => {
+    for (const compact of [true, false]) {
+      const g = computeGeometry(width, 4, 5, { compact, letters });
+      // A letter of this size is a little under seven pixels wide.
+      expect(g.pl[0][0] + 20 + letters * 6.9).toBeLessThanOrEqual(width);
+      expect(g.pts.at(-1)![0]).toBeLessThan(g.split[0]);
+      expect(g.split[0]).toBeLessThan(g.pl[0][0]);
+      // As much room under the last place as over the first, and the lines far enough apart to read.
+      expect(g.H - g.pl[4][1]).toBeGreaterThanOrEqual(40);
+      expect(g.pl[1][1] - g.pl[0][1]).toBeGreaterThanOrEqual(40);
+    }
+  });
+
+  it.each([700, 1280])("goes on to what comes after the places, at %i pixels", (width) => {
+    const g = computeGeometry(width, 3, 5, { letters, after: 1 });
+    const joins = Number(/M(\S+) /.exec(g.onward(0))![1]);
+    expect(joins).toBeGreaterThan(g.pl[0][0] + 20 + letters * 6);
+    expect(g.ends[0][0]).toBeGreaterThan(joins);
+    expect(g.ends[0][0]).toBeLessThan(width);
+    expect(g.back!(g.pl[0])).toContain(`${joins} `);
+  });
+
+  it("goes down past the places on a narrow screen", () => {
+    const g = computeGeometry(340, 3, 4, { compact: true, letters, after: 1 });
+    expect(g.back).toBeUndefined();
+    expect(g.ends[0][1]).toBeGreaterThan(g.pl[3][1]);
+    expect(g.H).toBeGreaterThan(g.ends[0][1]);
   });
 });

@@ -18,7 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..core.logging import redact_secrets
-from ..core.places import places_named
+from ..core.places import BY_ID, places_named
 from .catalogue import CATALOGUE, Draft, with_what_it_needs
 from .catalogue import step as new_step
 from .doing import Cannot, Ctx, Now, Show
@@ -245,6 +245,13 @@ def _heard(job: Job, word: str) -> None:
             job.end("stopped", _STOPPED)
     elif word == "pause":
         job.status = "paused" if job.status == "running" else job.status
+    elif word in {"steps", "itself"}:
+        # Which way it goes can be chosen until it begins. Afterwards "Do the rest by yourself" does the same.
+        if job.status == "proposed":
+            way = "step by step" if word == "steps" else "automatic"
+            for one in job.steps:
+                if one["do"] == "deploy":
+                    one.update(new_step("deploy", one["args"] | {"mode": way}) | {"id": one["id"]})
     elif word in {"start", "resume"}:
         job.status = "running" if job.status in {"proposed", "paused"} else job.status
     elif word == "skip" and step is not None:
@@ -420,7 +427,11 @@ def change_steps(job: Job, steps: Sequence[dict[str, Any]], say: str) -> None:
     rest = [dict(one) for one in steps]
     if rest and _the_same_work(rest[0], failed):
         # The same thing once more, after something about it was put right: it keeps its plan and what the user answered.
-        kept = {k: v for k, v in failed["kept"].items() if k in {"plan_id", "words", "row", "filled"}}
+        kept = {
+            k: v
+            for k, v in failed["kept"].items()
+            if k in {"plan_id", "words", "row", "filled", "done_steps", "results"}
+        }
         rest[0]["kept"] = kept | {"attempt": int(failed["kept"].get("attempt", 0)) + 1}
         rest[0]["tries"] = failed["tries"]
     failed["state"], failed["say"] = "changed", say
@@ -430,6 +441,26 @@ def change_steps(job: Job, steps: Sequence[dict[str, Any]], say: str) -> None:
 
 
 # ─── as the page reads it ─────────────────────────────────────────────────────
+
+
+def understood(job: Job) -> dict[str, Any] | None:
+    """What a deployment was understood to be, so that a mistake is seen before anything is done. None for any other job."""
+    deploy = next((one for one in reversed(job.steps) if one["do"] == "deploy"), None)
+    if deploy is None:
+        return None
+    args = deploy["args"]
+    came = next((one for one in reversed(job.steps) if one["do"] in {"add_project", "use_project"}), None)
+    source = came["args"] if came is not None else {}
+    where = places_named(args.get("where", ""))[0]
+    return {
+        "from_github": source.get("repository", ""),
+        "project": source.get("project", ""),
+        "folder": source.get("folder", ""),
+        "places": [{"id": one, "name": BY_ID[one].label.split(",")[0]} for one in where],
+        "repository": args.get("repository", "") if "github" in where else "",
+        "visibility": args.get("visibility") or "private",
+        "way": "steps" if args.get("mode", "").lower().startswith("step") else "itself",
+    }
 
 
 def shown(job: Job, now: Now | None = None, *, elsewhere: bool = False) -> dict[str, Any]:
@@ -444,6 +475,7 @@ def shown(job: Job, now: Now | None = None, *, elsewhere: bool = False) -> dict[
             "spots": [spot.as_json() for spot in now.show.spots] if now.show else [],
             "calls": [call.as_json() for call in now.calls],
             "choices": [{"word": word, "label": label} for word, label in now.choices],
+            "many": now.many,
             "pair": dict(now.pair) if now.pair else None,
             "token": step.get("token", "") if step and now.kind == "do" else "",
         }
@@ -456,6 +488,7 @@ def shown(job: Job, now: Now | None = None, *, elsewhere: bool = False) -> dict[
         "said": job.document.get("said", ""),
         "show": job.document.get("show", ""),
         "elsewhere": elsewhere,
+        "understood": understood(job),
         "now": instruction,
         "steps": [
             {

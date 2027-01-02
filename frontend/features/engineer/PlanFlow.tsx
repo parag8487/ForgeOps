@@ -52,6 +52,12 @@ export function PlanFlow({
   const queryClient = useQueryClient();
   const key = queryKeys.plans.list(project.id);
   const [picked, setPicked] = useState<PlanMode | null>(startMode ?? null);
+  // The engineer opens this page in the way it goes. When the page is open already, the address alone changes.
+  const [asked, setAsked] = useState(startMode);
+  if (asked !== startMode) {
+    setAsked(startMode);
+    if (startMode) setPicked(startMode);
+  }
   const [fresh, setFresh] = useState(Boolean(startWish));
   const plans = useQuery({
     queryKey: key,

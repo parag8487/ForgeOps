@@ -18,10 +18,13 @@ from ...core.places import BY_ID, PLACES, in_words, missing_places, place_of, pl
 from ...core.plan_contract import Answer, DeliveryStep
 from ...core.plan_store import PlanState, is_for_this_code, list_plans, load_plan
 from ...core.project_source import APPROVAL, HERE, project_source
+from ...core.repository_names import repository_slug
 from ...core.where_it_is import in_words as said_of_places
 from ...core.where_it_is import places_of
 from ..checks import applicable_questions, fill_recommended
 from ..doing import PROJECT, VAULT, Ability, Call, Cannot, Ctx, Now, Show, Spot
+from .accounts import connected
+from .projects import nothing_there
 from .values import in_the_vault, missing_values, store_placeholders, stored_values
 
 _DOING: Final = {
@@ -38,14 +41,52 @@ def places(args: Mapping[str, str]) -> list[str]:
     return places_named(args.get("where") or "")[0]
 
 
+# ─── the two ways ─────────────────────────────────────────────────────────────
+
+#: What somebody can answer after each step of "Step by step".
+_GO, _MINE, _REST = "go", "mine", "rest"
+
+
+def by_steps(ctx: Ctx) -> bool:
+    """Whether they want to see every step and say yes to it. Once they have had enough of that, the rest goes by itself."""
+    return ctx.arg("mode").lower().startswith("step") and _REST not in (ctx.kept.get("words") or {}).values()
+
+
+def _page(ctx: Ctx) -> str:
+    """The page of the plan, in the way it is gone. Without it the page shows "Step by step", whatever is being done."""
+    return f"{ctx.path}/deploy?mode={'manual' if by_steps(ctx) else 'automatic'}"
+
+
+def _look_first(ctx: Ctx, key: str, say: str, show: Show, *, mine: str = "") -> Now | None:
+    """Shows what comes next and waits for a yes. None when they have said it, or do not want to be asked."""
+    if not by_steps(ctx) or ctx.word(f"step:{key}") == _GO:
+        return None
+    if mine and ctx.word(f"step:{key}") == _MINE:
+        return Now("user", f"{mine} I go on by myself as soon as that is done.", show)
+    own = ((_MINE, "I do this one myself"),) if mine else ()
+    return Now(
+        "ask",
+        say,
+        show,
+        choices=((_GO, "Go on"), *own, (_REST, "Do the rest by yourself"), ("stop", "Stop")),
+        key=f"step:{key}",
+    )
+
+
 async def _deploy(ctx: Ctx) -> Now:
     wanted, unknown = places_named(ctx.arg("where"))
     if unknown:
         listed = ", ".join(place.name for place in PLACES)
         raise Cannot("no-such-place", f"I cannot deploy to '{unknown[0]}'. I can deploy to {listed}.")
+    if not wanted:
+        wanted = places_named((ctx.word("where") or "").replace("+", ","))[0]
+    if not wanted and not _begun(ctx) and (asked := await _where_to(ctx)) is not None:
+        return asked
     if ctx.kept.get("run_id"):
         # It reads the project once more itself, and that is no reason to go back to the beginning.
-        return await _follow(ctx, uuid.UUID(ctx.kept["run_id"]))
+        now = await _follow(ctx, uuid.UUID(ctx.kept["run_id"]))
+        if now.kind != "done" or not _one_more(ctx, now):
+            return now
     if (first := await _files_are_here(ctx)) is not None:
         return first
     environment = await _environment(ctx)
@@ -63,9 +104,37 @@ async def _deploy(ctx: Ctx) -> Now:
         return plan
     if (step := _next_of_the_plan(ctx, plan, wanted)) is not None:
         return step
+    if by_steps(ctx) and (written := await _the_files(ctx, plan)) is not None:
+        return written
     if (asked := _what_cannot_go(ctx, plan, wanted)) is not None:
         return asked
     return await _begin(ctx, plan, environment, wanted)
+
+
+async def _where_to(ctx: Ctx) -> Now | None:
+    """Nobody said where it goes, and it goes nowhere yet. That is theirs to say: each place is another account, and one costs money."""
+    if ctx.word("where") or ctx.arg("wish"):
+        return None
+    if await ctx.one(
+        "SELECT 1 FROM deployment_plans WHERE project_id = :p AND delivery <> '[]'::jsonb LIMIT 1", p=ctx.project
+    ):
+        return None  # it goes where it went before
+    there = {one for one in ("github", "vercel", "cloudflare", "aws") if await connected(ctx, one)}
+    offered = [
+        (
+            p.id,
+            p.label.split(",")[0] + ("" if not p.account or p.account in there else " (I ask you to connect it first)"),
+        )
+        for p in PLACES
+        if p.id != "kubernetes"
+    ]
+    return Now(
+        "ask",
+        "Where shall it go? Choose one or several. On your own computer it costs nothing, and it shows whether everything builds.",
+        choices=(*offered, ("decide", "Decide for me"), ("stop", "Stop")),
+        many=True,
+        key="where",
+    )
 
 
 def _begun(ctx: Ctx) -> bool:
@@ -79,15 +148,13 @@ async def _files_are_here(ctx: Ctx) -> Now | None:
     if source.state == HERE and source.agent_connected and not source.elsewhere and not _begun(ctx):
         # A folder can be changed or deleted at any time, and a plan is made from what is in it now.
         ctx.kept["fresh"] = True
-        return Now(
-            "do", "Reading the project as it is now.", Show(f"{ctx.path}/deploy"), (Call("POST", f"{ctx.path}/source"),)
-        )
+        return Now("do", "Reading the project as it is now.", Show(_page(ctx)), (Call("POST", f"{ctx.path}/source"),))
     if source.state == HERE:
         if source.elsewhere and ctx.word("after") == "yes":
             # Somebody has started it in the right folder. It has to read that one before anything is planned.
             ctx.kept["words"].pop("after")
             say = "Reading the project in its own folder."
-            return Now("do", say, Show(f"{ctx.path}/deploy"), (Call("POST", f"{ctx.path}/source"),))
+            return Now("do", say, Show(_page(ctx)), (Call("POST", f"{ctx.path}/source"),))
         if source.elsewhere:
             raise Cannot(
                 "agent-elsewhere",
@@ -95,13 +162,15 @@ async def _files_are_here(ctx: Ctx) -> Now | None:
                 f'for the right folder: `forgeops-agent run --workspace "{source.folder}"`.',
             )
         return None
-    show = Show(f"{ctx.path}/deploy")
+    show = Show(_page(ctx))
     if source.state == APPROVAL:
         return Now("user", "Copying the project waits for your yes on the approvals page.", Show("/approvals"))
     if not source.agent_connected:
         raise Cannot("no-agent", source.for_people())
     if source.busy:
         return Now("wait", source.for_people().split(".")[0] + ".", show)
+    if ctx.kept.get("read_asked") and (nothing := nothing_there(source)) is not None:
+        raise nothing
     if ctx.kept.get("read_asked") and source.problem:
         raise Cannot("not-read", source.for_people())
     if ctx.kept.get("read_asked"):
@@ -140,9 +209,9 @@ async def _the_plan(ctx: Ctx, wanted: Sequence[str]) -> PlanState | Now:
             ctx.kept["plan_id"] = str(latest.id)
             return latest
     said = _in_their_words(ctx, wanted, wish)
-    body = {"mode": "automatic", "wish": said}
+    body = {"mode": "manual" if by_steps(ctx) else "automatic", "wish": said}
     say = "Planning the deployment."
-    show = _plan_page(ctx, "open:Automatic", "testid:start-plan")
+    show = _plan_page(ctx, "open:Step by step" if by_steps(ctx) else "open:Automatic", "testid:start-plan")
     return Now("do", say, show, (Call("POST", f"{ctx.path}/plans", body, {"id": "plan_id"}),))
 
 
@@ -178,7 +247,7 @@ _THINKING: Final = "testid:engineer-working"
 
 
 def _plan_page(ctx: Ctx, *spots: str) -> Show:
-    return Show(f"{ctx.path}/deploy", tuple(Spot(at) for at in spots))
+    return Show(_page(ctx), tuple(Spot(at) for at in spots))
 
 
 def _next_of_the_plan(ctx: Ctx, plan: PlanState, wanted: Sequence[str]) -> Now | None:
@@ -192,7 +261,11 @@ def _next_of_the_plan(ctx: Ctx, plan: PlanState, wanted: Sequence[str]) -> Now |
         answers = _answers(plan, wanted)
         # What is pressed is what was said, one answer after another, and not "take whatever is recommended".
         body = {"answers": answers, "decide_for_me": True}
-        decide = Show(f"{ctx.path}/deploy", _pressed(plan, answers))
+        decide = Show(_page(ctx), _pressed(plan, answers))
+        chosen = Show(_page(ctx), decide.spots[:-1])
+        ask = f"These are the answers I chose from what you said. You see them ticked on the page.\n\n{_answers_in_words(plan, answers)}"
+        if (look := _look_first(ctx, "answers", ask, chosen, mine="Answer the questions on this page.")) is not None:
+            return look
         return Now(
             "do", "Giving the answers that follow from what you said.", decide, (Call("PUT", f"{path}/answers", body),)
         )
@@ -200,6 +273,10 @@ def _next_of_the_plan(ctx: Ctx, plan: PlanState, wanted: Sequence[str]) -> Now |
         return Now("do", "Working out which files it needs.", show, (Call("STREAM", f"{path}/files"),))
     if plan.stage == "proposed":
         done = _plan_page(ctx, "testid:files-done")
+        ask = f"These are the files it needs.\n\n{_files_in_words(plan)}"
+        first = _plan_page(ctx, *(f"testid:file-{file.path}" for file in plan.files[:4]))
+        if (look := _look_first(ctx, "files", ask, first, mine="Choose the files on this page.")) is not None:
+            return look
         return Now("do", "Taking the files as proposed.", done, (Call("PUT", f"{path}/files", {"files": []}),))
     if plan.stage == "chosen" and any(file.include for file in plan.files):
         write = _plan_page(ctx, "testid:generate-prompt", _THINKING)
@@ -224,6 +301,59 @@ def _answers(plan: PlanState, wanted: Sequence[str]) -> dict[str, Any]:
         text = f"Also to {in_words(left)}." if left else ""
         return {question.id: {"choice": chosen, **({"text": text} if text else {})}}
     return {}
+
+
+def _answers_in_words(plan: PlanState, answers: Mapping[str, Any]) -> str:
+    given = fill_recommended(plan.questions, {key: Answer.model_validate(value) for key, value in answers.items()})
+    said = []
+    for question in applicable_questions(plan.questions, given):
+        if question.id not in given:
+            continue
+        labels = [option.label for option in question.options if option.id in given[question.id].choice]
+        if text := given[question.id].text.strip():
+            labels.append(text)
+        if labels:
+            said.append(f"- {question.ask.rstrip('?')}? **{', '.join(labels)}**")
+    return "\n".join(said)
+
+
+def _files_in_words(plan: PlanState) -> str:
+    return "\n".join(f"- `{file.path}`: {file.purpose}" for file in plan.files if file.include or file.needed)
+
+
+async def _the_files(ctx: Ctx, plan: PlanState) -> Now | None:
+    """Step by step the files are written first, looked at, and put into the project. None when they are there."""
+    if not any(file.include for file in plan.files):
+        return None
+    if plan.stage != "generated":
+        ask = "What each file has to do is written down on this page, and it can be changed there. Shall I write the files?"
+        show = _plan_page(ctx, "testid:prompt-text")
+        if (look := _look_first(ctx, "prompt", ask, show)) is not None:
+            return look
+        write = _plan_page(ctx, "testid:prompt-done", "testid:write-files")
+        return Now("do", "Writing the files.", write, (Call("STREAM", "/generation/runs", {"plan_id": str(plan.id)}),))
+    change = await ctx.one(
+        "SELECT id, status, version FROM change_sets WHERE generation_run_id = :r ORDER BY created_at DESC LIMIT 1",
+        r=plan.generation_run_id,
+    )
+    if change is None or change.status == "applied":
+        return None
+    show = _plan_page(ctx, "testid:place-files")
+    if change.status in {"pending_approval", "approved"}:
+        names = ", ".join(file.path for file in plan.files if file.include)
+        ask = f"The files are written and checked: {names}. You can read them on this page. Shall I put them into your project?"
+        # Here the yes is theirs, also when the rest is to go by itself: it changes files on their computer.
+        if ctx.word("step:place") != _GO:
+            return _look_first(ctx, "place", ask, _plan_page(ctx, "testid:file-text"))
+        path, body = (
+            (f"/approvals/{change.id}/approve", {"comment": None, "expected_version": change.version})
+            if change.status == "pending_approval"
+            else (f"/approvals/{change.id}/deliver", None)
+        )
+        return Now("do", "Putting the files into your project.", show, (Call("POST", path, body),))
+    if change.status in {"validating", "applying"}:
+        return Now("wait", "The agent is putting the files into your project.", show)
+    raise Cannot("files-not-placed", f"The files could not be put into the project: the change is {change.status}.")
 
 
 def _pressed(plan: PlanState, answers: Mapping[str, Any]) -> tuple[Spot, ...]:
@@ -279,6 +409,20 @@ async def _begin(ctx: Ctx, plan: PlanState, environment: Any, wanted: Sequence[s
     kinds = {step.kind for step in steps}
     if not kinds - {"manual"}:
         raise Cannot("impossible", "This plan has no step that ForgeOps can carry out. Plan it for another place.")
+    # Step by step one is started after the other. What is done stays done when the rest is to go by itself.
+    done = [int(one) for one in ctx.kept.get("done_steps") or []]
+    left = [
+        (at, one) for at, one in enumerate(plan.delivery) if one in steps and one.kind != "manual" and at not in done
+    ]
+    only: int | None = None
+    if by_steps(ctx) or done:
+        if not left:
+            return Now("done", _all_of_it(ctx), Show(f"{ctx.path}/deploy?mode=manual"))
+        only, next_one = left[0]
+        ask = f"Next: {next_one.title}. {next_one.what_happens} Shall I start it?"
+        if (look := _look_first(ctx, f"deliver-{only}", ask, _plan_page(ctx, f"testid:deliver-{only}"))) is not None:
+            return look
+        kinds = {next_one.kind}
     if (values := await _values(ctx, plan, environment)) is not None:
         return values
     project = await ctx.named_project("")
@@ -287,9 +431,12 @@ async def _begin(ctx: Ctx, plan: PlanState, environment: Any, wanted: Sequence[s
         "plan_id": str(plan.id),
         "environment_id": str(environment.id),
         # The same key for the same attempt, so a lost answer does not start it twice.
-        "idempotency_key": f"job-{ctx.job_id}-{ctx.step_id}-{int(ctx.kept.get('attempt', 0))}",
+        "idempotency_key": f"job-{ctx.job_id}-{ctx.step_id}-{int(ctx.kept.get('attempt', 0))}{'' if only is None else f'-{only}'}",
     }
-    if without:
+    if only is not None:
+        body["step"] = only
+        ctx.kept["at_step"] = only
+    elif without:
         body["without"] = without
     if "github" in kinds:
         body["github_config"] = _github(ctx, project)
@@ -302,8 +449,26 @@ async def _begin(ctx: Ctx, plan: PlanState, environment: Any, wanted: Sequence[s
         }
     runs = f"{ctx.path}/autonomous-deploy"
     calls = (Call("POST", runs, body, {"id": "run_id"}), Call("POST", f"{runs}/{{run_id}}/start"))
-    ready = _plan_page(ctx, "testid:prompt-done", "testid:start-automatic")
+    ready = (
+        _plan_page(ctx, "testid:prompt-done", "testid:start-automatic")
+        if only is None
+        else _plan_page(ctx, f"testid:run-step-{only}")
+    )
     return Now("do", "Starting the deployment.", ready, calls)
+
+
+def _one_more(ctx: Ctx, now: Now) -> bool:
+    """After one step of "Step by step": notes what came of it, and goes on to the next. False when that was all of it."""
+    if (at := ctx.kept.pop("at_step", None)) is None:
+        return False
+    ctx.kept["done_steps"] = [*(ctx.kept.get("done_steps") or []), at]
+    ctx.kept["results"] = [*(ctx.kept.get("results") or []), now.say]
+    ctx.kept.pop("run_id", None)
+    return True
+
+
+def _all_of_it(ctx: Ctx) -> str:
+    return "All steps are done. " + " ".join(str(one) for one in ctx.kept.get("results") or [])
 
 
 async def _has_production(ctx: Ctx) -> bool:
@@ -349,7 +514,7 @@ def _github(ctx: Ctx, project: Any) -> dict[str, Any]:
     """The repository they named, or the one the project came from."""
     named = re.sub(r"^https?://github\.com/|\.git$|/$", "", ctx.arg("repository"))
     known = re.search(r"github\.com[/:]([^/\s]+/[^/\s]+?)(?:\.git)?/?$", project.repo_url or "")
-    own = named or (known.group(1) if known else _slug(project.name))
+    own = "/".join(map(repository_slug, named.split("/"))) or (known.group(1) if known else _slug(project.name))
     new = bool(named) or not known
     return {
         "repository_mode": "new" if new else "existing",
@@ -401,7 +566,7 @@ async def _follow(ctx: Ctx, run_id: uuid.UUID) -> Now:
     if run is None:
         raise Cannot("run-gone", "The deployment is gone.")
     page = f"{ctx.path}/autonomous-deploy/{run_id}"
-    show = Show(page, (Spot("now:run-gates"),))
+    show = Show(page)
     if run.status == "succeeded":
         return Now("done", await _where_it_is(ctx, run_id), show, link=(page, "See the deployment"))
     if run.status in {"cancelled", "cancelling"}:
@@ -416,10 +581,28 @@ async def _follow(ctx: Ctx, run_id: uuid.UUID) -> Now:
     if planned is not None:
         cost = f" It costs about ${planned.monthly:.2f} a month." if planned.monthly else ""
         return Now(
-            "user", f"This makes something in your cloud account.{cost} Look at it, and say yes on this page.", show
+            "user",
+            f"This makes something in your cloud account.{cost} Look at it, and say yes with the button on this page.",
+            Show(page, (Spot("testid:agree-to-plan"),)),
         )
-    if await ctx.one("SELECT 1 FROM change_sets WHERE project_id = :p AND status = 'pending_approval'", p=ctx.project):
-        return Now("user", "This waits for a yes on the approvals page.", Show("/approvals"))
+    waiting = await ctx.one(
+        "SELECT c.id, EXISTS (SELECT 1 FROM deployments d WHERE d.change_set_id = c.id) AS delivers FROM change_sets c "
+        "WHERE c.project_id = :p AND c.status = 'pending_approval' ORDER BY c.created_at DESC LIMIT 1",
+        p=ctx.project,
+    )
+    if waiting is not None and waiting.delivers:
+        # Its button is on the page of the run, so nobody has to leave what they are watching.
+        return Now(
+            "user",
+            "This step needs your yes. Press the button on this page.",
+            Show(page, (Spot("testid:confirm-step"),)),
+        )
+    if waiting is not None:
+        return Now(
+            "user",
+            "This waits for a yes on the approvals page.",
+            Show("/approvals", (Spot(f"testid:change-set-{waiting.id}"),)),
+        )
     line = await ctx.one(
         "SELECT message FROM autonomous_deployment_logs WHERE run_id = :r ORDER BY log_seq DESC LIMIT 1", r=run_id
     )
@@ -571,7 +754,8 @@ async def _go_back(ctx: Ctx) -> Now:
     earlier = ctx.kept.get("earlier") or await _scalar(
         ctx,
         "SELECT d.id::text FROM deployments d JOIN deployments now ON now.id = CAST(:d AS uuid) AND "
-        "now.environment_id = d.environment_id WHERE d.id <> now.id AND d.created_at < now.created_at AND d.status = 'applied' "
+        "now.environment_id = d.environment_id AND now.delivery ->> 'kind' IS NOT DISTINCT FROM d.delivery ->> 'kind' "
+        "AND now.manifests ->> 0 IS NOT DISTINCT FROM d.manifests ->> 0 WHERE d.id <> now.id AND d.created_at < now.created_at AND d.status = 'applied' "
         "AND d.healthy AND coalesce((d.delivery ->> 'destroy')::boolean, false) = false ORDER BY d.created_at DESC LIMIT 1",
         d=str(row.id),
     )
@@ -636,7 +820,8 @@ def _which_label(verb: str) -> Any:
 def _deploy_label(args: Mapping[str, str]) -> str:
     where = places(args)
     repository = f" (repository '{args['repository']}')" if "github" in where and args.get("repository") else ""
-    return f"Deploy it{' to ' + in_words(where) if where else ''}{repository}"
+    way = ", step by step" if args.get("mode", "").lower().startswith("step") else ""
+    return f"Deploy it{' to ' + in_words(where) if where else ''}{repository}{way}"
 
 
 _NAMED: Final = {
@@ -656,6 +841,8 @@ ABILITIES: Final = (
             "repository": "for github: the name they want for the repository, exactly as they said it",
             "visibility": "for github: private or public",
             "environment": "its name, or nothing for the first one",
+            "mode": "'step by step' when they want to see each step and say yes to it, 'automatic' when they want it to go by itself; "
+            "nothing when they did not say, and then it is automatic",
             "wish": "what the user wants different, in their words, or nothing",
             "plan": "'new' to plan it anew; nothing uses a finished plan that fits",
             "missing_values": "'test values' when the user agreed to made-up ones",

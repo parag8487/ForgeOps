@@ -503,51 +503,110 @@ describe("what runs", () => {
     expect(await screen.findByText(/There is no such deployment/)).toBeInTheDocument();
   });
 
-  it("is on the page of its project, lane by lane, and the chosen one is what the page is about", async () => {
-    at.params = { projectId: "p-1" };
-    const made = (id: string, environment: string, status: string, more = {}) => ({
-      id,
-      environment_id: environment,
-      change_set_id: null,
+  const put = (kind: string, status: string, more: object = {}, environment = "development") => {
+    const one = {
+      id: `d-${kind}-${environment}`,
       status,
-      healthy: status === "applied",
-      stable: true,
-      manifests: [],
-      report: {},
-      plan_id: null,
-      delivery: { kind: "docker", title: "Run it here", step: 0 },
-      created_at: "2026-12-30T10:00:00Z",
-      completed_at: "2026-12-30T10:05:00Z",
+      kind,
+      title: null,
+      address: `https://${kind}.example.com`,
+      error: null,
+      created_at: "2027-01-02T10:00:00Z",
+      completed_at: null,
+    };
+    return {
+      key: `${environment} ${kind}`,
+      project_id: "p-1",
+      project: "Shop",
+      environment_id: environment,
+      environment,
+      environment_kind: kind,
+      account: null,
+      region: null,
+      deployments: 1,
+      running: status === "applied" ? one : null,
+      newest: one,
       ...more,
+    };
+  };
+
+  it("shows every place of a project on its page, although all of them are one environment", async () => {
+    at.params = { projectId: "p-1" };
+    server.on("GET /deployments", {
+      places: [
+        put("cloudflare", "applied"),
+        put("vercel", "applied"),
+        put("docker", "applied"),
+        put("vercel", "applied", { project_id: "p-2" }),
+      ],
     });
-    server
-      .on("GET /projects/:p/deployments", {
-        deployments: [
-          made("d-3", "e-1", "failed"),
-          made("d-1", "e-1", "applied"),
-          made("d-2", "e-2", "applied", {
-            delivery: { kind: "docker", title: "x", destroy: true },
-          }),
-          made("d-4", "e-3", "discarded"),
-        ],
-      })
-      .on("GET /projects/:p/environments", {
-        environments: [
-          { id: "e-1", name: "live" },
-          { id: "e-2", name: "test" },
-          { id: "e-3", name: "old" },
-        ],
-      });
     const user = open(<ProjectPageRoute />);
     const lanes = await screen.findByRole("group", { name: "Where it runs" });
     await waitFor(() => expect(within(lanes).getAllByRole("button")).toHaveLength(3));
-    for (const name of [/test/, /old/, /live/]) {
+    for (const name of [/Cloudflare Pages/, /Vercel/, /This computer/]) {
       await user.click(within(lanes).getByRole("button", { name }));
       await waitFor(() =>
         expect(within(lanes).getByRole("button", { name })).toHaveAttribute("aria-pressed", "true"),
       );
     }
-    expect(screen.getByRole("region", { name: "How fast live answers" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "How fast This computer answers" })).toBeVisible();
+    expect(
+      screen.getByText("Runs on Cloudflare Pages, Vercel and this computer."),
+    ).toBeInTheDocument();
+  });
+
+  it("lists every place under Deployments, and takes down the one that was chosen", async () => {
+    at.params = { projectId: "p-1" };
+    at.search = "part=deployments";
+    server
+      .on("GET /deployments", {
+        places: [
+          put("cloudflare", "applied"),
+          put("vercel", "applied"),
+          put("docker", "applied"),
+          put("aws", "applied"),
+          put("vercel", "applied", { project_id: "p-2" }),
+        ],
+      })
+      .on("POST /projects/:p/deployments/:d/take-down", { deployment: { id: "d-new" } });
+    const user = open(<ProjectPageRoute />);
+    const list = await screen.findByTestId("project-places");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(4);
+    expect(within(list).getAllByTestId("take-down")).toHaveLength(4);
+    const vercel = within(list).getByRole("link", { name: "Vercel" }).closest("li")!;
+    await user.click(within(vercel).getByTestId("take-down"));
+    await user.type(within(vercel).getByTestId("take-down-name"), "development");
+    await user.click(within(vercel).getByTestId("take-down-go"));
+    await waitFor(() => expect(server.made("POST", "/take-down")).toHaveLength(1));
+    expect(server.made("POST", "/take-down")[0].path).toContain("/d-vercel-development/");
+    // What costs money in AWS is never only forgotten.
+    const aws = within(list).getByRole("link", { name: "AWS" }).closest("li")!;
+    expect(within(aws).queryByRole("button", { name: /remove it from this list/ })).toBeNull();
+  });
+
+  it("says under Deployments that a project is nowhere yet", async () => {
+    at.params = { projectId: "p-1" };
+    at.search = "part=deployments";
+    server.on("GET /deployments", { places: [] });
+    open(<ProjectPageRoute />);
+    expect(await screen.findByTestId("project-places-empty")).toBeInTheDocument();
+  });
+
+  it("tells places of several environments apart, and says what does not run", async () => {
+    at.params = { projectId: "p-1" };
+    const gone = { running: null };
+    server.on("GET /deployments", {
+      places: [
+        put("vercel", "applied", {}, "live"),
+        put("vercel", "failed", {}, "test"),
+        put("cloudflare", "applied", gone, "test"),
+      ],
+    });
+    open(<ProjectPageRoute />);
+    const lanes = await screen.findByRole("group", { name: "Where it runs" });
+    await waitFor(() => expect(within(lanes).getAllByRole("button")).toHaveLength(2));
+    expect(within(lanes).getByRole("button", { name: /Vercel live/ })).toBeInTheDocument();
+    expect(screen.getByText("Runs on Vercel. Vercel (test) failed.")).toBeInTheDocument();
   });
 
   it.each(["environments", "computer", "notifications", "files"])(

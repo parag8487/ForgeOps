@@ -19,23 +19,26 @@ from ..core.deployed import LEFT_SOMETHING
 from ..core.feasibility import check_plan
 from ..core.plan_store import PlanState
 from ..core.project_source import project_source
+from .website import the_website
 
 _LOG_LINES: Final = 12
 _ACTIVE: Final = frozenset({"pending", "running", "cancelling"})
 
 #: What the product does and how. An answer about ForgeOps comes from here and is never made up.
-HOW_IT_WORKS: Final = """## HOW FORGEOPS WORKS
+HOW_IT_WORKS: Final = f"""## HOW FORGEOPS WORKS
 
 - A project is a folder on the user's computer or a repository on GitHub. One from GitHub is copied to their computer and read by itself as soon as the agent is connected; before that the agent reports 0 files, and that is right.
 - The agent is one program on the user's computer. It serves one project at a time, the one it was connected to last. `forgeops-agent run` goes on with that one, so it is never the way to connect another project. For that they need the whole command with a new code, and `connect_agent` shows it to them ready to copy: never tell them to run anything else, and never write a command with a made-up code. The window of the agent has to stay open while something is read, built or delivered.
-- A deployment starts from the readiness score: the engineer asks, chooses the files, writes the prompt, writes the files. "Step by step" lets the user look at each of these, "Automatic" does them all. Both are the same plan.
+- A deployment starts from the readiness score: the engineer asks, chooses the files, writes the prompt, writes the files. "Step by step" and "Automatic" are two ways through the same plan, and you can go both of them yourself with `deploy`. Automatic: you answer the questions from what they said, take the files, write the prompt and start the run, and it goes to the end by itself. Step by step: you do the same on the same page, show what you chose at each step, and go on when they say so. Without a word about it, it is automatic.
 - An automatic deployment goes through G1 read the project, G2 write the files, G3 check that they fit together, G4 build, G5 deliver, G6 watch it come up, G7 look whether it really runs, and G8 repair, up to three times, whenever one of the others fails. Its page shows each of them, the log, and a button to stop or to try again.
 - Values such as keys and passwords are kept in the Vault or as variables of an environment, sealed. The Vault calls the environments dev, test, staging and prod. The deployment takes them from there, or from the project's own .env file, which only the agent reads.
 - What runs is under Deployments, with its address, its log, its costs, and buttons to restart, pause, go back and take down. A website on Vercel or Cloudflare Pages is there as well.
 - For AWS nothing is made before the user has seen what it is and what it costs, and has said yes. When a first deployment fails for good, what it had made is taken down by itself.
 - Before a deployment starts, ForgeOps checks whether it can work with what is connected, and refuses with the reason and another way when it cannot.
 - What the user tells you to do becomes a job: they see its steps, a pointer shows each of them on its page, and they can pause or stop it. A job waits for slow things by itself and solves errors on the way. It goes on while a page of ForgeOps is open.
-- What a user asks to be remembered is kept for the project. What repairs taught is under Lessons."""
+- What a user asks to be remembered is kept for the project. What repairs taught is under Lessons.
+
+{the_website()}"""
 
 
 def ago(when: datetime | None) -> str:

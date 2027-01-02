@@ -512,14 +512,14 @@ class TestGetRunAndAgentPairing:
         )
         run_id = create_resp.json()["id"]
 
-        # Device heartbeat is 45s old (> 30s threshold)
+        # Three reports in a row did not come.
         active_device = AgentDevice(
             id=uuid.uuid4(),
             project_id=project_id,
             status=DeviceStatus.ACTIVE,
             agent_version="1.0.0",
             platform="linux",
-            last_seen=datetime.now(UTC) - timedelta(seconds=45),
+            last_seen=datetime.now(UTC) - timedelta(seconds=95),
         )
         test_app.state.device_service = MockDeviceService(active_device)
 

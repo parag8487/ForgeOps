@@ -255,7 +255,7 @@ async def record_removal(
 ) -> uuid.UUID:
     """The end of it, as a deployment that took everything away. This is how every other kind is remembered too."""
     row = uuid.uuid4()
-    delivery = {**(record.delivery or {}), "destroy": True, "title": f"Take down {environment}"}
+    delivery = {**(record.delivery or {}), "destroy": True, "title": "Remove it from Vercel"}
     await session.execute(
         text(
             "INSERT INTO deployments (id, project_id, environment_id, tenant_id, status, healthy, stable, manifests, "

@@ -37,10 +37,11 @@ from ..audit.writer import AuditDraft
 from ..auth.dependencies import require_principal
 from ..auth.principal import Principal
 from ..core.db import get_session
-from ..core.deployed import in_aws, on_a_platform
+from ..core.deployed import in_aws, on_a_platform, still_there
 from ..core.errors import forbidden_problem, problem
+from ..core.places import place_of
 from ..core.project_source import ProjectSource, project_source
-from ..integrations.github_link import GitHubLinkError, GitHubLinkNotFoundError, GitHubUserClient
+from ..integrations.github_link import GitHubLinkError, GitHubLinkNotFoundError, GitHubUserClient, Repository
 from .github_import import (
     GitHubAppError,
     GitHubAppNotConfiguredError,
@@ -879,6 +880,13 @@ async def delete_project(
             detail=f"{', '.join(online)} is still online, and ForgeOps could not remove it any more without this project. Take it "
             "down first under Deployments. If you want to keep it online, choose 'Remove from this list' there.",
         )
+    if left := await still_there(session, project_id=project_id):
+        places = ", ".join(dict.fromkeys(place.name if (place := place_of(kind)) else kind for kind in left))
+        raise problem(
+            "environment-invalid",
+            detail=f"Something of it still runs on {places}, and nobody would find it again without this project. Take it down "
+            "first under Deployments, or choose 'Remove from this list' there when it should go on.",
+        )
     cascaded: dict[str, int] = {}
     for table, query in CASCADING_TABLES:
         count = await session.execute(text(query), {"id": project_id})
@@ -1066,6 +1074,45 @@ class GitHubProjectRequest(BaseModel):
     branch: str = Field(default="", max_length=255)
 
 
+async def _confirmed_repository(
+    request: Request, session: AsyncSession, principal: Principal, repo_full_name: str
+) -> Repository:
+    """The repository as GitHub describes it now, read with the caller's own login."""
+    link_service = getattr(request.app.state, "github_link_service", None)
+    if link_service is None:  # pragma: no cover - composition failure, not a caller fact
+        raise RuntimeError("app.state.github_link_service is not composed; project-from-GitHub depends on it")
+
+    owner, _, name = repo_full_name.partition("/")
+    async with httpx.AsyncClient(timeout=httpx.Timeout(20.0)) as client:
+        try:
+            token = await link_service.usable_token(
+                session, user_id=principal.user_id, tenant_id=principal.tenant_id, client=client
+            )
+        except GitHubLinkNotFoundError as exc:
+            raise problem(
+                "github-link-absent",
+                detail=(
+                    "No GitHub account is linked to this user, so a repository cannot be read. Connect "
+                    "one from Settings → Integrations first."
+                ),
+            ) from exc
+        except GitHubLinkError as exc:
+            raise problem("github-link-failed", detail=str(exc)) from exc
+
+        try:
+            return await GitHubUserClient(api_base_url=request.app.state.settings.github_api_base_url).repository(
+                token, owner=owner, name=name, client=client
+            )
+        except GitHubAppError as exc:
+            raise problem(
+                "github-link-failed",
+                detail=(
+                    f"{exc} The repository must be one your linked GitHub account can read; it may have "
+                    "been renamed, made private, or removed from the App's access."
+                ),
+            ) from exc
+
+
 @router.post(
     "/from-github",
     response_model=ProjectResponse,
@@ -1095,39 +1142,7 @@ async def create_project_from_github(
     than later as a clone that cannot authenticate. The clone URL and the default branch come from that
     read for the same reason: neither is a value this server should guess.
     """
-    link_service = getattr(request.app.state, "github_link_service", None)
-    if link_service is None:  # pragma: no cover - composition failure, not a caller fact
-        raise RuntimeError("app.state.github_link_service is not composed; project-from-GitHub depends on it")
-
-    owner, _, name = body.repo_full_name.partition("/")
-    async with httpx.AsyncClient(timeout=httpx.Timeout(20.0)) as client:
-        try:
-            token = await link_service.usable_token(
-                session, user_id=principal.user_id, tenant_id=principal.tenant_id, client=client
-            )
-        except GitHubLinkNotFoundError as exc:
-            raise problem(
-                "github-link-absent",
-                detail=(
-                    "No GitHub account is linked to this user, so a repository cannot be read. Connect "
-                    "one from Settings → Integrations first."
-                ),
-            ) from exc
-        except GitHubLinkError as exc:
-            raise problem("github-link-failed", detail=str(exc)) from exc
-
-        try:
-            repository = await GitHubUserClient(api_base_url=request.app.state.settings.github_api_base_url).repository(
-                token, owner=owner, name=name, client=client
-            )
-        except GitHubAppError as exc:
-            raise problem(
-                "github-link-failed",
-                detail=(
-                    f"{exc} The repository must be one your linked GitHub account can read; it may have "
-                    "been renamed, made private, or removed from the App's access."
-                ),
-            ) from exc
+    repository = await _confirmed_repository(request, session, principal, body.repo_full_name)
     await session.commit()
 
     directory = (body.directory_name or repository.name).strip()
@@ -1190,6 +1205,87 @@ async def create_project_from_github(
                 "private": repository.private,
                 "clone_state": "awaiting_clone",
                 "path": intended_path,
+            },
+        ),
+    )
+    await session.commit()
+    loaded = await load_visible_project(session, project_id=project_id, tenant_id=principal.tenant_id)
+    return (await hydrate_projects(session, [loaded], user_id=principal.user_id))[0]
+
+
+class RepositoryRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    repo_full_name: str = Field(
+        ..., min_length=3, max_length=140, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$"
+    )
+
+
+@router.put(
+    "/{project_id}/repository",
+    response_model=ProjectResponse,
+    summary="Fill a project whose folder is empty with a repository from the caller's GitHub account",
+)
+async def give_project_a_repository(
+    project_id: uuid.UUID,
+    body: RepositoryRequest,
+    request: Request,
+    principal: Annotated[Principal, Depends(require_principal)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> ProjectResponse:
+    """For somebody who chose a folder first and has the project on GitHub.
+
+    The project keeps its folder and the agent that is connected to it, so nothing has to be connected twice, and takes the
+    repository's name, as one that is made from GitHub does. It is refused when something was read in the folder already: then
+    the project is what is there. The agent copies into an empty folder only, so no file of theirs is ever written over.
+    """
+    project = await load_visible_project(session, project_id=project_id, tenant_id=principal.tenant_id)
+    source = await _source_of(session, project_id)
+    if source.repository or source.files:
+        raise problem(
+            "repository-import-failed",
+            detail="This project has files already, so a repository cannot be put in their place. Make a new project from it.",
+        )
+    repository = await _confirmed_repository(request, session, principal, body.repo_full_name)
+    settings_payload = validate_project_settings(
+        {
+            **repository.as_project_settings(),
+            "clone_state": "awaiting_clone",
+            "repo_full_name": repository.full_name,
+            "clone_url": repository.clone_url,
+        }
+    )
+    await session.execute(
+        text(
+            "UPDATE projects SET name = :name, repo_url = :url, updated_at = now(), settings = (coalesce(settings, '{}'::jsonb) "
+            "- 'last_read' - 'read_due' - 'reading_since' - 'clone_problem') || CAST(:settings AS jsonb) WHERE id = :id"
+        ),
+        {
+            "id": project_id,
+            "name": repository.name,
+            "url": repository.html_url,
+            "settings": json.dumps(settings_payload),
+        },
+    )
+    await _writer(request).append(
+        session,
+        AuditDraft(
+            # The caretaker copies a project for whoever imported it, and finds them by this name.
+            action="project_imported",
+            resource_kind="project",
+            resource_id=str(project_id),
+            reason=f"{repository.full_name} is to be copied into {project['path']}, in which there was nothing",
+            outcome="allowed",
+            actor_kind="user",
+            actor_user_id=principal.user_id,
+            tenant_id=principal.tenant_id,
+            project_id=project_id,
+            before_state={"name": project["name"], "repo_url": project.get("repo_url")},
+            after_state={
+                "name": repository.name,
+                "repo_url": repository.html_url,
+                "private": repository.private,
+                "clone_state": "awaiting_clone",
             },
         ),
     )

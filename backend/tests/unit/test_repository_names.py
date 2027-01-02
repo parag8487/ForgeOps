@@ -4,7 +4,13 @@
 from __future__ import annotations
 
 import pytest
-from src.core.repository_names import repository_meant
+from src.core.repository_names import (
+    comes_from_github,
+    new_repository_said,
+    repositories_said,
+    repository_meant,
+    repository_slug,
+)
 
 MINE = [
     "me/Portfolio",
@@ -60,3 +66,67 @@ def test_the_right_one_of_two_with_nearly_one_name() -> None:
     assert repository_meant("forgeops test", both).one == "me/forgeops-test"
     assert repository_meant("cod review platfom", both).one == "me/Code_review_platform"
     assert repository_meant("testing code review platfrom", both).one == "me/testing-code-review-platform"
+
+
+#: Word for word what the owner wrote on 2 January 2027. It became a project called "projject" in an empty folder.
+FIRST = (
+    "I want to deploy my portfolio named projject from githubrepo deployed on my docker vercel, and deploy it to AWS and, and "
+    "deploy it to Cloudflare Pages,, and push it to GitHub as private repo named testing on portfolio\n"
+    r"also in my pc at this path C:\Users\me\Downloads\New folder"
+)
+THEN = "the repo is oo github named Portfolio"
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        FIRST,
+        THEN,
+        "get the code review platform from my github and put it on vercel",
+        "deploy to vercel my shop which is on github",
+        "clone forge ops from git hub",
+        "take my github repo called shop",
+        "its in my gihub",
+    ],
+)
+def test_a_project_that_is_on_github_is_known_as_one(said: str) -> None:
+    assert comes_from_github(said)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "push it to github as a private repo named shop",
+        "deploy it to vercel, docker and github as a private repository named shop",
+        "deploy it to docker on my pc and push it to github as a private repo named test-shop-122",
+        "send the project to my github",
+        "deploy the folder C:\\work\\shop to vercel",
+        "connect github",
+    ],
+)
+def test_sending_something_to_github_says_nothing_about_where_it_comes_from(said: str) -> None:
+    assert not comes_from_github(said)
+
+
+def test_the_repository_is_found_in_a_whole_sentence() -> None:
+    # The repository that is to be made has the word in its name too, and it may exist already from an earlier try.
+    there = [*MINE, "me/testing-on-portfolio", "me/docker", "me/test"]
+    assert repositories_said(FIRST, there).one == "me/Portfolio"
+    assert repositories_said(THEN, there).one == "me/Portfolio"
+    assert (
+        repositories_said("get the code reveiw platfrom from github, deploy it", there).one == "me/Code_review_platform"
+    )
+    assert repositories_said("clone https://github.com/me/ForgeOps.git and deploy it", there).one == "me/ForgeOps"
+    both = repositories_said("deploy the chat thing from github", there)
+    assert both.one == "" and set(both.possible) == {"me/chat-server", "me/chat-client"}
+    # A word that everybody uses is no name that somebody said.
+    assert repositories_said("get my weather station from github with test values, on docker", there).one == ""
+
+
+def test_the_new_repository_has_the_whole_name_that_was_said() -> None:
+    assert new_repository_said(FIRST) == "testing-on-portfolio", "it was cut off after the first word"
+    assert new_repository_said(THEN) == "", "that is where the project is, and not where it goes"
+    assert new_repository_said("push it to github as a private repo named my shop, and then to vercel") == "my-shop"
+    assert new_repository_said("push it to a public repo called other") == "other"
+    assert new_repository_said("github as new repository named shop.web and deploy it") == "shop.web"
+    assert repository_slug("testing on  portfolio!") == "testing-on-portfolio"

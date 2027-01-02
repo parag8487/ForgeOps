@@ -171,6 +171,7 @@ async def test_the_page_the_plan_and_the_engineer_are_told_the_same(
     """Through the real application: one answer for everybody, in the step by step and in the automatic mode."""
     assert isinstance(readiness_app.state.project_keeper, ProjectKeeper)
     async with readiness_app.state.sessionmaker() as session:
+        await session.execute(text("DELETE FROM github_account_links"))  # left by another test
         await session.execute(
             text("UPDATE projects SET path = :path, settings = CAST(:s AS jsonb) WHERE id = :p"),
             {"path": FOLDER, "s": json.dumps(FROM_GITHUB), "p": project_id},

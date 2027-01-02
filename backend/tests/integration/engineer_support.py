@@ -144,7 +144,9 @@ async def link_github(app: Any, *, user_id: Any, tenant_id: Any, login: str, tok
         await session.execute(
             text(
                 "INSERT INTO github_account_links (user_id, tenant_id, github_login, github_user_id, access_token_sealed) "
-                "VALUES (:u, :n, :l, 1, :t) ON CONFLICT DO NOTHING"
+                "VALUES (:u, :n, :l, 1, :t) ON CONFLICT (user_id) DO UPDATE SET github_login = excluded.github_login, "
+                # Another test may have left its own account, and GitHub would not accept that token here.
+                "access_token_sealed = excluded.access_token_sealed"
             ),
             {"u": user_id, "n": tenant_id, "l": login, "t": seal_token(token, user_id=user_id, key=key)},
         )

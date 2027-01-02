@@ -31,6 +31,7 @@ from ..core.structured_output import ask_structured
 from .catalogue import how_to_act
 from .right_now import HOW_IT_WORKS
 from .thinking import PERSONA, Abilities, decisions_text, delivery_text, readiness_text
+from .website import PAGES, address
 
 #: How often one person is spoken to without having asked. Each remark costs a call to the provider.
 REMARKS_PER_HOUR: Final = 20
@@ -39,25 +40,6 @@ _REST_SECONDS: Final = 600
 #: How long a remark stands for the same state. After that the same situation may be looked at again.
 _REMEMBER_SECONDS: Final = 24 * 3600
 _KEY: Final = "forgeops:engineer:{user}:{what}"
-
-#: The pages of the product, so that a next step can be a link. `{p}` is the project the user is looking at.
-_PAGES: Final = {
-    "/projects": "all projects",
-    "/projects/{p}": "this project: its environments, variables, deployments and scan",
-    "/projects/{p}/deploy": "plan and carry out a deployment of this project",
-    "/deployments": "everything that runs in every project: how it is doing, what it costs, its history, and starting, pausing, changing, going back and taking down",
-    "/readiness?project={p}": "this project's readiness score and findings",
-    "/approvals": "changes that wait for a decision",
-    "/vault": "secrets",
-    "/models": "the AI provider and its key",
-    "/settings/integrations": "the AWS accounts and their regions, GitHub, Vercel and Cloudflare",
-    "/pairing": "connect the agent on the user's computer",
-    "/monitoring": "metrics of what is running",
-    "/incidents": "failures and their causes",
-    "/audit": "who did what",
-    "/policies": "rules for what may be changed",
-    "/lessons": "what was learned from repairs that worked, whether deployments get better, and what could become a rule",
-}
 
 
 class Remark(BaseModel):
@@ -119,10 +101,11 @@ def says_it_again(line: str, said: Sequence[str]) -> bool:
 
 
 def pages_for(project_id: uuid.UUID | None) -> dict[str, str]:
+    """Every page that can be linked to now, with what is there."""
     return {
-        path.replace("{p}", str(project_id)): about
-        for path, about in _PAGES.items()
-        if project_id is not None or "{p}" not in path
+        address(page, project=f"/projects/{project_id}", project_id=str(project_id)): page.about
+        for page in PAGES
+        if "{run}" not in page.path and (project_id is not None or "{" not in page.path)
     }
 
 

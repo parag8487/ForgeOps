@@ -750,6 +750,7 @@ describe("the project detail page", () => {
       "/projects/p-1?part=environments",
       "/projects/p-1?part=values",
       "/projects/p-1?part=files",
+      "/projects/p-1?part=deployments",
       "/projects/p-1?part=computer",
       "/projects/p-1?part=notifications",
     ]);

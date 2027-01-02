@@ -449,8 +449,12 @@ class AgentHub:
             delivery.cancel()
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await delivery
-            self._sessions.pop(device_id, None)
-            await self._drop_session_key(device_id)
+            # An agent that came back on a new connection is there already when its old one is given up. Cleaning up after
+            # the old one once took the new one away: connected at its end, and out of reach at this one.
+            if self._sessions.get(device_id) is local:
+                self._sessions.pop(device_id, None)
+            if await self._drop_session_key(device_id, session_id):
+                await self._note_the_end(device_id)
 
     async def _handshake(self, ws: Any, *, device: Any, session_id: str) -> bool:
         """Require `session.connect` as the first frame, and answer it (§3.1).
@@ -1331,9 +1335,26 @@ class AgentHub:
                 ex=self._deps.heartbeat_timeout_seconds,
             )
 
-    async def _drop_session_key(self, device_id: uuid.UUID) -> None:
+    async def _drop_session_key(self, device_id: uuid.UUID, session_id: str) -> bool:
+        """Take the mark of this session away. False when a newer session of the same device has put its own there."""
+        key = _SESSION_KEY.format(device_id=device_id)
         with contextlib.suppress(Exception):
-            await self._deps.redis.delete(_SESSION_KEY.format(device_id=device_id))
+            held = await self._deps.redis.get(key)
+            if held is not None and (held.decode() if isinstance(held, bytes) else str(held)) != session_id:
+                return False
+            await self._deps.redis.delete(key)
+        return True
+
+    async def _note_the_end(self, device_id: uuid.UUID) -> None:
+        """So that the pages know at once, and do not have to wait for a report that does not come."""
+        try:
+            async with self._session_scope() as session:
+                await session.execute(
+                    text("UPDATE agent_devices SET session_ended_at = now() WHERE id = :id"), {"id": device_id}
+                )
+                await session.commit()
+        except Exception:  # noqa: BLE001 - operational metadata, as `last_seen` is
+            logger.debug("the end of a session could not be noted", extra={"device_id": str(device_id)})
 
     async def _touch_last_seen(
         self, device_id: uuid.UUID, *, agent_version: Any = None, queue_depth: Any = None

@@ -75,6 +75,9 @@ export async function takeUp(next: Job): Promise<void> {
   set(next);
 }
 
+/** Whether something is typed for them, such as the name of a value whose secret part they enter themselves. */
+const fills = (now: Now) => now.spots.some((spot) => spot.text !== "");
+
 /** What went wrong, by the last part of its type. That is what a remedy is looked up by. */
 function failure(token: string, error: unknown): Did {
   if (error instanceof ApiProblemError) {
@@ -194,6 +197,7 @@ export function useJob(onEnd: (job: Job) => void): Job | null {
     if (!id) return;
     let stopped = false;
     let shown = "";
+    let pointed = "";
     const quiet = async () => {
       while (!stopped && Date.now() - touched.current < HOLD_MS) {
         useJobStore.setState({ holding: true });
@@ -258,9 +262,8 @@ export function useJob(onEnd: (job: Job) => void): Job | null {
           if (stopped) return;
           // What takes long is begun at once, and seen meanwhile. The rest happens when its button is pressed.
           if (now.calls.some((call) => call.method === "STREAM")) {
-            const watched = show(now).then(
-              () => void (showing() && !stopped && present("Thinking")),
-            );
+            // Pressed once, and then the page shows by itself how it is being written.
+            const watched = show(now).then(putAway);
             [did] = await Promise.all([makeAll(now), watched]);
           } else {
             await show(now);
@@ -269,20 +272,32 @@ export function useJob(onEnd: (job: Job) => void): Job | null {
           }
           void queryClient.invalidateQueries();
         } else if (now.kind === "solve") {
-          forgetTyped();
-          if (showing()) present("Finding the cause");
+          putAway();
           await api
             .post(`/engineer/jobs/${id}/solve`, undefined, { timeoutMs: 300_000 })
             .catch(() => pause(LOOK_AGAIN_MS));
         } else {
-          const theirs = now.kind !== "wait";
-          const fresh = shown !== now.path;
-          if (theirs && fresh) await quiet();
-          if (fresh) forgetTyped();
-          await visit(now.path, theirs);
-          if (showing() && (fresh || !theirs)) {
-            if (now.spots.length > 0) await point(now.spots, () => stopped, !theirs);
-            if (!stopped) present(theirs ? "Your turn" : "Watching");
+          if (now.kind === "wait") {
+            // It runs by itself. The page that shows it is opened once, and from then on it is left alone: nothing points,
+            // nothing scrolls and nothing glows, so that the user can read along.
+            await visit(now.path);
+            putAway();
+            await pause(LOOK_AGAIN_MS);
+            continue;
+          }
+          // Something else on the same page is new as well: the next answers, or the files they became.
+          const where = now.path + JSON.stringify(now.spots);
+          if (pointed !== where) {
+            pointed = where;
+            await quiet();
+            forgetTyped();
+            await visit(now.path, true);
+            // What was chosen for them is really ticked. What only they may press is shown, and never pressed for them.
+            if (showing()) {
+              if (now.spots.length > 0)
+                await point(now.spots, () => stopped, now.kind === "user" && !fills(now));
+              if (!stopped) present("Your turn");
+            }
           }
           if (now.kind === "ask") return;
           await pause(LOOK_AGAIN_MS);

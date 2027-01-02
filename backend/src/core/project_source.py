@@ -17,8 +17,8 @@ from typing import Any, Final
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-#: How long after its last sign of life an agent still counts as connected. It gives one every 15 seconds.
-CONNECTED_SECONDS: Final = 45
+from .agent_presence import connected_sql
+
 #: A reading that began longer ago was cut short, by a restart for example.
 READING_SECONDS: Final = 900
 #: What the agent says when the folder is not there. See `ErrFolderMissing` in agent/internal/app.
@@ -148,12 +148,11 @@ async def project_source(session: AsyncSession, project_id: uuid.UUID) -> Projec
             await session.execute(
                 text(
                     "SELECT p.path, p.settings, (SELECT count(*) FROM file_tree f WHERE f.project_id = p.id) AS files, "
-                    "EXISTS (SELECT 1 FROM agent_devices a WHERE a.project_id = p.id AND a.status = 'active' "
-                    "AND a.last_seen > now() - make_interval(secs => :connected)) AS connected, "
+                    f"EXISTS (SELECT 1 FROM agent_devices a WHERE a.project_id = p.id AND {connected_sql('a')}) AS connected, "  # noqa: S608
                     "(SELECT c.status FROM change_sets c WHERE c.project_id = p.id AND c.operation = 'repository.clone' "
                     "ORDER BY c.created_at DESC LIMIT 1) AS copy FROM projects p WHERE p.id = :p"
                 ),
-                {"p": project_id, "connected": CONNECTED_SECONDS},
+                {"p": project_id},
             )
         )
         .mappings()

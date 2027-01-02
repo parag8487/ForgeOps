@@ -55,6 +55,7 @@ from ..governance.chokepoint import (
     GovernanceChokepoint,
     Submission,
 )
+from .own import deployed_here, only_its_own
 
 router = APIRouter(
     prefix="/api/v1/projects/{project_id}",
@@ -196,14 +197,17 @@ async def docker_inventory(
             )
         ),
     ] = True,
+    own: Annotated[
+        bool, Query(description="Only what belongs to this project, not everything on the computer.")
+    ] = False,
 ) -> dict[str, Any]:
     """Read the host's container inventory through the agent.
 
-    Returns the agent's own payload, unaltered. Nothing here recomputes, defaults or fills a measurement:
+    Returns the agent's own payload, with `own` less of it and otherwise unaltered. Nothing here recomputes, defaults or fills a measurement:
     `stats_sampled` and the nullable figures are the contract that lets a panel distinguish "not measured"
     from "idle", and a backend that helpfully substituted zeros would destroy exactly that.
     """
-    return dict(
+    everything = dict(
         await _chokepoint(request).read_inventory(
             session,
             project_id=project_id,
@@ -213,6 +217,10 @@ async def docker_inventory(
             timeout_seconds=_READ_TIMEOUT_SECONDS,
         )
     )
+    if not own:
+        return everything
+    deployments, stack = await deployed_here(session, project_id=project_id)
+    return only_its_own(everything, deployments, stack)
 
 
 @router.get("/kubernetes/inventory", summary="Namespaces, nodes, pods, workloads, services and config")

@@ -10,6 +10,15 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from ..core.places import in_order, places_named, places_said
+from ..core.repository_names import (
+    Meant,
+    address_said,
+    comes_from_github,
+    new_repository_said,
+    repositories_said,
+    repository_meant,
+    repository_slug,
+)
 from .abilities import accounts, deploying, keeping, projects, values
 from .acting import FENCE
 from .doing import Ability, Care
@@ -96,6 +105,10 @@ To do something, end your answer with this block and nothing after it:
 {FENCE}
 {{"goal": "what is to be reached, in a few words", "asked": true, "steps": [{{"do": "name", "with": {{"word": "value"}}}}]}}
 ```
+- Ask instead of guessing, when two things they could mean lead to different results and nothing above tells you which: then end your answer with this block instead, and ForgeOps shows your options as buttons. At most one question at a time, two to five options, the likeliest first, each written as they would say it. Never ask about what you can look up, about what a step asks itself (which repository, where it goes, missing values), or whether you may begin.
+{FENCE}
+{{"question": "what you have to know, in one short sentence", "options": ["the first", "the second"], "many": false}}
+```
 - First go through what they said, word by word, and list for yourself everything they want: which project and from where, into which folder, every place it goes to, the names they give, the values. Each of these has to be in a step. What they said counts more than what is usual, and more than what is there already.
 - Put all of it into one block: every step that is needed to reach what they want, in order, and nothing they did not ask for. You are asked again only when something goes wrong.
 - `asked` is true only when the user told you to do this in THIS message. When it is your own idea, it is false, and they get a button for it.
@@ -174,11 +187,15 @@ def held_against(sentence: str, steps: list[dict[str, Any]], folders: Sequence[s
     `folders` are the ones of their projects. A sentence that names one of those means the project in it.
     """
     deploys = [one for one in steps if one["do"] == "deploy"]
-    if deploys and (said := places_said(sentence)):
+    said = places_said(sentence)
+    if new_repository_said(sentence) and "github" not in said:
+        said.append("github")
+    if deploys and said:
         _one_deploy_for_all(steps, deploys, said)
     for one in (one for one in steps if one["do"] == "deploy"):
         if words := _said_beside(sentence, one["args"]):
             one.update(step("deploy", one["args"] | words, because=one.get("because", "")) | {"id": one["id"]})
+    _made_by_the_deployment(steps)
     missed = []
     given = [str(value) for one in steps for value in one["args"].values()]
     for match in _FOLDER.finditer(sentence):
@@ -197,10 +214,17 @@ def held_against(sentence: str, steps: list[dict[str, Any]], folders: Sequence[s
     return missed
 
 
-_REPOSITORY_NAME: Final = re.compile(
-    r"\brepo(?:sitory)?\b[^.\n]{0,40}?\b(?:named|called|by the name of|with the name)\s+(?:as\s+)?[\"'`]?([A-Za-z0-9][\w.-]{0,98}\w)",
-    re.I,
-)
+def _made_by_the_deployment(steps: list[dict[str, Any]]) -> None:
+    """A repository that is made first and deployed to next is refused, because it is there already. The deployment makes it."""
+    deploy = next((one for one in steps if one["do"] == "deploy" and "github" in one["args"].get("where", "")), None)
+    for one in [one for one in steps if one["do"] == "make_repository"]:
+        if deploy is None:
+            return
+        name = repository_slug(one["args"].get("name", ""))
+        if name.lower() == repository_slug(deploy["args"].get("repository") or name).lower():
+            steps.remove(one)
+
+
 _PUBLIC: Final = re.compile(r"\bpublic\s+(?:git\s?hub\s+)?repo", re.I)
 _MADE_UP: Final = re.compile(
     r"\b(?:dummy|fake|placeholder|made[- ]up|test)\s+(?:secr\w+|values?|keys?|variables?|env\w*|credentials?)|"
@@ -213,13 +237,123 @@ def _said_beside(sentence: str, args: Mapping[str, str]) -> dict[str, str]:
     """The names and values that go with a deployment, where the step does not have them."""
     found = {}
     if "github" in places_named(args.get("where", ""))[0]:
-        if not args.get("repository") and (name := _REPOSITORY_NAME.search(sentence)):
-            found["repository"] = name.group(1)
+        given = repository_slug(args.get("repository", "")).lower()
+        # A name of several words was cut off after the first one, or the repository the project comes from was taken for it.
+        if (name := new_repository_said(sentence)) and (not given or given in name.lower()):
+            found["repository"] = name
         if not args.get("visibility") and _PUBLIC.search(sentence):
             found["visibility"] = "public"
     if not args.get("missing_values") and _MADE_UP.search(sentence):
         found["missing_values"] = "test values"
+    if (way := way_said(sentence)) and args.get("mode") != way:
+        found["mode"] = way
     return found
+
+
+_BY_STEPS: Final = re.compile(r"\bstep[\s-]*(?:by|wise)[\s-]*(?:step)?\b|\bone step at a time\b|\beach step\b", re.I)
+_BY_ITSELF: Final = re.compile(r"\bautomatic(?:al|ally)?\b|\bauto(?:pilot)?\b|\b(?:all )?by (?:it|your)self\b", re.I)
+_REFUSED_BEFORE: Final = re.compile(
+    r"(?:\bnot?\b|\b(?:do|does|did|is|are|ca|wo)n['’]?t\b|\bwithout\b|\binstead of\b|\brather than\b)[^.,;\n]{0,24}$",
+    re.I,
+)
+
+
+def way_said(sentence: str) -> str:
+    """ "step by step" or "automatic", when they named one of the two and not both."""
+
+    def wanted(way: re.Pattern[str], line: str) -> bool:
+        return any(not _REFUSED_BEFORE.search(line[: one.start()]) for one in way.finditer(line))
+
+    for line in reversed(sentence.split("\n")):
+        steps, itself = wanted(_BY_STEPS, line), wanted(_BY_ITSELF, line)
+        if steps != itself:
+            return "step by step" if steps else "automatic"
+    return ""
+
+
+# ─── where the project is ─────────────────────────────────────────────────────
+
+
+def taken_from_github(
+    sentence: str,
+    steps: list[dict[str, Any]],
+    names: Sequence[str],
+    *,
+    here: str = "",
+    empty_folder: str = "",
+) -> bool:
+    """Puts the repository somebody speaks of into the steps, when they said that their project is on GitHub.
+
+    The engineer once made an empty project out of a folder's name, although the sentence said "from my GitHub". Which
+    repository it is stands in the list on GitHub, so no model has to guess it. `names` is that list, `here` the repository of
+    the project that is open, `empty_folder` the folder of that project when nothing was found in it. True when it changed something.
+    """
+    if not names or not comes_from_github(sentence) or any(one["do"] == "use_project" for one in steps):
+        return False
+    if not any(one["do"] in {"add_project", "read_project", "deploy"} for one in steps):
+        return False
+    newest = repositories_said(sentence.rstrip().split("\n")[-1], names)
+    meant = newest if newest.one else repositories_said(sentence, names)
+    if not meant.one and (address := address_said(sentence)):
+        meant = Meant(address)  # somebody else's, and they gave its whole address
+    added = next((one for one in steps if one["do"] == "add_project"), None)
+    if added is not None and (words := added["args"].get("repository")):
+        # It has the words for it. When they fit one, or several, the step finds that out itself when it looks for it.
+        if repository_meant(words, names).possible or not meant.one:
+            return False
+    if added is None and meant.one and meant.one.lower() == here.lower():
+        return False
+    folder = (added["args"].get("folder") if added else "") or _folder_said(sentence) or empty_folder
+    args = {"repository": meant.one, "folder": folder}
+    new = step("add_project", {key: value for key, value in args.items() if value})
+    if not meant.one:
+        # Nobody guesses. They choose from what there is, the likely ones first.
+        new["kept"] = {
+            "looked": True,
+            "repositories": list(meant.possible) or list(names[:6]),
+            "some_fit": bool(meant.possible),
+        }
+        new["label"] = "Get your project from GitHub"
+    if added is not None:
+        steps[steps.index(added)] = new
+    else:
+        steps.insert(0, new)
+    return True
+
+
+def meant_by_name(
+    sentence: str,
+    steps: list[dict[str, Any]],
+    projects: Sequence[str],
+    open_one: str,
+    names: Sequence[str],
+    empty_folder: str = "",
+) -> bool:
+    """ "Deploy my portfolio" is about the portfolio, whatever project is open. It is a project of theirs, or else one of their
+    repositories, and it is looked for in that order. `projects` are the names in ForgeOps, `open_one` is the open one's."""
+    if any(one["do"] in {"add_project", "use_project"} for one in steps) or not any(
+        one["do"] == "deploy" for one in steps
+    ):
+        return False
+    if open_one and not empty_folder and repositories_said(sentence, [f"/{open_one}"]).possible:
+        return False
+    if known := repositories_said(sentence, [f"/{name}" for name in dict.fromkeys(projects) if name != open_one]).one:
+        steps.insert(0, step("use_project", {"project": known.removeprefix("/")}))
+        return True
+    if meant := repositories_said(sentence, names).one:
+        folder = _folder_said(sentence) or empty_folder
+        steps.insert(0, step("add_project", {"repository": meant} | ({"folder": folder} if folder else {})))
+        return True
+    return False
+
+
+def _folder_said(sentence: str) -> str:
+    """The folder in a sentence, as far as it goes: its name may have spaces, and the sentence may go on behind it."""
+    if (found := _FOLDER.search(sentence)) is None:
+        return ""
+    rest = sentence[found.start() :].split("\n")[0]
+    end = re.search(r"[,;\"']|\s+(?:and|then|to|on|also|with|from|for|please)\b", rest)
+    return (rest[: end.start()] if end else rest).strip().rstrip(".")
 
 
 def _plain_path(path: str) -> str:

@@ -1378,8 +1378,12 @@ html[data-run="ask"] .fg-nav-item[href="/deployments"]::after {
   opacity: 0.75;
 }
 .ln-heat {
+  opacity: 0;
   stroke: var(--ln-1);
   stroke-width: 3;
+}
+.ln-heat.on {
+  opacity: 1;
 }
 /* A new figure is reached, not jumped to */
 .ln-heat,
@@ -1387,15 +1391,43 @@ html[data-run="ask"] .fg-nav-item[href="/deployments"]::after {
 .ln-glow {
   transition: stroke-dasharray 900ms linear;
 }
+/* What goes on from a place waits until the heat has got there */
+.ln-heat.onward {
+  transition-delay: 800ms;
+}
+/* The head goes on to the end of its way and fades there, and heat that looks for its way fades where it is */
+.ln-core,
+.ln-glow {
+  transition:
+    stroke-dasharray 900ms linear,
+    opacity 700ms var(--out);
+}
 /* It works, and nobody knows how far it is: heat goes along the way again and again, and no figure is made up */
 .ln-seek {
-  animation: fg-seek 2.1s var(--inout) infinite;
+  animation: fg-seek 2.1s var(--inout) infinite paused;
+  opacity: 0;
+  transition: opacity 420ms var(--out);
   stroke: var(--hot);
   stroke-dasharray: 0.22 2;
   stroke-width: 4;
 }
-.ln-seek.glow {
+.ln-way {
+  opacity: 0;
+  stroke: var(--hot);
+  stroke-width: 3;
+  transition: opacity 700ms var(--out);
+}
+.ln-way.on {
+  opacity: 0.38;
+}
+.ln-seek.on {
+  animation-play-state: running;
+  opacity: 1;
+}
+.ln-seek.glow.on {
   opacity: 0.5;
+}
+.ln-seek.glow {
   stroke-width: 11;
 }
 .ln-seek.core {
@@ -1457,12 +1489,11 @@ html[data-run="ask"] .fg-nav-item[href="/deployments"]::after {
   opacity: 0.55;
 }
 @keyframes fg-cool {
-  0% {
+  /* Paler and paler until it is steel. Dark red would look as if it had failed. */
+  0%,
+  30% {
     stroke: var(--hot);
     stroke-width: 4;
-  }
-  35% {
-    stroke: var(--hot-ink);
   }
   100% {
     stroke: var(--ln-1);
@@ -2588,7 +2619,12 @@ details[open] > :not(summary) {
   top: 0;
 }
 .engineer-mouse {
-  transition: transform 420ms var(--inout);
+  transition: transform var(--travel, 380ms) var(--inout);
+}
+[data-engineer-press] {
+  opacity: 1 !important;
+  transform: scale(0.97);
+  transition: transform 110ms var(--out);
 }
 .engineer-arrow {
   margin: -3px 0 0 -3px;
@@ -2619,9 +2655,9 @@ details[open] > :not(summary) {
     0 0 0 6px color-mix(in srgb, var(--hot) 22%, transparent);
   opacity: 0;
   transition:
-    transform 420ms var(--inout),
-    width 380ms var(--inout),
-    height 380ms var(--inout),
+    transform var(--travel, 380ms) var(--inout),
+    width var(--travel, 380ms) var(--inout),
+    height var(--travel, 380ms) var(--inout),
     opacity 150ms var(--out);
 }
 .engineer-ring[data-on] {
@@ -2665,18 +2701,8 @@ details[open] > :not(summary) {
   background: currentColor;
 }
 
-/* The job card sits beside the page on wide screens so nothing is covered. */
-@media (min-width: 1100px) {
-  main {
-    transition: padding-right 250ms var(--out);
-  }
-  body[data-engineer-works] main {
-    padding-right: 23.5rem;
-  }
-}
-
 @layer components {
-  /* The engineer sits beside the page, below the bar, and the page makes room where there is enough of it */
+  /* The engineer comes over the edge of the page. The page keeps its width and its place, whatever the engineer does. */
   .fg-engineer {
     position: fixed;
     inset: 0 0 0 auto;
@@ -2694,13 +2720,6 @@ details[open] > :not(summary) {
     }
   }
   @media (min-width: 1280px) {
-    .fg-engineer {
-      box-shadow: none;
-    }
-    body[data-engineer-open] .fg-main {
-      max-width: none;
-      padding-right: calc(var(--engineer) + var(--edge));
-    }
   }
   .fg-engineer-open {
     display: inline-flex;
@@ -2743,6 +2762,396 @@ details[open] > :not(summary) {
   }
   .fg-bottom .fg-engineer-open > :not(.fg-hat) {
     display: none;
+  }
+}
+
+/* Hallmark · component: the engineer's job and panel · genre: modern-minimal · theme: Hot metal (locked tokens above)
+ * states: default · hover · focus · active · disabled · loading · error · success
+ * pre-emit critique: P4 H5 E4 S5 R4 V4
+ */
+@layer components {
+  .fg-job {
+    overflow: hidden;
+    border: 1px solid var(--rule-2);
+    border-radius: 16px;
+    background: var(--surface);
+    font-size: 0.9rem;
+    line-height: 1.45;
+  }
+  /* What counts now is on the dark stage, as everywhere else where something is being done. */
+  .fg-job-head {
+    padding: 15px 17px 16px;
+    border-bottom: 1px solid var(--stage-rule);
+    background: var(--stage);
+    color: var(--stage-ink);
+  }
+  .fg-job-head h3 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--stage-ink-2);
+    font-size: 0.86rem;
+    font-weight: 500;
+  }
+  .fg-job-head h3::first-letter {
+    text-transform: uppercase;
+  }
+  .fg-job-now {
+    margin-top: 9px;
+    overflow-wrap: anywhere;
+  }
+  .fg-job-now :is(p, li) {
+    font-size: 1.04rem;
+    line-height: 1.42;
+    letter-spacing: -0.008em;
+  }
+  .fg-job-now code {
+    color: inherit;
+    background: var(--stage-2);
+  }
+  .fg-job-now :is(ul, ol) :is(p, li) {
+    font-size: 0.92rem;
+    color: var(--stage-ink-2);
+  }
+  .fg-job-now :is(ul, ol) strong {
+    color: var(--stage-ink);
+    font-weight: 500;
+  }
+  .fg-job[data-mood="failed"] .fg-job-now {
+    color: var(--stage-bad);
+  }
+  .fg-job-line {
+    display: flex;
+    gap: 4px;
+    margin-top: 11px;
+  }
+  .fg-job-line i {
+    height: 3px;
+    flex: 1;
+    border-radius: 2px;
+    background: var(--stage-rule);
+    transition: background-color var(--short) var(--out);
+  }
+  .fg-job-line i:is([data-state="done"], [data-state="changed"]) {
+    background: var(--steel-1);
+  }
+  .fg-job-line i[data-state="failed"] {
+    background: var(--stage-bad);
+  }
+  .fg-job-line i[data-state="doing"] {
+    background: var(--hot);
+  }
+  .fg-job[data-mood="works"] .fg-job-line i[data-state="doing"] {
+    animation: fg-engineer-breathe 1.8s var(--inout) infinite;
+  }
+  .fg-job-answers {
+    display: grid;
+    gap: 7px;
+    margin-top: 15px;
+  }
+  .fg-job-answers label {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-height: 40px;
+    padding: 7px 14px;
+    border: 1px solid var(--steel-0);
+    border-radius: 10px;
+    cursor: pointer;
+  }
+  .fg-job-answers label:hover {
+    border-color: var(--steel-1);
+  }
+  .fg-job-answers label:has(:checked) {
+    background: var(--stage-2);
+    border-color: var(--steel-1);
+  }
+  .fg-job-answers label:focus-within {
+    outline: 2px solid var(--steel-1);
+    outline-offset: 2px;
+  }
+  .fg-job-answers input {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    accent-color: var(--stage-ink);
+  }
+  .fg-job-answers button {
+    min-height: 42px;
+    padding: 9px 14px;
+    border: 1px solid var(--steel-0);
+    border-radius: 10px;
+    background: var(--stage-2);
+    color: var(--stage-ink);
+    font-weight: 500;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+    transition:
+      background-color var(--micro) var(--out),
+      border-color var(--micro) var(--out);
+  }
+  .fg-job-answers button:hover:not(:disabled) {
+    border-color: var(--steel-1);
+  }
+  .fg-job-answers button[data-first] {
+    border-color: var(--stage-ink);
+    background: var(--stage-ink);
+    color: var(--stage);
+  }
+  .fg-job-answers button[data-first]:hover:not(:disabled) {
+    background: var(--steel-1);
+  }
+  .fg-job-answers button:active:not(:disabled) {
+    transform: translateY(1px);
+  }
+  .fg-job-answers button:focus-visible {
+    outline: 2px solid var(--steel-1);
+    outline-offset: 2px;
+  }
+  .fg-job-answers button:disabled {
+    cursor: default;
+    opacity: 0.5;
+  }
+  .fg-job-answers button[aria-busy] {
+    opacity: 0.8;
+  }
+  .fg-job-body {
+    display: grid;
+    gap: 15px;
+    padding: 16px 17px;
+  }
+  .fg-job-steps summary {
+    width: fit-content;
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+  .fg-job-steps summary:hover {
+    color: var(--ink);
+  }
+  .fg-job-steps ol {
+    display: grid;
+    gap: 9px;
+    margin-top: 11px;
+  }
+
+  /* While something runs by itself there is nothing to press, so all there is of the engineer is one line in the corner */
+  .fg-job-small {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    width: 21rem;
+    max-width: 100%;
+    min-height: 46px;
+    padding: 0 8px 0 15px;
+    border: 1px solid var(--steel-0);
+    border-radius: 13px;
+    background: var(--stage);
+    color: var(--stage-ink);
+    font-size: 0.88rem;
+    text-align: left;
+    cursor: pointer;
+    box-shadow: 0 14px 34px -20px oklch(20% 0.03 245 / 0.7);
+    transition: border-color var(--micro) var(--out);
+  }
+  .fg-job-small:hover {
+    border-color: var(--steel-1);
+  }
+  .fg-job-small:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  .fg-job-small > i {
+    width: 8px;
+    height: 8px;
+    flex: none;
+    border-radius: 50%;
+    background: var(--hot);
+    animation: fg-engineer-breathe 1.8s var(--inout) infinite;
+  }
+  .fg-job-small > span:first-of-type {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fg-job-small svg {
+    flex: none;
+    color: var(--stage-ink-2);
+  }
+
+  /* What was heard: the project, and the line that splits from it to every place */
+  .fg-heard-from {
+    display: grid;
+    overflow-wrap: anywhere;
+  }
+  .fg-heard-from strong {
+    font-size: 1.12rem;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+  .fg-heard-from span,
+  .fg-heard li span {
+    color: var(--ink-2);
+  }
+  .fg-heard ul {
+    margin: 7px 0 0 5px;
+  }
+  .fg-heard li {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 8px;
+    padding: 4px 0 4px 31px;
+  }
+  .fg-heard li::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: -6px;
+    width: 17px;
+    height: 23px;
+    border: solid var(--rule-2);
+    border-width: 0 0 2px 2px;
+    border-bottom-left-radius: 9px;
+  }
+  .fg-heard li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    border-left: 2px solid var(--rule-2);
+  }
+  .fg-heard li > :first-child:not(span) {
+    min-width: 0;
+  }
+  .fg-job-ways {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+  }
+  .fg-job-ways button {
+    display: grid;
+    align-content: start;
+    gap: 2px;
+    padding: 10px 12px;
+    border: 1px solid var(--rule-2);
+    border-radius: 10px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color var(--micro) var(--out);
+  }
+  .fg-job-ways button:hover:not(:disabled) {
+    border-color: var(--ink);
+  }
+  .fg-job-ways button[aria-checked="true"] {
+    border-color: var(--ink);
+    box-shadow: inset 0 0 0 1px var(--ink);
+  }
+  .fg-job-ways button:disabled {
+    cursor: default;
+  }
+  .fg-job-ways span:first-child {
+    font-weight: 550;
+  }
+  .fg-job-ways span:last-child {
+    color: var(--ink-2);
+    font-size: 0.82rem;
+    line-height: 1.35;
+  }
+
+  /* The conversation */
+  .fg-said-user {
+    width: fit-content;
+    max-width: 100%;
+    margin-left: auto;
+    padding: 9px 13px;
+    border-radius: 14px 14px 4px 14px;
+    background: var(--sunk);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 0.92rem;
+    line-height: 1.5;
+  }
+  .fg-options-said {
+    display: grid;
+    gap: 7px;
+    margin-top: 11px;
+  }
+  .fg-options-said :is(button, label) {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    min-height: 42px;
+    padding: 9px 14px;
+    border: 1px solid var(--rule-2);
+    border-radius: 10px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color var(--micro) var(--out);
+  }
+  .fg-options-said :is(button, label):is(:hover, :has(:checked)) {
+    border-color: var(--ink);
+  }
+  .fg-options-said button:active {
+    transform: translateY(1px);
+  }
+  .fg-options-said input {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    accent-color: var(--ink);
+  }
+  .fg-try {
+    display: block;
+    width: 100%;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--rule);
+    text-align: left;
+    cursor: pointer;
+    transition: color var(--micro) var(--out);
+  }
+  .fg-try:hover {
+    color: var(--ink-2);
+  }
+  .fg-ask {
+    border: 1px solid var(--rule-2);
+    border-radius: 14px;
+    background: var(--paper);
+    padding: 4px;
+    transition: border-color var(--micro) var(--out);
+  }
+  .fg-ask:hover {
+    border-color: var(--ink-2);
+  }
+  .fg-ask:focus-within {
+    border-color: var(--ink);
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
+  .fg-ask textarea {
+    display: block;
+    width: 100%;
+    max-height: 11rem;
+    padding: 9px 11px 4px;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font-size: 0.95rem;
+    line-height: 1.45;
+    resize: none;
+    outline: none;
+    field-sizing: content;
+  }
+  .fg-ask textarea::placeholder {
+    color: var(--ink-2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fg-job-line i,
+  .fg-job-small > i {
+    animation: none !important;
   }
 }
 

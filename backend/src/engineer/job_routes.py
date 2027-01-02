@@ -4,8 +4,9 @@
 from __future__ import annotations
 
 import logging
+import re
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Final
 
 from fastapi import APIRouter, Depends, Request
@@ -19,13 +20,26 @@ from ..core.db import get_session
 from ..core.errors import problem
 from ..core.model_choice import question_model
 from ..core.model_port import ArtifactModelPort, plain_reason
+from ..core.places import places_said
 from ..core.plan_store import list_plans
 from ..core.project_dossier import load_project_dossier
-from ..core.repository_names import repository_meant
+from ..core.project_source import EMPTY, UNREAD, project_source
+from ..core.repository_names import comes_from_github, could_name_one, repositories_said, repository_meant
 from ..core.structured_output import ask_structured
 from ..core.tenancy import tenant_clause, tenant_params
 from .acting import block_of
-from .catalogue import CATALOGUE, Draft, draft_of, goes_further, held_against, how_to_act, with_what_it_needs
+from .catalogue import (
+    CATALOGUE,
+    Draft,
+    draft_of,
+    goes_further,
+    held_against,
+    how_to_act,
+    meant_by_name,
+    taken_from_github,
+    with_what_it_needs,
+)
+from .catalogue import step as new_step
 from .jobs import (
     Did,
     Job,
@@ -68,7 +82,7 @@ class GoRequest(BaseModel):
     #: The tab that is at it. One tab drives a job, and the others watch.
     by: str = Field(min_length=4, max_length=40)
     #: What the user pressed: start, pause, resume, stop, skip, or one of the words that were offered.
-    word: str = Field(default="", max_length=20)
+    word: str = Field(default="", max_length=120)
     did: DidRequest | None = None
 
 
@@ -105,6 +119,9 @@ async def go(
 async def solve(job_id: uuid.UUID, request: Request, principal: PrincipalDep, session: SessionDep) -> dict[str, Any]:
     job = await _mine(session, principal, job_id)
     if job.status != "running" or not job.document.get("unsolved") or being_solved(job):
+        return shown(job)
+    if await _look_on_github(request.app.state, session, principal, job):
+        await save_job(session, job)
         return shown(job)
     job.document["solving"] = datetime.now(UTC).isoformat()
     await save_job(session, job)
@@ -146,6 +163,44 @@ async def solve(job_id: uuid.UUID, request: Request, principal: PrincipalDep, se
         await _apply(session, job, rescue, failure)
     await save_job(session, job)
     return shown(job)
+
+
+async def _look_on_github(state: Any, session: AsyncSession, principal: Principal, job: Job) -> bool:
+    """An empty folder is no end: the project is somewhere, and for most people that is their GitHub. Nobody is told to put
+    files into a folder before it was looked there."""
+    failed = job.step
+    if failed is None or not failed["tries"] or failed["tries"][-1]["code"] != "empty-folder" or job.project_id is None:
+        return False
+    if any(one["do"] == "add_project" and one.get("because") == _FROM_GITHUB for one in job.steps):
+        return False
+    source, names = await project_source(session, job.project_id), await their_repositories(state, session, principal)
+    if source is None or not names:
+        return False
+    title = await session.scalar(text("SELECT name FROM projects WHERE id = :p"), {"p": job.project_id})
+    meant = repositories_said(job.question, names)
+    if not meant.one and not meant.possible:
+        meant = repository_meant(str(title or "-"), names)
+    fetch = new_step(
+        "add_project",
+        {"folder": source.folder} | ({"repository": meant.one} if meant.one else {}),
+        because=_FROM_GITHUB,
+    )
+    found = f"{meant.one} is on your GitHub, so I get it from there."
+    if not meant.one:
+        found = "I look on your GitHub."
+        fetch["kept"] = {
+            "looked": True,
+            "repositories": list(meant.possible) or names[:6],
+            "why": f"There is nothing in {source.folder}. Which of your repositories on GitHub belongs there?",
+        }
+        fetch["label"] = "Get your project from GitHub"
+    rest = [new_step(one["do"], one["args"]) for one in job.steps[job.at :]]
+    change_steps(job, [fetch, *rest], f"The folder {source.folder} is empty. {found}")
+    job.document.pop("unsolved", None)
+    return True
+
+
+_FROM_GITHUB: Final = "The folder on your computer is empty."
 
 
 async def _apply(session: AsyncSession, job: Job, rescue: Rescue | None, failure: str) -> None:
@@ -200,6 +255,24 @@ async def job_of_answer(
         return None
     folders = await _folders(session, principal)
     draft = draft_of(wanted)
+    question = await _with_what_was_tried(session, principal, question, draft.steps)
+    here, empty = await _what_is_open(session, project_id)
+    deploys = any(one["do"] == "deploy" for one in draft.steps)
+    names = (
+        await their_repositories(state, session, principal)
+        if (deploys and could_name_one(question)) or comes_from_github(question)
+        else []
+    )
+    if not taken_from_github(question, draft.steps, names, here=here, empty_folder=empty):
+        mine = await _project_names(session, principal)
+        meant_by_name(
+            question,
+            draft.steps,
+            list(mine.values()),
+            mine.get(project_id, "") if project_id else "",
+            names,
+            empty_folder=empty,
+        )
     draft.wrong += held_against(question, draft.steps, folders)
     if draft.wrong:
         await session.commit()
@@ -213,6 +286,7 @@ async def job_of_answer(
         )
         if put_right.value is not None:
             again = draft_of(_wanted(put_right.value))
+            taken_from_github(question, again.steps, names, here=here, empty_folder=empty)
             held_against(question, again.steps, folders)
             draft = Draft(draft.goal, draft.asked, again.steps)
         else:
@@ -233,6 +307,51 @@ async def job_of_answer(
     return shown(job)
 
 
+#: "Also to Cloudflare" adds to what was asked for. A sentence that names its places without such a word stands for itself.
+_ADDS: Final = re.compile(r"\b(?:also|too|as well|additionally|in addition|plus|bhi)\b", re.I)
+
+
+async def _with_what_was_tried(
+    session: AsyncSession, principal: Principal, question: str, steps: list[dict[str, Any]]
+) -> str:
+    """ "The repository is called Portfolio" puts right what was asked for a minute ago, and says none of the rest again.
+
+    So a sentence that deploys and names no place is read together with the one whose job did not work out.
+    """
+    if any(one["do"] == "use_project" for one in steps) or (places_said(question) and not _ADDS.search(question)):
+        return question
+    if not any(one["do"] in {"deploy", "add_project", "read_project"} for one in steps):
+        return question
+    jobs = await jobs_of(session, user_id=principal.user_id, limit=1)
+    last = jobs[0] if jobs else None
+    if last is None or last.status not in {"failed", "stopped", "proposed"} or last.updated_at is None:
+        return question
+    if datetime.now(UTC) - last.updated_at > timedelta(hours=1) or question in last.question:
+        return question
+    return f"{last.question}\n{question}"
+
+
+async def _what_is_open(session: AsyncSession, project_id: uuid.UUID | None) -> tuple[str, str]:
+    """The repository of the project that is open, and its folder when there is nothing in it."""
+    source = await project_source(session, project_id) if project_id is not None else None
+    if source is None:
+        return "", ""
+    return source.repository, source.folder if source.state in {EMPTY, UNREAD} and not source.repository else ""
+
+
+async def their_repositories(state: Any, session: AsyncSession, principal: Principal) -> list[str]:
+    """`owner/name` of everything on their GitHub, the one that was worked on last first. Empty when it cannot be asked."""
+    links = getattr(state, "github_link_service", None)
+    if links is None or principal.user_id is None:
+        return []
+    try:
+        listing, _ = await links.repositories(session, user_id=principal.user_id, tenant_id=principal.tenant_id)
+    except Exception as error:  # noqa: BLE001 - not connected yet, or GitHub is away: the step itself says so
+        logger.info("the repositories on GitHub could not be listed: %s", type(error).__name__)
+        return []
+    return [str(one.full_name) for one in listing]
+
+
 async def find_repositories(
     state: Any, session: AsyncSession, principal: Principal, steps: list[dict[str, Any]], question: str
 ) -> None:
@@ -245,15 +364,8 @@ async def find_repositories(
         for one in steps
         if one["do"] == "add_project" and one["args"].get("repository") and not one["kept"].get("looked")
     ]
-    links = getattr(state, "github_link_service", None)
-    if not open_ones or links is None or principal.user_id is None:
+    if not open_ones or not (names := await their_repositories(state, session, principal)):
         return
-    try:
-        listing, _ = await links.repositories(session, user_id=principal.user_id, tenant_id=principal.tenant_id)
-    except Exception as error:  # noqa: BLE001 - not connected yet, or GitHub is away: the step itself says so
-        logger.info("the repositories on GitHub could not be listed: %s", type(error).__name__)
-        return
-    names = [str(one.full_name) for one in listing]
     for one in open_ones:
         said = one["args"]["repository"]
         one["kept"]["looked"] = True
@@ -263,7 +375,7 @@ async def find_repositories(
         if meant.one:
             one["args"] = one["args"] | {"repository": meant.one}
             one["label"] = CATALOGUE["add_project"].called(one["args"])
-        elif names:
+        else:
             one["kept"]["repositories"] = list(meant.possible) or names[:6]
             one["kept"]["some_fit"] = bool(meant.possible)
 
@@ -275,6 +387,14 @@ def _wanted(value: _Steps) -> dict[str, Any]:
 def _still_wrong(value: _Steps, question: str, folders: list[str]) -> list[str]:
     again = draft_of(_wanted(value))
     return [*again.wrong, *held_against(question, again.steps, folders)]
+
+
+async def _project_names(session: AsyncSession, principal: Principal) -> dict[uuid.UUID, str]:
+    rows = await session.execute(
+        text(f"SELECT id, name FROM projects WHERE archived_at IS NULL AND {tenant_clause(principal.tenant_id)}"),  # noqa: S608
+        tenant_params(principal.tenant_id),
+    )
+    return {row.id: str(row.name) for row in rows}
 
 
 async def _folders(session: AsyncSession, principal: Principal) -> list[str]:

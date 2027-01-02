@@ -43,6 +43,7 @@ interface Shown {
   href: string;
   steps: LineNodeDef[];
   places: LineNodeDef[];
+  after?: LineNodeDef[];
   states: Record<string, LineNodeState>;
   loop: LineLoopState | null;
   active: boolean;
@@ -152,6 +153,7 @@ export function DashboardStage({ onlyWhileActive = false }: { onlyWhileActive?: 
         href: `/projects/${run.project_id}/autonomous-deploy/${run.id}`,
         steps: model.trunkDefs,
         places: model.placeDefs,
+        after: model.afterDefs,
         states: model.lineStates,
         loop: model.loopState,
         active: isActive(run.status),
@@ -227,6 +229,7 @@ export function DashboardStage({ onlyWhileActive = false }: { onlyWhileActive?: 
           key={shown.about}
           steps={shown.steps}
           places={shown.places}
+          after={shown.after}
           states={shown.states}
           loop={shown.loop}
           compact

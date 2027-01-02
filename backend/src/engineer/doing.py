@@ -16,7 +16,7 @@ from typing import Any, Final, Literal
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..core.project_source import CONNECTED_SECONDS
+from ..core.agent_presence import connected_sql
 from ..core.tenancy import tenant_clause, tenant_params
 
 #: How careful one has to be. `free` goes at once when the user asked for it, `yes` needs one press for the whole job, and
@@ -72,6 +72,8 @@ class Now:
     calls: tuple[Call, ...] = ()
     #: For `ask`: the words that can be answered, with what stands on their buttons. `key` says which question it is.
     choices: tuple[tuple[str, str], ...] = ()
+    #: Several of them can be chosen at once. They come back in one word, with a plus between them.
+    many: bool = False
     key: str = ""
     #: For `done`: where the result is.
     link: tuple[str, str] | None = None
@@ -178,10 +180,8 @@ class Ctx:
     async def agent_connected(self) -> bool:
         return bool(
             await self.one(
-                "SELECT 1 FROM agent_devices WHERE project_id = :p AND status = 'active' "
-                "AND last_seen > now() - make_interval(secs => :s)",
+                f"SELECT 1 FROM agent_devices WHERE project_id = :p AND {connected_sql()}",  # noqa: S608
                 p=self.project,
-                s=CONNECTED_SECONDS,
             )
         )
 

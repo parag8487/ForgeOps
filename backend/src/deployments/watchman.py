@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.models import UserRole
 from ..auth.principal import Principal
+from ..core.agent_presence import connected_sql
 from ..core.db import apply_tenant_context
 from ..core.deployed import LEFT_SOMETHING
 from ..core.errors import ProblemException
@@ -180,8 +181,7 @@ _WATCHED: Final = (
     "ORDER BY d.environment_id, d.delivery ->> 'kind', d.manifests ->> 0, d.created_at DESC) "
     "SELECT n.id FROM newest n WHERE n.status IN ('applied', 'degraded') AND NOT n.removes "
     "AND NOT EXISTS (SELECT 1 FROM deployments o WHERE o.environment_id = n.environment_id AND o.status IN ('planning', 'applying')) "
-    "AND EXISTS (SELECT 1 FROM agent_devices a WHERE a.project_id = n.project_id AND a.status = 'active' "
-    "AND a.last_seen > now() - interval '90 seconds')"
+    f"AND EXISTS (SELECT 1 FROM agent_devices a WHERE a.project_id = n.project_id AND {connected_sql('a')})"
 )
 
 

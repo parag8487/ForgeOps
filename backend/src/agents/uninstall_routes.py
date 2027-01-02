@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..auth.dependencies import require_principal
 from ..auth.device_models import DeviceStatus
 from ..auth.principal import Principal
+from ..core.agent_presence import is_connected
 from ..core.db import get_session
 from ..core.tenancy import tenant_clause, tenant_params
 
@@ -94,7 +95,7 @@ async def list_agent_installations(
 
     # 1. Query registered devices from Postgres
     query_str = (
-        "SELECT id, project_id, status, agent_version, platform, cert_fingerprint, last_seen "
+        "SELECT id, project_id, status, agent_version, platform, cert_fingerprint, last_seen, session_ended_at "
         f"FROM agent_devices WHERE status <> :revoked AND {_own(principal)} "
     )
     params: dict[str, Any] = {"revoked": DeviceStatus.REVOKED.value, **tenant_params(principal.tenant_id)}
@@ -109,12 +110,7 @@ async def list_agent_installations(
     now = datetime.now(UTC)
     for row in rows:
         last_seen = row.get("last_seen")
-        # Consider running if seen in last 120 seconds
-        is_running = False
-        if last_seen is not None:
-            if last_seen.tzinfo is None:
-                last_seen = last_seen.replace(tzinfo=UTC)
-            is_running = (now - last_seen).total_seconds() < 120
+        is_running = is_connected(last_seen, row.get("session_ended_at"), now=now)
 
         items.append(
             AgentInstallationItem(

@@ -3778,7 +3778,7 @@
           },
           "word": {
             "default": "",
-            "maxLength": 20,
+            "maxLength": 120,
             "title": "Word",
             "type": "string"
           }
@@ -5696,6 +5696,23 @@
         "title": "RepositoryPage",
         "type": "object"
       },
+      "RepositoryRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "repo_full_name": {
+            "maxLength": 140,
+            "minLength": 3,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+$",
+            "title": "Repo Full Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo_full_name"
+        ],
+        "title": "RepositoryRequest",
+        "type": "object"
+      },
       "RevokeRequest": {
         "additionalProperties": false,
         "description": "Why the device is being revoked. Required, per NFR-14's \"why\".",
@@ -7577,6 +7594,12 @@
       },
       "src__engineer__routes__AskRequest": {
         "properties": {
+          "before": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Before",
+            "type": "string"
+          },
           "finding": {
             "anyOf": [
               {
@@ -13764,7 +13787,7 @@
     },
     "/api/v1/projects/{project_id}/autonomous-deploy/{run_id}/start": {
       "post": {
-        "description": "Initiate execution of a pending run.\n\nEnforces:\n- Active agent is connected with heartbeat <= 30s (412 Precondition Failed if not).\n- Status must be 'pending' (or returns idempotent 200 OK if already 'running').\n- Dispatches execution task to background task dispatcher.",
+        "description": "Initiate execution of a pending run.\n\nEnforces:\n- The agent is connected, see `core.agent_presence` (412 Precondition Failed if not).\n- Status must be 'pending' (or returns idempotent 200 OK if already 'running').\n- Dispatches execution task to background task dispatcher.",
         "operationId": "start_run_api_v1_projects__project_id__autonomous_deploy__run_id__start_post",
         "parameters": [
           {
@@ -15457,7 +15480,7 @@
     },
     "/api/v1/projects/{project_id}/docker/inventory": {
       "get": {
-        "description": "Read the host's container inventory through the agent.\n\nReturns the agent's own payload, unaltered. Nothing here recomputes, defaults or fills a measurement:\n`stats_sampled` and the nullable figures are the contract that lets a panel distinguish \"not measured\"\nfrom \"idle\", and a backend that helpfully substituted zeros would destroy exactly that.",
+        "description": "Read the host's container inventory through the agent.\n\nReturns the agent's own payload, with `own` less of it and otherwise unaltered. Nothing here recomputes, defaults or fills a measurement:\n`stats_sampled` and the nullable figures are the contract that lets a panel distinguish \"not measured\"\nfrom \"idle\", and a backend that helpfully substituted zeros would destroy exactly that.",
         "operationId": "docker_inventory_api_v1_projects__project_id__docker_inventory_get",
         "parameters": [
           {
@@ -15479,6 +15502,18 @@
               "default": true,
               "description": "Sample CPU, memory and network per running container. Costs about a second of wall time, so a list view can omit it; every measured field is null when it is omitted, never zero.",
               "title": "Stats",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Only what belongs to this project, not everything on the computer.",
+            "in": "query",
+            "name": "own",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only what belongs to this project, not everything on the computer.",
+              "title": "Own",
               "type": "boolean"
             }
           }
@@ -17485,6 +17520,60 @@
         "summary": "Deployment history with version metadata",
         "tags": [
           "releases"
+        ]
+      }
+    },
+    "/api/v1/projects/{project_id}/repository": {
+      "put": {
+        "description": "For somebody who chose a folder first and has the project on GitHub.\n\nThe project keeps its folder and the agent that is connected to it, so nothing has to be connected twice, and takes the\nrepository's name, as one that is made from GitHub does. It is refused when something was read in the folder already: then\nthe project is what is there. The agent copies into an empty folder only, so no file of theirs is ever written over.",
+        "operationId": "give_project_a_repository_api_v1_projects__project_id__repository_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Project Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepositoryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Fill a project whose folder is empty with a repository from the caller's GitHub account",
+        "tags": [
+          "projects"
         ]
       }
     },

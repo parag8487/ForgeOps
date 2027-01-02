@@ -28,12 +28,16 @@ var notInARepository = regexp.MustCompile(`[^a-z0-9]+`)
 
 // keep gives an image that was just built a second name, which no later build takes away from it.
 func (x *delivery) keep(ctx context.Context, name, image string) {
-	repository := "forgeops/kept-" + strings.Trim(notInARepository.ReplaceAllString(strings.ToLower(x.workspaceName()+"-"+name), "-"), "-")
+	repository := x.keptRepository(name)
 	kept := repository + ":" + shortID(x.args.DeploymentID)
 	if tagged, err := x.runner.Run(ctx, "docker", "tag", image, kept); err == nil && tagged.Passed {
 		x.note(name, kept)
 		x.removeOldImages(ctx, repository)
 	}
+}
+
+func (x *delivery) keptRepository(name string) string {
+	return "forgeops/kept-" + strings.Trim(notInARepository.ReplaceAllString(strings.ToLower(x.workspaceName()+"-"+name), "-"), "-")
 }
 
 func (x *delivery) note(name, image string) {
@@ -50,7 +54,7 @@ func (x *delivery) goBack(ctx context.Context, name, image string) (went bool, r
 		return false, Result{}, false, nil
 	}
 	if tagged, runErr := x.runner.Run(ctx, "docker", "tag", kept, image); runErr != nil || !tagged.Passed {
-		result, err = x.failed("image", fmt.Sprintf("The version of %s to go back to is not on this computer any more. The last %d are kept.", name, keptVersions), withError(tagged, runErr))
+		result, err = x.failed("image", fmt.Sprintf("The version of %s to go back to is not on this computer any more. The last %d are kept, and none once it was taken down.", name, keptVersions), withError(tagged, runErr))
 		return false, result, true, err
 	}
 	x.say(50, "going back to %s", kept)
@@ -105,7 +109,20 @@ func (x *delivery) takeDownContainer(ctx context.Context, name string) (Result, 
 	if left, err := x.runner.Run(ctx, "docker", "container", "inspect", name); err == nil && left.Passed {
 		return x.failed("take down", "the container "+name+" could not be removed", left)
 	}
+	x.removeImages(ctx, "forgeops/"+name)
 	return x.takenDown(ctx, name, x.volumesOf(name+"-"))
+}
+
+// removeImages removes every version of an image that was built here. One that something else still runs stays, because
+// Docker refuses to remove it.
+func (x *delivery) removeImages(ctx context.Context, repository string) {
+	outcome, err := x.runner.Run(ctx, "docker", "image", "ls", repository, "--format", "{{.Tag}}")
+	if err != nil || !outcome.Passed {
+		return
+	}
+	for _, tag := range strings.Fields(outcome.Output) {
+		_, _ = x.runner.Run(ctx, "docker", "image", "rm", repository+":"+tag)
+	}
 }
 
 // volumesOf says what is still stored, because nobody should have to wonder where the data went.

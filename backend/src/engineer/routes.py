@@ -25,7 +25,7 @@ import logging
 import uuid
 from collections.abc import Mapping
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.dependencies import require_principal
 from ..auth.principal import Principal
+from ..core.agent_presence import connected_sql
 from ..core.db import apply_tenant_context, get_session
 from ..core.errors import ProblemException, problem
 from ..core.feasibility import check_plan
@@ -57,12 +58,13 @@ from ..core.plan_store import PlanState, create_plan, is_for_this_code, list_pla
 from ..core.project_dossier import ProjectDossier, load_project_dossier, project_fingerprint
 from ..core.project_source import project_source
 from ..core.readiness_snapshot import readiness_snapshot
+from ..core.repository_names import comes_from_github, repositories_said
 from ..core.rule_port import RulesUnavailableError
 from ..core.running_port import RunningPort
 from ..core.sse import SSEEventType
 from ..core.structured_output import complete_when_available
 from ..core.tenancy import load_visible_project, tenant_clause, tenant_params
-from .acting import AsItIsWritten, visible_part
+from .acting import AsItIsWritten, question_of, visible_part
 from .aws import accounts_text, closed_services
 from .checks import answer_problems, decided_anew, fill_recommended, to_carry_out
 from .diagnosis import (
@@ -76,7 +78,7 @@ from .diagnosis import (
     load_incident_failure,
 )
 from .improving import changes_of
-from .job_routes import job_of_answer
+from .job_routes import job_of_answer, their_repositories
 from .jobs import job_lines
 from .looking_up import ErrorLookup, as_told_by_others
 from .right_now import right_now
@@ -192,14 +194,12 @@ async def load_abilities(
     session: AsyncSession, *, project_id: uuid.UUID, principal: Principal, memory: MemoryPort | None, accounts: Any
 ) -> Abilities:
     """What is connected right now, and what this project's owner asked to be remembered. No credential is opened."""
-    seen = (
+    there = (
         await session.execute(
-            text("SELECT max(last_seen) FROM agent_devices WHERE project_id = :p AND status = 'active'"),
+            text(f"SELECT 1 FROM agent_devices WHERE project_id = :p AND {connected_sql()} LIMIT 1"),  # noqa: S608
             {"p": project_id},
         )
-    ).scalar_one_or_none()
-    if seen is not None and seen.tzinfo is None:
-        seen = seen.replace(tzinfo=UTC)
+    ).first()
     user = principal.user_id if principal.kind == "user" else None
     github = (
         await session.execute(text("SELECT 1 FROM github_account_links WHERE user_id = :u LIMIT 1"), {"u": user})
@@ -230,7 +230,7 @@ async def load_abilities(
         aws=accounts_text(connected, {str(row.name): (str(row.account), str(row.region)) for row in places}),
         aws_closed=closed_services(connected),
         remembered=remembered.content if remembered is not None else "",
-        agent_connected=seen is not None and datetime.now(UTC) - seen < timedelta(seconds=60),
+        agent_connected=there is not None,
         github_connected=github is not None,
         vercel_connected=vercel is not None,
         cloudflare_connected=cloudflare is not None,
@@ -914,6 +914,8 @@ class AskRequest(BaseModel):
     #: The readiness finding the question is about.
     finding: str | None = Field(default=None, max_length=120)
     history: list[Said] = Field(default_factory=list, max_length=12)
+    #: What they had said when the engineer asked back. An answer such as "the second one" means nothing without it.
+    before: str = Field(default="", max_length=20_000)
 
 
 class RuleRequest(BaseModel):
@@ -1086,6 +1088,20 @@ async def _around(session: AsyncSession, principal: Principal, project_id: uuid.
     )
 
 
+def _on_their_github(question: str, names: list[str]) -> str:
+    """Which repository they speak of. Only what fits their words is told to the model, and never the whole list."""
+    meant = repositories_said(question, names)
+    if meant.one:
+        return f"\nThe project they speak of is their repository {meant.one} on GitHub: `add_project` gets exactly this one.\n"
+    if meant.possible:
+        return f"\nOn their GitHub these could be meant: {', '.join(meant.possible)}. When it is not clear which, ForgeOps asks them.\n"
+    return (
+        "\nNo repository on their GitHub has a name like their words. ForgeOps asks them which one it is.\n"
+        if names
+        else ""
+    )
+
+
 @router.post("/engineer/ask", summary="Ask the engineer about this project", response_class=StreamingResponse)
 async def ask(body: AskRequest, request: Request, principal: PrincipalDep, session: SessionDep) -> StreamingResponse:
     settings = await _settings_of(session, principal, body.project_id)
@@ -1105,6 +1121,8 @@ async def ask(body: AskRequest, request: Request, principal: PrincipalDep, sessi
             finding = next((c for c in (readiness or {}).get("checks", []) if c["id"] == body.finding), None)
     now = "\n".join([now or "## RIGHT NOW\n", *await job_lines(session, user_id=principal.user_id)])
     around = await _around(session, principal, body.project_id)
+    if comes_from_github(body.question):
+        around += _on_their_github(body.question, await their_repositories(request.app.state, session, principal))
     await session.commit()
     prompt = answer_instruction(
         situation,
@@ -1143,14 +1161,17 @@ async def ask(body: AskRequest, request: Request, principal: PrincipalDep, sessi
                         own,
                         model,
                         result.content,
-                        question=body.question,
+                        question=f"{body.before}\n{body.question}".strip(),
                         principal=principal,
                         project_id=body.project_id,
                         state=request.app.state,
                     )
                     await own.commit()
-                answer = visible_part(result.content) or "I am on it."
-                stream.send(SSEEventType.COMPLETE, {"state": "done", "answer": answer, "job": job})
+                question = question_of(result.content) if job is None else None
+                answer = visible_part(result.content) or ("" if question else "I am on it.")
+                stream.send(
+                    SSEEventType.COMPLETE, {"state": "done", "answer": answer, "job": job, "question": question}
+                )
             else:
                 detail = plain_reason("; ".join(result.failure_reasons))
                 stream.send(SSEEventType.ERROR, {"state": "engineer_failed", "detail": detail})

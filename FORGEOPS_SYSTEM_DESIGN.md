@@ -38,7 +38,7 @@ It addresses the fundamental weakness of automation that is allowed to act: **a 
 |   +------------------------------------------------------+  +----------------------------------------------+    |
 |                                                                                                                 |
 |   +--------------------------------------------------------------------------------------------------------+    |
-|   | C. BACKEND (FastAPI, Python 3.13): 216 operations on 184 paths                                         |    |
+|   | C. BACKEND (FastAPI, Python 3.13): 217 operations on 185 paths                                         |    |
 |   | engineer/      questions, files, prompt, diagnosis, improving, rules, remarks                          |    |
 |   | generation/    writes and checks the files of a plan                                                   |    |
 |   | governance/    the chokepoint: policy, blast radius, approval, audit, signed command                   |    |
@@ -252,7 +252,7 @@ A process that ended is not success. A deployment is settled from the agent's re
 - **Separation of Database Privileges**:
   - `forgeops_migrator`: owns the schema and runs Alembic's migrations.
   - `forgeops_app`: the running application. It may read and write data, and may not change or delete a row of the audit log.
-- **55 tables, 46 migrations**. The important ones are in section 5.
+- **55 tables, 47 migrations**. The important ones are in section 5.
 - **pgvector** holds vectors of the code only when a model for them is configured (`EMBEDDING_BACKEND`, `none` by default).
 
 #### 2. Redis Stack 7.4 (Queue & Ephemeral State)

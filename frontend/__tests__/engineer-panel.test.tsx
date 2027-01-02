@@ -162,6 +162,7 @@ describe("being asked", () => {
     const [first, second] = server.made("POST", "/engineer/ask").map((call) => call.body);
     expect(first).toEqual({
       question: "Which port?",
+      before: "",
       page: pathname,
       project_id: "22222222-2222-2222-2222-222222222222",
       finding: null,
@@ -304,5 +305,48 @@ describe("what it keeps in mind", () => {
     await user.click(screen.getByRole("button", { name: /remember this for the project/i }));
     expect(await screen.findByText(/i will keep that in mind/i)).toBeInTheDocument();
     expect(kept.at(-1)?.statement).toBe("We never deploy on Fridays");
+  });
+});
+
+describe("when it is not sure", () => {
+  const asks = (many: boolean) => ({
+    state: "done", answer: "There are two.", job: null,
+    question: { ask: "Which shop?", options: ["The web shop", "The API"], many },
+  }); // prettier-ignore
+  const open = async (many: boolean) => {
+    server.on("POST /engineer/ask", new Frames([["complete", asks(many)]]));
+    render(<EngineerPanel />);
+    const user = userEvent.setup();
+    await user.click(screen.getByTestId("engineer-open"));
+    await user.type(screen.getByLabelText("Ask the engineer"), "deploy the shop on vercel{Enter}");
+    await screen.findByTestId("engineer-question");
+    return user;
+  };
+  const body = () => server.made("POST", "/engineer/ask").at(-1)!.body as Record<string, unknown>;
+
+  it("offers what could be meant, and sends the answer with what was said before", async () => {
+    const user = await open(false);
+    server.on(
+      "POST /engineer/ask",
+      new Frames([["complete", { state: "done", answer: "I am on it.", job: null }]]),
+    );
+    await user.click(screen.getByRole("button", { name: "The API" }));
+    expect(await screen.findByText("I am on it.")).toBeInTheDocument();
+    expect(body()).toMatchObject({ question: "The API", before: "deploy the shop on vercel" });
+    expect((body().history as { text: string }[]).at(-1)?.text).toContain(
+      "Which shop? (The web shop / The API)",
+    );
+    expect(screen.queryByTestId("engineer-question")).toBeNull();
+  });
+
+  it("lets several be ticked when several can be true, or something else be said", async () => {
+    const user = await open(true);
+    expect(screen.getByRole("button", { name: "Go on with these 0" })).toBeDisabled();
+    await user.click(screen.getByRole("checkbox", { name: "The API" }));
+    await user.click(screen.getByRole("checkbox", { name: "The web shop" }));
+    await user.click(screen.getByRole("button", { name: "Something else" }));
+    expect(screen.getByLabelText("Ask the engineer")).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Go on with these 2" }));
+    await waitFor(() => expect(body()).toMatchObject({ question: "The API, The web shop" }));
   });
 });

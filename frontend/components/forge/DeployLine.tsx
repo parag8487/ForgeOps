@@ -8,6 +8,7 @@ import {
   computeGeometry,
   computeLoopPath,
   measureLightsAgainstStage,
+  seekOf,
   type ForgeLight,
   type LineLoopState,
   type LineNodeDef,
@@ -17,6 +18,11 @@ import {
 
 export type { ForgeLight, LineLoopState, LineNodeDef, LineNodeState, LineStatus };
 
+const NONE: readonly LineNodeDef[] = [];
+const WAITS: LineNodeState = { st: "wait", p: 0 };
+/** A time under a place grows from "9s" to "1h 12m 34s", and the line must not move while it does. */
+const LETTERS_OF_A_TIME = 10;
+
 /**
  * The flat deployment line: one trunk through the stages that splits to the places it delivers to.
  * Shared across Dashboard (compact), Deploy (interactive on paper), and Pipeline (full on stage).
@@ -24,6 +30,7 @@ export type { ForgeLight, LineLoopState, LineNodeDef, LineNodeState, LineStatus 
 export function DeployLine({
   steps,
   places,
+  after = NONE,
   states,
   loop = null,
   compact = false,
@@ -37,6 +44,8 @@ export function DeployLine({
 }: {
   steps: readonly LineNodeDef[];
   places: readonly LineNodeDef[];
+  /** What happens once it is at its places: the lines meet again and go on to it. */
+  after?: readonly LineNodeDef[];
   states: Readonly<Record<string, LineNodeState>>;
   loop?: LineLoopState | null;
   compact?: boolean;
@@ -70,14 +79,26 @@ export function DeployLine({
     return () => ro.disconnect();
   }, []);
 
+  const letters = Math.max(
+    compact ? 0 : LETTERS_OF_A_TIME,
+    ...places.map((one) => one.name.length),
+  );
+  const loopOver = !compact && after.some((one) => one.id === loop?.fromId);
   const g = useMemo(
-    () => computeGeometry(width, steps.length, places.length, compact, height),
-    [width, steps.length, places.length, compact, height],
+    () =>
+      computeGeometry(width, steps.length, places.length, {
+        compact,
+        height,
+        after: after.length,
+        letters,
+        loopOver,
+      }),
+    [width, steps.length, places.length, compact, height, after.length, letters, loopOver],
   );
 
   // Track previous statuses inside an effect and add the cooling animation class on run -> done.
   useEffect(() => {
-    const ids = [...steps.map((s) => s.id), ...places.map((p) => p.id)];
+    const ids = [...steps, ...places, ...after].map((one) => one.id);
     const nextPrev: Record<string, LineStatus> = {};
     for (const id of ids) {
       const curr = states[id]?.st ?? "wait";
@@ -98,7 +119,7 @@ export function DeployLine({
       nextPrev[id] = curr;
     }
     prevRef.current = nextPrev;
-  }, [steps, places, states]);
+  }, [steps, places, after, states]);
 
   useEffect(() => {
     if (!onLightsRef) return;
@@ -106,83 +127,155 @@ export function DeployLine({
       measureLightsAgainstStage(
         svgRef.current,
         boxRef.current,
-        g,
+        { ...g, pl: [...g.pl, ...g.ends] },
         steps,
-        places,
+        [...places, ...after],
         states,
         loop,
         segRefs.current,
       );
-  }, [onLightsRef, steps, places, states, loop, g]);
+  }, [onLightsRef, steps, places, after, states, loop, g]);
 
   const loopPath = useMemo(
-    () => computeLoopPath(loop, steps, g, compact),
-    [loop, steps, g, compact],
+    () => computeLoopPath(loop, steps, g, compact, after),
+    [loop, steps, g, compact, after],
   );
 
   const canPick = (id: string) =>
     Boolean(onPick) && (!interactiveIds || interactiveIds.includes(id));
 
-  const renderSegment = (id: string, d: string, st: LineStatus, p: number) => {
-    const hot = st === "run" && p > 0.01;
-    const visible = st === "done" || p > 0.01;
-    const seeking = st === "run" && !hot;
-    const a = Math.max(0, p - 0.16);
-    const headDash = `0 ${a} ${Math.max(0.01, p - a)} 2`;
+  interface Segment {
+    id: string;
+    d: string;
+    st: LineStatus;
+    p: number;
+    /** From a place to where the lines meet again. */
+    onward?: boolean;
+  }
+
+  const segments: Segment[] = [
+    ...steps.map((step, idx) => {
+      const from = g.pts[idx];
+      const to = g.pts[idx + 1] ?? (places.length > 0 ? g.split : from);
+      const info = states[step.id] ?? WAITS;
+      return { id: step.id, d: `M${from[0]} ${from[1]}L${to[0]} ${to[1]}`, st: info.st, p: info.p };
+    }),
+    ...places.map((place, idx) => {
+      const info = states[place.id] ?? WAITS;
+      return { id: place.id, d: g.branch(g.pl[idx]), st: info.st, p: info.p };
+    }),
+    // It goes on from a place only when something has arrived there.
+    ...(g.back ? places : []).map((place, idx): Segment => {
+      const there = states[place.id]?.st === "done";
+      return {
+        id: `${place.id} on`,
+        d: g.back!(g.pl[idx]),
+        st: there ? "done" : "wait",
+        p: there ? 1 : 0,
+        onward: true,
+      };
+    }),
+    ...g.ends.map((_, idx) => {
+      const info = states[after[idx].id] ?? WAITS;
+      return { id: after[idx].id, d: g.onward(idx), st: info.st, p: info.p };
+    }),
+  ];
+  const loopSegment: Segment | null =
+    loop && loopPath
+      ? { id: "__loop__", d: loopPath.d, st: loop.p >= 1 ? "done" : "run", p: loop.p }
+      : null;
+
+  /**
+   * In layers and not one segment after the other: the ways to the places share their beginning and their end, and a grey one
+   * must not cut through one that glows. Every path stays where it is for good and only its figures change, because a path that
+   * is put in or taken out jumps, and one that changes its figures glides.
+   */
+  const renderLayers = (all: readonly Segment[]) => {
+    const seen = all.map((one) => {
+      const hot = one.st === "run" && one.p > 0.01;
+      const far = one.st === "done" ? 1 : Math.max(0, one.p);
+      const tail = Math.max(0, far - 0.16);
+      return {
+        ...one,
+        hot,
+        seeking: one.st === "run" && !hot,
+        visible: one.st === "done" || one.p > 0.01,
+        // A little more than the whole, so that rounding leaves no gap at its end.
+        heat: `${one.st === "done" ? 1.05 : far} 2`,
+        head: `0 ${tail} ${Math.max(0.01, far - tail)} 2`,
+      };
+    });
     return (
-      <g key={`seg-${id}`}>
-        <path
-          ref={(el) => {
-            segRefs.current[id] = el;
-          }}
-          d={d}
-          pathLength={1}
-          className={cn("ln-base", st === "off" && "ghost")}
-        />
-        <path
-          d={d}
-          pathLength={1}
-          filter={`url(#${filterId})`}
-          className={cn("ln-glow", hot && "on")}
-          strokeDasharray={hot ? headDash : "0 2"}
-        />
-        {seeking ? (
-          <>
-            <path d={d} pathLength={1} filter={`url(#${filterId})`} className="ln-seek glow" />
-            <path d={d} pathLength={1} className="ln-seek" />
-            <path d={d} pathLength={1} className="ln-seek core" />
-          </>
-        ) : null}
-        {visible ? (
+      <>
+        {seen.map((one) => (
           <path
+            key={one.id}
             ref={(el) => {
-              heatRefs.current[id] = el;
+              segRefs.current[one.id] = el;
             }}
-            d={d}
+            d={one.d}
             pathLength={1}
-            className={cn("ln-heat", hot && "hot")}
-            strokeDasharray={st === "done" ? "none" : `${p} 2`}
+            className={cn("ln-base", one.st === "off" && "ghost")}
           />
-        ) : null}
-        <path
-          d={d}
-          pathLength={1}
-          className={cn("ln-core", hot && "on")}
-          strokeDasharray={hot ? headDash : "0 2"}
-        />
-      </g>
+        ))}
+        {seen.map((one) => (
+          <g key={one.id} filter={`url(#${filterId})`}>
+            <path
+              d={one.d}
+              pathLength={1}
+              className={cn("ln-glow", one.hot && "on")}
+              strokeDasharray={one.head}
+            />
+            <path d={one.d} pathLength={1} className={cn("ln-seek glow", one.seeking && "on")} />
+          </g>
+        ))}
+        {seen.map((one) => (
+          <path
+            key={one.id}
+            ref={(el) => {
+              heatRefs.current[one.id] = el;
+            }}
+            d={one.d}
+            pathLength={1}
+            className={cn("ln-heat", one.visible && "on", one.hot && "hot", one.onward && "onward")}
+            strokeDasharray={one.heat}
+          />
+        ))}
+        {seen.map((one) => (
+          <g key={one.id}>
+            {/* The whole way to what is worked on stays warm, also while no heat is under way on it. */}
+            <path d={one.d} pathLength={1} className={cn("ln-way", one.st === "run" && "on")} />
+            <path d={one.d} pathLength={1} className={cn("ln-seek", one.seeking && "on")} />
+            <path
+              ref={(el) => {
+                segRefs.current[seekOf(one.id)] = el;
+              }}
+              d={one.d}
+              pathLength={1}
+              className={cn("ln-seek core", one.seeking && "on")}
+            />
+            <path
+              d={one.d}
+              pathLength={1}
+              className={cn("ln-core", one.hot && "on")}
+              strokeDasharray={one.head}
+            />
+          </g>
+        ))}
+      </>
     );
   };
 
   const renderNode = (
     node: LineNodeDef,
     pt: [number, number],
-    where: "under" | "side",
+    where: "under" | "side" | "above",
     kind: "step" | "place",
   ) => {
     const info = states[node.id] ?? { st: "wait" as LineStatus, p: 0 };
     const interactive = canPick(node.id);
-    const side = where === "side";
+    const side = where !== "under";
+    const above = where === "above";
     const k = compact ? 6 : 8;
     const labelText =
       info.st === "wait" && interactiveIds
@@ -228,7 +321,7 @@ export function DeployLine({
         <text
           className="nm"
           x={side ? k + 14 : 0}
-          y={side ? (sub ? -1 : 4.5) : k + 26}
+          y={above ? -10 : side ? (sub ? -1 : 4.5) : k + 26}
           textAnchor={side ? "start" : "middle"}
         >
           {node.name}
@@ -237,7 +330,7 @@ export function DeployLine({
           <text
             className="sub"
             x={side ? k + 14 : 0}
-            y={side ? 15 : k + 44}
+            y={above ? 19 : side ? 15 : k + 44}
             textAnchor={side ? "start" : "middle"}
           >
             {sub}
@@ -269,41 +362,28 @@ export function DeployLine({
             <feGaussianBlur stdDeviation={7} />
           </filter>
         </defs>
-        <g>
-          {steps.map((step, idx) => {
-            const from = g.pts[idx];
-            const to = g.pts[idx + 1] ?? (places.length > 0 ? g.split : from);
-            const info = states[step.id] ?? { st: "wait", p: 0 };
-            return renderSegment(
-              step.id,
-              `M${from[0]} ${from[1]}L${to[0]} ${to[1]}`,
-              info.st,
-              info.p,
-            );
-          })}
-          {places.map((place, idx) => {
-            const info = states[place.id] ?? { st: "wait", p: 0 };
-            return renderSegment(place.id, g.branch(g.pl[idx]), info.st, info.p);
-          })}
-          {loop && loopPath ? (
-            <g className="loop">
-              {renderSegment("__loop__", loopPath.d, loop.p >= 1 ? "done" : "run", loop.p)}
-              <text
-                className="loop-label"
-                x={loopPath.labelX}
-                y={loopPath.labelY}
-                textAnchor="middle"
-              >
-                {loop.text}
-              </text>
-            </g>
-          ) : null}
-        </g>
+        <g>{renderLayers(segments)}</g>
+        {loop && loopPath && loopSegment ? (
+          <g className="loop">
+            {renderLayers([loopSegment])}
+            <text
+              className="loop-label"
+              x={loopPath.labelX}
+              y={loopPath.labelY}
+              textAnchor="middle"
+            >
+              {loop.text}
+            </text>
+          </g>
+        ) : null}
         <g>
           {steps.map((step, idx) =>
             renderNode(step, g.pts[idx], g.tall ? "side" : "under", "step"),
           )}
-          {places.map((place, idx) => renderNode(place, g.pl[idx], "side", "place"))}
+          {places.map((place, idx) =>
+            renderNode(place, g.pl[idx], g.back ? "above" : "side", "place"),
+          )}
+          {g.ends.map((end, idx) => renderNode(after[idx], end, g.tall ? "side" : "under", "step"))}
         </g>
       </svg>
     </div>

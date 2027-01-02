@@ -31,8 +31,9 @@ from dataclasses import dataclass
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..core.deployed import in_aws
+from ..core.deployed import in_aws, still_there
 from ..core.errors import problem
+from ..core.places import place_of
 from .models import (
     ENVIRONMENT_KINDS,
     PROTECTED_KINDS,
@@ -217,8 +218,8 @@ class EnvironmentService:
         on whether anything had ever been deleted. The remaining rows are renumbered in one statement so
         the sequence stays contiguous.
 
-        Its history goes with it, and the audit trail keeps what was done there. What still runs in a cloud account costs
-        money, and nobody could find or remove it any more, so that has to be taken down first.
+        Its history goes with it, and the audit trail keeps what was done there. What still runs could not be found or removed
+        by anybody after that, whether it costs money or not, so it has to be taken down first.
         """
         current = await self._read(session, environment_id=environment_id)
         if await in_aws(session, project_id=current.project_id, environment_id=environment_id):
@@ -226,6 +227,14 @@ class EnvironmentService:
                 "environment-invalid",
                 detail=f"{current.name} has something in your AWS account that costs money. Take it down first, on the page "
                 "of its deployment.",
+            )
+        if left := await still_there(session, environment_id=environment_id):
+            places = list(dict.fromkeys(place.name if (place := place_of(kind)) else kind for kind in left))
+            where = " and ".join([", ".join(places[:-1]), places[-1]] if len(places) > 1 else places)
+            raise problem(
+                "environment-invalid",
+                detail=f"{current.name} is still on {where}. Take it down first, under Deployments on the page of its project, "
+                "or it stays there and nobody finds it again.",
             )
         await session.execute(text("DELETE FROM deployments WHERE environment_id = :id"), {"id": environment_id})
         await session.execute(text("DELETE FROM environments WHERE id = :id"), {"id": environment_id})

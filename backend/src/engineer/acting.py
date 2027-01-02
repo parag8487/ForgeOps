@@ -52,6 +52,18 @@ def block_of(answer: str) -> dict[str, Any] | None:
     return wanted if isinstance(wanted, dict) else None
 
 
+def question_of(answer: str) -> dict[str, Any] | None:
+    """What the engineer has to know before it can go on, with what can be chosen. None when it asks nothing."""
+    wanted = block_of(answer)
+    if wanted is None or not isinstance(wanted.get("options"), list) or wanted.get("steps"):
+        return None
+    options = list(dict.fromkeys(str(one).strip()[:160] for one in wanted["options"] if str(one).strip()))[:6]
+    asked = str(wanted.get("question") or "").strip()[:300]
+    return (
+        {"ask": asked, "options": options, "many": wanted.get("many") is True} if asked and len(options) > 1 else None
+    )
+
+
 _ONLY_RANDOM: Final = re.compile(
     r"SECRET|PASSW(?:OR)?D|SALT|PEPPER|SIGNING|ENCRYPTION|SESSION|JWT|(?:^|_)APP_KEY$", re.I
 )

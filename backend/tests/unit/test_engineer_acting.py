@@ -18,10 +18,15 @@ from src.engineer.catalogue import (
     goes_further,
     held_against,
     how_to_act,
+    meant_by_name,
     step,
+    taken_from_github,
+    way_said,
     with_what_it_needs,
 )
+from src.engineer.right_now import HOW_IT_WORKS
 from src.engineer.solving import NewStep, Rescue, Word, known_remedy, rescue_problems
+from src.engineer.website import PAGES, PARTS
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -316,3 +321,168 @@ def test_another_place_than_the_agreed_one_is_asked_about() -> None:
     agreed = [step("deploy", {"where": "aws"})]
     assert goes_further([step("deploy", {"where": "aws", "wish": "smaller"})], agreed) == []
     assert goes_further([step("store_placeholders"), step("deploy", {"where": "vercel"})], agreed)
+
+
+# ─── what the owner said on 2 January 2027 ────────────────────────────────────
+
+WANTED = (
+    "I want to deploy my portfolio named projject from githubrepo deployed on my docker vercel, and deploy it to AWS and, and "
+    "deploy it to Cloudflare Pages,, and push it to GitHub as private repo named testing on portfolio\n"
+    r"also in my pc at this path C:\Users\me\Downloads\New folder"
+)
+THEIRS = ["me/testing-on-portfolio", "me/Portfolio", "me/shop", "me/shop-old"]
+NEW_FOLDER = r"C:\Users\me\Downloads\New folder"
+
+
+def test_a_project_on_github_is_taken_from_there_and_not_made_of_an_empty_folder() -> None:
+    """The model had heard "named projject" and a folder, and made an empty project of that name in it."""
+    steps = [
+        step("add_project", {"name": "projject", "folder": NEW_FOLDER}),
+        step("deploy", {"where": "vercel", "repository": "testing", "visibility": "private"}),
+    ]
+    assert taken_from_github(WANTED, steps, THEIRS) is True
+    assert held_against(WANTED, steps) == []
+    assert [one["label"] for one in steps] == [
+        f"Get me/Portfolio from GitHub into {NEW_FOLDER}",
+        "Deploy it to this computer, with Docker, Vercel, Cloudflare Pages, GitHub and AWS (repository 'testing-on-portfolio')",
+    ]
+
+
+def test_a_correction_is_read_together_with_what_it_corrects() -> None:
+    """The model had answered it with a new repository, and with a deployment of the folder that was empty."""
+    steps = [
+        step("make_repository", {"name": "testing on portfolio", "visibility": "private"}),
+        step("deploy", {"where": "this computer, vercel, cloudflare, github, aws", "repository": "Portfolio"}),
+    ]
+    both = f"{WANTED}\nthe repo is oo github named Portfolio"
+    assert taken_from_github(both, steps, THEIRS, empty_folder=NEW_FOLDER) is True
+    assert held_against(both, steps) == []
+    assert [one["do"] for one in steps] == ["add_project", "deploy"], "the deployment makes the repository itself"
+    assert steps[0]["args"] == {"repository": "me/Portfolio", "folder": NEW_FOLDER}
+    assert steps[1]["args"]["repository"] == "testing-on-portfolio", "not the one the project comes from"
+
+
+def test_when_it_is_not_certain_which_repository_they_choose_and_nothing_else_is_touched() -> None:
+    def after(sentence: str, *steps: Any, here: str = "") -> list[dict[str, Any]]:
+        made = list(steps)
+        taken_from_github(sentence, made, THEIRS, here=here)
+        return made
+
+    [add, _] = after("deploy the weather station from my github to vercel", step("deploy", {"where": "vercel"}))
+    assert add["kept"]["repositories"] == THEIRS and add["kept"]["some_fit"] is False
+    # It is right already, it is the project that is open, or GitHub is only where it goes.
+    right = step("add_project", {"repository": "me/shop"})
+    assert after("get the shop from github", right) == [right]
+    assert len(after("deploy the portfolio from github", step("deploy"), here="me/portfolio")) == 1
+    assert len(after("push it to github", step("deploy", {"where": "github"}))) == 1
+    assert len(after("get the shop from github", step("use_project", {"project": "shop"}), step("deploy"))) == 2
+    # A folder ends where the sentence goes on.
+    [with_folder, _] = after(r"clone portfolio from github into C:\work\my shop and deploy it", step("deploy"))
+    assert with_folder["args"] == {"repository": "me/Portfolio", "folder": r"C:\work\my shop"}
+
+
+@pytest.mark.parametrize(
+    ("said", "way"),
+    [
+        ("deploy it to vercel step by step", "step by step"),
+        ("do it step-by-step so I can see each one", "step by step"),
+        ("deploy it in automatic mode", "automatic"),
+        ("just do it all by yourself", "automatic"),
+        ("automatic, not step by step", "automatic"),
+        ("deploy it to vercel", ""),
+        ("explain step by step and automatic", ""),
+    ],
+)
+def test_the_way_they_want_to_go_is_heard(said: str, way: str) -> None:
+    assert way_said(said) == way
+    deploy = [step("deploy", {"where": "vercel"})]
+    held_against(said, deploy)
+    assert deploy[0]["args"].get("mode", "") == way
+
+
+def test_looking_once_more_is_no_answer_to_an_error_that_came_before() -> None:
+    """It read the same empty folder three times."""
+    empty = {"code": "not-read", "error": "No files were found in C:/x.", "remedy": "thinking"}
+    first, second = step("deploy") | {"tries": [empty]}, step("read_project") | {"tries": [empty]}
+    again = Rescue(cause="nothing is there", say="I look again.", solvable=True, steps=[NewStep(do="read_project")])
+    assert "exactly this error" in " ".join(rescue_problems(again, second, [first, second]))
+    other = Rescue(
+        cause="nothing is there", say="I get it.", solvable=True,
+        steps=[NewStep(do="add_project", words=[Word(name="repository", value="me/shop")])],
+    )  # fmt: skip
+    assert rescue_problems(other, second, [first, second]) == []
+
+
+def test_the_engineer_knows_every_page_of_the_website() -> None:
+    menu = (ROOT / "frontend/components/layout/nav-routes.ts").read_text(encoding="utf-8")
+    known = {page.path.split("?")[0]: page for page in PAGES}
+    in_the_menu = dict(re.findall(r'href: "([^"]+)",\s*label: "([^"]+)"', menu))
+    assert len(in_the_menu) > 15 and in_the_menu.keys() <= known.keys(), in_the_menu.keys() - known.keys()
+    for path, page in known.items():
+        if "{" not in path:
+            folder = ROOT / "frontend/app/(shell)" / path.strip("/")
+            assert (folder / "page.tsx").exists(), f"there is no page {path}"
+        assert page.area in {"Dashboard", "Deploy", "Deployments", "Projects", "Approvals", "Settings"}
+    page = (ROOT / "frontend/app/(shell)/projects/[projectId]/page.tsx").read_text(encoding="utf-8")
+    assert list(PARTS) == re.findall(r'\{ id: "(\w+)", label:', page)
+    assert all(f"`{one.word}`" in HOW_IT_WORKS for one in PAGES)
+
+
+MINE = [
+    "me/testing-on-portfolio", "me/Portfolio", "me/Code_review_platform", "me/ForgeOps", "me/diet-diary", "me/chat-server",
+    "me/chat-client", "me/Zk-Vault", "me/paisasmart", "me/MERN-Ecommerce", "me/resume-builder-v2",
+]  # fmt: skip
+CHOOSE = "Get your project from GitHub"
+
+
+@pytest.mark.parametrize(
+    ("said", "first", "where", "repository"),
+    [
+        ("deploy this to vercel", None, "vercel", None),
+        ("deploy the shop to vercel", None, "vercel", None),
+        ("deploy diet diary to vercel", "Go to the project 'diet-diary'", "vercel", None),
+        ("deploy my portfolio on vercel", "Get me/Portfolio from GitHub", "vercel", None),
+        ("deploy my repo Portfolio to aws", "Get me/Portfolio from GitHub", "aws", None),
+        (r"take zkvault from my github, put it in D:\work and run it in docker",
+         r"Get me/Zk-Vault from GitHub into D:\work", "this computer", None),
+        ("can u deploy code review platform repo from github to my pc and cloudflare",
+         "Get me/Code_review_platform from GitHub", "this computer, cloudflare", None),
+        ("github repo paisa smart deploy on vercel and push to new repo paisa-copy",
+         "Get me/paisasmart from GitHub", "vercel, github", "paisa-copy"),
+        ("deploy https://github.com/me/MERN-Ecommerce to docker", "Get me/MERN-Ecommerce from GitHub", "this computer", None),
+        ("deploy https://github.com/facebook/react to docker", "Get facebook/react from GitHub", "this computer", None),
+        ("deploy the ecommerce one from github, dont put it on vercel, only docker", CHOOSE, "this computer", None),
+        ("i want my chat app from github on my laptop", CHOOSE, "this computer", None),
+        ("push this project to github as public repo named my cool app", None, "github", "my-cool-app"),
+        ("create a github repo called demo and push the project there", None, "github", "demo"),
+        (r"deploy resume builder from github into C:\Users\me\My Projects\resume then to vercel",
+         r"Get me/resume-builder-v2 from GitHub into C:\Users\me\My Projects\resume", "vercel", None),
+        ("portfolio github se deploy karo vercel pe", "Get me/Portfolio from GitHub", "vercel", None),
+        ("Deploy forgeops from github repo to vercel and my pc, name the new repo forgeops-live",
+         "Get me/ForgeOps from GitHub", "this computer, vercel, github", "forgeops-live"),
+        ("deploy portfolio (github) to docker + vercel", "Get me/Portfolio from GitHub", "this computer, vercel", None),
+        ("fetch the repo named testing on portfolio from github and deploy it to vercel",
+         "Get me/testing-on-portfolio from GitHub", "vercel", None),
+    ],
+)  # fmt: skip
+def test_what_people_say_becomes_what_they_mean(
+    said: str, first: str | None, where: str, repository: str | None
+) -> None:
+    steps = [step("deploy")]
+    projects = ["Shop", "e2e-fixture", "Test project 1", "diet-diary"]
+    _ = taken_from_github(said, steps, MINE) or meant_by_name(said, steps, projects, "Shop", MINE)
+    assert held_against(said, steps) == []
+    assert [one["label"] for one in steps[:-1]] == ([first] if first else [])
+    assert (steps[-1]["args"].get("where", ""), steps[-1]["args"].get("repository")) == (where, repository)
+
+
+def test_what_was_said_last_puts_right_what_was_said_before() -> None:
+    deploy = [step("deploy")]
+    held_against(f"{WANTED}\nno not aws, and do it step by step", deploy)
+    assert deploy[0]["args"]["where"] == "this computer, vercel, cloudflare, github"
+    assert deploy[0]["args"]["mode"] == "step by step" and deploy[0]["args"]["repository"] == "testing-on-portfolio"
+    held_against(f"{WANTED}\nstep by step\nno, automatic\nname the new repo folio-live", again := [step("deploy")])
+    assert (again[0]["args"]["mode"], again[0]["args"]["repository"]) == ("automatic", "folio-live")
+    other = [step("deploy")]
+    taken_from_github(f"{WANTED}\nno, I mean the diet diary from github", other, MINE)
+    assert other[0]["args"]["repository"] == "me/diet-diary"

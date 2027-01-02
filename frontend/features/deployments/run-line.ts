@@ -40,7 +40,10 @@ export function shortStageLabel(stageName: string, title: string): string {
 
 export interface RunLineModel {
   stages: StagePublicResponse[];
+  /** What happens before anything is delivered. */
   trunkDefs: LineNodeDef[];
+  /** What happens once it was delivered, such as looking at whether it runs. */
+  afterDefs: LineNodeDef[];
   placeDefs: LineNodeDef[];
   lineStates: Record<string, LineNodeState>;
   loopState: LineLoopState | null;
@@ -62,13 +65,18 @@ export function buildRunLineModel(
   const placeStageNames = new Set((run.places ?? []).map((p) => p.stage));
   const trunkStages = stages.filter((s) => !placeStageNames.has(s.stage_name));
 
-  const trunkDefs: LineNodeDef[] = trunkStages.map((s) => ({
+  const stageDefs: LineNodeDef[] = trunkStages.map((s) => ({
     id: s.stage_name,
     name: shortStageLabel(s.stage_name, stageTitle(s.stage_name, steps)),
   }));
+  const firstPlace = Math.min(
+    ...stages.filter((s) => placeStageNames.has(s.stage_name)).map((s) => s.position),
+  );
+  const trunkDefs = stageDefs.filter((_, i) => trunkStages[i].position < firstPlace);
+  const afterDefs = stageDefs.filter((_, i) => trunkStages[i].position >= firstPlace);
   const placeDefs: LineNodeDef[] = (run.places ?? []).map((p) => ({
     id: p.stage,
-    name: p.place,
+    name: p.place.charAt(0).toUpperCase() + p.place.slice(1),
   }));
 
   const lineStates: Record<string, LineNodeState> = {};
@@ -109,9 +117,9 @@ export function buildRunLineModel(
   }
 
   const g8 = (run.gates ?? []).find((g) => g.id === "G8");
-  const loopState = computeRepairLoop(run, trunkStages, trunkDefs, repairs, g8?.status);
+  const loopState = computeRepairLoop(run, trunkStages, stageDefs, repairs, g8?.status);
 
-  return { stages, trunkDefs, placeDefs, lineStates, loopState };
+  return { stages, trunkDefs, afterDefs, placeDefs, lineStates, loopState };
 }
 
 function computeRepairLoop(

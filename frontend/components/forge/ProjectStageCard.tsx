@@ -11,6 +11,8 @@ import { ForgeSurface, type ForgeSurfaceHandle } from "./ForgeSurface";
 export interface ProjectLane {
   id: string;
   name: string;
+  /** What tells it from another lane of the same name, such as its environment. */
+  detail?: string;
   address: string | null;
   status: string;
   removes?: boolean;
@@ -157,7 +159,12 @@ function Lane({
     <>
       <span className="min-w-0">
         <strong className="block truncate text-[1.2rem] font-medium tracking-[-0.025em] text-stage-ink">
-          {lane.name}
+          {lane.name}{" "}
+          {lane.detail ? (
+            <small className="ml-2 text-[0.85rem] font-normal tracking-normal text-stage-ink-2">
+              {lane.detail}
+            </small>
+          ) : null}
         </strong>
         {lane.address ? (
           <span className="fg-mono block truncate text-stage-ink-2">{lane.address}</span>

@@ -547,9 +547,7 @@ describe("everything that runs", () => {
     const live = screen.getByTestId("place-Shop-live");
     expect(live).toHaveTextContent("Run it on AWS, in eu-central-1 of The shop");
     expect(live).toHaveTextContent("The newest change: waits for your yes");
-    expect(screen.getByTestId("place-Shop-here")).toHaveTextContent(
-      "Run it here, on your computer",
-    );
+    expect(screen.getByTestId("place-Shop-here")).toHaveTextContent("This computerhere");
     const blog = screen.getByTestId("place-Blog-live");
     expect(blog).toHaveTextContent("Taken down");
     expect(blog).not.toHaveTextContent("a month");

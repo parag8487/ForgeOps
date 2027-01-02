@@ -50,6 +50,132 @@ def repository_meant(said: str, names: Sequence[str]) -> Meant:
     return Meant(possible[0] if certain else "", possible)
 
 
+# ─── in a whole sentence ──────────────────────────────────────────────────────
+
+#: The name of the place, with the slips people make in it.
+_HUB: Final = r"g[it]{1,2}[\s-]?h[iu]b"
+#: What goes to GitHub, from "to" on: where it is sent, and under which name. It says nothing about where it comes from.
+_SENT: Final = re.compile(
+    rf"\b(?:push|publish|upload|commit)\w*\b(?P<a>[^\n]{{0,80}}?(?:{_HUB}|\brepo(?:sitory)?\b)[^\n,;]*)"
+    rf"|\b(?:deploy|send|put|save|store|deliver)\w*\b(?:(?!\b(?:deploy|push|from)\w*\b)[^\n;]){{0,120}}?"
+    rf"(?P<b>\b(?:to|into|onto)\b(?:(?!\b(?:from|on|in|is|which|that)\b)[^\n;]){{0,60}}?{_HUB}[^\n,;]*)"
+    rf"|(?P<c>\b(?:create|make)\b[^\n,;]{{0,40}}\brepo[^\n,;]*)"
+    rf"|(?P<d>\b{_HUB}\s+as\s+(?:an?\s+)?(?:(?:new|private|public)\s+)*repo[^\n,;]*)",
+    re.I,
+)
+_FROM: Final = re.compile(
+    rf"\bfrom\s+(?:(?:my|the|our|a|private|public)\s+)*{_HUB}"
+    rf"|\b(?:is|are|its|it's|lies|stands)\s+(?:\w{{1,3}}\s+){{0,2}}{_HUB}"
+    rf"|\b(?:clone|fetch|get|take|pull|download|import|use)\b[^\n]{{0,80}}\b{_HUB}"
+    rf"|\b(?:clone)\b|\b{_HUB}\s*(?:repo|project)|https?://github\.com/|\(\s*(?:on\s+)?{_HUB}\s*\)"
+    # "github se deploy karo", "github pe hai": the owner's other language.
+    rf"|\b{_HUB}\s+(?:se|wal[aei]|(?:pe|par|mein|me)\s+h(?:ai|e))\b",
+    re.I,
+)
+#: Somebody's repository by its address, theirs or another person's.
+_ADDRESS: Final = re.compile(r"github\.com[/:]([A-Za-z0-9][\w.-]*/[\w.-]*\w)", re.I)
+#: "push to new repo shop-copy", "name the new repo shop-live": the name alone, without "named".
+_RIGHT_BEHIND: Final = re.compile(
+    r"(?:\bto\s+(?:an?\s+|my\s+|the\s+)?(?:(?:new|private|public)\s+)+repo(?:sitory)?|\bname\s+(?:the\s+|my\s+)?(?:new\s+)?repo(?:sitory)?)"
+    r"\s+(?!(?:named|called|by|with|as|and|on|in|for|from|to)\b)[\"'`]?(?P<name>[A-Za-z0-9][\w.-]*\w)",
+    re.I,
+)
+_NAMED: Final = re.compile(
+    r"\b(?:named|called|by the name(?:\s+of)?|with the name(?:\s+of)?)\s+(?:as\s+)?[\"'`]?(?P<name>[A-Za-z0-9][^\"'`\n,;]*)",
+    re.I,
+)
+#: Where a name of several words ends and the sentence goes on.
+_GOES_ON: Final = re.compile(
+    r"\.(?:\s|$)|\s+(?:and|then|also|with|but|plus|using|so|please|for|which|that|after|before)\b", re.I
+)
+_PATH: Final = re.compile(r"\b[A-Za-z]:[\\/][^\n]*|(?<![\w.:/])[~/](?:[\w.-]+/)+[\w.-]+")
+#: Said in nearly every sentence about a deployment. A repository of this name is one of several that could be meant.
+_IN_EVERY_SENTENCE: Final = _ABOUT_ALL | frozenset(
+    "docker vercel aws amazon cloudflare pages kubernetes deploy deployment test testing demo web site website server client api "
+    "new private public folder path pc computer local data backend frontend values cloud".split()
+)
+#: How well a part of a sentence has to fit a name, to have been meant as that name.
+_SAID: Final = 0.8
+
+
+#: What is left of "deploy it on my pc please" when the places are taken out of it: nothing that could be a name.
+_ONLY_GRAMMAR: Final = _IN_EVERY_SENTENCE | frozenset(
+    "i we you u it its it's this that these those them me us is are be am to on in at of for with and or but so as by into onto up "
+    "then now again please can could would will want wants need like let lets do does dont don t s just also all everything every "
+    "here there where which what how if when run runs start make put get take bring show try go going push send step steps each "
+    "automatic automatically manual once more same different instead only not no yes ok okay hey hi thanks live online version "
+    "container containers image computer's laptop machine real thing something first second last".split()
+)
+
+
+def could_name_one(sentence: str) -> bool:
+    """Whether a sentence has any word that may be the name of a project. Without one nobody has to look at GitHub for it."""
+    return not _ONLY_GRAMMAR.issuperset(_words(_PATH.sub(" ", _without_what_is_sent(sentence))))
+
+
+def comes_from_github(sentence: str) -> bool:
+    """Whether somebody says that their project is on GitHub, and not only that it is to be sent there."""
+    return bool(_FROM.search(_without_what_is_sent(sentence)))
+
+
+def repositories_said(sentence: str, names: Sequence[str]) -> Meant:
+    """Which of somebody's repositories a whole sentence is about."""
+    plain = _without_what_is_sent(sentence)
+    for name in names:
+        if re.search(rf"(?<![\w.-]){re.escape(name)}(?:\.git)?(?![\w-])", plain, re.I):
+            return Meant(name, (name,))
+    words = _words(_PATH.sub(" ", plain))
+    parts = [words[at : at + size] for size in range(1, 6) for at in range(len(words) - size + 1)]
+    parts = [part for part in parts if not _IN_EVERY_SENTENCE.issuperset(part)]
+    best = {name: max((_fits(part, _words(_short(name))) for part in parts), default=0.0) for name in names}
+    sure = [set(_words(_short(name))) for name in names if best[name] >= _SAID]
+    # "Testing on portfolio" says the word "portfolio" too, and means the longer name.
+    near = (n for n in names if best[n] >= 0.5 and not any(set(_words(_short(n))) < other for other in sure))
+    ranked = sorted(near, key=lambda name: -best[name])
+    if not ranked:
+        return Meant()
+    first = best[ranked[0]]
+    certain = first >= _SAID and (len(ranked) == 1 or best[ranked[1]] <= first - _NEAR)
+    return Meant(ranked[0] if certain else "", tuple(ranked[:6]))
+
+
+def new_repository_said(sentence: str) -> str:
+    """The name somebody wants for the repository their project is sent to, the way GitHub writes it. Empty when they gave none."""
+    for line in reversed(sentence.split("\n")):  # what they said last puts right what they said before
+        for sent in _SENT.finditer(line):
+            if found := _NAMED.search(sent.group(0)):
+                return repository_slug(_GOES_ON.split(found["name"], maxsplit=1)[0])
+        if behind := _RIGHT_BEHIND.search(line):
+            return repository_slug(behind["name"])
+    return ""
+
+
+def goes_to_github(sentence: str) -> bool:
+    """Whether they want it sent to GitHub. Its name alone, or an address, may only say where the project is."""
+    return bool(_SENT.search(sentence) or _RIGHT_BEHIND.search(sentence)) or (
+        re.search(_HUB, sentence, re.I) is not None and not comes_from_github(sentence)
+    )
+
+
+def address_said(sentence: str) -> str:
+    """`owner/name` of an address on GitHub in the sentence."""
+    found = _ADDRESS.search(sentence)
+    return found.group(1).removesuffix(".git") if found else ""
+
+
+def repository_slug(name: str) -> str:
+    """A name as GitHub keeps it. It makes a hyphen of everything else, and whoever looks for the name has to know that."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", name.strip()).strip("-")[:100]
+
+
+def _without_what_is_sent(sentence: str) -> str:
+    def rest(found: re.Match[str]) -> str:
+        sent = next(part for part in found.groups() if part is not None)
+        return found.group(0).removesuffix(sent) + " "
+
+    return _SENT.sub(rest, sentence)
+
+
 def _short(name: str) -> str:
     return name.rpartition("/")[2]
 
@@ -76,4 +202,14 @@ def _alike(one: str, other: str) -> bool:
     return one == other or (min(len(one), len(other)) >= 4 and SequenceMatcher(None, one, other).ratio() >= 0.8)
 
 
-__all__ = ["Meant", "repository_meant"]
+__all__ = [
+    "Meant",
+    "address_said",
+    "comes_from_github",
+    "could_name_one",
+    "goes_to_github",
+    "new_repository_said",
+    "repositories_said",
+    "repository_meant",
+    "repository_slug",
+]

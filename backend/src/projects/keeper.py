@@ -21,9 +21,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.models import UserRole
 from ..auth.principal import Principal
+from ..core.agent_presence import connected_sql
 from ..core.db import apply_tenant_context
 from ..core.errors import ProblemException, problem
-from ..core.project_source import CONNECTED_SECONDS, FOLDER_MISSING
+from ..core.project_source import FOLDER_MISSING
 from ..integrations.github_link import GitHubLinkError, GitHubLinkNotFoundError
 
 logger = logging.getLogger(__name__)
@@ -37,8 +38,7 @@ _DUE: Final = (
     "SELECT p.id, p.settings ->> 'read_due' AS read_for, (SELECT array_agg(a.id) FROM agent_devices a WHERE a.project_id = p.id "
     "AND a.status = 'active') AS devices, (SELECT e.actor_user_id FROM audit_events e WHERE e.project_id = p.id "
     "AND e.action = 'project_imported' ORDER BY e.seq LIMIT 1) AS made_by FROM projects p WHERE p.archived_at IS NULL "
-    "AND EXISTS (SELECT 1 FROM agent_devices a WHERE a.project_id = p.id AND a.status = 'active' "
-    "AND a.last_seen > now() - make_interval(secs => :connected)) "
+    f"AND EXISTS (SELECT 1 FROM agent_devices a WHERE a.project_id = p.id AND {connected_sql('a')}) "
     "AND (p.settings ->> 'read_due' IS NOT NULL OR (p.settings ->> 'clone_state' = 'awaiting_clone' "
     "AND NOT EXISTS (SELECT 1 FROM file_tree f WHERE f.project_id = p.id) "
     "AND NOT EXISTS (SELECT 1 FROM change_sets c WHERE c.project_id = p.id AND c.operation = 'repository.clone' "
@@ -206,7 +206,7 @@ class ProjectKeeper:
         """Start what is due, each piece on its own. Of several servers one does it. Returns how many were started."""
         async with self._sessionmaker() as session:
             await apply_tenant_context(session)
-            due = (await session.execute(text(_DUE), {"connected": CONNECTED_SECONDS})).all()
+            due = (await session.execute(text(_DUE))).all()
         started = 0
         for row in due:
             if not any([await self._live(device) for device in row.devices or ()]):

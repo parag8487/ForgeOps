@@ -48,7 +48,7 @@ your installation. Models on your own computer can be switched on, but are too s
 |            |                                                                                                             |
 | :--------- | :---------------------------------------------------------------------------------------------------------- |
 | Languages  | Python (FastAPI), TypeScript (Next.js 16 / React 19), Go agent, Rego policies                               |
-| Test suite | 316 Python, 142 Go and 82 frontend test files, plus mutation testing                                        |
+| Test suite | 319 Python, 142 Go and 84 frontend test files, plus mutation testing                                        |
 | CI         | 5 GitHub Actions workflows: CI, end-to-end, Kubernetes, mutation, signed release                            |
 | Policies   | 7 Rego policy modules and 6 Cerbos resource policies, with their own tests                                  |
 | Services   | 11 containers by default: PostgreSQL + pgvector, Redis, OPA, Cerbos, Authentik, Inngest and ForgeOps itself |

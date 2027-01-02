@@ -19,7 +19,7 @@
  */
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -218,12 +218,12 @@ describe("the Docker dashboard", () => {
     await screen.findByTestId("docker-containers");
     await userEvent.click(screen.getByTestId("docker-stats-toggle"));
     await waitFor(() => {
-      expect(get).toHaveBeenCalledWith("/projects/p1/docker/inventory?stats=true");
+      expect(get).toHaveBeenCalledWith("/projects/p1/docker/inventory?stats=true&own=true");
     });
     // THE STATLESS CALL IS STILL THE OTHER CALL. One key for both would serve every-figure-null to the
     // panel that asked to measure — and it must SAY stats=false rather than omit the parameter, because
     // the endpoint samples by default and an omitted parameter would mean the expensive call anyway.
-    expect(get).toHaveBeenCalledWith("/projects/p1/docker/inventory?stats=false");
+    expect(get).toHaveBeenCalledWith("/projects/p1/docker/inventory?stats=false&own=true");
   });
 
   it("reports a governance outcome for an action rather than a result", async () => {
@@ -243,7 +243,7 @@ describe("the Docker dashboard", () => {
   });
 
   it("asks before the irreversible action and not before the reversible ones", async () => {
-    get.mockResolvedValue(dockerInventory({ containers: [container()] }));
+    get.mockResolvedValue(dockerInventory({ containers: [container({ state: "exited" })] }));
     post.mockResolvedValue({ change_set_id: "cs-1", status: "approved", outcome: "applying" });
     mount(<DockerDashboard projectId="p1" />);
 
@@ -336,6 +336,56 @@ describe("the Docker dashboard", () => {
     });
     const body = post.mock.calls[0][1] as Record<string, unknown>;
     expect(Object.keys(body)).not.toContain("registry_secret");
+  });
+
+  it("takes the whole deployment down when one of its containers is removed", async () => {
+    const mine = container({ deployment: { id: "d-1", environment: "live" } });
+    get.mockResolvedValue(dockerInventory({ containers: [mine] }));
+    post.mockResolvedValue({ deployment: { id: "d-2" } });
+    mount(<DockerDashboard projectId="p1" />);
+    await userEvent.click(await screen.findByTestId("docker-remove-api"));
+    await userEvent.click(screen.getByTestId("docker-remove-yes-api"));
+    expect(post).toHaveBeenCalledWith("/projects/p1/deployments/d-1/take-down", {
+      confirm: "live",
+    });
+    expect(await screen.findByTestId("docker-last-outcome")).toHaveTextContent("taken down");
+  });
+
+  it("stops a container that nobody deployed before it is removed", async () => {
+    get.mockResolvedValue(dockerInventory({ containers: [container({ deployment: null })] }));
+    post.mockResolvedValue({ change_set_id: "cs-1", status: "approved", outcome: "applying" });
+    mount(<DockerDashboard projectId="p1" />);
+    await userEvent.click(await screen.findByTestId("docker-remove-api"));
+    expect(screen.getByTestId("docker-remove-confirm-api")).toHaveTextContent("Stop it first");
+    await userEvent.click(screen.getByTestId("docker-remove-yes-api"));
+    expect(post).toHaveBeenCalledWith("/projects/p1/docker/containers/actions", {
+      action: "stop",
+      container: "api",
+    });
+  });
+
+  it("leads to the port, without the digits of the address before it", async () => {
+    const ports = "0.0.0.0:4173->80/tcp, [::]:4173->80/tcp";
+    get.mockResolvedValue(dockerInventory({ containers: [container({ ports })] }));
+    mount(<DockerDashboard projectId="p1" />);
+    const link = within(await screen.findByTestId("docker-ports-api")).getByRole("link");
+    expect(link).toHaveAttribute("href", "http://localhost:4173");
+  });
+
+  it("says why it did not work on the computer, and not only that it was sent", async () => {
+    get.mockImplementation((path: string) =>
+      Promise.resolve(
+        path.includes("/cloud/actions/")
+          ? { ended: true, worked: false, result: { error: "the container is running" } }
+          : dockerInventory({ containers: [container()] }),
+      ),
+    );
+    post.mockResolvedValue({ change_set_id: "cs-1", status: "approved", outcome: "applying" });
+    mount(<DockerDashboard projectId="p1" />);
+    await userEvent.click(await screen.findByTestId("docker-restart-api"));
+    expect(
+      await screen.findByText(/the container is running/, {}, { timeout: 3000 }),
+    ).toBeVisible();
   });
 
   it("distinguishes an empty host from an unreachable one in words", async () => {

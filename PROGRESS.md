@@ -8,6 +8,32 @@ commit as the work it describes, so a fresh clone answers "where are we?" withou
 history. Task statuses are exactly `done`, `in-progress` or `pending`; phase statuses are
 exactly `completed`, `in-progress`, `not-started` or `blocked`.
 
+### 2027-01-02: what the first real use of the new pages showed
+
+Not released and not on `main` yet. The owner deployed one project to several places and reported what went wrong.
+
+- **The engineer understands what is meant** (`core/repository_names.py`, `engineer/catalogue.py`, `engineer/job_routes.py`). "My
+  portfolio from GitHub" had become an empty project. It looks on GitHub first, a correction is read together with the request before
+  it, the last word about a place counts ("no, not AWS"), and both ways, "Automatic" and "Step by step", are carried out by it.
+- **It asks with options when it is not sure.** A question of its own has a button for each answer, several can be ticked where several
+  can be true, and what was said before still counts. Nobody said where: it asks, with your own computer ticked already.
+- **It knows every page** (`engineer/website.py`), and a test compares that list with the menu.
+- **While a deployment runs, the page belongs to the deployment.** The engineer is one line in the corner. It comes forward only when
+  something has to be pressed or agreed to, and steps back afterwards. It no longer makes the page narrower.
+- **The mouse presses where it is.** It had pressed before it arrived; 41 of 41 measured presses are on their place.
+- **The agent is not called disconnected any more while it is connected** (`core/agent_presence.py`, migration 0047). One rule instead
+  of five limits, two of them as short as the time between two reports. An old connection no longer takes the new one with it.
+- **A project shows every place it is at.** Its card had one line for each environment, so the newest place hid the others. The tab
+  **Deployments** lists each with its address, and each can be taken down there.
+- **Nothing that still runs loses its record.** Deleting an environment had erased the records of three places that went on running.
+  Now it is refused and says where something still is, and deleting a project is refused for containers too. Two places made from the
+  same file are no longer taken for one: removing a container had counted as removing the website.
+- **A project shows its own containers only** (`hostops/own.py`). The whole computer had been listed, ForgeOps itself included, with a
+  button to remove each. Removing one takes its deployment down, and the page says how an action ended and not only that it was sent.
+- **Taking something down removes its images as well** (agent, in the next release).
+- **The line of a deployment** keeps its names inside the card, draws "Verify" after the places, and is painted in layers, so a waiting
+  way never cuts through one that glows. A finished step glides to its end, and nothing moves aside when a time gets longer.
+
 ### 2026-12-31: the whole interface, built again
 
 - **Six areas instead of a list of seventeen pages** (`components/layout/nav-routes.ts`): Dashboard, Deploy, Deployments, Projects,

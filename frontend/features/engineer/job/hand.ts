@@ -156,10 +156,38 @@ function goTo(place: Place, typed?: HTMLElement): void {
   }
 }
 
+/** Where the point of the arrow really is at this moment, and where it is going to. */
+function wayLeft(mouse: HTMLElement): number {
+  const at = /matrix\(([^)]+)\)/.exec(window.getComputedStyle(mouse).transform)?.[1].split(",");
+  const to = /translate\(([-\d.]+)px, ([-\d.]+)px\)/.exec(mouse.style.transform);
+  if (!at || !to) return 0;
+  return Math.hypot(Number(at[4]) - Number(to[1]), Number(at[5]) - Number(to[2]));
+}
+
+/**
+ * Waits until the arrow has arrived. It once pressed after a fixed time, and on a long way, or while the page was busy, the
+ * press was seen where nothing was. A page that is still loading moves its fields, so the place is looked at again.
+ */
+async function arrive(place: Place, pace: number): Promise<void> {
+  if (pace <= 0) return goTo(place);
+  const { mouse } = theHand();
+  for (let looks = 0; looks < 90; looks += 1) {
+    // What is above it may only have been loaded now and push it away, and a long page scrolls for longer than one waits.
+    const box = place()?.getBoundingClientRect();
+    if (looks > 12 && box && (box.bottom < 0 || box.top > window.innerHeight))
+      place()?.scrollIntoView({ block: "center", behavior: "auto" });
+    goTo(place);
+    await pause(16);
+    if (wayLeft(mouse) < 1.5) return;
+  }
+}
+
 async function travel(place: Place, pace: number): Promise<void> {
   const top = () => place()?.getBoundingClientRect().top ?? 0;
   const box = place()?.getBoundingClientRect();
   if (!box) return;
+  // Many places go by faster, and then the arrow has to be faster too.
+  theHand().root.style.setProperty("--travel", `${Math.round(TRAVEL_MS * pace)}ms`);
   if (box.top < 60 || box.bottom > window.innerHeight - 40) {
     place()?.scrollIntoView({ block: "center", behavior: pace > 0 ? "smooth" : "auto" });
     // The mouse arrives when the page has stopped moving.
@@ -169,17 +197,24 @@ async function travel(place: Place, pace: number): Promise<void> {
       await pause(45);
     }
   }
-  goTo(place);
-  await pause(TRAVEL_MS * pace);
-  goTo(place);
+  await arrive(place, pace);
 }
 
-async function press(pace: number): Promise<void> {
+/** What is pressed shows it itself, as a button does under a finger. A form the engineer does not fill in would look dead. */
+function pressed(place: HTMLElement | null, ms: number): void {
+  const button = place?.closest<HTMLElement>("button, a, label, summary, [role=radio]");
+  if (!button) return;
+  button.dataset.engineerPress = "";
+  setTimeout(() => delete button.dataset.engineerPress, ms);
+}
+
+async function press(pace: number, place?: Place): Promise<void> {
   if (pace <= 0) return;
   const { root, arrow, mouse } = theHand();
   const wave = make("div", "engineer-wave", root);
   wave.style.transform = mouse.style.transform;
   arrow.dataset.down = "true";
+  pressed(place?.() ?? null, PRESS_MS * pace + 220);
   await pause(PRESS_MS * pace);
   delete arrow.dataset.down;
   setTimeout(() => wave.remove(), 450);
@@ -227,8 +262,9 @@ export async function pressMenu(path: string): Promise<void> {
   const entry = find(`menu:${menuOf(path)}`);
   if (!entry || entry.getClientRects().length === 0) return;
   const pace = still() ? 0 : 1;
-  await travel(() => find(`menu:${menuOf(path)}`), pace);
-  await press(pace);
+  const there = () => find(`menu:${menuOf(path)}`);
+  await travel(there, pace);
+  await press(pace, there);
 }
 
 const isChosen = (option: HTMLElement | null) => option?.querySelector("input")?.checked ?? false;
@@ -262,7 +298,7 @@ export async function point(
     present("Choosing");
     await travel(option, pace);
     if (stop()) return;
-    await press(pace);
+    await press(pace, option);
     option()?.click();
   };
   for (const spot of spots) {
@@ -286,7 +322,7 @@ export async function point(
     await travel(place, pace);
     if (stop()) return;
     if (onlyLooking) continue;
-    await press(pace);
+    await press(pace, place);
     // Like an option, this is really pressed. Nothing is stored by it, and without it the next fields are not there.
     if (spot.at.startsWith("open:")) place()?.click();
     else if (spot.text) await type(place, spot.text, pace);

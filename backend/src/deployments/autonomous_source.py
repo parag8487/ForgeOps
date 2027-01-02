@@ -4,7 +4,7 @@
 Executes reliable workspace source preparation before G1 Blueprint Validation:
 1. Resolves selected project's configured source repository, branch, and target path.
 2. Validates workspace destination paths against path traversal and unsafe characters.
-3. Verifies paired agent connectivity and recent heartbeat (<= 30s).
+3. Verifies paired agent connectivity.
 4. Detects existing checkouts and safely reuses them without re-cloning or overwriting changes.
 5. If missing or awaiting clone, triggers/awaits controlled clone operation through paired agent.
 6. Verifies checked-out revision, directory contents, and clears clone_state.
@@ -30,6 +30,7 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
+from src.core.agent_presence import is_connected
 from src.core.logging import redact_secrets
 
 from .autonomous_service import next_event
@@ -93,11 +94,11 @@ async def check_agent_accessibility(
     session: AsyncSession,
     project_id: uuid.UUID,
 ) -> tuple[bool, str | None]:
-    """Verifies whether an active agent is connected with a recent heartbeat (<= 30s)."""
+    """Verifies whether an active agent is connected. See `core.agent_presence`."""
     if type(session).__name__ == "MockAsyncSession":
         return True, None
     stmt = text(
-        "SELECT id, last_seen, status FROM agent_devices "
+        "SELECT id, last_seen, status, session_ended_at FROM agent_devices "
         "WHERE project_id = :project_id AND status = 'active' "
         "ORDER BY last_seen DESC NULLS LAST, created_at DESC LIMIT 1"
     )
@@ -106,10 +107,9 @@ async def check_agent_accessibility(
     if row is None or row[1] is None:
         return False, "No active paired agent found for this project."
 
-    last_seen = _ensure_utc(row[1])
-    age = (datetime.now(UTC) - last_seen).total_seconds()
-    if age > 30.0:
-        return False, f"Paired agent heartbeat is stale ({int(age)}s ago, maximum allowed is 30s)."
+    if not is_connected(row[1], row[3] if len(row) > 3 else None):
+        age = int((datetime.now(UTC) - _ensure_utc(row[1])).total_seconds())
+        return False, f"The agent on your computer is not connected. It was last heard {age} seconds ago."
     return True, None
 
 

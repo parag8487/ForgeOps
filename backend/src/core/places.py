@@ -12,9 +12,11 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
+from .repository_names import goes_to_github
+
 #: What makes a word part of a refusal: "not to Vercel", "instead of AWS".
 _NOT: Final = re.compile(
-    r"(?:\bnot?\b|\bnever\b|n['’]t\b|\bwithout\b|\binstead of\b|\brather than\b|\bexcept\b|\bno longer\b)[^.,;\n]{0,24}$",
+    r"(?:\bnot?\b|\bnever\b|\b(?:do|does|did|is|are|ca|wo|should|would)n['’]?t\b|\bwithout\b|\binstead of\b|\brather than\b|\bexcept\b|\bno longer\b)[^.,;\n]{0,24}$",
     re.I,
 )
 
@@ -157,10 +159,13 @@ def places_said(sentence: str) -> list[str]:
     """The places somebody wants their project to go to, from their own words, in the order of delivery."""
     found = set()
     for place in PLACES:
-        for match in place.said.finditer(sentence):
-            if not _NOT.search(sentence[: match.start()]):
-                found.add(place.id)
-                break
+        # The last word about a place counts: "to AWS and Vercel", and then "no, not AWS".
+        mentions = list(place.said.finditer(sentence))
+        if mentions and not _NOT.search(sentence[: mentions[-1].start()]):
+            found.add(place.id)
+    # "From my GitHub" and an address there say where the project is, and not that it is to be sent there.
+    if "github" in found and not goes_to_github(sentence):
+        found.discard("github")
     # "A Docker image on AWS" goes to AWS. The word alone means this computer only when nothing else is named with it.
     if "computer" in found and found & {"aws", "kubernetes"} and not _here(sentence):
         found.discard("computer")

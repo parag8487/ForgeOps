@@ -16,6 +16,7 @@ import httpx
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import text
+from src.integrations.github_link import GitHubUserClient, Repository
 
 from tests.support.consultation import as_answered
 
@@ -107,6 +108,7 @@ def looks_again(readiness_app: Any, monkeypatch: pytest.MonkeyPatch) -> list[str
         asked.append(str(project_id))
 
     monkeypatch.setattr(readiness_app.state.project_keeper, "ask_to_read", ask_to_read)
+    _on_github(readiness_app, monkeypatch)  # nothing is there, unless a test says so
     return asked
 
 
@@ -658,3 +660,215 @@ async def test_what_looks_like_a_secret_is_typed_by_the_user(
     done = await browser.run(job)
     assert done["status"] == "done" and "typed-by-hand" not in json.dumps(done)
     assert USER is not None
+
+
+# ─── what the owner said on 2 January 2027 ────────────────────────────────────
+
+WANTED = (
+    "I want to deploy my portfolio named projject from githubrepo deployed on my docker vercel, and deploy it to AWS and, and "
+    "deploy it to Cloudflare Pages,, and push it to GitHub as private repo named testing on portfolio\nalso in my pc at this path {}"
+)
+
+
+def _repository_on_github(monkeypatch: pytest.MonkeyPatch, app: Any) -> None:
+    async def repository(*_: Any, owner: str, name: str, **__: Any) -> Any:
+        return Repository(
+            full_name=f"{owner}/{name}", owner=owner, name=name, private=False, default_branch="main",
+            pushed_at="2027-01-01T00:00:00Z", language="TypeScript", size_kb=10, archived=False,
+            clone_url=f"https://github.com/{owner}/{name}.git", html_url=f"https://github.com/{owner}/{name}",
+        )  # fmt: skip
+
+    monkeypatch.setattr(GitHubUserClient, "repository", repository)
+    monkeypatch.setattr(app.state.github_link_service, "usable_token", _no_token)
+
+
+async def _emptied(app: Any, folder: str, name: str = "projject") -> str:
+    """A project made of a folder in which the agent looked and found nothing. The agent is still connected to it."""
+    project = uuid.uuid4()
+    settings = {"last_read": {"files": 0, "problem": "the agent looked and found no files there", "folder": folder}}
+    await _sql(
+        app,
+        "INSERT INTO projects (id, tenant_id, name, path, settings) VALUES (:i, :t, :n, :f, CAST(:s AS jsonb))",
+        i=project, t=TENANT, n=name, f=folder, s=json.dumps(settings),
+    )  # fmt: skip
+    await _sql(
+        app,
+        "INSERT INTO agent_devices (id, project_id, status, agent_version, platform, last_seen) "
+        "VALUES (:i, :p, 'active', '0.2.3', 'windows/amd64', now())",
+        i=uuid.uuid4(), p=project,
+    )  # fmt: skip
+    return str(project)
+
+
+async def test_my_portfolio_from_github_is_not_an_empty_project_called_projject(
+    browser: Browser, provider: Provider, readiness_app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await link_github(readiness_app, user_id=USER, tenant_id=TENANT, login="me", token="t")
+    _on_github(readiness_app, monkeypatch, "me/testing-on-portfolio", "me/Portfolio", "me/garden")
+    folder = f"C:\\tmp\\{uuid.uuid4().hex[:8]}\\New folder"
+    # Word for word what the model had answered.
+    provider.answers = [
+        do(
+            {"do": "add_project", "with": {"name": "projject", "folder": folder}},
+            {
+                "do": "deploy",
+                "with": {"where": "this computer, vercel, cloudflare, github, aws", "repository": "testing"},
+            },
+        )
+    ]
+    job = (await browser.ask(WANTED.format(folder), None))["job"]
+    labels = [one["label"] for one in job["steps"]]
+    assert labels[0] == f"Get me/Portfolio from GitHub into {folder}" and "'testing-on-portfolio'" in labels[-1], labels
+    assert "repository me/Portfolio on GitHub" in provider.prompts[0], "it is told which one their words mean"
+    assert "me/garden" not in provider.prompts[0], "and nothing about the others"
+    assert len(provider.prompts) == 1, "no second question to the model is needed for it"
+    # What was understood is on the page before anything is done, and so is the way it goes.
+    told = job["understood"]
+    assert (told["from_github"], told["folder"], told["repository"]) == ("me/Portfolio", folder, "testing-on-portfolio")
+    assert [one["id"] for one in told["places"]] == ["computer", "vercel", "cloudflare", "github", "aws"]
+    assert told["way"] == "itself"
+    view = await browser.go(job["id"], word="steps")
+    assert view["status"] == "proposed" and view["understood"]["way"] == "steps"
+    assert view["steps"][-1]["label"].endswith(", step by step")
+    assert (await browser.go(job["id"], word="itself"))["understood"]["way"] == "itself"
+    view = await browser.go(job["id"], word="start")
+    assert view["now"]["calls"][0]["body"] == {"repo_full_name": "me/Portfolio", "parent_directory": folder}
+
+
+async def test_an_empty_folder_sends_the_engineer_to_github_and_not_the_user_to_their_files(
+    browser: Browser, provider: Provider, readiness_app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await link_github(readiness_app, user_id=USER, tenant_id=TENANT, login="me", token="t")
+    _on_github(readiness_app, monkeypatch, "me/Portfolio", "me/shop")
+    _repository_on_github(monkeypatch, readiness_app)
+    folder = f"C:\\tmp\\{uuid.uuid4().hex[:8]}"
+    project = await _emptied(readiness_app, folder, "portfolio")
+    provider.answers = [do({"do": "deploy", "with": {"where": "this computer"}})] * 2
+    # When it is said, nobody has to fail first.
+    told = (await browser.ask("deploy my portfolio on my pc", project))["job"]
+    assert told["steps"][0]["label"] == f"Get me/Portfolio from GitHub into {folder}"
+    job = (await browser.ask("deploy it on my pc", project))["job"]
+    view = await browser.run(job["id"], word="start")
+    assert len(provider.prompts) == 2, "nothing of this needs a model"
+    steps = {one["label"]: one for one in view["steps"]}
+    fetched = steps[f"Get me/Portfolio from GitHub into {folder}"]
+    assert fetched["state"] == "done" and fetched["because"] == "The folder on your computer is empty.", view["steps"]
+    assert "me/Portfolio is on your GitHub, so I get it from there." in view["steps"][0]["say"], view["steps"][0]
+    assert ("PUT", f"/projects/{project}/repository") in browser.calls
+    [row] = await _sql(readiness_app, "SELECT name, path, settings FROM projects WHERE id = :p", p=uuid.UUID(project))
+    assert (row.name, row.path, row.settings["clone_state"]) == ("Portfolio", folder, "awaiting_clone")
+    assert view["project_id"] == project, "the folder and the computer that is connected to it stay"
+
+    # With files in it, it is a project of its own, and no repository takes its place.
+    await index_project(browser.client, project)
+    answer = await browser.client.put(f"/api/v1/projects/{project}/repository", json={"repo_full_name": "me/shop"})
+    assert answer.status_code >= 400 and "has files already" in answer.json()["detail"]
+
+
+async def test_the_repository_named_afterwards_goes_into_the_folder_that_is_there(
+    browser: Browser, provider: Provider, readiness_app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ "The repo is on github named Portfolio" came after a job that had failed, and said none of the rest again."""
+    await link_github(readiness_app, user_id=USER, tenant_id=TENANT, login="me", token="t")
+    _on_github(readiness_app, monkeypatch, "me/testing-on-portfolio", "me/Portfolio")
+    _repository_on_github(monkeypatch, readiness_app)
+    folder = f"C:\\tmp\\{uuid.uuid4().hex[:8]}"
+    project = await _emptied(readiness_app, folder)
+    provider.answers = [do({"do": "deploy", "with": {"where": "this computer"}})]
+    first = (await browser.ask(WANTED.format(folder), project))["job"]
+    await browser.go(first["id"], word="stop")
+    provider.answers = [
+        do(
+            {"do": "make_repository", "with": {"name": "testing on portfolio", "visibility": "private"}},
+            {"do": "deploy", "with": {"where": "vercel, github", "repository": "Portfolio"}},
+        )
+    ]
+    job = (await browser.ask("the repo is oo github named Portfolio", project))["job"]
+    labels = [one["label"] for one in job["steps"]]
+    assert labels[0] == f"Get me/Portfolio from GitHub into {folder}"
+    assert not [one for one in labels if one.startswith("Make the repository")]
+    assert labels[-1].startswith("Deploy it to this computer, with Docker, Vercel, Cloudflare Pages, GitHub and AWS")
+    assert "'testing-on-portfolio'" in labels[-1]
+
+
+async def test_step_by_step_every_choice_is_shown_and_waits_for_a_yes(
+    browser: Browser, client: AsyncClient, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    await index_project(client, project_id)
+    provider.answers = [
+        do({"do": "deploy", "with": {"where": "this computer"}}), as_answered(CONSULTATION), json.dumps(PROPOSAL), BRIEF,
+    ]  # fmt: skip
+    job = (await browser.ask("deploy it on my pc step by step", project_id))["job"]
+    assert job["steps"][-1]["label"].endswith(", step by step")
+    view = await browser.run(job["id"], word="start")
+    assert view["now"]["kind"] == "ask" and "answers I chose" in view["now"]["say"], view["now"]
+    assert view["now"]["path"].endswith("/deploy?mode=manual")
+    assert all(one["at"].startswith("pick:option-") for one in view["now"]["spots"]) and view["now"]["spots"]
+    assert [one["word"] for one in view["now"]["choices"]] == ["go", "mine", "rest", "stop"]
+    view = await browser.run(job["id"], word="go")
+    assert "files it needs." in view["now"]["say"] and "- `Dockerfile`: " in view["now"]["say"]
+    view = await browser.run(job["id"], word="go")
+    assert "Shall I write the files?" in view["now"]["say"]
+    [plan] = await _sql(
+        readiness_app, "SELECT mode FROM deployment_plans WHERE project_id = :p", p=uuid.UUID(project_id)
+    )
+    assert plan.mode == "manual"
+    # Somebody who has seen enough lets it go on by itself.
+    view = await browser.run(job["id"], word="rest")
+    assert view["now"]["kind"] == "wait" and "/autonomous-deploy/" in view["now"]["path"], view
+
+
+async def test_without_a_word_about_it_the_page_shows_the_automatic_way(
+    browser: Browser, client: AsyncClient, project_id: str, provider: Provider
+) -> None:
+    await index_project(client, project_id)
+    provider.answers = [do({"do": "deploy", "with": {"where": "this computer"}})]
+    job = (await browser.ask("deploy it on my pc", project_id))["job"]
+    view = await browser.go(job["id"], word="start")
+    assert view["now"]["path"].endswith("/deploy?mode=automatic")
+
+
+async def test_it_asks_with_options_when_two_things_could_be_meant(
+    browser: Browser, client: AsyncClient, project_id: str, provider: Provider
+) -> None:
+    asks = {"question": "Which shop?", "options": ["The web shop", "The shop's API", "The web shop"], "many": False}
+    provider.answers = [f"There are two of them.\n\n```do\n{json.dumps(asks)}\n```"]
+    said = await browser.ask("restart the shop on vercel and docker", project_id)
+    assert said["answer"] == "There are two of them." and said["job"] is None
+    assert said["question"] == {"ask": "Which shop?", "options": ["The web shop", "The shop's API"], "many": False}
+    # The answer is two words, and what was said before it still counts.
+    provider.answers = [do({"do": "deploy", "with": {"where": "vercel"}})]
+    response = await client.post(
+        "/api/v1/engineer/ask",
+        json={"question": "The web shop", "before": "deploy the shop on vercel and docker", "project_id": project_id},
+    )
+    job = frames(response.text)[-1][1]["job"]
+    assert [one["id"] for one in job["understood"]["places"]] == ["computer", "vercel"]
+
+
+async def test_where_it_goes_is_asked_when_nobody_said_it(
+    browser: Browser, client: AsyncClient, project_id: str, provider: Provider, readiness_app: Any
+) -> None:
+    await index_project(client, project_id)
+    provider.answers = [do({"do": "deploy"}), as_answered(CONSULTATION), json.dumps(PROPOSAL), BRIEF]
+    job = (await browser.ask("deploy it", project_id))["job"]
+    view = await browser.run(job["id"], word="start")
+    now = view["now"]
+    assert now["kind"] == "ask" and now["many"] is True and "Where shall it go?" in now["say"]
+    assert [one["word"] for one in now["choices"]] == [
+        "computer",
+        "vercel",
+        "cloudflare",
+        "github",
+        "aws",
+        "decide",
+        "stop",
+    ]
+    assert "I ask you to connect it first" in now["choices"][1]["label"] and "(" not in now["choices"][0]["label"]
+    view = await browser.run(job["id"], word="computer")
+    assert view["now"]["kind"] == "wait" and "/autonomous-deploy/" in view["now"]["path"], view
+    assert view["now"]["spots"] == [], "while it runs, nothing on the page is pointed at"
+    [plan] = await _sql(
+        readiness_app, "SELECT wish FROM deployment_plans WHERE project_id = :p", p=uuid.UUID(project_id)
+    )
+    assert "Deploy it to this computer" in plan.wish

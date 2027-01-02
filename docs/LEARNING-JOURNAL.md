@@ -6058,6 +6058,37 @@ is opened?
 says that for very few steps, and a dashboard opened in the middle of a run did not know about it at all. The server names the runs on
 their way now, and where nobody knows how far a step is, no figure is shown.
 
+### What is there is not what was written last
+
+**What was wrong**: One project was on a computer, on Vercel and on Cloudflare Pages. Its page showed Cloudflare, because it asked
+for the newest deployment of an environment, from a time when an environment was one place. The same thought stood in the server:
+"was it taken down since?" compared the environment and the file, and a container and a website can be made from the same Dockerfile.
+**What changed**: A place is the environment, the kind and the file together, and that sentence is written once (`GONE` in
+`core/deployed.py`).
+**What it teaches**: When "one" becomes "several", every query that says "the newest" has to be read again. Search for the words that
+assume the old number, not for the pages where somebody has noticed it.
+
+### A record is the only handle
+
+**What was wrong**: Deleting an environment deleted its records. The site, the other site and the container ran on, and no page knew
+them any more. Only AWS had been protected, because only AWS costs money.
+**What it teaches**: What ForgeOps has made can be removed only as long as ForgeOps knows it. Whoever deletes a record has to ask
+first whether the thing is still there. Somebody who wants to let go of it can say so, and then it is a decision.
+
+### One clock for one question
+
+**What was wrong**: "Is the agent connected?" was answered in eleven places with limits from 30 to 120 seconds. The agent reports
+every 30. A page with the shortest limit called it disconnected whenever a report took a moment longer.
+**What it teaches**: A limit that equals the interval it watches is a coin toss. And the end of a connection is an event: written down
+when it happens, nobody has to guess it from silence.
+
+### A style can glide only between two of a kind
+
+**What was wrong**: A line that was 62 % drawn jumped to its end, since its style went from a figure to `none`. Heat that was taken out
+of the page vanished in the middle of its way, and ways drawn one after the other covered each other where they began.
+**What it teaches**: Keep the element and change its figures. Paint by layers and not by objects. Then measure it: a script that reads
+every path each 50 ms finds a jump that one look at a picture does not.
+
 ### What is not proven
 
 - Whether lessons make deployments better. It is counted, and the numbers are small.

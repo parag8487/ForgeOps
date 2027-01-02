@@ -9,7 +9,7 @@ Provides REST endpoints and Server-Sent Events (SSE) streaming:
 1. `POST /api/v1/projects/{project_id}/autonomous-deploy`: Create run (201 new, 200 idempotent repeat, 409 conflict).
 2. `GET /api/v1/projects/{project_id}/autonomous-deploy/{run_id}`: Authoritative snapshot with agent pairing status.
 3. `POST /api/v1/projects/{project_id}/autonomous-deploy/{run_id}/start`:
-   Initiate execution (requires paired agent heartbeat <= 30s).
+   Initiate execution (the agent has to be connected).
 4. `POST /api/v1/projects/{project_id}/autonomous-deploy/{run_id}/cancel`:
    Request cancellation (settles pending/running).
 5. `POST /api/v1/projects/{project_id}/autonomous-deploy/{run_id}/retry`:
@@ -39,6 +39,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..auth.dependencies import require_principal, visible_project
 from ..auth.principal import Principal
+from ..core.agent_presence import is_connected
 from ..core.db import get_session
 from ..core.errors import ProblemException, problem
 from ..core.places import place_of
@@ -89,35 +90,21 @@ async def _check_agent_connected(
 
     if device_service is not None and hasattr(device_service, "active_device_for"):
         active_device = await device_service.active_device_for(session, project_id)
-        if active_device is None or getattr(active_device, "last_seen", None) is None:
+        if active_device is None:
             return False
-        now = datetime.now(UTC)
-        last_seen = active_device.last_seen
-        if last_seen.tzinfo is None:
-            last_seen = last_seen.replace(tzinfo=UTC)
-        delta = (now - last_seen).total_seconds()
-        return delta <= 30.0
+        return is_connected(getattr(active_device, "last_seen", None), getattr(active_device, "session_ended_at", None))
 
     from sqlalchemy import text
 
     result = await session.execute(
         text(
-            "SELECT last_seen FROM agent_devices WHERE project_id = :project AND status = 'active' "
+            "SELECT last_seen, session_ended_at FROM agent_devices WHERE project_id = :project AND status = 'active' "
             "ORDER BY last_seen DESC NULLS LAST, created_at DESC LIMIT 1"
         ),
         {"project": project_id},
     )
     row = result.first()
-    if row is None or row[0] is None:
-        return False
-    now = datetime.now(UTC)
-    last_seen = row[0]
-    if isinstance(last_seen, str):
-        last_seen = datetime.fromisoformat(last_seen)
-    if last_seen.tzinfo is None:
-        last_seen = last_seen.replace(tzinfo=UTC)
-    delta = (now - last_seen).total_seconds()
-    return delta <= 30.0
+    return row is not None and is_connected(*row[:2])
 
 
 def _map_event_type_to_sse(event_type: str) -> SSEEventType:
@@ -250,7 +237,7 @@ async def start_run(
     """Initiate execution of a pending run.
 
     Enforces:
-    - Active agent is connected with heartbeat <= 30s (412 Precondition Failed if not).
+    - The agent is connected, see `core.agent_presence` (412 Precondition Failed if not).
     - Status must be 'pending' (or returns idempotent 200 OK if already 'running').
     - Dispatches execution task to background task dispatcher.
     """

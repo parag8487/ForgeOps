@@ -15,7 +15,7 @@ from typing import Any, Final
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .project_source import CONNECTED_SECONDS
+from .agent_presence import connected_sql
 
 #: One part of a picture: the rows by their id.
 Rows = Mapping[str, Mapping[str, Any]]
@@ -29,8 +29,8 @@ _QUERIES: Final[Mapping[str, str]] = {
         "(SELECT count(*) FROM file_tree f WHERE f.project_id = p.id) AS files, "
         "p.settings -> 'last_read' ->> 'at' AS read_at, "
         "(SELECT count(*) FROM change_sets c WHERE c.project_id = p.id AND c.status = 'pending_approval') AS waiting, "
-        "EXISTS (SELECT 1 FROM agent_devices a WHERE a.project_id = p.id AND a.status = 'active' "
-        "AND a.last_seen > now() - make_interval(secs => :connected)) AS connected FROM projects p WHERE {ours}"
+        f"EXISTS (SELECT 1 FROM agent_devices a WHERE a.project_id = p.id AND {connected_sql('a')}) AS connected "
+        "FROM projects p WHERE {ours}"
     ),
     "runs": (
         "SELECT DISTINCT ON (r.project_id) r.id::text AS id, r.project_id::text AS project_id, p.name AS project, r.status, "
@@ -102,7 +102,7 @@ class Change:
 async def take(session: AsyncSession, *, tenant_id: uuid.UUID | None) -> dict[str, Rows]:
     picture: dict[str, Rows] = {}
     for topic, query in _QUERIES.items():
-        values = {"tenant": tenant_id} | ({"connected": CONNECTED_SECONDS} if ":connected" in query else {})
+        values = {"tenant": tenant_id}
         rows = await session.execute(text(query.replace("{ours}", _OURS)), values)
         picture[topic] = {str(row["id"]): dict(row) for row in rows.mappings()}
     return picture

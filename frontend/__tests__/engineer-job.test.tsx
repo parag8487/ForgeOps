@@ -288,6 +288,14 @@ it("goes on with a job from before the page was loaded, and can be paused", asyn
   const user = show();
   expect(await screen.findByText("RUN npm install")).toBeInTheDocument();
   expect(push).toHaveBeenCalledWith("/run");
+  // It runs by itself, so the page is left to whoever watches it: one line, no glow, no hand, and nothing is pointed at.
+  expect(screen.queryByTestId("engineer-glow")).toBeNull();
+  expect(screen.queryByTestId("engineer-job")).toBeNull();
+  await waitFor(() => expect(screen.queryByTestId("engineer-hand")?.dataset.on).toBeUndefined());
+  const small = screen.getByTestId("engineer-job-small");
+  expect(small).toHaveAttribute("aria-expanded", "false");
+  await user.click(small);
+  expect(small).toHaveAttribute("aria-expanded", "true");
   answers(job({ status: "paused" }));
   await user.click(screen.getByRole("button", { name: "Pause" }));
   expect(await screen.findByRole("button", { name: "Go on" })).toBeInTheDocument();
@@ -319,4 +327,52 @@ it("finds a place by its test id, its id, its label and its words, and never in 
   expect(find("label:Name")).toBe(find("id:name-x"));
   expect(find("text:Stop")).toBeNull();
   act(() => undefined);
+});
+
+it("comes forward when it needs the user, and steps back when that is done", async () => {
+  const runs = job({ now: now({ kind: "wait", say: "Building the image", path: "/run" }) });
+  const needs = job({
+    now: now({
+      kind: "ask",
+      say: "Vercel is not ready.",
+      path: "/settings/integrations",
+      choices: [
+        { word: "without", label: "Go on without Vercel" },
+        { word: "stop", label: "Stop" },
+      ],
+    }),
+  });
+  server.on("GET /engineer/jobs", { jobs: [needs] });
+  answers(needs, runs);
+  const user = show();
+  const answer = await screen.findByRole("button", { name: "Go on without Vercel" });
+  expect(screen.getByTestId("engineer-glow")).toHaveAttribute("data-mood", "yours");
+  await waitFor(() => expect(push).toHaveBeenLastCalledWith("/settings/integrations"));
+  await user.click(answer);
+  expect(await screen.findByText("Building the image")).toBeInTheDocument();
+  await waitFor(() => expect(push).toHaveBeenLastCalledWith("/run"));
+  expect(screen.queryByTestId("engineer-glow")).toBeNull();
+  expect(screen.queryByTestId("engineer-job")).toBeNull();
+});
+
+it("lets somebody tick several places, with the first one ticked already", async () => {
+  const where = job({
+    now: now({
+      kind: "ask",
+      say: "Where shall it go?",
+      many: true,
+      choices: ["computer", "vercel", "aws", "decide", "stop"].map((word) => ({
+        word,
+        label: word,
+      })),
+    }),
+  });
+  server.on("GET /engineer/jobs", { jobs: [where] });
+  answers(where);
+  const user = show();
+  await user.click(await screen.findByRole("checkbox", { name: "aws" }));
+  await user.click(screen.getByRole("button", { name: "Go on with these 2" }));
+  await waitFor(() =>
+    expect(said()).toContainEqual(expect.objectContaining({ word: "computer+aws" })),
+  );
 });

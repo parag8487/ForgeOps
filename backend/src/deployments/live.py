@@ -21,8 +21,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..auth.dependencies import require_principal, visible_project
 from ..auth.principal import Principal
 from ..core.db import get_session
-from ..core.deployed import LEFT_SOMETHING, in_aws
+from ..core.deployed import GONE, LEFT_SOMETHING, in_aws
 from ..core.errors import ProblemException, problem
+from ..core.places import place_of
 from ..core.running_port import Running
 from ..governance.chokepoint import (
     AWS_ACTION_OPERATION,
@@ -465,11 +466,10 @@ async def _ever_worked(session: AsyncSession, record: DeploymentRecord) -> bool:
         await session.scalar(
             text(
                 "SELECT EXISTS (SELECT 1 FROM deployments d WHERE d.environment_id = :e AND d.manifests ->> 0 = :m AND d.stable "
-                "AND NOT coalesce((d.delivery ->> 'destroy')::boolean, false) AND NOT EXISTS (SELECT 1 FROM deployments g "
-                "WHERE g.environment_id = d.environment_id AND g.manifests = d.manifests AND g.created_at > d.created_at "
-                "AND g.status = 'applied' AND (g.delivery ->> 'destroy')::boolean))"
+                "AND d.delivery ->> 'kind' IS NOT DISTINCT FROM CAST(:k AS text) "
+                f"AND NOT coalesce((d.delivery ->> 'destroy')::boolean, false) AND NOT {GONE})"
             ),
-            {"e": record.environment_id, "m": record.manifests[0]},
+            {"e": record.environment_id, "m": record.manifests[0], "k": (record.delivery or {}).get("kind")},
         )
     )
 
@@ -501,7 +501,7 @@ async def take_down(
         delivery={
             **delivery,
             "destroy": True,
-            "title": f"Take down {environment.name}",
+            "title": f"Remove it from {place.name if (place := place_of(_kind(record))) else environment.name}",
             **({"leftover": True} if body.leftover else {}),
         },
         files=list(record.manifests),
@@ -640,6 +640,7 @@ async def overview(principal: Caller, session: Database) -> dict[str, Any]:
         entry = places.setdefault(
             (str(row.environment_id), str(delivery.get("kind")), str(row.what)),
             {
+                "key": f"{row.environment_id} {delivery.get('kind')} {row.what}",
                 "project_id": str(row.project_id),
                 "project": row.project,
                 "environment_id": str(row.environment_id),

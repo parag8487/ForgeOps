@@ -94,6 +94,10 @@ class AgentDevice(SQLModel, table=True):
     last_seen: datetime | None = Field(
         default=None, sa_column=Column("last_seen", DateTime(timezone=True), nullable=True)
     )
+    #: When its connection ended. Older than `last_seen` as soon as it is there again. See `core.agent_presence`.
+    session_ended_at: datetime | None = Field(
+        default=None, sa_column=Column("session_ended_at", DateTime(timezone=True), nullable=True)
+    )
     revoked_at: datetime | None = Field(
         default=None, sa_column=Column("revoked_at", DateTime(timezone=True), nullable=True)
     )

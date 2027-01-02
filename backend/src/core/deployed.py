@@ -19,21 +19,26 @@ LEFT_SOMETHING: Final = (
     "AND NOT (d.status = 'applied' AND coalesce((d.delivery ->> 'destroy')::boolean, false)))"
 )
 
+#: SQL over `deployments d`: it was taken down since. One environment can be in several places at once, and two of them may
+#: have been made from the same file, so the kind has to agree as well: removing a container does not remove a website.
+GONE: Final = (
+    "EXISTS (SELECT 1 FROM deployments g WHERE g.environment_id = d.environment_id "
+    "AND g.delivery ->> 'kind' IS NOT DISTINCT FROM d.delivery ->> 'kind' "
+    "AND g.manifests ->> 0 IS NOT DISTINCT FROM d.manifests ->> 0 "
+    "AND g.created_at > d.created_at AND g.status = 'applied' AND (g.delivery ->> 'destroy')::boolean)"
+)
+
 #: SQL over `environments e`: something of it is in AWS and costs money there, whether it works or not.
 RUNS_IN_AWS: Final = (
     "EXISTS (SELECT 1 FROM deployments d WHERE d.environment_id = e.id AND d.delivery ->> 'cloud' = 'aws' "
-    f"AND (d.status = 'applying' OR {LEFT_SOMETHING}) AND NOT EXISTS (SELECT 1 FROM deployments g "
-    "WHERE g.environment_id = e.id AND g.created_at > d.created_at AND g.status = 'applied' "
-    "AND (g.delivery ->> 'destroy')::boolean))"
+    f"AND (d.status = 'applying' OR {LEFT_SOMETHING}) AND NOT {GONE})"
 )
 
 
 #: SQL over `environments e`: a website of it is on a platform, where nobody would find it without ForgeOps.
 _ON_A_PLATFORM: Final = (
     "EXISTS (SELECT 1 FROM deployments d WHERE d.environment_id = e.id AND d.delivery ->> 'kind' IN ('vercel', 'cloudflare') "
-    f"AND d.delivery ->> 'forgotten' IS NULL AND (d.status = 'applying' OR {LEFT_SOMETHING}) AND NOT EXISTS "
-    "(SELECT 1 FROM deployments g WHERE g.environment_id = e.id AND g.created_at > d.created_at AND g.status = 'applied' "
-    "AND g.manifests = d.manifests AND (g.delivery ->> 'destroy')::boolean))"
+    f"AND d.delivery ->> 'forgotten' IS NULL AND (d.status = 'applying' OR {LEFT_SOMETHING}) AND NOT {GONE})"
 )
 
 
@@ -59,3 +64,18 @@ async def in_aws(session: AsyncSession, *, project_id: uuid.UUID, environment_id
         {"p": project_id, "e": environment_id},
     )
     return [str(name) for name in rows.scalars()]
+
+
+async def still_there(
+    session: AsyncSession, *, environment_id: uuid.UUID | None = None, project_id: uuid.UUID | None = None
+) -> list[str]:
+    """The kinds of places where something of an environment, or of a whole project, still is. Nobody finds it again once its record is gone."""
+    rows = await session.execute(
+        text(
+            "SELECT DISTINCT coalesce(d.delivery ->> 'kind', 'kubernetes') FROM deployments d "  # noqa: S608
+            "WHERE (d.environment_id = CAST(:e AS uuid) OR d.project_id = CAST(:p AS uuid)) AND d.delivery ->> 'forgotten' IS NULL "
+            f"AND (d.status = 'applying' OR {LEFT_SOMETHING}) AND NOT {GONE} ORDER BY 1"
+        ),
+        {"e": environment_id, "p": project_id},
+    )
+    return [str(kind) for kind in rows.scalars()]

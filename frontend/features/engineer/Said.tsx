@@ -81,8 +81,10 @@ function Inline({ text }: { text: string }) {
         }
         const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part);
         if (link) {
-          return /^\/(?!\/)/.test(link[2]) ? (
-            <Link key={index} href={link[2]} className="font-medium underline underline-offset-4">
+          // A model sometimes writes the slash of a path the long way.
+          const href = link[2].replace(/%2F/gi, "/");
+          return /^\/(?!\/)/.test(href) ? (
+            <Link key={index} href={href} className="font-medium underline underline-offset-4">
               {link[1]}
             </Link>
           ) : (

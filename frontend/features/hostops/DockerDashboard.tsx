@@ -36,8 +36,11 @@
 
 import { Button } from "@/components/ui/button";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useState } from "react";
+import { useState } from "react";
 
+import { untilDone } from "@/features/cloud/useCloud";
+import { Problem } from "@/features/engineer/parts";
+import { problemText } from "@/features/engineer/useEngineerStream";
 import { ContainerLogs } from "@/features/hostops/LogPanel";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -62,6 +65,8 @@ export type DockerContainer = {
   memory_limit_bytes: number | null;
   network_rx_bytes: number | null;
   network_tx_bytes: number | null;
+  /** The deployment that made it. Removing the container then means taking that down, so that nothing is left of it. */
+  deployment?: { id: string; environment: string } | null;
 };
 
 export type DockerImage = {
@@ -166,29 +171,60 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
   const [pendingRemoval, setPendingRemoval] = useState<string | null>(null);
   const [showLogs, setShowLogs] = useState<string | null>(null);
   const [lastOutcome, setLastOutcome] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
 
   const inventory = useQuery<DockerInventory>({
     queryKey: queryKeys.hostops.dockerInventory(projectId, withStats),
     queryFn: () =>
       api.get<DockerInventory>(
-        `/projects/${projectId}/docker/inventory${withStats ? "?stats=true" : "?stats=false"}`,
+        `/projects/${projectId}/docker/inventory?stats=${withStats}&own=true`,
       ),
     refetchInterval: withStats ? 5000 : false,
   });
 
+  // Invalidated rather than optimistically updated: the action may be waiting for a human, and writing the hoped-for state
+  // into the cache would show a change that has not happened.
+  const lookAgain = () => queryClient.invalidateQueries({ queryKey: queryKeys.hostops.all });
+  // What was sent can still fail on the computer, and somebody who pressed a button wants to know that.
+  const follow = async (accepted: ActionAccepted) => {
+    setLastOutcome(accepted.outcome);
+    setFailure(null);
+    void lookAgain();
+    if (accepted.outcome !== "applying") return;
+    try {
+      await untilDone(projectId, accepted.change_set_id);
+      setLastOutcome("done");
+    } catch (error) {
+      setLastOutcome(null);
+      setFailure(problemText(error));
+    }
+    void lookAgain();
+  };
   const containerAction = useMutation<ActionAccepted, Error, { action: string; container: string }>(
     {
       mutationFn: (body) =>
         api.post<ActionAccepted>(`/projects/${projectId}/docker/containers/actions`, body),
       onSuccess: (accepted) => {
-        setLastOutcome(accepted.outcome);
         setPendingRemoval(null);
-        // Invalidated rather than optimistically updated: the action may be waiting for a human, and
-        // writing the hoped-for state into the cache would show a change that has not happened.
-        void queryClient.invalidateQueries({ queryKey: queryKeys.hostops.all });
+        void follow(accepted);
       },
+      onError: (error) => setFailure(problemText(error)),
     },
   );
+  const takeDown = useMutation<unknown, Error, { id: string; environment: string }>({
+    mutationFn: ({ id, environment }) =>
+      api.post(`/projects/${projectId}/deployments/${id}/take-down`, { confirm: environment }),
+    onSuccess: () => {
+      setPendingRemoval(null);
+      setFailure(null);
+      setLastOutcome("taking-down");
+    },
+    onError: (error) => setFailure(problemText(error)),
+    onSettled: () => {
+      void lookAgain();
+      void queryClient.invalidateQueries({ queryKey: queryKeys.deployments.all });
+    },
+  });
 
   // The build form's fields. Local state rather than a form library: three optional strings, and the
   // submit is disabled until the tag is present because a build with no tag produces a dangling image
@@ -204,10 +240,8 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
   >({
     mutationFn: (body) =>
       api.post<ActionAccepted>(`/projects/${projectId}/docker/images/actions`, body),
-    onSuccess: (accepted) => {
-      setLastOutcome(accepted.outcome);
-      void queryClient.invalidateQueries({ queryKey: queryKeys.hostops.all });
-    },
+    onSuccess: (accepted) => void follow(accepted),
+    onError: (error) => setFailure(problemText(error)),
   });
 
   if (inventory.isLoading) {
@@ -260,7 +294,7 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 id="docker-heading" className="fg-h2">
-                Containers on this machine
+                Containers of this project
               </h2>
               <p className="flex items-center gap-2 pt-1 font-mono text-xs text-muted-foreground">
                 <span data-testid="docker-version">Docker {data.docker_version}</span>
@@ -290,12 +324,18 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
           <p data-testid="docker-last-outcome" role="status" className="fg-note mt-3">
             {lastOutcome === "applying"
               ? "Sent to the agent."
-              : lastOutcome === "approval-required"
-                ? "Waiting for a human to approve it. Nothing has changed on the host yet."
-                : `The governance gate answered: ${lastOutcome}.`}
+              : lastOutcome === "done"
+                ? "Done."
+                : lastOutcome === "taking-down"
+                  ? "It is being taken down. Its containers disappear from this list in a moment."
+                  : lastOutcome === "approval-required"
+                    ? "Waiting for a human to approve it. Nothing has changed on the host yet."
+                    : `The governance gate answered: ${lastOutcome}.`}
           </p>
         )}
       </Card>
+
+      {failure ? <Problem text={`That did not work: ${failure}`} /> : null}
 
       <Card>
         <div className="flex items-center justify-between">
@@ -304,7 +344,7 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
         </div>
         {data.containers.length === 0 ? (
           <p data-testid="docker-containers-empty" className="text-ink-2">
-            The agent reached the daemon and it is running no containers.
+            The agent reached the daemon, and there is no container of this project.
           </p>
         ) : (
           <div className="fg-table-wrap">
@@ -324,189 +364,159 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
                 </tr>
               </thead>
               <tbody>
-                {Object.entries(
-                  data.containers.reduce<Record<string, DockerContainer[]>>((acc, c) => {
-                    const low = c.name.toLowerCase();
-                    let group = "Standalone Containers";
-                    if (low.startsWith("portfolio")) group = "Project: Portfolio";
-                    else if (low.startsWith("forgeops")) group = "System: ForgeOps Platform";
-                    else if (low.startsWith("worknest")) group = "Project: Worknest";
-                    else {
-                      const prefix = c.name.split(/[-_]/)[0];
-                      if (prefix && prefix !== c.name) group = `Project: ${prefix}`;
-                    }
-                    acc[group] = acc[group] ?? [];
-                    acc[group].push(c);
-                    return acc;
-                  }, {}),
-                ).map(([groupName, groupContainers]) => (
-                  <Fragment key={groupName}>
-                    <tr>
-                      <td colSpan={8}>
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-bold text-foreground">
-                            {groupName}
+                {data.containers.map((container) => {
+                  // "0.0.0.0:4173->80/tcp, [::]:4173->80/tcp" is one port, and its address has digits as well.
+                  const found = [...(container.ports ?? "").matchAll(/(\d+)->/g)];
+                  const hostPorts = [...new Set(found.map(([, port]) => port))];
+                  return (
+                    <tr key={container.id} data-testid={`docker-container-${container.name}`}>
+                      <td className="font-medium font-mono">{container.name}</td>
+                      <td data-testid={`docker-state-${container.name}`}>
+                        <Badge
+                          variant={container.state === "running" ? "success" : "outline"}
+                          className="text-xs"
+                        >
+                          {container.state}
+                        </Badge>
+                      </td>
+                      <td
+                        className="font-mono text-muted-foreground truncate max-w-[180px]"
+                        title={container.image}
+                      >
+                        {container.image}
+                      </td>
+                      <td data-testid={`docker-ports-${container.name}`}>
+                        {hostPorts.length > 0 ? (
+                          <div className="flex flex-wrap gap-1 items-center">
+                            {hostPorts.map((port) => (
+                              <a
+                                key={port}
+                                href={`http://localhost:${port}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-primary/10 text-primary hover:bg-primary/20 font-semibold font-mono text-xs transition-colors"
+                                title={`Open http://localhost:${port}`}
+                              >
+                                :{port} ↗
+                              </a>
+                            ))}
+                          </div>
+                        ) : (
+                          <span
+                            className="font-mono text-muted-foreground truncate max-w-[120px] inline-block"
+                            title={container.ports || ""}
+                          >
+                            {container.ports || "—"}
                           </span>
-                          <Badge variant="outline" className="text-xs">
-                            {groupContainers.length} container
-                            {groupContainers.length === 1 ? "" : "s"}
-                          </Badge>
+                        )}
+                      </td>
+                      <td data-testid={`docker-cpu-${container.name}`} className="font-mono">
+                        {measurement(container.cpu_percent, (value) => `${value.toFixed(2)}%`)}
+                      </td>
+                      <td
+                        data-testid={`docker-memory-${container.name}`}
+                        className="font-mono text-muted-foreground"
+                      >
+                        {measurement(container.memory_bytes, (value) =>
+                          container.memory_limit_bytes === null
+                            ? bytes(value)
+                            : `${bytes(value)} of ${bytes(container.memory_limit_bytes)}`,
+                        )}
+                      </td>
+                      <td
+                        data-testid={`docker-network-${container.name}`}
+                        className="font-mono text-muted-foreground"
+                      >
+                        {measurement(container.network_rx_bytes, bytes)} /{" "}
+                        {measurement(container.network_tx_bytes, bytes)}
+                      </td>
+                      <td className="text-right">
+                        <div className="flex flex-wrap items-center justify-end gap-1.5">
+                          {(["start", "stop", "restart"] as const).map((action) => (
+                            <Button
+                              key={action}
+                              type="button"
+                              data-testid={`docker-${action}-${container.name}`}
+                              disabled={containerAction.isPending}
+                              onClick={() =>
+                                containerAction.mutate({ action, container: container.name })
+                              }
+                              variant="outline"
+                              size="sm"
+                            >
+                              {action}
+                            </Button>
+                          ))}
+                          {/* The irreversible one, and the only one that asks. */}
+                          <Button
+                            type="button"
+                            data-testid={`docker-logs-${container.name}`}
+                            onClick={() =>
+                              setShowLogs(showLogs === container.name ? null : container.name)
+                            }
+                            variant="outline"
+                            size="sm"
+                          >
+                            {showLogs === container.name ? "hide logs" : "logs"}
+                          </Button>
+                          {showLogs === container.name && (
+                            <div className="w-full mt-2 text-left">
+                              <ContainerLogs projectId={projectId} container={container.name} />
+                            </div>
+                          )}
+                          {pendingRemoval === container.name ? (
+                            <div className="fg-note is-bad flex items-center gap-1.5">
+                              <span
+                                data-testid={`docker-remove-confirm-${container.name}`}
+                                className="text-destructive font-medium px-1"
+                              >
+                                {container.deployment || container.state !== "running"
+                                  ? `Remove ${container.name}? Anything it holds that is not in a volume is lost.`
+                                  : `${container.name} still runs, and Docker removes only what was stopped. Stop it first.`}
+                              </span>
+                              <Button
+                                type="button"
+                                data-testid={`docker-remove-yes-${container.name}`}
+                                disabled={takeDown.isPending || containerAction.isPending}
+                                onClick={() =>
+                                  container.deployment
+                                    ? takeDown.mutate(container.deployment)
+                                    : containerAction.mutate({
+                                        action: container.state === "running" ? "stop" : "remove",
+                                        container: container.name,
+                                      })
+                                }
+                                variant="destructive"
+                              >
+                                {container.deployment || container.state !== "running"
+                                  ? "Remove it"
+                                  : "Stop it"}
+                              </Button>
+                              <Button
+                                type="button"
+                                onClick={() => setPendingRemoval(null)}
+                                variant="outline"
+                              >
+                                Keep it
+                              </Button>
+                            </div>
+                          ) : (
+                            <Button
+                              type="button"
+                              data-testid={`docker-remove-${container.name}`}
+                              onClick={() => setPendingRemoval(container.name)}
+                              variant="outline"
+                              size="sm"
+                              className="text-bad"
+                            >
+                              remove
+                            </Button>
+                          )}
                         </div>
                       </td>
                     </tr>
-                    {groupContainers.map((container) => {
-                      const matches = container.ports
-                        ? container.ports.match(/(?:0\.0\.0\.0|127\.0\.0\.1|\[::\])?:?(\d+)->/g) ||
-                          []
-                        : [];
-                      const hostPorts = Array.from(
-                        new Set(matches.map((m) => m.replace(/[^0-9]/g, "")).filter(Boolean)),
-                      );
-                      return (
-                        <tr key={container.id} data-testid={`docker-container-${container.name}`}>
-                          <td className="font-medium font-mono">{container.name}</td>
-                          <td data-testid={`docker-state-${container.name}`}>
-                            <Badge
-                              variant={container.state === "running" ? "success" : "outline"}
-                              className="text-xs"
-                            >
-                              {container.state}
-                            </Badge>
-                          </td>
-                          <td
-                            className="font-mono text-muted-foreground truncate max-w-[180px]"
-                            title={container.image}
-                          >
-                            {container.image}
-                          </td>
-                          <td data-testid={`docker-ports-${container.name}`}>
-                            {hostPorts.length > 0 ? (
-                              <div className="flex flex-wrap gap-1 items-center">
-                                {hostPorts.map((port) => (
-                                  <a
-                                    key={port}
-                                    href={`http://localhost:${port}`}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-primary/10 text-primary hover:bg-primary/20 font-semibold font-mono text-xs transition-colors"
-                                    title={`Open http://localhost:${port}`}
-                                  >
-                                    :{port} ↗
-                                  </a>
-                                ))}
-                              </div>
-                            ) : (
-                              <span
-                                className="font-mono text-muted-foreground truncate max-w-[120px] inline-block"
-                                title={container.ports || ""}
-                              >
-                                {container.ports || "—"}
-                              </span>
-                            )}
-                          </td>
-                          <td data-testid={`docker-cpu-${container.name}`} className="font-mono">
-                            {measurement(container.cpu_percent, (value) => `${value.toFixed(2)}%`)}
-                          </td>
-                          <td
-                            data-testid={`docker-memory-${container.name}`}
-                            className="font-mono text-muted-foreground"
-                          >
-                            {measurement(container.memory_bytes, (value) =>
-                              container.memory_limit_bytes === null
-                                ? bytes(value)
-                                : `${bytes(value)} of ${bytes(container.memory_limit_bytes)}`,
-                            )}
-                          </td>
-                          <td
-                            data-testid={`docker-network-${container.name}`}
-                            className="font-mono text-muted-foreground"
-                          >
-                            {measurement(container.network_rx_bytes, bytes)} /{" "}
-                            {measurement(container.network_tx_bytes, bytes)}
-                          </td>
-                          <td className="text-right">
-                            <div className="flex flex-wrap items-center justify-end gap-1.5">
-                              {(["start", "stop", "restart"] as const).map((action) => (
-                                <Button
-                                  key={action}
-                                  type="button"
-                                  data-testid={`docker-${action}-${container.name}`}
-                                  disabled={containerAction.isPending}
-                                  onClick={() =>
-                                    containerAction.mutate({ action, container: container.name })
-                                  }
-                                  variant="outline"
-                                  size="sm"
-                                >
-                                  {action}
-                                </Button>
-                              ))}
-                              {/* The irreversible one, and the only one that asks. */}
-                              <Button
-                                type="button"
-                                data-testid={`docker-logs-${container.name}`}
-                                onClick={() =>
-                                  setShowLogs(showLogs === container.name ? null : container.name)
-                                }
-                                variant="outline"
-                                size="sm"
-                              >
-                                {showLogs === container.name ? "hide logs" : "logs"}
-                              </Button>
-                              {showLogs === container.name && (
-                                <div className="w-full mt-2 text-left">
-                                  <ContainerLogs projectId={projectId} container={container.name} />
-                                </div>
-                              )}
-                              {pendingRemoval === container.name ? (
-                                <div className="fg-note is-bad flex items-center gap-1.5">
-                                  <span
-                                    data-testid={`docker-remove-confirm-${container.name}`}
-                                    className="text-destructive font-medium px-1"
-                                  >
-                                    Remove {container.name}? Anything it holds that is not in a
-                                    volume is lost.
-                                  </span>
-                                  <Button
-                                    type="button"
-                                    data-testid={`docker-remove-yes-${container.name}`}
-                                    onClick={() =>
-                                      containerAction.mutate({
-                                        action: "remove",
-                                        container: container.name,
-                                      })
-                                    }
-                                    variant="destructive"
-                                  >
-                                    Remove it
-                                  </Button>
-                                  <Button
-                                    type="button"
-                                    onClick={() => setPendingRemoval(null)}
-                                    variant="outline"
-                                  >
-                                    Keep it
-                                  </Button>
-                                </div>
-                              ) : (
-                                <Button
-                                  type="button"
-                                  data-testid={`docker-remove-${container.name}`}
-                                  onClick={() => setPendingRemoval(container.name)}
-                                  variant="outline"
-                                  size="sm"
-                                  className="text-bad"
-                                >
-                                  remove
-                                </Button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </Fragment>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -516,11 +526,11 @@ export function DockerDashboard({ projectId }: { projectId: string }) {
       <Card>
         <div className="flex items-center justify-between">
           <h3 className="fg-h3">Images</h3>
-          <Badge variant="outline">{data.images.length} images</Badge>
+          <Badge variant="outline">{data.images.length} total</Badge>
         </div>
         {data.images.length === 0 ? (
           <p data-testid="docker-images-empty" className="text-ink-2">
-            The daemon holds no images.
+            There is no image of this project.
           </p>
         ) : (
           <div className="fg-table-wrap">

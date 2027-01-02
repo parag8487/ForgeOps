@@ -149,7 +149,7 @@ describe("the list of deployments", () => {
       .on("POST /projects/:p/deployments/d1/take-down", { deployment: { id: "d2" } });
     const user = show(<Everywhere />);
     const row = await screen.findByTestId("place-Shop-live");
-    expect(row).toHaveTextContent("Put the site online, on Vercel");
+    expect(row).toHaveTextContent("Put the site online");
     await user.click(within(row).getByTestId("take-down"));
     expect(row).toHaveTextContent("The website is removed from Vercel");
     await user.type(within(row).getByTestId("take-down-name"), "live");

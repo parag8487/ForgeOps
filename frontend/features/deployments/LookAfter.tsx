@@ -440,7 +440,9 @@ export function TakeDown({
           ? `Everything ForgeOps has made for ${environment} in AWS is deleted, databases and buckets included. First I show you exactly what that is.`
           : kind === "vercel" || kind === "cloudflare"
             ? `The website is removed from ${kind === "vercel" ? "Vercel" : "Cloudflare Pages"}, and its address stops working.`
-            : `What runs in ${environment} is removed. What is stored in volumes stays.`}
+            : kind === "docker" || kind === "compose"
+              ? "Its containers on this computer are stopped and removed. What is stored in volumes stays."
+              : `What runs in ${environment} is removed. What is stored in volumes stays.`}
       </p>
       <label className="block max-w-xs space-y-1.5">
         <span className="font-medium">Type {environment} to go on</span>

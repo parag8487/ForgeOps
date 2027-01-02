@@ -93,8 +93,11 @@ func (x *delivery) compose(ctx context.Context, files []string) (Result, error) 
 		return x.failed("compose file", "the meaning of the Compose file could not be read: "+decodeErr.Error(), validator.Outcome{Command: outcome.Command})
 	}
 	if x.spec.Destroy {
-		if outcome, err = x.run(ctx, 60, "docker", with("down", "--remove-orphans")...); err != nil || !outcome.Passed {
+		if outcome, err = x.run(ctx, 60, "docker", with("down", "--remove-orphans", "--rmi", "local")...); err != nil || !outcome.Passed {
 			return x.failed("take down", "the stack could not be taken down", withError(outcome, err))
+		}
+		for name := range builtServices(project, model) {
+			x.removeImages(ctx, x.keptRepository(name))
 		}
 		return x.takenDown(ctx, "the stack "+project, x.volumesOf(project+"_"))
 	}

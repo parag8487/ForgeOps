@@ -23,6 +23,8 @@ export interface Now {
   spots: Spot[];
   calls: Call[];
   choices: { word: string; label: string }[];
+  /** Several can be chosen at once. */
+  many?: boolean;
   token: string;
   /** The computer has to be connected: what the complete command for it needs. */
   pair?: { project_id: string; folder: string; installed: boolean } | null;
@@ -42,6 +44,16 @@ export interface JobStep {
   solved: string[];
 }
 
+export interface Understood {
+  from_github: string;
+  project: string;
+  folder: string;
+  places: { id: string; name: string }[];
+  repository: string;
+  visibility: string;
+  way: "steps" | "itself";
+}
+
 export interface Job {
   id: string;
   goal: string;
@@ -51,9 +63,23 @@ export interface Job {
   said: string;
   show: string;
   elsewhere: boolean;
+  /** What a deployment was understood to be. Null for any other job. */
+  understood?: Understood | null;
   now: Now | null;
   steps: JobStep[];
 }
+
+/** Something takes its time and nobody has to press anything: a deployment runs, files are written, a cause is looked for. */
+export const runsByItself = (job: Job) =>
+  job.status === "running" &&
+  (job.now === null ||
+    job.now.kind === "wait" ||
+    job.now.kind === "solve" ||
+    (job.now.kind === "do" && job.now.calls.some((call) => call.method === "STREAM")));
+
+/** Whether it cannot go on without the user. */
+export const needsUser = (job: Job) =>
+  job.status === "running" && (job.now?.kind === "ask" || job.now?.kind === "user");
 
 export const over = (job: Job) =>
   job.status === "done" || job.status === "stopped" || job.status === "failed";

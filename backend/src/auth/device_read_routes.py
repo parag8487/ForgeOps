@@ -36,6 +36,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..core.agent_presence import is_connected
 from ..core.db import get_session
 from ..core.errors import forbidden_problem
 from .dependencies import require_principal
@@ -56,7 +57,7 @@ DEFAULT_PAGE_SIZE = 25
 #: secret column added by a later migration.
 _COLUMNS = (
     "id, project_id, status, agent_version, platform, cert_serial, cert_fingerprint, "
-    "cert_not_after, last_seq, last_seen, pairing_expires_at, revoked_at, created_at"
+    "cert_not_after, last_seq, last_seen, session_ended_at, pairing_expires_at, revoked_at, created_at"
 )
 
 
@@ -108,9 +109,9 @@ def _to_read(row: dict[str, Any], *, timeout_seconds: int) -> DeviceRead:
         # this correct regardless of the server's local zone.
         reference = last_seen if last_seen.tzinfo is not None else last_seen.replace(tzinfo=UTC)
         seconds = max(0, int((datetime.now(UTC) - reference).total_seconds()))
-        fresh = seconds <= timeout_seconds
+        fresh = seconds <= timeout_seconds and is_connected(last_seen, row.get("session_ended_at"))
     return DeviceRead(
-        **row,
+        **{key: value for key, value in row.items() if key != "session_ended_at"},
         seconds_since_last_seen=seconds,
         heartbeat_fresh=fresh,
         heartbeat_timeout_seconds=timeout_seconds,

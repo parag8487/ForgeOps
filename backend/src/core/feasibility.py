@@ -18,11 +18,11 @@ from typing import Any, Final
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .agent_presence import connected_sql
 from .aws_limits import closed_names, refused_by, refused_for, what_works_instead
 from .aws_module import blocks, files_of
 from .plan_contract import Answer, DeliveryStep, Question
 from .plan_store import PlanState
-from .project_source import CONNECTED_SECONDS
 
 #: Platforms people name, and the kinds of step that can really reach each of them.
 _PLATFORMS: Final[tuple[tuple[str, re.Pattern[str], frozenset[str]], ...]] = (
@@ -201,10 +201,9 @@ async def _agent_there(session: AsyncSession, project_id: uuid.UUID) -> bool:
     return bool(
         await session.scalar(
             text(
-                "SELECT EXISTS (SELECT 1 FROM agent_devices WHERE project_id = :p AND status = 'active' "
-                "AND last_seen > now() - make_interval(secs => :s))"
+                f"SELECT EXISTS (SELECT 1 FROM agent_devices WHERE project_id = :p AND {connected_sql()})"  # noqa: S608
             ),
-            {"p": project_id, "s": CONNECTED_SECONDS},
+            {"p": project_id},
         )
     )
 

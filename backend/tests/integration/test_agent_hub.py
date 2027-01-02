@@ -460,6 +460,49 @@ class TestHeartbeat:
         assert socket.close_code == CLOSE_HEARTBEAT_TIMEOUT
         assert await redis_client.exists(f"forgeops:agentsession:{device.device_id}") == 0
 
+    async def test_an_agent_that_came_back_is_not_lost_when_its_old_connection_is_given_up(
+        self,
+        redis_client: Any,
+        device: StubDevice,
+    ) -> None:
+        """Its network was away for a second. The old connection ended after the new one had begun, and took it along: the agent
+        was connected at its own end, and the website could not reach it."""
+        hub = build_hub(redis_client, StubDirectory(redis_client), CollectingProgress(), interval=30, timeout=90)
+        key = f"forgeops:agentsession:{device.device_id}"
+        ended: list[uuid.UUID] = []
+
+        async def note(device_id: uuid.UUID) -> None:
+            ended.append(device_id)
+
+        hub._note_the_end = note  # type: ignore[method-assign]
+
+        async def until(there: Any) -> None:
+            for _ in range(200):
+                if await there():
+                    return
+                await asyncio.sleep(0.02)
+            raise AssertionError("it did not happen")
+
+        old, new = FakeSocket([connect_frame(device)]), FakeSocket([connect_frame(device)])
+        first = asyncio.create_task(hub.serve(old, device=device))
+        await until(lambda: redis_client.get(key))
+        began = await redis_client.get(key)
+        second = asyncio.create_task(hub.serve(new, device=device))
+
+        async def replaced() -> bool:
+            return await redis_client.get(key) not in (None, began)
+
+        await until(replaced)
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+        assert hub.owns(device.device_id) and await redis_client.get(key) is not None
+        assert ended == [], "nobody is told that it is gone"
+
+        second.cancel()
+        await asyncio.gather(second, return_exceptions=True)
+        assert not hub.owns(device.device_id) and await redis_client.get(key) is None
+        assert ended == [device.device_id]
+
     async def test_a_heartbeat_carrying_a_csr_asks_for_rotation_rather_than_a_tenth_method(
         self,
         redis_client: Any,

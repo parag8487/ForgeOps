@@ -53,6 +53,7 @@ _TABLE: Final[tuple[tuple[str, Asked | str], ...]] = (
     ("/projects/*/argocd/**", _WORK),
     ("/projects/*/devtools/**", _WORK),
     ("/projects/*/clone", _WORK),
+    ("/projects/*/repository", _WORK),
     ("/projects/*/source", _WORK),
     ("/projects/*/plans", _WORK),
     ("/projects/*/fix", _WORK),

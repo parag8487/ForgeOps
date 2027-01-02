@@ -411,9 +411,17 @@ class AutonomousDeploymentService:
                                 f"https://api.github.com/repos/{quote(owner, safe='')}/{quote(repo_name, safe='')}",
                                 headers=headers,
                             )
-                            if check_resp.status_code == 200 and not await made_for(
+                            taken = check_resp.status_code == 200 and not await made_for(
                                 session, project_id=project_id, repository=request.github_config.repository_name
-                            ):
+                            )
+                            if taken:
+                                # One of theirs without a single commit was made for exactly this, a moment ago or by hand.
+                                commits = await http_client.get(f"{check_resp.url}/commits", headers=headers)
+                                if commits.status_code == 409:
+                                    request.github_config.repository_mode = "existing"
+                                    request.github_config.publishing_mode = "direct_push"
+                                    taken = False
+                            if taken:
                                 raise problem(
                                     "github-repository-conflict",
                                     detail=(

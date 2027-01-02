@@ -132,7 +132,7 @@ export function RunView({
   const mine = steps.filter((step) => step.kind === "manual");
 
   // Build nodes, states, and optional repair loop from the shared honest run-line model.
-  const { trunkDefs, placeDefs, lineStates, loopState } = useMemo(
+  const { trunkDefs, afterDefs, placeDefs, lineStates, loopState } = useMemo(
     () => buildRunLineModel(run, repairs, now),
     [run, repairs, now],
   );
@@ -160,7 +160,7 @@ export function RunView({
 
   const triggerApprove = () => {
     const btn = document.querySelector<HTMLButtonElement>(
-      "[data-testid='approve-change-set'], [data-testid='agree-to-plan']",
+      "[data-testid='confirm-step'], [data-testid='agree-to-plan']",
     );
     btn?.click();
   };
@@ -277,6 +277,7 @@ export function RunView({
             key={run.id}
             steps={trunkDefs}
             places={placeDefs}
+            after={afterDefs}
             states={lineStates}
             loop={loopState}
             selectedId={here}

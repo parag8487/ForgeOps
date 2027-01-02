@@ -8,34 +8,13 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Final
 
-from ...core.project_source import APPROVAL, HERE, project_source
+from ...core.project_source import APPROVAL, EMPTY, HERE, ProjectSource, project_source
 from ...core.tenancy import tenant_clause, tenant_params
 from ..doing import AGENT, NOTHING, PROJECT, Ability, Call, Cannot, Ctx, Now, Show, Spot, named
+from ..website import BY_WORD, PARTS
 
 _WHY: Final = "Asked for in the chat with the engineer"
 _REPOSITORY: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+")
-
-#: Pages by the word the model uses for them.
-PAGES: Final[Mapping[str, str]] = {
-    "home": "/",
-    "projects": "/projects",
-    "project": "{project}",
-    "plan": "{project}/deploy",
-    "deployments": "/deployments",
-    "run": "{run}",
-    "readiness": "/readiness?project={id}",
-    "analysis": "/analysis",
-    "approvals": "/approvals",
-    "vault": "/vault?project={id}",
-    "models": "/models",
-    "integrations": "/settings/integrations",
-    "pairing": "/pairing?project={id}",
-    "monitoring": "/monitoring",
-    "incidents": "/incidents?project={id}",
-    "audit": "/audit",
-    "policies": "/policies",
-    "lessons": "/lessons",
-}
 
 
 def _last(folder: str) -> str:
@@ -45,9 +24,10 @@ def _last(folder: str) -> str:
 
 async def _open_page(ctx: Ctx) -> Now:
     page = ctx.arg("page").lower().strip("/")
-    where = PAGES.get(page)
-    if where is None:
-        raise Cannot("no-such-page", f"There is no page '{ctx.arg('page')}'. There are: {', '.join(PAGES)}.")
+    found = BY_WORD.get(page)
+    if found is None:
+        raise Cannot("no-such-page", f"There is no page '{ctx.arg('page')}'. There are: {', '.join(BY_WORD)}.")
+    where = found.path
     if "{" in where and ctx.project_id is None:
         where = "/projects"
     elif where == "{run}":
@@ -57,6 +37,8 @@ async def _open_page(ctx: Ctx) -> Now:
         )
         where = f"{ctx.path}/autonomous-deploy/{run.id}" if run else f"{ctx.path}/deploy"
     path = where.replace("{project}", ctx.path if ctx.project_id else "").replace("{id}", str(ctx.project_id))
+    if page == "project" and ctx.project_id is not None and (part := ctx.arg("part").lower()) in PARTS:
+        path = ctx.part(part)
     return Now("done", "Here it is.", Show(path), link=(path, "Open it"))
 
 
@@ -76,10 +58,12 @@ async def _add_project(ctx: Ctx) -> Now:
     if several := ctx.kept.get("repositories"):
         chosen = ctx.word("repository")
         if not chosen:
-            first = (
+            first = str(ctx.kept.get("why") or "") or (
                 "More than one repository could be meant, or I am not certain. Which one is it?"
                 if ctx.kept.get("some_fit")
                 else f"None of your repositories on GitHub is called '{repository}'. Which one do you mean?"
+                if repository
+                else "Your project is on GitHub, and I do not know which repository it is. Which one do you mean?"
             )
             offered = tuple((f"r{n}", name) for n, name in enumerate(several))
             return Now("ask", first, choices=(*offered, ("stop", "Stop")), key="repository")
@@ -97,6 +81,11 @@ async def _add_project(ctx: Ctx) -> Now:
         ctx.kept["project"] = made
         said = "is added" if ctx.kept.get("did") else f"was here already, in {there.path}, so I use that one"
         return Now("done", f"{there.name if there else repository or name} {said}.", Show(f"/projects/{made}"))
+    if repository and (empty := await _empty_one(ctx, repository, folder)) is not None:
+        # The folder is there, connected, and has nothing in it. The repository goes into it, and nobody connects anything twice.
+        call = Call("PUT", f"/projects/{empty.id}/repository", {"repo_full_name": repository}, {"id": "project_id"})
+        say = f"Getting {repository} from GitHub into {empty.path}."
+        return Now("do", say, Show(f"/projects/{empty.id}"), (call,))
     if repository:
         own = repository.split("/")[1]
         # "In this folder" means a place for the repository, unless the folder is already called like it.
@@ -145,6 +134,27 @@ async def _is_there(ctx: Ctx, repository: str, folder: str) -> Any:
     return next((row for row in rows if any(same_folder(str(row.path or ""), one) for one in places)), None)
 
 
+async def _empty_one(ctx: Ctx, repository: str, folder: str) -> Any:
+    """A project that was made for this folder and in which nothing was ever found."""
+    if not folder:
+        return None
+    rows = await ctx.rows(
+        f"SELECT id, path FROM projects WHERE {tenant_clause(ctx.tenant_id)} AND archived_at IS NULL "  # noqa: S608
+        "AND settings ->> 'repo_full_name' IS NULL AND NOT EXISTS (SELECT 1 FROM file_tree f WHERE f.project_id = projects.id) "
+        "ORDER BY created_at DESC",
+        **tenant_params(ctx.tenant_id),
+    )
+    places = (folder, f"{folder}/{repository.split('/')[1]}")
+    return next((row for row in rows if any(same_folder(str(row.path or ""), one) for one in places)), None)
+
+
+def nothing_there(source: ProjectSource) -> Cannot | None:
+    """The folder was read and is empty. That is an error of its own, because there is an answer to it: where the project really is."""
+    if source.state != EMPTY or source.repository or source.elsewhere:
+        return None
+    return Cannot("empty-folder", source.for_people())
+
+
 async def _read_project(ctx: Ctx) -> Now:
     source = await project_source(ctx.session, ctx.project)
     if source is None:
@@ -161,6 +171,8 @@ async def _read_project(ctx: Ctx) -> Now:
     row = await ctx.one("SELECT settings -> 'last_read' ->> 'at' AS at FROM projects WHERE id = :p", p=ctx.project)
     if source.state == HERE and not source.problem and row and row.at and _later(row.at, ctx.began):
         return Now("done", f"Read {source.files} files.", show)
+    if (nothing := nothing_there(source)) is not None:
+        raise nothing
     if source.problem or source.state != HERE:
         raise Cannot("not-read", source.for_people())
     return Now("wait", "Waiting for the agent to read it.", show)
@@ -317,7 +329,10 @@ ABILITIES: Final = (
         "open_page",
         "take the user to a page",
         _open_page,
-        {"page": "one of: " + ", ".join(PAGES)},
+        {
+            "page": "one of: " + ", ".join(BY_WORD),
+            "part": "for the page of a project, one of its tabs: " + ", ".join(PARTS),
+        },
         ("page",),
         needs=NOTHING,
         label=lambda a: f"Open the page '{a.get('page')}'",
@@ -440,4 +455,4 @@ ABILITIES: Final = (
     ),
 )
 
-__all__ = ["ABILITIES", "PAGES"]
+__all__ = ["ABILITIES", "nothing_there"]

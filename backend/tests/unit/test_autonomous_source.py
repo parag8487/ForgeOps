@@ -146,12 +146,12 @@ class TestAgentAccessibility:
         now = datetime.now(UTC)
 
         mock_result = MagicMock()
-        mock_result.first.return_value = (uuid.uuid4(), now - timedelta(seconds=45), "active")
+        mock_result.first.return_value = (uuid.uuid4(), now - timedelta(seconds=95), "active", None)
         session.execute.return_value = mock_result
 
         ok, err = await check_agent_accessibility(session, project_id)
         assert ok is False
-        assert "stale" in err
+        assert "not connected" in err
 
     async def test_agent_not_found(self) -> None:
         session = AsyncMock()

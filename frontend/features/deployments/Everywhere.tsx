@@ -15,6 +15,7 @@ import { Problem } from "@/features/engineer/parts";
 import { problemText } from "@/features/engineer/useEngineerStream";
 import { dollars } from "@/lib/money";
 import { ago } from "@/lib/when";
+import { nameOf } from "@/features/projects/lanes";
 import { TakeDown } from "./LookAfter";
 import { NOT_ENDED, stateOf } from "./states";
 
@@ -33,6 +34,8 @@ interface One {
 
 /** Something that is deployed to one environment: what is there now, and the newest attempt when that is another. */
 export interface Place {
+  /** Says which place it is, also after something newer was delivered there. */
+  key?: string;
   project_id: string;
   project: string;
   environment_id: string;
@@ -44,16 +47,6 @@ export interface Place {
   running: One | null;
   newest: One | null;
 }
-
-const WHERE: Record<string, string> = {
-  docker: "on your computer",
-  compose: "on your computer",
-  kubernetes: "in a Kubernetes cluster",
-  helm: "in a Kubernetes cluster",
-  opentofu: "in a cloud account",
-  vercel: "on Vercel",
-  cloudflare: "on Cloudflare Pages",
-};
 
 /** Everything that runs, in every project. The page somebody opens in the morning. */
 export function Everywhere() {
@@ -123,7 +116,8 @@ export function Everywhere() {
   );
 }
 
-function PlaceRow({ place }: { place: Place }) {
+/** One place of a project: where it is, how it stands, and the button that removes it. */
+export function PlaceRow({ place }: { place: Place }) {
   const main = place.running ?? place.newest;
   if (!main) return null;
   const other = place.newest && place.newest.id !== main.id ? place.newest : null;
@@ -131,16 +125,21 @@ function PlaceRow({ place }: { place: Place }) {
   const removed = !place.running && main.status === "applied";
   const state = stateOf(main.status, removed);
   const href = (one: One) => `/projects/${place.project_id}/deployments/${one.id}`;
+  // The name says which place it is. In AWS there are many of it.
   const where =
     main.kind === "aws"
       ? `in ${place.region ?? "AWS"}${place.account ? ` of ${place.account}` : ""}`
-      : (WHERE[main.kind ?? ""] ?? "");
+      : "";
   return (
     <li className="fg-place" data-testid={`place-${place.project}-${place.environment}`}>
       <div className="flex flex-wrap items-center gap-2 self-start">
-        <Link href={href(main)} className="font-medium underline-offset-4 hover:underline">
-          {place.environment}
+        <Link
+          href={href(main)}
+          className="basis-full font-medium underline-offset-4 hover:underline"
+        >
+          {nameOf(place)}
         </Link>
+        <span className="text-ink-2">{place.environment}</span>
         <Badge variant={state.variant}>{state.label}</Badge>
       </div>
       <div className="min-w-0 space-y-1">
@@ -233,17 +232,22 @@ function PlaceActions({ place, main }: { place: Place; main: One }) {
           }}
         />
       ) : null}
-      {!place.running || ["vercel", "cloudflare"].includes(place.running.kind ?? "") ? (
+      {/* In AWS it costs money, so nothing that runs there may be lost sight of. */}
+      {!place.running || place.running.kind !== "aws" ? (
         <button
           type="button"
           className="text-xs text-muted-foreground underline underline-offset-4 hover:text-foreground"
           disabled={forget.isPending}
           title={
-            place.running ? "It stays online, and ForgeOps no longer looks after it" : undefined
+            place.running ? "It stays as it is, and ForgeOps no longer looks after it" : undefined
           }
           onClick={() => forget.mutate()}
         >
-          {place.running ? "Keep it online and remove it from this list" : "Remove from this list"}
+          {!place.running
+            ? "Remove from this list"
+            : ["vercel", "cloudflare"].includes(place.running.kind ?? "")
+              ? "Keep it online and remove it from this list"
+              : "Let it run and remove it from this list"}
         </button>
       ) : null}
       {forget.error ? <Problem text={problemText(forget.error)} /> : null}
