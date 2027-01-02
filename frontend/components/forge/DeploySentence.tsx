@@ -17,6 +17,9 @@ import {
 } from "./sentence";
 import { Button } from "@/components/ui/button";
 
+/** Every place can be pressed, and the area to press is 44 pixels high. Closer together one would be hit for another. */
+const LINE_HEIGHT = (PLACE_NODES.length - 1) * 52 + 84;
+
 /**
  * Natural-sentence deployment composer backed only by real projects and real ForgeOps places.
  * With a matched or selected project, opens PlanFlow with the wish pre-filled.
@@ -230,7 +233,7 @@ export function DeploySentence({
             steps={PIPELINE_STEPS}
             places={PLACE_NODES}
             states={lineStates}
-            height={252}
+            height={LINE_HEIGHT}
             interactiveIds={PLACE_IDS}
             onPick={togglePlace}
           />

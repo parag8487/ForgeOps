@@ -22,6 +22,7 @@ const PLACES: LineNodeDef[] = [
   { id: "vercel", name: "Vercel" },
   { id: "docker", name: "Docker" },
 ];
+import { PLACE_NODES } from "@/components/forge/sentence";
 import { computeGeometry } from "@/components/forge/deploy-line-geometry";
 
 describe("DeployLine", () => {
@@ -230,6 +231,13 @@ describe("the way of the line", () => {
     expect(g.pts[3][0]).toBeCloseTo(1280 * 0.585);
     expect(g.split[0]).toBeCloseTo(1280 * 0.64);
     expect(g.pl[0][0]).toBe(1280 - 178);
+  });
+
+  it("leaves every place its own room to be pressed on the page Deploy", () => {
+    const places = PLACE_NODES.length;
+    const g = computeGeometry(1280, 5, places, { height: (places - 1) * 52 + 84, letters: 16 });
+    for (let i = 1; i < places; i += 1)
+      expect(g.pl[i][1] - g.pl[i - 1][1]).toBeGreaterThanOrEqual(44);
   });
 
   it("ends at the last place on a narrow screen", () => {
