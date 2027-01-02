@@ -22,6 +22,7 @@ import { ConnectCommand } from "@/features/agent/ConnectCommand";
 import { Switch } from "../parts";
 import { Said } from "../Said";
 import { needsUser, over, type Job, type JobStep, type Now } from "./types";
+import { OwnWords } from "./OwnWords";
 import { Understood } from "./Understood";
 import { sayToJob, useJobStore, useShowMe } from "./useJob";
 
@@ -33,6 +34,9 @@ const STATES: Record<Job["status"], string> = {
   stopped: "Stopped.",
   failed: "I could not finish this.",
 };
+
+/** Stands for the field in the place of a button's word. */
+const TYPED = " typed";
 
 function Mark({ step, active }: { step: JobStep; active: boolean }) {
   const size = "mt-[3px] size-4 shrink-0";
@@ -118,6 +122,11 @@ export function JobCard({ job, folded = false }: { job: Job; folded?: boolean })
     setPressed(word);
     void sayToJob(word).finally(() => setPressed(""));
   };
+  const type = (said: string) => {
+    if (pressed) return;
+    setPressed(TYPED);
+    void sayToJob("", said).finally(() => setPressed(""));
+  };
   const { now, understood } = job;
   const running = job.status === "running";
   const proposed = job.status === "proposed";
@@ -168,6 +177,7 @@ export function JobCard({ job, folded = false }: { job: Job; folded?: boolean })
             many={now.many}
             pressed={pressed}
             onPress={press}
+            onType={type}
           />
         ) : null}
       </header>
@@ -297,11 +307,13 @@ function Answers({
   many = false,
   pressed,
   onPress,
+  onType,
 }: {
   choices: Now["choices"];
   many?: boolean;
   pressed: string;
   onPress: (word: string) => void;
+  onType: (said: string) => void;
 }) {
   const places = many ? choices.filter((one) => one.word !== "decide" && one.word !== "stop") : [];
   const rest = many ? choices.filter((one) => !places.includes(one)) : choices;
@@ -343,6 +355,7 @@ function Answers({
           {choice.label}
         </button>
       ))}
+      <OwnWords busy={pressed === TYPED} disabled={pressed !== ""} onSay={onType} />
     </div>
   );
 }

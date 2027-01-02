@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from typing import Any, Final
 
+from ...core.folders import holds_something
 from ...core.project_source import APPROVAL, EMPTY, HERE, ProjectSource, project_source
 from ...core.repository_names import repository_meant
 from ...core.tenancy import tenant_clause, tenant_params
@@ -86,6 +87,20 @@ def same_folder(one: str, other: str) -> bool:
 async def _add_project(ctx: Ctx) -> Now:
     repository, folder, name = ctx.arg("repository"), ctx.arg("folder").rstrip("\\/ "), ctx.arg("name")
     repository = re.sub(r"^https?://github\.com/|\.git$|/$", "", repository)
+    if (missing := ctx.kept.get("missing_folder")) and not ctx.kept.get("project_id"):
+        answer, alike = ctx.word("folder"), [str(one) for one in missing.get("alike") or []]
+        if not answer:
+            say = f"There is no folder {missing['path']} on your computer. " + (
+                "Did you mean this one?"
+                if len(alike) == 1
+                else "Which one do you mean?"
+                if alike
+                else "Which one shall I take?"
+            )
+            make = (("make", "Make this folder"),) if repository or ctx.kept.get("repositories") else ()
+            near = tuple((f"f{n}", path) for n, path in enumerate(alike))
+            return Now("ask", say, choices=(*near, *make, ("stop", "Stop")), key="folder")
+        folder = alike[int(answer[1:])] if re.fullmatch(r"f\d+", answer) else str(missing["path"])
     if several := ctx.kept.get("repositories"):
         chosen = ctx.word("repository")
         if not chosen:
@@ -169,6 +184,10 @@ async def _empty_one(ctx: Ctx, repository: str, folder: str) -> Any:
     """A project that was made for this folder and in which nothing was ever found."""
     if not folder:
         return None
+    if holds_something(folder):
+        return (
+            None  # nothing was read there, and something lies in it all the same: a repository gets a folder of its own
+        )
     rows = await ctx.rows(
         f"SELECT id, path FROM projects WHERE {tenant_clause(ctx.tenant_id)} AND archived_at IS NULL "  # noqa: S608
         "AND settings ->> 'repo_full_name' IS NULL AND NOT EXISTS (SELECT 1 FROM file_tree f WHERE f.project_id = projects.id) "

@@ -64,6 +64,7 @@ export function present(doing = "Engineer"): void {
 export function putAway(): void {
   if (!hand) return;
   delete hand.root.dataset.on;
+  delete document.querySelector<HTMLElement>("[data-engineer-dock]")?.dataset.side;
   forgetTyped();
 }
 
@@ -182,6 +183,31 @@ async function arrive(place: Place, pace: number): Promise<void> {
   }
 }
 
+/** The card of the job lies over the page. Where it hides what it speaks of, it goes to the other side. */
+export function makeWay(place: Place): void {
+  const dock = document.querySelector<HTMLElement>("[data-engineer-dock]");
+  const card = dock?.querySelector<HTMLElement>("[data-testid=engineer-job]");
+  const target = place()?.getBoundingClientRect();
+  if (!dock || !card || !target) return;
+  const hides = () => {
+    const box = card.getBoundingClientRect();
+    return (
+      box.left < target.right + 8 &&
+      box.right > target.left - 8 &&
+      box.top < target.bottom + 8 &&
+      box.bottom > target.top - 8
+    );
+  };
+  if (!hides()) return;
+  const was = dock.dataset.side;
+  for (const side of ["left", "top", "right"]) {
+    dock.dataset.side = side;
+    if (!hides()) return;
+  }
+  if (was) dock.dataset.side = was;
+  else delete dock.dataset.side;
+}
+
 async function travel(place: Place, pace: number): Promise<void> {
   const top = () => place()?.getBoundingClientRect().top ?? 0;
   const box = place()?.getBoundingClientRect();
@@ -197,6 +223,7 @@ async function travel(place: Place, pace: number): Promise<void> {
       await pause(45);
     }
   }
+  makeWay(place);
   await arrive(place, pace);
 }
 

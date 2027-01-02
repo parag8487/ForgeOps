@@ -104,8 +104,7 @@ describe("while it is done", () => {
       "Dockerfile: builds it",
     );
     expect(screen.getAllByRole("button").map((one) => one.textContent)).toEqual([
-      "Go on", "Do the rest by yourself", "Stop",
-    ]); // prettier-ignore
+      "Go on", "Do the rest by yourself", "Stop", "Send"]); // prettier-ignore
     expect(screen.queryByRole("radiogroup")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Do the rest by yourself" }));
     expect(server.made("POST", "/go")[0].body).toMatchObject({ word: "rest" });

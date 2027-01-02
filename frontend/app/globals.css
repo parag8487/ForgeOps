@@ -2869,7 +2869,7 @@ details[open] > :not(summary) {
     outline: 2px solid var(--steel-1);
     outline-offset: 2px;
   }
-  .fg-job-answers input {
+  .fg-job-answers input[type="checkbox"] {
     width: 16px;
     height: 16px;
     flex: none;
@@ -2914,6 +2914,66 @@ details[open] > :not(summary) {
   }
   .fg-job-answers button[aria-busy] {
     opacity: 0.8;
+  }
+  /* Where the card of a job would hide what it speaks of */
+  .fg-dock[data-side="left"] {
+    margin-left: 0;
+  }
+  .fg-dock[data-side="top"] {
+    top: 76px;
+    bottom: auto;
+  }
+  /* An answer in one's own words, under the ones that are offered */
+  .fg-own-words {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 7px;
+    padding: 4px 4px 4px 13px;
+    border: 1px solid var(--rule-2);
+    border-radius: 10px;
+  }
+  .fg-own-words:focus-within {
+    border-color: var(--ink);
+  }
+  .fg-own-words input {
+    min-width: 0;
+    flex: 1;
+    min-height: 34px;
+    border: 0;
+    background: none;
+    color: inherit;
+    outline: 0;
+  }
+  .fg-own-words input::placeholder {
+    color: var(--ink-2);
+  }
+  .fg-job-answers .fg-own-words {
+    margin-top: 0;
+    border-color: var(--steel-0);
+  }
+  .fg-job-answers .fg-own-words:focus-within {
+    border-color: var(--stage-ink);
+  }
+  .fg-job-answers .fg-own-words input::placeholder {
+    color: var(--stage-ink-2);
+  }
+  .fg-own-words button,
+  .fg-job-answers .fg-own-words button {
+    min-height: 34px;
+    padding: 5px 12px;
+    border: 0;
+    border-radius: 7px;
+    background: var(--ink);
+    color: var(--paper);
+    font-weight: 500;
+  }
+  .fg-job-answers .fg-own-words button {
+    background: var(--stage-ink);
+    color: var(--stage);
+  }
+  .fg-own-words button:disabled {
+    opacity: 0.4;
   }
   .fg-job-body {
     display: grid;

@@ -3788,6 +3788,12 @@
               }
             ]
           },
+          "said": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Said",
+            "type": "string"
+          },
           "word": {
             "default": "",
             "maxLength": 120,

@@ -25,7 +25,7 @@ def connected_sql(alias: str = "") -> str:
     """The condition for a row of `agent_devices`. It needs no parameters, so it can stand in any query."""
     a = f"{alias}." if alias else ""
     return (
-        f"({a}status = 'active' AND {a}last_seen > now() - interval '{CONNECTED_SECONDS} seconds' "
+        f"({a}status = 'active' AND {a}last_seen >= now() - interval '{CONNECTED_SECONDS} seconds' "
         f"AND ({a}session_ended_at IS NULL OR {a}session_ended_at < {a}last_seen "
         f"OR {a}session_ended_at > now() - interval '{COMING_BACK_SECONDS} seconds'))"
     )
@@ -34,7 +34,8 @@ def connected_sql(alias: str = "") -> str:
 def is_connected(last_seen: Any, session_ended_at: Any = None, *, now: datetime | None = None) -> bool:
     """The same for a row that was read already."""
     seen, ended, now = _moment(last_seen), _moment(session_ended_at), now or datetime.now(UTC)
-    if seen is None or (now - seen).total_seconds() >= CONNECTED_SECONDS:
+    # Exactly at the limit still counts, and a report that is a blink older is not another answer.
+    if seen is None or int((now - seen).total_seconds()) > CONNECTED_SECONDS:
         return False
     return ended is None or ended < seen or (now - ended).total_seconds() < COMING_BACK_SECONDS
 

@@ -15,7 +15,7 @@ vi.mock("next/navigation", () => ({
 
 import { usePairingCodes } from "@/features/agent/pairing-code";
 import { EngineerPanel } from "@/features/engineer/EngineerPanel";
-import { find } from "@/features/engineer/job/hand";
+import { find, makeWay } from "@/features/engineer/job/hand";
 import type { Job, JobStep, Now } from "@/features/engineer/job/types";
 import { useJobStore, useShowMe } from "@/features/engineer/job/useJob";
 import { useCurrentProjectStore } from "@/lib/current-project";
@@ -375,4 +375,69 @@ it("lets somebody tick several places, with the first one ticked already", async
   await waitFor(() =>
     expect(said()).toContainEqual(expect.objectContaining({ word: "computer+aws" })),
   );
+});
+
+it("sends what somebody types when none of the buttons is meant", async () => {
+  const which = job({
+    now: now({
+      kind: "ask",
+      say: "Which one do you mean?",
+      choices: [{ word: "r0", label: "me/garden" }],
+    }),
+  });
+  const again = job({
+    now: now({
+      kind: "ask",
+      say: "None of your repositories is called 'x'.",
+      choices: [{ word: "r0", label: "me/garden" }],
+    }),
+  });
+  server.on("GET /engineer/jobs", { jobs: [which] });
+  answers(which, again);
+  const user = show();
+  const field = await screen.findByLabelText("Type your own answer");
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  await user.type(field, "my portfollio{Enter}");
+  await waitFor(() =>
+    expect(said()).toContainEqual(expect.objectContaining({ said: "my portfollio" })),
+  );
+  expect(await screen.findByText(/is called 'x'/)).toBeInTheDocument();
+});
+
+it("puts its arrow away when there is nothing on the page to point at", async () => {
+  const asks = job({
+    now: now({ kind: "ask", say: "Which one?", choices: [{ word: "a", label: "The first" }] }),
+  });
+  server.on("GET /engineer/jobs", { jobs: [asks] });
+  answers(asks);
+  show();
+  await screen.findByRole("button", { name: "The first" });
+  await waitFor(() => expect(said().length).toBeGreaterThan(0));
+  expect(screen.queryByTestId("engineer-hand")?.dataset.on).toBeUndefined();
+  expect(screen.queryByText("Your turn")).toBeNull();
+});
+
+it("goes to the other side when it would hide what it points at", () => {
+  const box = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, width, height, right: left + width, bottom: top + height }) as DOMRect;
+  const dock = document.createElement("div");
+  dock.dataset.engineerDock = "";
+  const card = document.createElement("div");
+  card.dataset.testid = "engineer-job";
+  dock.append(card);
+  const copy = document.createElement("button");
+  document.body.append(dock, copy);
+  card.getBoundingClientRect = () =>
+    dock.dataset.side === "left" ? box(16, 400, 380, 500) : box(900, 400, 380, 500);
+  let at = box(1000, 480, 60, 34);
+  copy.getBoundingClientRect = () => at;
+  makeWay(() => copy);
+  expect(dock.dataset.side).toBe("left");
+  at = box(40, 480, 60, 34);
+  card.getBoundingClientRect = () =>
+    dock.dataset.side === "left" ? box(16, 400, 380, 500) : box(500, 70, 380, 300);
+  makeWay(() => copy);
+  expect(dock.dataset.side).toBe("top");
+  dock.remove();
+  copy.remove();
 });

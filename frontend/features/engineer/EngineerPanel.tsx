@@ -16,6 +16,7 @@ import { onTold, type Remark } from "@/lib/told";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { JobCard, JobOverPage } from "./job/JobCard";
+import { OwnWords } from "./job/OwnWords";
 import { Stage } from "./job/Stage";
 import { over, type Job } from "./job/types";
 import { takeUp, useJob, useJobStore, useShowMe } from "./job/useJob";
@@ -291,7 +292,8 @@ export function EngineerPanel() {
     return (
       <div
         data-engineer
-        className="pointer-events-none fixed inset-x-4 bottom-24 z-40 ml-auto flex max-w-sm flex-col items-end gap-3 lg:bottom-6 lg:right-6"
+        data-engineer-dock
+        className="fg-dock pointer-events-none fixed inset-x-4 bottom-24 z-40 ml-auto flex max-w-sm flex-col items-end gap-3 lg:bottom-6 lg:right-6"
       >
         <Stage job={job} />
         {job ? (
@@ -429,7 +431,6 @@ export function EngineerPanel() {
             question={waits}
             disabled={stream.running}
             onChoose={(chosen) => void ask({ text: chosen })}
-            onOther={() => field.current?.focus()}
           />
         ) : null}
         {job && !over(job) ? <JobCard job={job} /> : null}
@@ -561,12 +562,10 @@ function Options({
   question,
   disabled,
   onChoose,
-  onOther,
 }: {
   question: AskedBack;
   disabled: boolean;
   onChoose: (chosen: string) => void;
-  onOther: () => void;
 }) {
   const [chosen, setChosen] = useState<string[]>([]);
   const turn = (one: string) =>
@@ -588,7 +587,7 @@ function Options({
           ),
         )}
       </div>
-      <div className="mt-3 flex items-center gap-4">
+      <div className="mt-3">
         {question.many ? (
           <Button
             disabled={disabled || chosen.length === 0}
@@ -597,10 +596,8 @@ function Options({
             Go on with {chosen.length === 1 ? "this one" : `these ${chosen.length}`}
           </Button>
         ) : null}
-        <button type="button" className="fg-quiet-link" onClick={onOther}>
-          Something else
-        </button>
       </div>
+      <OwnWords disabled={disabled} onSay={onChoose} />
     </div>
   );
 }

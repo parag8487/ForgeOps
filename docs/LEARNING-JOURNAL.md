@@ -6075,6 +6075,13 @@ them any more. Only AWS had been protected, because only AWS costs money.
 **What it teaches**: What ForgeOps has made can be removed only as long as ForgeOps knows it. Whoever deletes a record has to ask
 first whether the thing is still there. Somebody who wants to let go of it can say so, and then it is a decision.
 
+### A name with spaces has no end
+
+**What was wrong**: Everything behind `C:\…\New` up to a few joining words was taken for the folder, and everything behind the folder
+was thrown away, the name of the repository included. Two readers of one sentence each had half of it wrong.
+**What changed**: The disk is asked. Every possible end is tried, the longest first, and the one that exists is right.
+**What it teaches**: When the world can be looked at, no rule about language is as good as a look.
+
 ### One clock for one question
 
 **What was wrong**: "Is the agent connected?" was answered in eleven places with limits from 30 to 120 seconds. The agent reports

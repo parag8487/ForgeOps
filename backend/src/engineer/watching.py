@@ -321,11 +321,18 @@ Say nothing when a good colleague would let them work: routine clicks, things th
 """
 
 
+def page_meant(path: str, pages: Mapping[str, str]) -> str:
+    """`/vault` is the vault of the project that is open. Empty when there is no such page."""
+    if path in pages:
+        return path
+    return next((one for one in pages if one.partition("?")[0] == path), "")
+
+
 def remark_problems(remark: Remark, pages: Mapping[str, str]) -> list[str]:
     if not remark.worth_saying:
         return []
     problems = [] if remark.text.strip() else ["`text` is empty although it is worth saying"]
-    if remark.open and remark.open not in pages:
+    if remark.open and not page_meant(remark.open, pages):
         problems += [
             f"`open` is '{remark.open}', which is not one of the pages listed; copy one exactly or leave it empty"
         ]
@@ -395,7 +402,12 @@ async def remark_on(
         check=lambda value: remark_problems(value, pages),
         attempts=2,
     )
-    return answer.value
+    remark = answer.value
+    return (
+        remark.model_copy(update={"open": page_meant(remark.open, pages)})
+        if remark is not None and remark.open
+        else remark
+    )
 
 
 # ─── a question ───────────────────────────────────────────────────────────────

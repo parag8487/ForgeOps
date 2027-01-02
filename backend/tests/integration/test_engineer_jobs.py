@@ -9,11 +9,13 @@ import json
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
+import pytest_asyncio
 from httpx import AsyncClient
 from sqlalchemy import text
 from src.integrations.github_link import GitHubUserClient, Repository
@@ -32,6 +34,12 @@ BRIEF = ONE_FILE.replace("## Rules", "### deploy/compose.yaml\nRuns it.\n\n## Ru
 
 def do(*steps: dict[str, Any], say: str = "I am on it.", asked: bool = True, goal: str = "x") -> str:
     return f"{say}\n\n```do\n{json.dumps({'goal': goal, 'asked': asked, 'steps': steps})}\n```"
+
+
+@pytest.fixture(autouse=True)
+def no_disk_to_see(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The folders in these sentences are on nobody's computer. A test about the disk brings one of its own."""
+    monkeypatch.setattr("src.core.folders.on_disk", lambda path: None)
 
 
 class Browser:
@@ -94,8 +102,10 @@ class Browser:
         raise AssertionError(f"it goes round in circles: {self.calls[-6:]}")
 
 
-@pytest.fixture
-def browser(client: AsyncClient) -> Browser:
+@pytest_asyncio.fixture
+async def browser(client: AsyncClient, readiness_app: Any) -> Browser:
+    # "Deploy it" is read together with what was asked for just before, and that must not be the test before this one.
+    await _sql(readiness_app, "DELETE FROM engineer_jobs WHERE user_id = :u RETURNING id", u=USER)
     return Browser(client)
 
 
@@ -493,7 +503,7 @@ async def test_an_agent_in_the_wrong_folder_is_noticed_before_anything_is_planne
         p=uuid.UUID(project_id),
     )
     provider.answers = [do({"do": "deploy", "with": {"where": "this computer"}})]
-    job = (await browser.ask("deploy it", project_id))["job"]["id"]
+    job = (await browser.ask("deploy it on my pc", project_id))["job"]["id"]
     view = await browser.run(job, word="start")
     assert view["now"]["kind"] == "ask" and '--workspace "/srv/projects/indexed"' in view["now"]["say"]
     assert len(provider.prompts) == 1 and browser.calls == [], "nothing was thought about or made"
@@ -793,6 +803,70 @@ async def test_github_is_not_looked_at_unless_it_was_said(
     assert [one["label"] for one in now["choices"]][-2:] == ["Look on my GitHub", "Stop"]
     view = await browser.go(job["id"], word="github")
     assert view["now"]["calls"][0]["body"]["repo_full_name"] == "me/Folio-site", view["now"]
+
+
+async def test_an_answer_can_be_typed_when_none_of_the_buttons_is_meant(
+    browser: Browser, provider: Provider, readiness_app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await link_github(readiness_app, user_id=USER, tenant_id=TENANT, login="me", token="t")
+    _on_github(
+        readiness_app, monkeypatch, "me/garden", "me/kitchen", "me/cellar", "me/Portfolio", "me/web-shop", "me/shop-api"
+    )
+    provider.answers = [
+        do({"do": "add_project", "with": {"repository": "spaceship"}}, {"do": "deploy", "with": {"where": "vercel"}})
+    ]
+    job = (await browser.ask("deploy spaceship from github to vercel", None))["job"]
+    assert (await browser.go(job["id"], word="start"))["now"]["kind"] == "ask"
+    # One that nobody has: it says so, and asks once more.
+    now = (await browser.go(job["id"], said="rocket"))["now"]
+    assert now["kind"] == "ask" and "None of your repositories on GitHub is called 'rocket'" in now["say"]
+    # Two that fit: these two are offered.
+    now = (await browser.go(job["id"], said="the shop one"))["now"]
+    assert [one["label"] for one in now["choices"]] == ["me/web-shop", "me/shop-api", "Stop"], now
+    # A slip of the fingers, and it is clear all the same.
+    now = (await browser.go(job["id"], said="portfollio"))["now"]
+    assert now["kind"] == "do" and now["calls"][0]["body"]["repo_full_name"] == "me/Portfolio", now
+
+
+async def test_a_folder_that_is_not_there_is_asked_for_and_never_made_up(
+    browser: Browser, provider: Provider, readiness_app: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "work" / "New folder").mkdir(parents=True)
+    monkeypatch.setattr("src.core.folders.on_disk", lambda path: tmp_path)
+    await link_github(readiness_app, user_id=USER, tenant_id=TENANT, login="me", token="t")
+    _on_github(readiness_app, monkeypatch, "me/Portfolio", "me/garden")
+    # Word for word what the model made of it: the sentence goes on inside the name of the folder.
+    wrong = {"folder": "C:\\work\\New folder deploy my project", "repository": "me/Portfolio"}
+    steps = do({"do": "add_project", "with": wrong}, {"do": "deploy", "with": {"where": "this computer, vercel"}})
+    provider.answers = [steps, steps]
+    said = "in my pc in this folder C:\\work\\{} deploy my project from github the repo is named portfollio i think so deploy it to vercel"
+    job = (await browser.ask(said.format("New folder"), None))["job"]
+    told = job["understood"]
+    assert (told["from_github"], told["folder"]) == ("me/Portfolio", "C:\\work\\New folder")
+    assert [one["id"] for one in told["places"]] == ["vercel"], "the folder is on this computer, and nobody said Docker"
+    now = (await browser.go(job["id"], word="start"))["now"]
+    assert now["calls"][0]["body"] == {"repo_full_name": "me/Portfolio", "parent_directory": "C:\\work\\New folder"}
+    await browser.go(job["id"], word="stop")
+
+    job = (await browser.ask(said.format("New foldr"), None))["job"]
+    now = (await browser.go(job["id"], word="start"))["now"]
+    assert now["kind"] == "ask" and "There is no folder C:\\work\\New foldr on your computer" in now["say"], now
+    assert [one["label"] for one in now["choices"]] == ["C:\\work\\New folder", "Make this folder", "Stop"]
+    now = (await browser.go(job["id"], said="nowhere"))["now"]
+    assert now["kind"] == "ask" and "C:\\work\\nowhere" in now["say"], now
+    now = (await browser.go(job["id"], said="new folder"))["now"]
+    assert now["kind"] == "do" and now["calls"][0]["body"]["parent_directory"] == "C:\\work\\New folder", now
+
+
+async def test_a_question_about_a_repository_offers_the_ones_on_github(
+    browser: Browser, provider: Provider, readiness_app: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await link_github(readiness_app, user_id=USER, tenant_id=TENANT, login="me", token="t")
+    _on_github(readiness_app, monkeypatch, "me/garden", "me/kitchen")
+    wrong = {"question": "Which GitHub repository holds your spaceship?", "options": ["Test project 1", "projject"]}
+    provider.answers = [f"```do\n{json.dumps(wrong)}\n```"]
+    asked = (await browser.ask("deploy my spaceship from github to vercel", None))["question"]
+    assert asked["options"] == ["me/garden", "me/kitchen"] and "find no repository" in asked["ask"]
 
 
 async def test_a_repository_that_is_not_there_is_asked_for(

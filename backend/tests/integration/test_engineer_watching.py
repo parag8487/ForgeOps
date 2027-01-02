@@ -125,7 +125,7 @@ async def test_a_page_that_does_not_exist_is_sent_back(
     await _started(client, project_id)
     provider.answers = [json.dumps(WARNING | {"open": "/made-up"}), json.dumps(WARNING | {"open": "/vault"})]
     seen = await _observe(client, project_id)
-    assert seen["remark"]["open"]["path"] == "/vault"
+    assert seen["remark"]["open"]["path"] == f"/vault?project={project_id}", "the vault of the project that is open"
     assert "/made-up" in provider.prompts[1]
 
 

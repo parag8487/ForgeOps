@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, Final
 
@@ -284,6 +284,7 @@ async def _next(session: AsyncSession, job: Job) -> Now | None:
             step["began"] = str(await session.scalar(text("SELECT now()")))
         if step["care"] == "alone" and (kept.get("words") or {}).get("care") != "yes":
             step["asking"] = "care"
+            step["offered"] = [["yes", step["label"]], ["skip", "Leave it out"], ["stop", "Stop"]]
             question = f"{step['label']}? {ability.means}".strip()
             return Now(
                 "ask",
@@ -330,6 +331,9 @@ async def _next(session: AsyncSession, job: Job) -> Now | None:
             step["expects"] = [name for call in now.calls for name in call.keep.values()]
         elif now.kind == "ask":
             step["asking"] = now.key
+            step["offered"] = [list(one) for one in now.choices]
+            if puzzled := kept.pop("puzzled", ""):
+                now = replace(now, say=f"I am not sure what you mean by '{puzzled}'. {now.say}")
         return now
     if job.document.get("stopping"):
         job.end("stopped", _STOPPED)

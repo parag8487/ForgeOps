@@ -138,6 +138,7 @@ async def test_every_route_of_a_project_refuses_a_stranger(
         "/archive": {"reason": "x"},
         "/unarchive": {"reason": "x"},
         "/tags": {"tag": "x"},
+        "/repository": {"repo_full_name": "me/shop"},
         "/improve": {"deployment_id": str(uuid.uuid4()), "wish": "cheaper"},
         "/api/v1/projects/{project_id}": {"confirm_name": "Private", "reason": "x"},
     }

@@ -339,13 +339,23 @@ describe("when it is not sure", () => {
     expect(screen.queryByTestId("engineer-question")).toBeNull();
   });
 
+  it("takes an answer that somebody types, when none of the offered ones is meant", async () => {
+    const user = await open(false);
+    server.on(
+      "POST /engineer/ask",
+      new Frames([["complete", { state: "done", answer: "I see.", job: null }]]),
+    );
+    await user.type(screen.getByLabelText("Type your own answer"), "the old shop{Enter}");
+    expect(await screen.findByText("I see.")).toBeInTheDocument();
+    expect(body()).toMatchObject({ question: "the old shop", before: "deploy the shop on vercel" });
+  });
+
   it("lets several be ticked when several can be true, or something else be said", async () => {
     const user = await open(true);
     expect(screen.getByRole("button", { name: "Go on with these 0" })).toBeDisabled();
     await user.click(screen.getByRole("checkbox", { name: "The API" }));
     await user.click(screen.getByRole("checkbox", { name: "The web shop" }));
-    await user.click(screen.getByRole("button", { name: "Something else" }));
-    expect(screen.getByLabelText("Ask the engineer")).toHaveFocus();
+    expect(screen.getByLabelText("Type your own answer")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Go on with these 2" }));
     await waitFor(() => expect(body()).toMatchObject({ question: "The API, The web shop" }));
   });

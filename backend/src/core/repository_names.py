@@ -13,6 +13,8 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Final
 
+from .folders import without_folder
+
 #: Said about every repository, so it tells none of them apart. One that is really called so is still found.
 _ABOUT_ALL: Final = frozenset(
     {"project", "projects", "repo", "repos", "repository", "github", "git", "the", "a", "an", "my", "our", "from", "app", "application",
@@ -64,7 +66,7 @@ _SENT: Final = re.compile(
     re.I,
 )
 _FROM: Final = re.compile(
-    rf"\bfrom\s+(?:(?:my|the|our|a|private|public)\s+)*{_HUB}"
+    rf"\b(?:from|fro|frm|form|fom|frome|fromm|frok)\s+(?:(?:my|the|our|a|private|public)\s+)*{_HUB}"
     rf"|\b(?:is|are|its|it's|lies|stands)\s+(?:\w{{1,3}}\s+){{0,2}}{_HUB}"
     rf"|\b(?:clone|fetch|get|take|pull|download|import|use)\b[^\n]{{0,80}}\b{_HUB}"
     rf"|\b(?:clone)\b|\b{_HUB}\s*(?:repo|project)|https?://github\.com/|\(\s*(?:on\s+)?{_HUB}\s*\)"
@@ -88,7 +90,6 @@ _NAMED: Final = re.compile(
 _GOES_ON: Final = re.compile(
     r"\.(?:\s|$)|\s+(?:and|then|also|with|but|plus|using|so|please|for|which|that|after|before)\b", re.I
 )
-_PATH: Final = re.compile(r"\b[A-Za-z]:[\\/][^\n]*|(?<![\w.:/])[~/](?:[\w.-]+/)+[\w.-]+")
 #: Said in nearly every sentence about a deployment. A repository of this name is one of several that could be meant.
 _IN_EVERY_SENTENCE: Final = _ABOUT_ALL | frozenset(
     "docker vercel aws amazon cloudflare pages kubernetes deploy deployment test testing demo web site website server client api "
@@ -110,7 +111,7 @@ _ONLY_GRAMMAR: Final = _IN_EVERY_SENTENCE | frozenset(
 
 def could_name_one(sentence: str) -> bool:
     """Whether a sentence has any word that may be the name of a project. Without one nobody has to look at GitHub for it."""
-    return not _ONLY_GRAMMAR.issuperset(_words(_PATH.sub(" ", _without_what_is_sent(sentence))))
+    return not _ONLY_GRAMMAR.issuperset(_words(without_folder(_without_what_is_sent(sentence))))
 
 
 def comes_from_github(sentence: str) -> bool:
@@ -137,7 +138,7 @@ def repositories_said(sentence: str, names: Sequence[str]) -> Meant:
     for name in names:
         if re.search(rf"(?<![\w.-]){re.escape(name)}(?:\.git)?(?![\w-])", plain, re.I):
             return Meant(name, (name,))
-    words = _words(_PATH.sub(" ", plain))
+    words = _words(without_folder(plain))
     parts = [words[at : at + size] for size in range(1, 6) for at in range(len(words) - size + 1)]
     parts = [part for part in parts if not _IN_EVERY_SENTENCE.issuperset(part)]
     best = {name: max((_fits(part, _words(_short(name))) for part in parts), default=0.0) for name in names}
@@ -193,9 +194,14 @@ def _short(name: str) -> str:
     return name.rpartition("/")[2]
 
 
+#: "portfolioproject" is the project portfolio.
+_WRITTEN_TOGETHER: Final = re.compile(r"^([a-z0-9]{4,}?)(project|repository|repo|website)$")
+
+
 def _words(name: str) -> list[str]:
     parted = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name)
-    return [word.lower() for word in re.split(r"[^A-Za-z0-9]+", parted) if word]
+    words = [word.lower() for word in re.split(r"[^A-Za-z0-9]+", parted) if word]
+    return [part for word in words for part in _WRITTEN_TOGETHER.sub(r"\1 \2", word).split()]
 
 
 def _fits(said: Sequence[str], own: Sequence[str]) -> float:

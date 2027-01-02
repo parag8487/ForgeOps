@@ -27,6 +27,7 @@ from ..core.project_dossier import load_project_dossier
 from ..core.project_source import EMPTY, UNREAD, project_source
 from ..core.repository_names import (
     Meant,
+    comes_from_github,
     could_name_one,
     repositories_said,
     repository_meant,
@@ -45,6 +46,7 @@ from .catalogue import (
     how_to_act,
     is_on_github,
     meant_by_name,
+    settle_folder,
     stays_with_their_projects,
     taken_from_github,
     which_project,
@@ -52,6 +54,7 @@ from .catalogue import (
     without_made_up_folders,
 )
 from .catalogue import step as new_step
+from .in_words import in_their_words
 from .jobs import (
     Did,
     Job,
@@ -95,6 +98,8 @@ class GoRequest(BaseModel):
     by: str = Field(min_length=4, max_length=40)
     #: What the user pressed: start, pause, resume, stop, skip, or one of the words that were offered.
     word: str = Field(default="", max_length=120)
+    #: What the user typed instead of pressing one of them.
+    said: str = Field(default="", max_length=500)
     did: DidRequest | None = None
 
 
@@ -123,6 +128,16 @@ async def go(
         await find_repositories(request.app.state, session, principal, [job.step], job.question)
     did = Did(**body.did.model_dump()) if body.did else None
     word = body.word
+    if body.said.strip() and job.status == "running":
+        word = await in_their_words(
+            request.app.state,
+            session,
+            job,
+            body.said.strip(),
+            names=await their_repositories(request.app.state, session, principal)
+            if job.step is not None and job.step.get("asking") in {"repository", "project"}
+            else [],
+        )
     if word == "github" and job.status == "running" and job.step is not None and job.step["do"] == "use_project":
         await _now_on_github(request.app.state, session, principal, job)
         word = ""
@@ -189,6 +204,9 @@ async def _now_on_github(state: Any, session: AsyncSession, principal: Principal
     wanted = str(asked["args"].get("project") or "")
     names = await their_repositories(state, session, principal)
     meant = repository_meant(wanted, names) if wanted else repositories_said(job.question, names)
+    for said in (wanted, job.question):
+        if not meant.possible:
+            meant = repositories_said(said, names)
     fetch = new_step("add_project", {"repository": meant.one} if meant.one else {}, because=_FROM_GITHUB)
     if not meant.one:
         fetch["kept"] = {"looked": bool(names), "some_fit": bool(meant.possible)}
@@ -324,7 +342,8 @@ async def job_of_answer(
         if nowhere is not None and not found:
             draft.steps.insert(0, nowhere)  # the step itself says that there is none, and offers the others
     without_made_up_folders(draft.steps, "\n".join([*said_before, question]), [empty] if empty else [])
-    draft.wrong += held_against(question, draft.steps, folders)
+    settle_folder(draft.steps, question, folders)
+    draft.wrong += held_against(question, draft.steps, folders, before="\n".join(said_before))
     if draft.wrong:
         await session.commit()
         put_right = await ask_structured(
@@ -339,7 +358,8 @@ async def job_of_answer(
             again = draft_of(_wanted(put_right.value))
             taken_from_github(question, again.steps, names, here=here, empty_folder=empty, projects=list(mine.values()))
             without_made_up_folders(again.steps, "\n".join([*said_before, question]), [empty] if empty else [])
-            held_against(question, again.steps, folders)
+            settle_folder(again.steps, question, folders)
+            held_against(question, again.steps, folders, before="\n".join(said_before))
             draft = Draft(draft.goal, draft.asked, again.steps)
         else:
             draft.steps = []
@@ -422,6 +442,24 @@ async def their_repositories(state: Any, session: AsyncSession, principal: Princ
         logger.info("the repositories on GitHub could not be listed: %s", type(error).__name__)
         return []
     return [str(one.full_name) for one in listing]
+
+
+_WHICH_ONE: Final = re.compile(r"\brepo(?:sitory|sitories|s)?\b|\bprojects?\b", re.I)
+
+
+def with_real_repositories(question: dict[str, Any] | None, said: str, names: Sequence[str]) -> dict[str, Any] | None:
+    """A question about which repository is meant offers the ones that are on their GitHub. A model that does not know them
+    offers what it has, such as the projects in ForgeOps."""
+    if question is None or not names or not comes_from_github(said) or not _WHICH_ONE.search(question["ask"]):
+        return question
+    meant = repositories_said(said, names)
+    if meant.possible:
+        return question | {"options": list(meant.possible), "many": False}
+    return {
+        "ask": "I find no repository on your GitHub that is called like that. Which one do you mean?",
+        "options": list(names[:6]),
+        "many": False,
+    }
 
 
 async def find_repositories(

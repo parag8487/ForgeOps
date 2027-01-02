@@ -18,6 +18,14 @@ Not released and not on `main` yet. The owner deployed one project to several pl
 - **GitHub is looked at only when somebody speaks of it.** Without that, the project is one of those in ForgeOps, and when none has
   that name it asks: one of them, or "Look on my GitHub". With it, one clear match is taken, and several or none are asked for. Folders,
   places and projects that only the model named are left out. An order it could not read is no longer promised.
+- **The folder is looked up and not guessed** (`core/folders.py`). "In this folder C:\…\New folder deploy my project" had made a project in
+  a folder "New folder deploy my project". The longest part of the sentence that is a real folder is the folder. One that is not there is
+  asked for, with what is called alike. Where the computer's disk cannot be seen from the server, the words decide.
+- **A folder on my computer is no wish for Docker.** When nobody said where it goes, it asks.
+- **Every question can be answered in one's own words** (`engineer/in_words.py`), besides the buttons. What was typed is looked for among
+  the repositories, projects, folders and places, also with a slip in it, and the question is put again when nothing fits. What cannot be
+  undone is agreed to in so many words or not at all.
+- **The card of a job never hides what it points at**: it goes to the other side.
 - **It asks with options when it is not sure.** A question of its own has a button for each answer, several can be ticked where several
   can be true, and what was said before still counts. Nobody said where: it asks, with your own computer ticked already.
 - **It knows every page** (`engineer/website.py`), and a test compares that list with the menu.

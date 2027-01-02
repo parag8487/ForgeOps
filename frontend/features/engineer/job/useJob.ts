@@ -47,15 +47,15 @@ export const useShowMe = create<{ on: boolean; set: (on: boolean) => void }>()(
 
 /** This tab. One tab does the work of a job, and the others watch. */
 const TAB = Math.random().toString(36).slice(2, 12).padEnd(10, "0");
-const go = (id: string, body: { word?: string; did?: Did } = {}) =>
+const go = (id: string, body: { word?: string; said?: string; did?: Did } = {}) =>
   api.post<Job>(`/engineer/jobs/${id}/go`, { by: TAB, ...body }, { timeoutMs: 60_000 });
 
-/** What the user pressed: start, pause, resume, stop, skip, or an answer that was offered. */
-export async function sayToJob(word: string): Promise<void> {
+/** What the user pressed: start, pause, resume, stop, skip, or an answer that was offered. `said` is what they typed instead. */
+export async function sayToJob(word: string, said = ""): Promise<void> {
   const { job, set } = useJobStore.getState();
   if (!job) return;
   try {
-    set(await go(job.id, { word }));
+    set(await go(job.id, said ? { said } : { word }));
   } catch (error) {
     useJobStore.setState({ note: problemText(error) });
   }
@@ -296,7 +296,10 @@ export function useJob(onEnd: (job: Job) => void): Job | null {
             if (showing()) {
               if (now.spots.length > 0)
                 await point(now.spots, () => stopped, now.kind === "user" && !fills(now));
-              if (!stopped) present("Your turn");
+              if (stopped) return;
+              if (now.spots.length > 0) present("Your turn");
+              // The answers are on the card, and an arrow on top of them would only be in the way.
+              else putAway();
             }
           }
           if (now.kind === "ask") return;

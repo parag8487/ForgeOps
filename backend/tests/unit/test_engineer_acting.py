@@ -595,3 +595,26 @@ def test_a_folder_nobody_named_is_left_out() -> None:
     assert folder(r"D:\work", r"get chat from github into D:\work") == r"D:\work"
     assert folder(r"D:\work\chat", r"get chat from github into D:\work") == r"D:\work\chat"
     assert folder("C:/empty", "deploy chat from github", ("C:/empty",)) == "C:/empty"
+
+
+def test_from_github_is_not_the_project_whose_folder_was_named() -> None:
+    steps = [step("use_project", {"project": "projject"}), step("deploy")]
+    said = r"in my pc in this folder C:\work\x deploy my project from github"
+    assert taken_from_github(said, steps, MINE, projects=["projject"])
+    assert [one["do"] for one in steps] == ["add_project", "deploy"] and steps[0]["label"] == CHOOSE
+    named = [step("use_project", {"project": "garden"}), step("deploy")]
+    assert not taken_from_github("deploy garden, it is from github", named, MINE, projects=["garden"])
+
+
+def test_nobody_said_where_so_nothing_is_taken_for_it() -> None:
+    def where(said: str, before: str = "") -> str:
+        steps = [step("deploy", {"where": "this computer"})]
+        held_against(said, steps, before=before)
+        return str(steps[0]["args"].get("where", ""))
+
+    assert where(r"in my pc in this folder C:\work\x deploy my project") == ""
+    assert where("ok do it", "put it on docker") == "this computer"
+    assert where("deploy it on my pc") == "this computer"
+    steps = [step("deploy", {"where": "github"})]
+    held_against("deploy my project from github", steps)
+    assert "where" not in steps[0]["args"], "it comes from there and is not sent there"

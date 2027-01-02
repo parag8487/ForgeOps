@@ -155,9 +155,35 @@ def places_named(words: str) -> tuple[list[str], list[str]]:
     return in_order(found), unknown
 
 
+#: "In my pc in this folder C:\\work" says where the project lies. It is no wish to run it there.
+_LIES: Final = re.compile(
+    r"(?<!run )(?<!run it )(?<!start it )(?<!host it )\b(?:(?:is|lies|saved|stored|also)\s+)?(?:on|in|from|at|to)?\s*"
+    r"\b(?:my|this|the|our|own)\s+(?:own\s+)?(?:computer|machine|laptop|pc)\b"
+    r"(?=[^.;,\n]{0,40}?(?:\bfolder\b|\bpath\b|\bdirectory\b|\b[A-Za-z]:[\\/]))",
+    re.I,
+)
+_AT_THE_PATH: Final = re.compile(
+    r"(?:\bfolder\b|\bpath\b|\bdirectory\b)[^.;,\n]{0,20}?\b(?:on|in|of)\s+(?:my|this|the)\s+(?:own\s+)?(?:computer|machine|laptop|pc)\b",
+    re.I,
+)
+
+
+def _without_where_it_lies(sentence: str) -> str:
+    return _AT_THE_PATH.sub(" ", _LIES.sub(" ", sentence))
+
+
+def speaks_of_this_computer(sentence: str) -> bool:
+    """Whether it is to run here, in whatever words. A folder on it does not count."""
+    plain = _without_where_it_lies(sentence)
+    return bool(
+        re.search(r"\b(?:docker|container\w*|local(?:ly|host)?|laptop|machine|computer|pc|here)\b", plain, re.I)
+    )
+
+
 def places_said(sentence: str) -> list[str]:
     """The places somebody wants their project to go to, from their own words, in the order of delivery."""
     found = set()
+    sentence = _without_where_it_lies(sentence)
     for place in PLACES:
         # The last word about a place counts: "to AWS and Vercel", and then "no, not AWS".
         mentions = list(place.said.finditer(sentence))
@@ -172,7 +198,15 @@ def places_said(sentence: str) -> list[str]:
     return in_order(found)
 
 
+#: "On my docker and on AWS" names two places, and "a Docker image on AWS" one.
+_ON_DOCKER: Final = re.compile(
+    r"\b(?:on|to|in|into)\s+(?:my\s+)?(?:own\s+)?docker\b(?!\s+(?:image|hub))|\bmy\s+docker\b", re.I
+)
+
+
 def _here(sentence: str) -> bool:
+    if any(not _NOT.search(sentence[: match.start()]) for match in _ON_DOCKER.finditer(sentence)):
+        return True
     return any(
         match.group(0).lower() != "docker" and not _NOT.search(sentence[: match.start()])
         for match in BY_ID["computer"].said.finditer(sentence)

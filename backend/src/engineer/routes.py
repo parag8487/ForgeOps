@@ -78,7 +78,7 @@ from .diagnosis import (
     load_incident_failure,
 )
 from .improving import changes_of
-from .job_routes import job_of_answer, their_repositories
+from .job_routes import job_of_answer, their_repositories, with_real_repositories
 from .jobs import job_lines
 from .looking_up import ErrorLookup, as_told_by_others
 from .right_now import right_now
@@ -1127,8 +1127,10 @@ async def ask(body: AskRequest, request: Request, principal: PrincipalDep, sessi
             finding = next((c for c in (readiness or {}).get("checks", []) if c["id"] == body.finding), None)
     now = "\n".join([now or "## RIGHT NOW\n", *await job_lines(session, user_id=principal.user_id)])
     around = await _around(session, principal, body.project_id)
+    github: list[str] = []
     if comes_from_github(body.question):
-        around += _on_their_github(body.question, await their_repositories(request.app.state, session, principal))
+        github = await their_repositories(request.app.state, session, principal)
+        around += _on_their_github(body.question, github)
     elif not speaks_of_github(
         "\n".join([line.text for line in body.history if line.who == "user"][-4:] + [body.question])
     ):
@@ -1179,6 +1181,8 @@ async def ask(body: AskRequest, request: Request, principal: PrincipalDep, sessi
                     )
                     await own.commit()
                 question = question_of(result.content) if job is None else None
+                if question is not None:
+                    question = with_real_repositories(question, f"{body.before}\n{body.question}", github)
                 answer = visible_part(result.content) or ("" if question else "I am on it.")
                 if job is None and wants_something(result.content):
                     # Its words promise what it could not put into steps. Nobody should wait for that.

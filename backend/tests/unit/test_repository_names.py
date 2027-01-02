@@ -130,3 +130,22 @@ def test_the_new_repository_has_the_whole_name_that_was_said() -> None:
     assert new_repository_said("push it to a public repo called other") == "other"
     assert new_repository_said("github as new repository named shop.web and deploy it") == "shop.web"
     assert repository_slug("testing on  portfolio!") == "testing-on-portfolio"
+
+
+REALLY = ["me/testing-portfolio", "me/testing-on-portfolio", "me/ForgeOps", "me/Code_review_platform", "me/Portfolio"]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        # Word for word what the owner wrote on 2 January 2027. Each was taken for something else.
+        "in my pc in this folder C:\\Users\\me\\Downloads\\New folder deploy my project from github the repo is named portfollio i think "
+        "so deploy it to, and deploy it to Docker, and deploy it to Vercel and github in private repo named testing-portfolio",
+        "Deploy portfolioproject fro github to Vercel, Docker and Cloudflare Pages, and push it to GitHub in private repo named "
+        "testing-portfolio",
+        "deploy portfollio frm github on vercel",
+    ],
+)
+def test_the_owners_own_sentences(said: str) -> None:
+    assert comes_from_github(said)
+    assert repositories_said(said, REALLY).one == "me/Portfolio"
